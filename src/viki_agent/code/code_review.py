@@ -2,8 +2,10 @@
 the view of one path.
 
 Only a `text` entry can be committed from VIKI, and only it carries a digest: the SHA-256 of
-its path, its HEAD blob id and the SHA-256 of its worktree bytes. The commit recomputes the
-digests under the lease, so a path that changed after its review is refused. Every other kind
+its path, its HEAD blob id, the SHA-256 of its worktree bytes, the file mode and the blob id Git
+would stage for it. The commit recomputes the digests under the lease, so a path that changed
+after its review, or a setting that changes what `add` stages (its mode, a line-ending
+conversion), is refused. Every other kind
 names why VIKI leaves the path to a terminal. A review reads a file's bytes only after an
 `lstat` of each part of its path finds no link. Complete previews admit at most
 `MAX_PREVIEW_BYTES` a file and `MAX_REVIEW_READ_BYTES` in all; bounded reads charge their actual
@@ -14,6 +16,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import stat
 from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -27,16 +30,18 @@ from viki_agent.code.code_files import (
     read_at,
     split_ref,
 )
-from viki_agent.code.code_git import CodeGit, StatusRecord, status_records
+from viki_agent.code.code_git import CodeGit, StatusRecord, chunks, status_records
 from viki_agent.code.code_health import sync_base
 from viki_agent.code.code_range import (
     _UNFILTERED,
     MAX_BLOB_BYTES,
+    OID,
     Change,
     Integration,
     Kind,
     TreeEntry,
     _numstat,
+    _one_oid,
     filters,
     integration,
     name_kind,
@@ -103,10 +108,41 @@ class ReviewView:
     reason: str | None
 
 
-def digest(path: str, head_blob: str | None, worktree_sha256: str | None) -> str:
-    """The stale-review anchor of a `text` path."""
-    anchor = f"{path}\0{head_blob or '-'}\0{worktree_sha256 or 'absent'}"
+def digest(
+    path: str,
+    head_blob: str | None,
+    worktree_sha256: str | None,
+    mode: str | None = None,
+    staged_blob: str | None = None,
+) -> str:
+    """The stale-review anchor of a `text` path. `mode` is the file mode `git add` would stage,
+    as Git prints it (`100644`, `100755`, `000000` for a file that is gone), and `staged_blob`
+    the blob id it would stage (the worktree bytes after the path's line-ending conversion);
+    None for a path with no worktree file."""
+    anchor = (
+        f"{path}\0{head_blob or '-'}\0{worktree_sha256 or 'absent'}\0{mode or '-'}"
+        f"\0{staged_blob or '-'}"
+    )
     return hashlib.sha256(anchor.encode("utf-8")).hexdigest()
+
+
+def _staged_mode(
+    records: Sequence[StatusRecord], info: os.stat_result | None, filemode: bool
+) -> str | None:
+    """The mode `git add` would stage for the path. A tracked record (a path HEAD holds, or one
+    staged as new) gives the worktree mode of its status record, which is the index mode when
+    `core.filemode` is off and the file's own when on, so it is what `add` stages either way,
+    and it does not change when the commit stages the path. An untracked path gets `100644`,
+    or `100755` when `core.filemode` is on and the file has its exec bit: the mode `add` gives
+    a new file, and the one its record shows once added."""
+    tracked = [record for record in records if record.type != "?"]
+    if not tracked:
+        if info is None:
+            return None
+        return "100755" if filemode and info.st_mode & stat.S_IXUSR else "100644"
+    if len(tracked) != 1 or tracked[0].type != "1":
+        return None
+    return tracked[0].fields[5]
 
 
 def _on_disk(root: Path, path: str) -> tuple[os.stat_result | None, bool]:
@@ -221,22 +257,17 @@ class CodeReview:
             attributes = filters(self._git, root, rest)
 
         binary = {path: count is None for path, count in counts.items()}
-        items: list[ReviewEntry] = []
+        read: dict[str, tuple[Kind | None, str | None, os.stat_result | None]] = {}
         spent = 0
 
         def charge(amount: int) -> None:
             nonlocal spent
             spent += amount
 
-        for path in paths:
+        for path in rest:
             entry = head.get(path)
-            if path in settled:
-                present = _listed_on_disk(grouped[path])
-                items.append(ReviewEntry(path, _change(entry, present), settled[path], None))
-                continue
             info, linked = _on_disk(root, path)
             present = info is not None
-            change = _change(entry, present)
             kind = _git_kind(path, grouped[path], entry, present, binary, attributes[path], linked)
             if kind is None and linked:
                 kind = "symlink"
@@ -248,18 +279,75 @@ class CodeReview:
                     kind = "too_large"
                 else:
                     kind, sha256 = _read(root, path, max_bytes=remaining, on_read=charge)
+            read[path] = (kind, sha256, info)
+        # Only a path whose `filter` attribute is unset or unspecified is still `text` here, so
+        # no conversion program is named for any path asked below.
+        staged = self._blobs_to_stage(
+            root, [path for path, (kind, sha256, _) in read.items() if kind is None and sha256]
+        )
+        exec_bit: bool | None = None  # `core.filemode`, read when a new file needs it
+        items: list[ReviewEntry] = []
+        for path in paths:
+            entry = head.get(path)
+            if path in settled:
+                present = _listed_on_disk(grouped[path])
+                items.append(ReviewEntry(path, _change(entry, present), settled[path], None))
+                continue
+            kind, sha256, info = read[path]
+            change = _change(entry, info is not None)
             head_blob = entry.oid if entry is not None else None
             counted = counts.get(path)
+            anchor: str | None = None
+            if kind is None:
+                if exec_bit is None and all(record.type == "?" for record in grouped[path]):
+                    exec_bit = self._trusts_exec_bit(root)
+                mode = _staged_mode(grouped[path], info, bool(exec_bit))
+                anchor = digest(path, head_blob, sha256, mode, staged.get(path))
             items.append(
                 ReviewEntry(
                     path,
                     change,
                     kind or "text",
-                    digest(path, head_blob, sha256) if kind is None else None,
+                    anchor,
                     *(counted if counted is not None else (None, None)),
                 )
             )
         return Entries(tuple(items), truncated, unmerged)
+
+    def _trusts_exec_bit(self, root: Path) -> bool:
+        """Whether `git add` takes a new file's mode from its exec bit (`core.filemode`, true
+        when unset)."""
+        answered = self._git.answer(root, "config", "--bool", "--get", "core.filemode")
+        return answered is None or answered.strip() != "false"
+
+    def _blobs_to_stage(self, root: Path, paths: list[str]) -> dict[str, str]:
+        """The blob id `git add` would stage for each path from its worktree bytes: what
+        `hash-object` makes of the file at its path, with the path's line-ending conversion
+        (`core.autocrlf`, `eol`) applied, one call for the lot. It writes no object and, for a
+        path whose `filter` attribute is unset or unspecified, as every path asked here is, runs
+        no program. A path Git cannot convert has no entry, so its digest differs from any that
+        has one."""
+        found: dict[str, str] = {}
+        for group in chunks(paths):
+            try:
+                raw = self._git.output(root, "hash-object", "--", *group)
+                ids = raw.split("\n")[:-1] if raw.endswith("\n") else raw.split("\n")
+                if len(ids) != len(group) or not all(OID.fullmatch(oid) for oid in ids):
+                    raise CodeError("git_failed")
+                found.update(zip(group, ids, strict=True))
+            except CodeError as failed:
+                if failed.code != "git_failed":
+                    raise
+                for path in group:  # one path Git cannot convert must not hide the others
+                    try:
+                        one = self._git.output(root, "hash-object", "--", path).strip()
+                    except CodeError as refused:
+                        if refused.code != "git_failed":
+                            raise
+                    else:
+                        if OID.fullmatch(one):
+                            found[path] = one
+        return found
 
     def _head_entries(self, root: Path, paths: list[str]) -> dict[str, TreeEntry]:
         """The HEAD entries of `paths`. `ls-tree` descends into a folder when a path under it
@@ -334,7 +422,8 @@ class CodeReview:
         self, workspace_id: str, path: str, worktree_id: str | None, *, integration: bool
     ) -> ReviewView:
         """One path of a review: its diff against HEAD when HEAD holds it, else its content;
-        with `integration`, its change from the folder's head to the worktree's head."""
+        with `integration`, its change from the merge base of the folder's head and the
+        worktree's head to the worktree's head."""
         parts = split_ref(path)
         if not parts:
             raise CodeError("invalid_path")
@@ -345,7 +434,11 @@ class CodeReview:
         with self._git.scope():  # one operation, as `review`
             found = checkout(self._store, self._git, workspace_id, worktree_id)
             if integration:
-                between = (self._git.head(found.folder), found.head_oid)
+                # From the merge base, as the range's path list is: what the folder changed
+                # since the branch was cut is not part of what the branch brings.
+                target = self._git.head(found.folder)
+                common = self._git.answer(found.folder, "merge-base", target, found.head_oid)
+                between = (target if common is None else _one_oid(common), found.head_oid)
                 shown = diff_at(self._git, found.folder, path, between=between)
                 return ReviewView(path, shown.text, None, shown.reason)
             if self._git.answer(found.root, "cat-file", "-e", f"HEAD:{path}") is not None:

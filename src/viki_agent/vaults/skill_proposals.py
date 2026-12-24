@@ -368,8 +368,9 @@ class SkillProposalService:
         installed_text: Callable[[], InstalledSkill],
     ) -> SkillState:
         """The first state whose condition holds. A folded target needs a canonical read; an
-        exact target needs one only for a digest matching neither hash. CRLF text counts as
-        applied when each CRLF turned to LF hashes to the proposal."""
+        exact target needs one only for a digest matching neither hash. Text that is not the base
+        counts as applied when, with each CRLF turned to LF, it hashes to the proposal as it is
+        or with the one final line feed the hand-off's block leaves out."""
         if catalog is None:
             return "unknown"
         try:
@@ -379,7 +380,7 @@ class SkillProposalService:
         proposed, base = row["proposed_sha256"], row["base_sha256"]
         if target is not None and (
             target.digest == proposed
-            or (target.digest != base and _lf_sha256(_read_text(installed_text())) == proposed)
+            or (target.digest != base and proposed in _lf_sha256s(_read_text(installed_text())))
         ):
             return "applied"
         if row["rejected_at"] is not None:
@@ -580,6 +581,15 @@ def _lf_sha256(text: str | None) -> str | None:
     if text is None:
         return None
     return hashlib.sha256(text.replace("\r\n", "\n").encode("utf-8")).hexdigest()
+
+
+def _lf_sha256s(text: str | None) -> frozenset[str]:
+    """The LF text's hash and, when it does not end in a line feed, the hash with one added."""
+    if text is None:
+        return frozenset()
+    lf = text.replace("\r\n", "\n")
+    variants = (lf,) if lf.endswith("\n") else (lf, lf + "\n")
+    return frozenset(hashlib.sha256(value.encode("utf-8")).hexdigest() for value in variants)
 
 
 def _shadowed(catalog: NativeAssetCatalog | None, name: str) -> bool | None:

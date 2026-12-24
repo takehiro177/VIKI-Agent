@@ -8,7 +8,10 @@ from __future__ import annotations
 import json
 import logging
 import os
+import sys
 import threading
+import time
+from collections.abc import Callable
 from dataclasses import asdict
 from datetime import datetime
 from pathlib import Path
@@ -1087,3 +1090,341 @@ def test_other_part_failure_cannot_invalidate_returned_count_observation(
     assert seen == [vault]
     assert out.counts_state == "ready"
     assert out.counts == VaultCounts(knowledge=1, sources=0, inbox=0)
+
+
+# --- links, junctions and the walk's bounds ----------------------------------------------------
+#
+# Every walk runs in a pooled thread the server shares with the chat list, search and history
+# reads, and a thread cannot be cancelled: a walk must end by itself. It never descends a link
+# or a junction, and it stops at an entry cap and a deadline whatever the folder holds.
+
+
+def _make_folder_link(link: Path, target: Path) -> None:
+    """A directory junction on Windows (`mklink /J` needs no special right), a directory
+    symbolic link elsewhere."""
+    if sys.platform != "win32":
+        link.symlink_to(target, target_is_directory=True)
+        return
+    done = winproc.run(
+        ["cmd", "/c", "mklink", "/J", str(link), str(target)], cwd=str(link.parent), timeout=10.0
+    )
+    if done.returncode != 0:
+        pytest.skip("this volume refuses junctions")
+    assert link.is_junction()
+
+
+def _drop_folder_links(links: list[Path]) -> None:
+    """Remove the links only, never their targets (a walk still running then ends)."""
+    for link in links:
+        try:
+            if sys.platform == "win32":
+                os.rmdir(link)
+            else:
+                os.unlink(link)
+        except OSError:
+            pass
+
+
+def _finish_within(seconds: float, work: Callable[[], object]) -> tuple[object, float]:
+    """Run `work` in a daemon thread; fail when it is still running after `seconds`."""
+    result: list[object] = []
+
+    def run() -> None:
+        try:
+            result.append(work())
+        except BaseException as exc:  # handed back to the test
+            result.append(exc)
+
+    started = time.monotonic()
+    worker = threading.Thread(target=run, daemon=True)
+    worker.start()
+    worker.join(seconds)
+    assert not worker.is_alive(), f"still walking after {seconds} s"
+    return result[0], time.monotonic() - started
+
+
+def _looping_vault(tmp_path: Path) -> tuple[Path, list[Path]]:
+    """`30-knowledge` holding one note, two links back to itself and one to the vault."""
+    vault = tmp_path / "vault"
+    knowledge = vault / "30-knowledge"
+    _write(knowledge / "only note.md", "x")
+    links = [knowledge / "link0", knowledge / "link1", knowledge / "up"]
+    _make_folder_link(links[0], knowledge)
+    _make_folder_link(links[1], knowledge)
+    _make_folder_link(links[2], vault)
+    return vault, links
+
+
+def test_counts_never_descend_a_folder_link_and_count_a_note_once(tmp_path: Path) -> None:
+    vault = tmp_path / "vault"
+    knowledge = vault / "30-knowledge"
+    _write(knowledge / "only note.md", "x")
+    links = [knowledge / "self"]
+    _make_folder_link(links[0], knowledge)
+    try:
+        assert rails.counts(vault) == VaultCounts(knowledge=1, sources=0, inbox=0)
+    finally:
+        _drop_folder_links(links)
+
+
+def test_counts_end_quickly_and_exactly_in_a_vault_whose_links_loop(tmp_path: Path) -> None:
+    vault, links = _looping_vault(tmp_path)
+    try:
+        counted, _ = _finish_within(10.0, lambda: rails.counts(vault))
+        assert counted == VaultCounts(knowledge=1, sources=0, inbox=0)
+    finally:
+        _drop_folder_links(links)
+
+
+def test_counts_leave_out_files_reached_only_through_a_link_to_another_folder(
+    tmp_path: Path,
+) -> None:
+    vault = tmp_path / "vault"
+    outside = tmp_path / "outside"
+    for number in range(30):
+        _write(outside / f"n{number}.md", "x")
+    _write(vault / "40-sources" / "own.md", "x")
+    links = [vault / "40-sources" / "linked"]
+    _make_folder_link(links[0], outside)
+    try:
+        assert rails.counts(vault) == VaultCounts(knowledge=0, sources=1, inbox=0)
+    finally:
+        _drop_folder_links(links)
+
+
+def test_counts_give_zero_for_a_counted_folder_that_is_itself_a_link(tmp_path: Path) -> None:
+    vault = tmp_path / "vault"
+    elsewhere = tmp_path / "elsewhere"
+    _write(elsewhere / "a.md", "x")
+    vault.mkdir()
+    links = [vault / "30-knowledge"]
+    _make_folder_link(links[0], elsewhere)
+    try:
+        assert rails.counts(vault) == VaultCounts(knowledge=0, sources=0, inbox=0)
+    finally:
+        _drop_folder_links(links)
+
+
+def test_counts_skip_a_subfolder_that_cannot_be_listed_and_count_the_rest(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    vault = tmp_path / "vault"
+    _write(vault / "30-knowledge" / "a.md", "x")
+    _write(vault / "30-knowledge" / "locked" / "b.md", "x")
+    _write(vault / "30-knowledge" / "open" / "c.md", "x")
+    locked = str(vault / "30-knowledge" / "locked")
+    real_scandir = os.scandir
+
+    def scandir(path: str) -> object:
+        if os.fspath(path) == locked:
+            raise PermissionError(13, "denied")
+        return real_scandir(path)
+
+    monkeypatch.setattr(rails, "_scandir", scandir)
+    assert rails.counts(vault) == VaultCounts(knowledge=2, sources=0, inbox=0)
+
+
+def test_counts_stop_at_the_entry_cap_and_read_as_unavailable(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """One cap covers the three folders of a call; past it the counts are not partial numbers
+    but unavailable, which the rail already shows."""
+    vault = tmp_path / "vault"
+    for number in range(4):
+        _write(vault / "30-knowledge" / f"k{number}.md", "x")
+        _write(vault / "00-inbox" / f"i{number}.md", "x")
+    monkeypatch.setattr(rails, "_COUNTS_ENTRIES", 6)
+    with pytest.raises(rails._WalkBudget):
+        rails.counts(vault)
+    chip = GitChip(branch="", head="", committed_at="", dirty=None)
+    monkeypatch.setattr(rails, "vault_git", lambda *_a, **_k: (chip, None))
+    monkeypatch.setattr(rails, "_LOGGED_BUDGETS", set())
+    with caplog.at_level(logging.WARNING):
+        first = rails.rails_read(vault, tmp_path / "project")
+        second = rails.rails_read(vault, tmp_path / "project")
+    assert first.counts_state == second.counts_state == "error"
+    assert first.counts == VaultCounts(knowledge=0, sources=0, inbox=0)
+    # Once per launch: a vault over the cap would otherwise log a line every refresh.
+    assert [record.getMessage() for record in caplog.records] == ["rails: counts budget"]
+
+
+def test_counts_stop_at_the_deadline(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    vault = tmp_path / "vault"
+    _write(vault / "30-knowledge" / "a.md", "x")
+    monkeypatch.setattr(rails, "_COUNTS_SECONDS", 0.0)
+    with pytest.raises(rails._WalkBudget):
+        rails.counts(vault)
+
+
+def test_a_link_the_folder_check_misses_still_costs_at_most_the_bound(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The bound holds even if a link kind ever slips past the folder check: the walk is made
+    to follow every link into the loop and must still end inside its own deadline."""
+    vault, links = _looping_vault(tmp_path)
+    monkeypatch.setattr(rails, "_is_real_folder", lambda entry: entry.is_dir())
+    try:
+        outcome, seconds = _finish_within(10.0, lambda: rails.counts(vault))
+        assert isinstance(outcome, rails._WalkBudget)
+        assert seconds < rails._COUNTS_SECONDS + 2.0
+    finally:
+        _drop_folder_links(links)
+
+
+def _looping_project(tmp_path: Path) -> tuple[Path, list[Path]]:
+    project = tmp_path / "project"
+    subagents = project / SID / "subagents"
+    meta = subagents / "agent-a.meta.json"
+    _write(meta, json.dumps({"agentType": "curator"}))
+    _touch_at(meta, "2026-09-01T00:00:00+00:00")
+    links = [subagents / "l0", subagents / "l1"]
+    _make_folder_link(links[0], subagents)
+    _make_folder_link(links[1], subagents)
+    return project, links
+
+
+def test_last_runs_never_descend_a_folder_link(tmp_path: Path) -> None:
+    project, links = _looping_project(tmp_path)
+    try:
+        runs, _ = _finish_within(10.0, lambda: rails.last_runs(project))
+        assert runs == {"curator": "2026-09-01T00:00:00Z"}
+    finally:
+        _drop_folder_links(links)
+
+
+def test_last_runs_leave_out_meta_files_reached_only_through_a_link(tmp_path: Path) -> None:
+    """A meta file with its own agentType sits behind each kind of link, so a walk that followed
+    one would list it: a session folder, the `subagents` folder and a folder under it."""
+    project = tmp_path / "project"
+    _write(project / SID / "subagents" / "own.meta.json", json.dumps({"agentType": "own"}))
+    outside = tmp_path / "outside"
+    _write(outside / "x.meta.json", json.dumps({"agentType": "under-subagents-link"}))
+    _write(outside / "subagents" / "y.meta.json", json.dumps({"agentType": "session-link"}))
+    other = tmp_path / "other"
+    _write(other / "z.meta.json", json.dumps({"agentType": "subagents-is-link"}))
+    (project / "plain-session").mkdir()
+    links = [
+        project / SID / "subagents" / "ext",
+        project / "linked-session",
+        project / "plain-session" / "subagents",
+    ]
+    _make_folder_link(links[0], outside)
+    _make_folder_link(links[1], outside)
+    _make_folder_link(links[2], other)
+    try:
+        runs, _ = _finish_within(10.0, lambda: rails.last_runs(project))
+        assert isinstance(runs, dict)
+        assert set(runs) == {"own"}
+    finally:
+        _drop_folder_links(links)
+
+
+def test_last_runs_keep_the_newest_stamps_found_when_the_bound_is_hit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    project = tmp_path / "project"
+    first = project / SID / "subagents" / "a.meta.json"
+    _write(first, json.dumps({"agentType": "curator"}))
+    _touch_at(first, "2026-09-01T00:00:00+00:00")
+    for number in range(20):
+        _write(project / SID / "subagents" / "zz" / f"n{number}.txt", "x")
+    monkeypatch.setattr(rails, "_LAST_RUNS_ENTRIES", 6)
+    monkeypatch.setattr(rails, "_LOGGED_BUDGETS", set())
+    with caplog.at_level(logging.WARNING):
+        assert rails.last_runs(project) == {"curator": "2026-09-01T00:00:00Z"}
+        assert rails.last_runs(project) == {"curator": "2026-09-01T00:00:00Z"}
+    assert [record.getMessage() for record in caplog.records] == ["rails: last_runs budget"]
+    monkeypatch.setattr(rails, "_LAST_RUNS_SECONDS", 0.0)
+    assert rails.last_runs(project) == {}
+
+
+def test_agents_skip_an_agent_file_that_is_a_link(tmp_path: Path) -> None:
+    vault = tmp_path / "vault"
+    outside = tmp_path / "outside.md"
+    _write(outside, "---\nname: borrowed\ndescription: lives elsewhere\n---\n")
+    _write(vault / ".claude" / "agents" / "own.md", "---\nname: own\n---\n")
+    try:
+        (vault / ".claude" / "agents" / "borrowed.md").symlink_to(outside)
+    except OSError as exc:
+        pytest.skip(f"this account cannot make a file symbolic link here ({type(exc).__name__})")
+    assert [agent.name for agent in rails.agents(vault, {})] == ["own"]
+
+
+@pytest.mark.parametrize("linked", [".claude", ".claude/agents"])
+def test_agents_read_nothing_when_their_folder_is_a_link_to_another_folder(
+    tmp_path: Path, linked: str
+) -> None:
+    """The roster comes from a real folder inside the vault, never from one a link points to."""
+    vault = tmp_path / "vault"
+    vault.mkdir()
+    outside = tmp_path / "outside"
+    _write(outside / "agents" / "elsewhere.md", "---\nname: elsewhere\n---\n")
+    _write(outside / "elsewhere.md", "---\nname: elsewhere\n---\n")
+    if linked == ".claude":
+        link, target = vault / ".claude", outside
+    else:
+        (vault / ".claude").mkdir()
+        link, target = vault / ".claude" / "agents", outside
+    _make_folder_link(link, target)
+    try:
+        assert rails.agents(vault, {}) == []
+    finally:
+        _drop_folder_links([link])
+
+
+def test_agents_skip_a_file_swapped_after_it_was_checked(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The file that is read is the file that was checked: here the entry is replaced between the
+    listing and the read (the read is wrapped to do it), and nothing of the new file is read."""
+    folder = tmp_path / "vault" / ".claude" / "agents"
+    _write(folder / "own.md", "---\nname: own\n---\n")
+    _write(folder / "swapped.md", "---\nname: swapped\n---\n")
+    _write(tmp_path / "other.md", "---\nname: stranger\n---\n")
+    real_read = rails.osfs.read_regular
+    read_back: list[bytes] = []
+
+    def read_after_a_swap(path: str, limit: int, **kwargs: object) -> bytes:
+        if Path(path).name == "swapped.md":
+            os.replace(tmp_path / "other.md", path)
+        data = real_read(path, limit, **kwargs)  # type: ignore[arg-type]
+        read_back.append(data)
+        return data
+
+    monkeypatch.setattr(rails.osfs, "read_regular", read_after_a_swap)
+    assert [agent.name for agent in rails.agents(tmp_path / "vault", {})] == ["own"]
+    assert all(b"stranger" not in data for data in read_back)
+
+
+def test_agents_read_at_most_256_kib_of_each_file(tmp_path: Path) -> None:
+    vault = tmp_path / "vault"
+    _write(vault / ".claude" / "agents" / "small.md", "---\nname: small\n---\n")
+    padding = "x" * (256 * 1024)
+    _write(
+        vault / ".claude" / "agents" / "huge.md",
+        f"---\nname: huge\ndescription: {padding}\n---\nbody\n",
+    )
+    assert [agent.name for agent in rails.agents(vault, {})] == ["small"]
+
+
+def test_agents_stop_at_their_bound_and_keep_the_agents_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    vault = tmp_path / "vault"
+    for name in ("a", "b", "c", "d"):
+        _write(vault / ".claude" / "agents" / f"{name}.md", f"---\nname: {name}\n---\n")
+    monkeypatch.setattr(rails, "_AGENTS_ENTRIES", 2)
+    monkeypatch.setattr(rails, "_LOGGED_BUDGETS", set())
+    assert len(rails.agents(vault, {})) == 2
+
+
+def test_vault_git_lists_a_new_note_when_git_is_set_to_hide_untracked_files(
+    tmp_path: Path,
+) -> None:
+    vault = tmp_path / "vault"
+    _init_repo_with_one_commit(vault)
+    _git(vault, "config", "status.showUntrackedFiles", "no")
+    _write(vault / "30-knowledge" / "brandnew.md", "n\n")
+    chip, changes = rails.vault_git(vault)
+    assert chip.dirty == 1
+    assert _by_path(changes) == {"30-knowledge/": "untracked"}

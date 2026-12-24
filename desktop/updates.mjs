@@ -9,8 +9,13 @@ import { existsSync } from "node:fs";
 
 export const UPDATE_PLATFORMS = Object.freeze(["win32", "darwin", "linux"]);
 
-/** A fetched release version must look like this before it is trusted into a dialog's text. */
-const SEMVER_LIKE = /^\d+\.\d+\.\d+$/;
+/**
+ * A fetched release version must look like this before it is trusted into a dialog's text. It
+ * may carry a bounded pre-release suffix; build metadata and anything else is refused, because
+ * the text reaches a dialog.
+ */
+const SEMVER_LIKE = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+){0,3})?$/;
+const MAX_VERSION_LENGTH = 40;
 
 /** Only this exact shape of homepage names a releases page worth opening. */
 const GITHUB_HOMEPAGE = /^https:\/\/github\.com\/[A-Za-z0-9-]+\/[A-Za-z0-9._-]+$/;
@@ -91,7 +96,11 @@ export function createUpdateChecker({
         return { state: "unavailable" };
       }
       const latest = result.updateInfo?.version;
-      if (typeof latest !== "string" || !SEMVER_LIKE.test(latest)) {
+      if (
+        typeof latest !== "string" ||
+        latest.length > MAX_VERSION_LENGTH ||
+        !SEMVER_LIKE.test(latest)
+      ) {
         // An untrusted version string from the feed must never reach a dialog's text.
         return { state: "failed" };
       }

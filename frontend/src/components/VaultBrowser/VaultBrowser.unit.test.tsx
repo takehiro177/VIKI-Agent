@@ -22,6 +22,7 @@ import {
   VaultBrowser,
   type VaultNavigationHandle,
   type VaultNavigationSnapshot,
+  withOriginalEndings,
 } from "./VaultBrowser";
 import * as wikilinksModule from "./wikilinks";
 
@@ -559,6 +560,8 @@ describe("VaultBrowser", () => {
     // No lock left by the conflict: no recovery check offered, and a retry is not blocked.
     expect(screen.queryByRole("button", { name: "Check recovery status" })).toBeNull();
     expect(screen.getByRole("button", { name: "Save note" }).hasAttribute("disabled")).toBe(false);
+    // The draft was not based on the version just read, so Save still sends the hash it was
+    // based on until the owner chooses (see "note editor never overwrites" below).
     await act(async () => fireEvent.click(screen.getByRole("button", { name: "Save note" })));
     expect(saveNote).toHaveBeenNthCalledWith(
       2,
@@ -567,7 +570,7 @@ describe("VaultBrowser", () => {
       "12:34",
       "one.md",
       "local draft",
-      "b".repeat(64),
+      "a".repeat(64),
     );
   });
 
@@ -618,13 +621,9 @@ describe("VaultBrowser", () => {
       note: vi.fn(async (_id, ref) => note(ref, "original")),
     });
     const saveNote = vi.fn<VaultWriteApi["saveNote"]>(() => pending.promise);
-    render(
-      <VaultBrowser
-        workspaceId={W1}
-        api={read}
-        write={write(writeApi({ saveNote }))}
-        onOpenUrl={vi.fn()}
-      />,
+    const writes = write(writeApi({ saveNote }));
+    const view = render(
+      <VaultBrowser workspaceId={W1} api={read} write={writes} onOpenUrl={vi.fn()} />,
     );
     await debounce();
     fireEvent.click(screen.getByRole("button", { name: "One" }));
@@ -634,10 +633,15 @@ describe("VaultBrowser", () => {
       target: { value: "local" },
     });
     fireEvent.click(screen.getByRole("button", { name: "Save note" }));
-    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    // Cancel waits for a save's answer, so the generation is abandoned by leaving the vault.
+    view.rerender(<VaultBrowser workspaceId={W2} api={read} write={writes} onOpenUrl={vi.fn()} />);
     await act(async () =>
       pending.resolve({ operation_id: W2, status: "conflict", cleanup_pending: true }),
     );
+    view.rerender(<VaultBrowser workspaceId={W1} api={read} write={writes} onOpenUrl={vi.fn()} />);
+    await debounce();
+    fireEvent.click(screen.getByRole("button", { name: "One" }));
+    await act(async () => Promise.resolve());
     fireEvent.click(screen.getByRole("button", { name: "Edit note" }));
     expect(screen.getByRole("button", { name: "Save note" }).hasAttribute("disabled")).toBe(true);
     expect(screen.getByRole("button", { name: "Check recovery status" })).toBeTruthy();
@@ -650,13 +654,9 @@ describe("VaultBrowser", () => {
       note: vi.fn(async (_id, ref) => note(ref, "original")),
     });
     const saveNote = vi.fn<VaultWriteApi["saveNote"]>(() => pending.promise);
-    render(
-      <VaultBrowser
-        workspaceId={W1}
-        api={read}
-        write={write(writeApi({ saveNote }))}
-        onOpenUrl={vi.fn()}
-      />,
+    const writes = write(writeApi({ saveNote }));
+    const view = render(
+      <VaultBrowser workspaceId={W1} api={read} write={writes} onOpenUrl={vi.fn()} />,
     );
     await debounce();
     fireEvent.click(screen.getByRole("button", { name: "One" }));
@@ -666,11 +666,16 @@ describe("VaultBrowser", () => {
       target: { value: "local" },
     });
     fireEvent.click(screen.getByRole("button", { name: "Save note" }));
-    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    // Cancel waits for a save's answer, so the generation is abandoned by leaving the vault.
+    view.rerender(<VaultBrowser workspaceId={W2} api={read} write={writes} onOpenUrl={vi.fn()} />);
     await act(async () => {
       pending.reject(new VaultWriteError("publication_busy"));
       await pending.promise.catch(() => {});
     });
+    view.rerender(<VaultBrowser workspaceId={W1} api={read} write={writes} onOpenUrl={vi.fn()} />);
+    await debounce();
+    fireEvent.click(screen.getByRole("button", { name: "One" }));
+    await act(async () => Promise.resolve());
     fireEvent.click(screen.getByRole("button", { name: "Edit note" }));
     expect(screen.getByRole("button", { name: "Save note" }).hasAttribute("disabled")).toBe(true);
     expect(screen.getByRole("button", { name: "Check recovery status" })).toBeTruthy();
@@ -910,13 +915,9 @@ describe("VaultBrowser", () => {
       note: vi.fn(async (_id, ref) => note(ref, "original")),
     });
     const saveNote = vi.fn<VaultWriteApi["saveNote"]>(() => pending);
-    render(
-      <VaultBrowser
-        workspaceId={W1}
-        api={read}
-        write={write(writeApi({ saveNote }))}
-        onOpenUrl={vi.fn()}
-      />,
+    const writes = write(writeApi({ saveNote }));
+    const view = render(
+      <VaultBrowser workspaceId={W1} api={read} write={writes} onOpenUrl={vi.fn()} />,
     );
     await debounce();
     fireEvent.click(screen.getByRole("button", { name: "One" }));
@@ -926,12 +927,16 @@ describe("VaultBrowser", () => {
       target: { value: "local" },
     });
     fireEvent.click(screen.getByRole("button", { name: "Save note" }));
-    // Cancel stays enabled while saving, and bumps saveGeneration before the answer arrives.
-    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    // Cancel waits for a save's answer, so the generation is abandoned by leaving the vault.
+    view.rerender(<VaultBrowser workspaceId={W2} api={read} write={writes} onOpenUrl={vi.fn()} />);
     await act(async () => {
       reject(new VaultWriteError("recovery_required", W2));
       await pending.catch(() => {});
     });
+    view.rerender(<VaultBrowser workspaceId={W1} api={read} write={writes} onOpenUrl={vi.fn()} />);
+    await debounce();
+    fireEvent.click(screen.getByRole("button", { name: "One" }));
+    await act(async () => Promise.resolve());
     fireEvent.click(screen.getByRole("button", { name: "Edit note" }));
     expect(screen.getByRole("button", { name: "Save note" }).hasAttribute("disabled")).toBe(true);
   });
@@ -2673,6 +2678,532 @@ describe("VaultBrowser wikilinks", () => {
     expect(ruleIn(css, ".vault-note-content .md-note-link:focus-visible")).toMatch(
       /outline:\s*2px solid var\(--or\);/,
     );
+  });
+});
+
+describe("VaultBrowser note editor never overwrites a change it has not shown", () => {
+  const SAVED = { operation_id: W1, status: "saved" as const, cleanup_pending: false };
+  const CONFLICT = { operation_id: W1, status: "conflict" as const, cleanup_pending: false };
+  const area = () => screen.getByRole("textbox", { name: "Markdown" }) as HTMLTextAreaElement;
+  const press = (name: string) =>
+    act(async () => fireEvent.click(screen.getByRole("button", { name })));
+  const button = (name: string) => screen.getByRole("button", { name }) as HTMLButtonElement;
+  const diskPane = () => screen.getByRole("region", { name: "Disk version" });
+  const scope = (writer: VaultWriteApi, policyRevision = 4, rootPhysicalId = "12:34") => ({
+    api: writer,
+    policyRevision,
+    rootPhysicalId,
+  });
+
+  function mountEditor(
+    readNote: VaultReadApi["note"],
+    saveNote: VaultWriteApi["saveNote"],
+    overrides: Partial<BrowserApi> = {},
+  ) {
+    const read = vaultApi({
+      entries: vi.fn(async () => scan([{ ref: "one.md", title: "One" }])),
+      note: readNote,
+      ...overrides,
+    });
+    const writer = writeApi({ saveNote });
+    const view = render(
+      <VaultBrowser workspaceId={W1} api={read} write={write(writer)} onOpenUrl={vi.fn()} />,
+    );
+    return { read, writer, view };
+  }
+  async function startEdit(draft: string) {
+    await debounce();
+    fireEvent.click(screen.getByRole("button", { name: "One" }));
+    await act(async () => Promise.resolve());
+    fireEvent.click(screen.getByRole("button", { name: "Edit note" }));
+    fireEvent.change(area(), { target: { value: draft } });
+  }
+  async function conflicted() {
+    const readNote = vi
+      .fn<VaultReadApi["note"]>()
+      .mockResolvedValueOnce(note("one.md", "original"))
+      .mockResolvedValue(noteWithHash("one.md", "someone else wrote this", "b".repeat(64)));
+    const saveNote = vi
+      .fn<VaultWriteApi["saveNote"]>()
+      .mockResolvedValueOnce(CONFLICT)
+      .mockResolvedValue(SAVED);
+    const mounted = mountEditor(readNote, saveNote);
+    await startEdit("my draft");
+    await press("Save note");
+    return { ...mounted, saveNote };
+  }
+
+  it("after an edit conflict shows the version on disk read-only beside the draft", async () => {
+    const { saveNote } = await conflicted();
+    expect(within(diskPane()).getByText("someone else wrote this")).toBeTruthy();
+    expect(within(diskPane()).queryByRole("textbox")).toBeNull();
+    expect(area().value).toBe("my draft");
+    expect(button("Use this version")).toBeTruthy();
+    expect(button("Keep my draft")).toBeTruthy();
+    // Until one is chosen, Save sends the hash the draft was based on: it conflicts again.
+    await press("Save note");
+    expect(saveNote).toHaveBeenNthCalledWith(
+      2,
+      W1,
+      4,
+      "12:34",
+      "one.md",
+      "my draft",
+      "a".repeat(64),
+    );
+  });
+
+  it("Use this version takes the disk text and its hash as the new base", async () => {
+    const { saveNote } = await conflicted();
+    await press("Use this version");
+    expect(area().value).toBe("someone else wrote this");
+    expect(screen.queryByRole("region", { name: "Disk version" })).toBeNull();
+    fireEvent.change(area(), { target: { value: "someone else wrote this, edited" } });
+    await press("Save note");
+    expect(saveNote).toHaveBeenNthCalledWith(
+      2,
+      W1,
+      4,
+      "12:34",
+      "one.md",
+      "someone else wrote this, edited",
+      "b".repeat(64),
+    );
+  });
+
+  it("Keep my draft keeps the text and moves the base to the disk hash", async () => {
+    const { saveNote } = await conflicted();
+    await press("Keep my draft");
+    expect(area().value).toBe("my draft");
+    expect(screen.queryByRole("region", { name: "Disk version" })).toBeNull();
+    await press("Save note");
+    expect(saveNote).toHaveBeenNthCalledWith(
+      2,
+      W1,
+      4,
+      "12:34",
+      "one.md",
+      "my draft",
+      "b".repeat(64),
+    );
+  });
+
+  it("disables Cancel while a save is in flight, and shows the saved text once it lands", async () => {
+    const readNote = vi
+      .fn<VaultReadApi["note"]>()
+      .mockResolvedValueOnce(note("one.md", "original"))
+      .mockResolvedValue(noteWithHash("one.md", "edited", "b".repeat(64)));
+    const held = deferred<Awaited<ReturnType<VaultWriteApi["saveNote"]>>>();
+    mountEditor(
+      readNote,
+      vi.fn<VaultWriteApi["saveNote"]>(() => held.promise),
+    );
+    await startEdit("edited");
+    await press("Save note");
+    expect(button("Cancel").disabled).toBe(true);
+    await act(async () => fireEvent.click(button("Cancel")));
+    await act(async () => held.resolve(SAVED));
+    await act(async () => Promise.resolve());
+    expect(screen.getByRole("region", { name: "Note content" }).textContent).toBe("edited");
+  });
+
+  it("keeps the open note and the draft when the write scope changes, and saves with the new scope", async () => {
+    const readNote = vi.fn<VaultReadApi["note"]>(async () => note("one.md", "original"));
+    const saveNote = vi.fn<VaultWriteApi["saveNote"]>(async () => SAVED);
+    const { read, writer, view } = mountEditor(readNote, saveNote);
+    await startEdit("typed for ten minutes");
+    expect(hasUnsavedWork()).toBe(true);
+    view.rerender(
+      <VaultBrowser
+        workspaceId={W1}
+        api={read}
+        write={scope(writer, 5, "99:1")}
+        onOpenUrl={vi.fn()}
+      />,
+    );
+    await act(async () => Promise.resolve());
+    expect(area().value).toBe("typed for ten minutes");
+    expect(readNote).toHaveBeenCalledTimes(1);
+    await press("Save note");
+    expect(saveNote).toHaveBeenCalledWith(
+      W1,
+      5,
+      "99:1",
+      "one.md",
+      "typed for ten minutes",
+      "a".repeat(64),
+    );
+  });
+
+  it("disables Save with a line when writing stops being allowed, and keeps the draft", async () => {
+    const readNote = vi.fn<VaultReadApi["note"]>(async () => note("one.md", "original"));
+    const saveNote = vi.fn<VaultWriteApi["saveNote"]>(async () => SAVED);
+    const { read, view } = mountEditor(readNote, saveNote);
+    await startEdit("my draft");
+    view.rerender(<VaultBrowser workspaceId={W1} api={read} onOpenUrl={vi.fn()} />);
+    await act(async () => Promise.resolve());
+    expect(area().value).toBe("my draft");
+    expect(button("Save note").disabled).toBe(true);
+    expect(
+      screen.getByText("This vault can't be edited right now. Your draft stays here."),
+    ).toBeTruthy();
+    expect(saveNote).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [
+      "a mixed note after an edit in its last line",
+      "a\r\nb\nc\r\n",
+      "a\nb\nc!\n",
+      "a\r\nb\nc!\r\n",
+    ],
+    ["an edit in its first line", "a\r\nb\nc\r\n", "A\nb\nc\n", "A\r\nb\nc\r\n"],
+    ["a line added in the middle", "a\r\nb\nc\r\n", "a\nb\nNEW\nc\n", "a\r\nb\nNEW\r\nc\r\n"],
+    ["a line added at the end", "a\r\nb\nc\n", "a\nb\nc\nd", "a\r\nb\nc\nd"],
+    ["a lone-CR note", "a\rb\rc\r", "a\nb\nc!\n", "a\rb\rc!\r"],
+    // A blank LF line after an edited line: the edited line takes CRLF, the blank line keeps LF.
+    [
+      "an edited line before a kept blank LF line",
+      "dd\r\ra\ra\rb\r\n\n",
+      "dd\n\na\na\nCHGb\n\n",
+      "dd\r\ra\ra\rCHGb\r\n\n",
+    ],
+    // CRLF lines with a lone CR are mixed, not CRLF-only: the unedited lone-CR line stays.
+    ["CRLF lines beside a lone-CR line", "a\r\nb\rc\r\n", "A\nb\nc\n", "A\r\nb\rc\r\n"],
+  ])("keeps every unedited line's ending: %s", async (_name, original, draft, expected) => {
+    const saveNote = vi.fn<VaultWriteApi["saveNote"]>(async () => SAVED);
+    mountEditor(
+      vi.fn<VaultReadApi["note"]>(async () => note("one.md", original)),
+      saveNote,
+    );
+    // A textarea hands back LF, so the test does the same.
+    await startEdit(draft);
+    await press("Save note");
+    expect(saveNote.mock.calls[0]?.[4]).toBe(expected);
+  });
+
+  // A lone CR before an empty line that ends in LF would read back as one CRLF and lose that line.
+  it.each([
+    ["a\rx y\r\n\n", "a\n\n"],
+    ["\ndd\r\r", "NEW\n\ndd\n\n"],
+  ])("never merges a blank line away: %j", async (original, draft) => {
+    const saveNote = vi.fn<VaultWriteApi["saveNote"]>(async () => SAVED);
+    mountEditor(
+      vi.fn<VaultReadApi["note"]>(async () => note("one.md", original)),
+      saveNote,
+    );
+    await startEdit(draft);
+    await press("Save note");
+    const saved = saveNote.mock.calls[0]?.[4] ?? "";
+    expect(saved.replace(/\r\n?/g, "\n")).toBe(draft);
+  });
+
+  it("saves text that reads back as the draft for seeded random mixed notes", () => {
+    let seed = 7;
+    const random = () => {
+      seed = (seed * 1664525 + 1013904223) >>> 0;
+      return seed / 2 ** 32;
+    };
+    const pick = <T,>(items: T[]): T => items[Math.floor(random() * items.length)] as T;
+    const words = ["", "", "a", "b", "x y"];
+    const endings = ["\r\n", "\n", "\r", "\r"];
+    const failures: string[] = [];
+    for (let round = 0; round < 3000; round += 1) {
+      const count = 1 + Math.floor(random() * 7);
+      let original = "";
+      for (let at = 0; at < count; at += 1) {
+        original += pick(words);
+        if (at < count - 1 || random() < 0.5) original += pick(endings);
+      }
+      const lines = original.replace(/\r\n?/g, "\n").split("\n");
+      const at = Math.floor(random() * lines.length);
+      const how = pick(["insert", "blank", "delete", "change", "none"]);
+      if (how === "insert") lines.splice(at, 0, "NEW");
+      else if (how === "blank") lines.splice(at, 0, "");
+      else if (how === "delete") lines.splice(at, 1);
+      else if (how === "change") lines[at] = `CHG${lines[at] ?? ""}`;
+      const draft = lines.join("\n");
+      const saved = withOriginalEndings(original, draft);
+      if (saved.replace(/\r\n?/g, "\n") !== draft)
+        failures.push(JSON.stringify({ original, draft, saved }));
+    }
+    expect(failures.length, `${failures.length} of 3000: ${failures.slice(0, 3).join(" ")}`).toBe(
+      0,
+    );
+  });
+
+  it.each([
+    ["\x00", true],
+    ["\x08", true],
+    ["\x0b", true],
+    ["\x0c", true],
+    ["\x0e", true],
+    ["\x1f", true],
+    ["\t", false],
+    ["\n", false],
+    ["\r", false],
+    ["\x7f", false],
+  ])("counts the control character %j: %s", async (character, counted) => {
+    mountEditor(
+      vi.fn<VaultReadApi["note"]>(async () => note("one.md", "original")),
+      vi.fn<VaultWriteApi["saveNote"]>(async () => SAVED),
+    );
+    await startEdit(`a${character}b`);
+    expect(screen.queryByText(/invisible control character/) !== null).toBe(counted);
+    expect(button("Save note").disabled).toBe(counted);
+  });
+
+  it("says character for one control character and characters for more", async () => {
+    mountEditor(
+      vi.fn<VaultReadApi["note"]>(async () => note("one.md", "original")),
+      vi.fn<VaultWriteApi["saveNote"]>(async () => SAVED),
+    );
+    await startEdit("a\x1bb");
+    expect(
+      screen.getByText(
+        "This note has 1 invisible control character (often from pasted terminal output). Remove them to save.",
+      ),
+    ).toBeTruthy();
+    fireEvent.change(area(), { target: { value: "a\x1bb\x1b" } });
+    expect(
+      screen.getByText(
+        "This note has 2 invisible control characters (often from pasted terminal output). Remove them to save.",
+      ),
+    ).toBeTruthy();
+  });
+
+  it("keeps Cancel off while a save is in flight, even when writing stops being allowed", async () => {
+    const held = deferred<Awaited<ReturnType<VaultWriteApi["saveNote"]>>>();
+    const { read, view } = mountEditor(
+      vi.fn<VaultReadApi["note"]>(async () => note("one.md", "original")),
+      vi.fn<VaultWriteApi["saveNote"]>(() => held.promise),
+    );
+    await startEdit("my draft");
+    await press("Save note");
+    view.rerender(<VaultBrowser workspaceId={W1} api={read} onOpenUrl={vi.fn()} />);
+    await act(async () => Promise.resolve());
+    expect(button("Cancel").disabled).toBe(true);
+    await act(async () => held.resolve(SAVED));
+  });
+
+  it("proposes against the version the draft is based on, after a save conflict", async () => {
+    const { read, view } = await conflicted();
+    const createProposal = vi.fn(async () => ({
+      id: W2,
+      replayed: false,
+      item: {} as never,
+    }));
+    view.rerender(
+      <VaultBrowser
+        workspaceId={W1}
+        api={read}
+        proposalApi={{ createProposal }}
+        onOpenUrl={vi.fn()}
+      />,
+    );
+    await act(async () => Promise.resolve());
+    await press("Propose");
+    expect(createProposal).toHaveBeenCalledWith(W1, "one.md", "my draft", "a".repeat(64));
+  });
+
+  it("says why a note with control characters cannot be saved, and removes them on request", async () => {
+    const source = "# Build log\n\nok \x1b[32mgreen\x1b[0m done\n";
+    const saveNote = vi.fn<VaultWriteApi["saveNote"]>(async () => SAVED);
+    mountEditor(
+      vi.fn<VaultReadApi["note"]>(async () => note("one.md", source)),
+      saveNote,
+    );
+    await startEdit(source.replace("done", "finished"));
+    expect(
+      screen.getByText(
+        "This note has 2 invisible control characters (often from pasted terminal output). Remove them to save.",
+      ),
+    ).toBeTruthy();
+    expect(button("Save note").disabled).toBe(true);
+    fireEvent.click(button("Remove them"));
+    expect(area().value).toBe("# Build log\n\nok [32mgreen[0m finished\n");
+    expect(screen.queryByRole("button", { name: "Remove them" })).toBeNull();
+    expect(button("Save note").disabled).toBe(false);
+    await press("Save note");
+    expect(saveNote.mock.calls[0]?.[4]).toBe("# Build log\n\nok [32mgreen[0m finished\n");
+  });
+
+  it("shows the sentence for a path too long for Windows, with the draft kept", async () => {
+    const saveNote = vi.fn<VaultWriteApi["saveNote"]>(async () => {
+      throw new VaultWriteError("path_too_long");
+    });
+    mountEditor(
+      vi.fn<VaultReadApi["note"]>(async () => note("one.md", "original")),
+      saveNote,
+    );
+    await startEdit("my draft");
+    await press("Save note");
+    expect(screen.getByRole("alert").textContent).toBe(
+      "This path is too long for Windows to open. Use a shorter note name or folder. Your draft is still here.",
+    );
+    expect(area().value).toBe("my draft");
+  });
+
+  it("a click on another note while the Note actions menu is open opens that note", async () => {
+    const read = vaultApi({
+      entries: vi.fn(async () =>
+        scan([
+          { ref: "one.md", title: "One" },
+          { ref: "two.md", title: "Two" },
+        ]),
+      ),
+    });
+    const ops: VaultOpsApi = {
+      preview: vi.fn(),
+      apply: vi.fn(),
+      recovery: vi.fn(async () => ({ entries: [], stuck: [] })),
+      forgetOperation: vi.fn(),
+      resolve: vi.fn(),
+    };
+    render(
+      <VaultBrowser
+        workspaceId={W1}
+        api={read}
+        write={{ ...write(writeApi()), ops }}
+        onOpenUrl={vi.fn()}
+      />,
+    );
+    await debounce();
+    fireEvent.click(screen.getByRole("button", { name: "One" }));
+    await act(async () => Promise.resolve());
+    fireEvent.click(screen.getByRole("button", { name: "Note actions" }));
+    expect(screen.getByRole("menu")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Two" }));
+    await act(async () => Promise.resolve());
+    expect(read.note).toHaveBeenCalledWith(W1, "two.md", expect.anything());
+    expect(screen.queryByRole("menu")).toBeNull();
+  });
+
+  it("keeps an open operation dialog blocking navigation", async () => {
+    const read = vaultApi({
+      entries: vi.fn(async () =>
+        scan([
+          { ref: "one.md", title: "One" },
+          { ref: "two.md", title: "Two" },
+        ]),
+      ),
+    });
+    const ops: VaultOpsApi = {
+      preview: vi.fn(),
+      apply: vi.fn(),
+      recovery: vi.fn(async () => ({ entries: [], stuck: [] })),
+      forgetOperation: vi.fn(),
+      resolve: vi.fn(),
+    };
+    render(
+      <VaultBrowser
+        workspaceId={W1}
+        api={read}
+        write={{ ...write(writeApi()), ops }}
+        onOpenUrl={vi.fn()}
+      />,
+    );
+    await debounce();
+    fireEvent.click(screen.getByRole("button", { name: "One" }));
+    await act(async () => Promise.resolve());
+    fireEvent.click(screen.getByRole("button", { name: "Note actions" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Delete" }));
+    expect(screen.getByRole("dialog")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Two", hidden: true }));
+    await act(async () => Promise.resolve());
+    expect(read.note).not.toHaveBeenCalledWith(W1, "two.md", expect.anything());
+  });
+
+  it("leaves the star usable after one failed bookmark read, and reads again before toggling", async () => {
+    const bookmarks = vi
+      .fn<BrowserApi["bookmarks"]>()
+      .mockRejectedValueOnce(new Error("busy"))
+      .mockResolvedValue({ bookmarks: [] });
+    const read = vaultApi({
+      entries: vi.fn(async () => scan([{ ref: "one.md", title: "One" }])),
+      bookmarks,
+    });
+    render(<VaultBrowser workspaceId={W1} api={read} onOpenUrl={vi.fn()} />);
+    await debounce();
+    fireEvent.click(screen.getByRole("button", { name: "One" }));
+    await act(async () => Promise.resolve());
+    const star = screen.getByRole("button", { name: /Bookmark one\.md/ }) as HTMLButtonElement;
+    expect(star.disabled).toBe(false);
+    await act(async () => fireEvent.click(star));
+    expect(read.addBookmark).toHaveBeenCalledExactlyOnceWith(W1, "one.md");
+    // The second read comes before the toggle.
+    expect(bookmarks.mock.invocationCallOrder[1]).toBeLessThan(
+      vi.mocked(read.addBookmark).mock.invocationCallOrder[0] ?? 0,
+    );
+  });
+
+  it("does not add a bookmark twice when the second read shows it is already there", async () => {
+    const bookmarks = vi
+      .fn<BrowserApi["bookmarks"]>()
+      .mockRejectedValueOnce(new Error("busy"))
+      .mockResolvedValue({ bookmarks: [{ ref: "one.md", created_at: CREATED_AT }] });
+    const read = vaultApi({
+      entries: vi.fn(async () => scan([{ ref: "one.md", title: "One" }])),
+      bookmarks,
+    });
+    render(<VaultBrowser workspaceId={W1} api={read} onOpenUrl={vi.fn()} />);
+    await debounce();
+    fireEvent.click(screen.getByRole("button", { name: "One" }));
+    await act(async () => Promise.resolve());
+    await act(async () =>
+      fireEvent.click(screen.getByRole("button", { name: /Bookmark one\.md/ })),
+    );
+    expect(read.addBookmark).not.toHaveBeenCalled();
+    expect(read.removeBookmark).toHaveBeenCalledExactlyOnceWith(W1, "one.md");
+  });
+
+  it("closes the note and reads the list again when a dismissed note operation lands", async () => {
+    let deleted = false;
+    const read = vaultApi({
+      entries: vi.fn(async () => scan(deleted ? [] : [{ ref: "one.md", title: "One" }])),
+    });
+    const gate = deferred<Awaited<ReturnType<VaultOpsApi["apply"]>>>();
+    const ops: VaultOpsApi = {
+      preview: vi.fn(async () => ({
+        steps: [{ n: 1, action: "remove" as const, ref: "one.md", to: null }],
+        creates_folders: [],
+        recovery_days: 30,
+      })),
+      apply: vi.fn(() => gate.promise),
+      recovery: vi.fn(async () => ({ entries: [], stuck: [] })),
+      forgetOperation: vi.fn(),
+      resolve: vi.fn(),
+    };
+    render(
+      <VaultBrowser
+        workspaceId={W1}
+        api={read}
+        write={{ ...write(writeApi()), ops }}
+        onOpenUrl={vi.fn()}
+      />,
+    );
+    await debounce();
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "One" })));
+    fireEvent.click(screen.getByRole("button", { name: "Note actions" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Delete" }));
+    await press("Review");
+    await press("Apply");
+    await press("Cancel");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    deleted = true;
+    await act(async () =>
+      gate.resolve({
+        operation_id: W1,
+        status: "done",
+        replayed: false,
+        steps_applied: 1,
+        reason: null,
+        created_folders: [],
+      }),
+    );
+    await debounce();
+    expect(read.entries).toHaveBeenCalledTimes(2);
+    expect(screen.queryByRole("article", { name: "Selected note" })).toBeNull();
   });
 });
 

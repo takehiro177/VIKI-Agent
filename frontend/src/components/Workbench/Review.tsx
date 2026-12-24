@@ -17,7 +17,7 @@ import { changeWords, IntegrationPanel, kindWords, PushPanel, reviewRefusal } fr
 import { rootRefusal } from "./rootRefusal";
 import "./Review.css";
 
-type ViewState = { path: string; integration: boolean } & (
+type ViewState = { path: string; integration: boolean; reread?: boolean } & (
   | { status: "loading" }
   | { status: "failed" }
   | { status: "ready"; data: ReviewViewJson }
@@ -38,6 +38,8 @@ const copy = {
   selected: (n: number, m: number) => `${n} of ${m} files selected`,
   loading: "Loading…",
   loadFailed: "The change could not be loaded.",
+  readAgain: "Read again: this is the file as it is now.",
+  pathsTooLong: "These files' paths are too long to commit together. Commit fewer files at a time.",
   newFile: "New file",
   downloadPatch: "Download patch",
   downloadPatchOf: (path: string) => `Download patch for ${path}`,
@@ -60,6 +62,22 @@ const copy = {
   unexpected: (n: number) =>
     `The commit also holds ${n} files you did not select. Check it in a terminal.`,
 };
+
+// What one commit can hold, as the server counts it: files, and the characters of their paths.
+const MAX_COMMIT_PATHS = 200;
+const MAX_COMMIT_PATH_CHARS = 16_000;
+
+/** The files from the top of the list that one commit can hold. */
+function fitting<T extends { path: string }>(entries: T[]): T[] {
+  const out: T[] = [];
+  let chars = 0;
+  for (const entry of entries) {
+    if (out.length >= MAX_COMMIT_PATHS || chars + entry.path.length > MAX_COMMIT_PATH_CHARS) break;
+    out.push(entry);
+    chars += entry.path.length;
+  }
+  return out;
+}
 
 const codeOf = (error: unknown) => (error instanceof ReviewApiError ? error.code : "unavailable");
 const oid12 = (oid: string) => oid.slice(0, 12);
@@ -106,6 +124,9 @@ export function Review({
   const [answers, setAnswers] = useState(0);
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
   const [view, setView] = useState<ViewState | null>(null);
+  /** The open view as of the last render, for a read that lands later. */
+  const viewNow = useRef<ViewState | null>(null);
+  viewNow.current = view;
   const [message, setMessage] = useState("");
   const [committing, setCommitting] = useState(false);
   const [outcome, setOutcome] = useState<string[]>([]);
@@ -126,7 +147,11 @@ export function Review({
 
   /** What the user is working with now, for a read that decides when its answer lands. */
   const working = useRef({ ticked: false, open: false, committing: false });
-  working.current = { ticked: selected.size > 0, open: view !== null, committing };
+  working.current = {
+    ticked: selected.size > 0,
+    open: view !== null,
+    committing,
+  };
   /** True while the read in flight is one whose answer must land (not the return read). */
   const mustLand = useRef(false);
   const busy = () => Object.values(working.current).some(Boolean);
@@ -147,6 +172,15 @@ export function Review({
         if (unlessBusy && busy()) return;
         setReview(next);
         setLoadError(null);
+        // A diff left open was read from the old review: read it again, or close it if its file is gone.
+        const shownView = viewNow.current;
+        if (shownView) {
+          const listed = shownView.integration
+            ? (next.integration?.paths.some((p) => p.path === shownView.path) ?? false)
+            : next.entries.some((e) => e.path === shownView.path && e.kind === "text");
+          if (listed) open(shownView.path, shownView.integration, next, true);
+          else close();
+        }
         // The panels below read on `shown` themselves; the return read must not make them read twice.
         if (!unlessBusy) setAnswers((n) => n + 1);
         // A fresh review is reviewed again: nothing stays ticked from the old one.
@@ -213,34 +247,38 @@ export function Review({
   }, [viewPath]);
 
   /** An entry's change, or with `integration` the integration range's diff of a path. */
-  function open(path: string, integration: boolean) {
-    if (!review) return;
+  function open(path: string, integration: boolean, from = review, reread = false) {
+    if (!from) return;
     viewCall.current?.abort();
     const controller = new AbortController();
     viewCall.current = controller;
-    setView({ path, integration, status: "loading" });
+    const mark = reread ? { reread } : {};
+    setView({ path, integration, ...mark, status: "loading" });
     api
       .view(
         folder.workspace_id,
         path,
-        { worktreeId: review.worktree_id, integration },
+        { worktreeId: from.worktree_id, integration },
         controller.signal,
       )
       .then(
         (data) => {
           if (!controller.signal.aborted) {
-            setView({ path, integration, status: "ready", data });
+            setView({ path, integration, ...mark, status: "ready", data });
           }
         },
         () => {
-          if (!controller.signal.aborted) setView({ path, integration, status: "failed" });
+          if (!controller.signal.aborted) setView({ path, integration, ...mark, status: "failed" });
         },
       );
   }
 
   function close() {
     viewCall.current?.abort();
-    returnTo.current = view ? { path: view.path, integration: view.integration } : null;
+    const shownView = viewNow.current;
+    returnTo.current = shownView
+      ? { path: shownView.path, integration: shownView.integration }
+      : null;
     setView(null);
   }
 
@@ -252,7 +290,7 @@ export function Review({
   }
 
   function refresh() {
-    setOutcome([]);
+    // The last commit's lines stay (a hook's warning among them): a new commit or checkout clears them.
     setRefusal(null);
     load();
   }
@@ -260,6 +298,15 @@ export function Review({
   const entries = review?.entries ?? [];
   const texts = entries.filter(isText);
   const chosenTexts = texts.filter((entry) => selected.has(entry.path));
+  // Select all keeps what the owner ticked and adds from the top of the list while one commit can hold it.
+  const fill = fitting([...chosenTexts, ...texts.filter((entry) => !selected.has(entry.path))]);
+  const selectAllDone = fill.length <= chosenTexts.length;
+  const selectAllReason =
+    selectAllDone && chosenTexts.length < texts.length
+      ? chosenTexts.length >= MAX_COMMIT_PATHS
+        ? reviewRefusal("too_many_paths")
+        : copy.pathsTooLong
+      : undefined;
   const blocked: { words?: string; describedBy: string } | null = !review
     ? { describedBy: reasonId }
     : !rootId
@@ -270,9 +317,16 @@ export function Review({
           ? { describedBy: progressId }
           : chosenTexts.length === 0
             ? { words: copy.needFile, describedBy: reasonId }
-            : message.trim() === ""
-              ? { words: copy.needMessage, describedBy: reasonId }
-              : null;
+            : chosenTexts.length > MAX_COMMIT_PATHS
+              ? {
+                  words: reviewRefusal("too_many_paths"),
+                  describedBy: reasonId,
+                }
+              : chosenTexts.reduce((n, entry) => n + entry.path.length, 0) > MAX_COMMIT_PATH_CHARS
+                ? { words: copy.pathsTooLong, describedBy: reasonId }
+                : message.trim() === ""
+                  ? { words: copy.needMessage, describedBy: reasonId }
+                  : null;
 
   async function commit(event: FormEvent) {
     event.preventDefault();
@@ -291,7 +345,10 @@ export function Review({
         branch: review.branch,
         head_oid: review.head_oid,
         message,
-        paths: chosenTexts.map((entry) => ({ path: entry.path, digest: entry.digest })),
+        paths: chosenTexts.map((entry) => ({
+          path: entry.path,
+          digest: entry.digest,
+        })),
       });
       words = [copy.committed(oid12(done.head_oid))];
       if (done.hook_changed.length > 0) words.push(copy.hookChanged(done.hook_changed.length));
@@ -377,6 +434,9 @@ export function Review({
                 {copy.back}
               </button>
               <strong className="review-path">{view.path}</strong>
+              {view.reread === true && view.status === "ready" && (
+                <p className="review-reason">{copy.readAgain}</p>
+              )}
               {view.status === "ready" && view.data.diff !== null && (
                 <DownloadPatch path={view.path} diff={view.data.diff} />
               )}
@@ -407,8 +467,9 @@ export function Review({
                     <button
                       type="button"
                       className="btn txt sm"
-                      disabled={chosenTexts.length === texts.length}
-                      onClick={() => setSelected(new Set(texts.map((entry) => entry.path)))}
+                      disabled={selectAllDone}
+                      title={selectAllReason}
+                      onClick={() => setSelected(new Set(fill.map((entry) => entry.path)))}
                     >
                       {copy.selectAll}
                     </button>
@@ -420,9 +481,6 @@ export function Review({
                     >
                       {copy.clear}
                     </button>
-                    <span className="review-reason">
-                      {copy.selected(chosenTexts.length, texts.length)}
-                    </span>
                   </div>
                   <ul className="review-entries">
                     {entries.map((entry) => (
@@ -483,6 +541,9 @@ export function Review({
                   onChange={(event) => setMessage(event.target.value)}
                 />
               </label>
+              <span className="review-reason">
+                {copy.selected(chosenTexts.length, texts.length)}
+              </span>
               <button
                 type="submit"
                 className="btn go sm"

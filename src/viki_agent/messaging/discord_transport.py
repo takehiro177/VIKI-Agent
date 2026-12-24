@@ -51,13 +51,22 @@ class DiscordTransportError(RuntimeError):
         super().__init__(self.code)
 
 
-def _integer(value: str) -> int:
+class _Oversized:
+    """Stands in for an integer too large to read; it is not an `int`, so typed checks refuse it."""
+
+    __slots__ = ()
+
+
+_OVERSIZED = _Oversized()
+
+
+def _integer(value: str) -> int | _Oversized:
+    # A field the stream does not read (another member's nonce) may hold any integer; one the
+    # stream does read fails its own integer check on this stand-in and ends the stream there.
     if len(value) > 17:
-        raise ValueError("invalid_number")
+        return _OVERSIZED
     result = int(value)
-    if abs(result) > _SEQUENCE_LIMIT:
-        raise ValueError("invalid_number")
-    return result
+    return result if abs(result) <= _SEQUENCE_LIMIT else _OVERSIZED
 
 
 def _object(raw: object) -> dict[str, Any]:
@@ -109,11 +118,11 @@ class _State:
     interval: float = 0
     started: float = 0
     cutoff: int | None = None
-    pending_ack: bool = False
+    pending_acks: int = 0
     hello: asyncio.Event = field(default_factory=asyncio.Event)
     send_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     sent_at: deque[float] = field(default_factory=deque)
-    seen: set[str] = field(default_factory=set)
+    seen: dict[str, None] = field(default_factory=dict)
 
 
 def _frame(raw: object, state: _State) -> dict[str, Any]:
@@ -151,7 +160,7 @@ async def _send(socket: Any, state: _State, raw: str, clock: Callable[[], float]
 
 
 async def _heartbeat_frame(socket: Any, state: _State, clock: Callable[[], float]) -> None:
-    state.pending_ack = True
+    state.pending_acks += 1
     await _send(socket, state, _encoded({"op": 1, "d": state.sequence}), clock)
 
 
@@ -176,7 +185,7 @@ async def _heartbeat(
         while True:
             while clock() < deadline:
                 await sleep(deadline - clock())
-            if state.pending_ack:
+            if state.pending_acks > 0:
                 raise ValueError("heartbeat_ack_missing")
             await _heartbeat_frame(socket, state, clock)
             deadline = clock() + state.interval
@@ -222,9 +231,9 @@ async def _consume(
             raise ValueError("invalid_heartbeat_request")
         await _heartbeat_frame(socket, state, clock)
     elif op == 11:
-        if not state.pending_ack or value.get("d") is not None:
+        if state.pending_acks == 0 or value.get("d") is not None:
             raise ValueError("invalid_heartbeat_ack")
-        state.pending_ack = False
+        state.pending_acks -= 1
     elif op == 0:
         if value["t"] in ("READY", "RESUMED"):
             raise ValueError("unexpected_session")
@@ -233,9 +242,9 @@ async def _consume(
             if post is not None:
                 if post.id in state.seen:
                     return None
-                if len(state.seen) >= _DEDUP_LIMIT:
-                    raise ValueError("dedup_exhausted")
-                state.seen.add(post.id)
+                while len(state.seen) >= max(_DEDUP_LIMIT, 1):
+                    del state.seen[next(iter(state.seen))]
+                state.seen[post.id] = None
                 if state.cutoff is not None and post.created_ms >= state.cutoff:
                     return post
     else:

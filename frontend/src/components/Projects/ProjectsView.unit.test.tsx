@@ -521,6 +521,38 @@ describe("New worktree", () => {
     return s;
   }
 
+  const REMOVED = "This project was removed. Choose another one.";
+
+  test("a project the view can no longer make a worktree in says so instead of doing nothing", async () => {
+    const s = setup({
+      folders: [folder({ workspace_id: APP, name: "app", root_physical_id: "" })],
+    });
+    await startCreate(s);
+    expect(screen.getByRole("alert").textContent).toBe(REMOVED);
+    expect(s.api.create).not.toHaveBeenCalled();
+    expect(s.onCreated).not.toHaveBeenCalled();
+  });
+
+  test("Also in with one project that can no longer be used says so and makes none", async () => {
+    const startSession = vi.fn(async () => null);
+    const s = setup({
+      folders: [
+        folder({ workspace_id: APP, name: "app" }),
+        folder({ workspace_id: SITE, name: "site", root_physical_id: "" }),
+      ],
+      startSession,
+    });
+    await screen.findAllByText("No worktrees yet.");
+    fireEvent.click(screen.getAllByRole("button", { name: "New worktree" })[0] as HTMLElement);
+    const dialog = screen.getByRole("dialog", { name: "New worktree" });
+    fireEvent.change(within(dialog).getByLabelText("Name"), { target: { value: "fix-login" } });
+    fireEvent.click(within(dialog).getByRole("checkbox", { name: "site" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Create worktree" }));
+    expect(screen.getByRole("alert").textContent).toBe(REMOVED);
+    expect(startSession).not.toHaveBeenCalled();
+    expect(s.api.create).not.toHaveBeenCalled();
+  });
+
   test("Create closes the dialog at once, shows a pending row, and opens the chat when made", async () => {
     let finish: (w: WorktreeJson) => void = () => {};
     const s = setup({

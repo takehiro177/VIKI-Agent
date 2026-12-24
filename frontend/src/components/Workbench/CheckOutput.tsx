@@ -67,13 +67,26 @@ export function append(pending: Pending, chunk: string, last: boolean): Pending 
 
 export const EMPTY: Pending = { lines: "", line: "", held: "", trimmed: false };
 
+/** The wait before the next try after `failures` failed reads in a row: 1 s, 2 s, 4 s, up to 15 s. */
+export const backoffMs = (failures: number) => Math.min(1000 * 2 ** (failures - 1), 15_000);
+
+/** Whether a failed read is final (the run no longer exists) rather than worth another try. */
+export const isGone = (error: unknown) =>
+  error instanceof Error &&
+  "code" in error &&
+  (error.code === "unknown_run" ||
+    error.code === "unknown_check" ||
+    error.code === "unknown_preview");
+
 const copy = {
   heading: (name: string) => `Output of ${name}`,
   waiting: "Waiting for output…",
   none: "No output.",
   dropped: "Earlier output was dropped.",
   failed: "The output could not be loaded.",
+  lost: "Lost contact with the output. Retrying…",
 };
+export const LOST_WORDS = copy.lost;
 
 export interface Shown {
   text: string;
@@ -99,6 +112,7 @@ export function CheckOutput({
   const [shown, setShown] = useState<Shown>({ text: "", dropped: false });
   const [run, setRun] = useState<CheckRunJson | null>(null);
   const [failed, setFailed] = useState(false);
+  const [lost, setLost] = useState(false);
   const settled = useRef(onSettled);
   useEffect(() => {
     settled.current = onSettled;
@@ -113,11 +127,15 @@ export function CheckOutput({
     setShown({ text: "", dropped: false });
     setRun(null);
     setFailed(false);
+    setLost(false);
+    let failures = 0;
 
     function poll() {
       api.output(runId, next, controller.signal).then(
         (answer) => {
           if (controller.signal.aborted) return;
+          failures = 0;
+          setLost(false);
           next = answer.next;
           pending = append(pending, answer.text, answer.done);
           dropped ||= answer.dropped || pending.trimmed;
@@ -131,8 +149,15 @@ export function CheckOutput({
             timer = setTimeout(poll, POLL_MS);
           }
         },
-        () => {
-          if (!controller.signal.aborted) setFailed(true);
+        (error: unknown) => {
+          if (controller.signal.aborted) return;
+          if (isGone(error)) {
+            setFailed(true);
+            return;
+          }
+          failures += 1;
+          setLost(true);
+          timer = setTimeout(poll, backoffMs(failures));
         },
       );
     }
@@ -143,7 +168,15 @@ export function CheckOutput({
     };
   }, [api, runId]);
 
-  const status = failed ? copy.failed : run ? runLine(run) : shown.text === "" ? copy.waiting : "";
+  const status = failed
+    ? copy.failed
+    : lost
+      ? copy.lost
+      : run
+        ? runLine(run)
+        : shown.text === ""
+          ? copy.waiting
+          : "";
   return (
     <div>
       <h4>{copy.heading(name)}</h4>

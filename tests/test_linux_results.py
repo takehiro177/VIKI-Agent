@@ -783,6 +783,387 @@ def test_compare_no_test_marker_mixed_with_a_real_failure_still_compares_the_rea
     )
 
 
+# -- Vitest's unhandled-errors banner and files that never finished -------------------------------
+
+FRONTEND = "/tmp/work/frontend"
+UNIT_ID = "check frontend/src/a.unit.test.ts > a test"
+UNIT_MARKER = "check unit: unhandled errors"
+E2E_MARKER = "e2e e2e: unhandled errors"
+
+# What Vitest 5 prints for an unhandled error (copied from a real browser-suite log, with the dead
+# worker's file named by the caller; `Worker exited` lines repeat once per dead worker).
+_BANNER_HEAD = """\
+⎯⎯⎯⎯⎯⎯ Unhandled Errors ⎯⎯⎯⎯⎯⎯
+
+Vitest caught {count} unhandled error{s} during the test run.
+This might cause false positive tests. Resolve unhandled errors to make sure your tests are not\
+ affected.
+"""
+_BANNER_WORKER = """
+⎯⎯⎯⎯⎯⎯ Unhandled Error ⎯⎯⎯⎯⎯⎯⎯
+Error: [vitest-pool]: Worker forks emitted error.
+ ❯ EventEmitter.onTaskError node_modules/vitest/dist/chunks/index.1TqnEahn.js:5915:21
+ ❯ EventEmitter.emit node:events:509:28
+ ❯ ChildProcess.emitUnexpectedExit node_modules/vitest/dist/chunks/index.1TqnEahn.js:5390:22
+
+Caused by: Error: Worker exited unexpectedly with exit code 1 during started state \
+while running test file {file}
+ ❯ ChildProcess.emitUnexpectedExit node_modules/vitest/dist/chunks/index.1TqnEahn.js:5388:33
+"""
+_BANNER_OTHER = """
+⎯⎯⎯⎯⎯⎯ Unhandled Rejection ⎯⎯⎯⎯⎯⎯⎯
+Error: something else rejected
+ ❯ src/a.ts:3:9
+"""
+
+
+def _banner(count: int, *dead: str, other: int = 0) -> str:
+    """The log text of a run that caught ``count`` unhandled errors, ``dead`` of them dead workers
+    (one per file) and ``other`` plain rejections."""
+    text = _BANNER_HEAD.format(count=count, s="s" if count > 1 else "")
+    text += "".join(_BANNER_WORKER.format(file=f"{FRONTEND}/{path}") for path in dead)
+    return text + _BANNER_OTHER * other + "\n Test Files  1 failed (2)\n"
+
+
+def _entry(path: str, status: str, *tests: tuple[str, str]) -> dict[str, object]:
+    """One ``testResults`` entry of a Vitest JSON report."""
+    return {
+        "name": f"{FRONTEND}/{path}",
+        "status": status,
+        "assertionResults": [{"fullName": name, "status": state} for name, state in tests],
+    }
+
+
+def _write_report(out: Path, name: str, *entries: dict[str, object]) -> None:
+    (out / name).write_text(json.dumps({"testResults": list(entries)}), encoding="utf-8")
+
+
+def _unit_out(tmp_path: Path, log: str | None) -> Path:
+    """A check suite whose unit step failed one test and whose rerun passed it, with ``log`` as
+    ``unit.log``."""
+    out = tmp_path / "head-check"
+    _write_suite(out, "check", _step("unit", 1), _step("unit-rerun", 0))
+    _write_report(out, "unit.json", _entry("src/a.unit.test.ts", "failed", ("a test", "failed")))
+    _write_report(
+        out, "unit-rerun.json", _entry("src/a.unit.test.ts", "passed", ("a test", "passed"))
+    )
+    if log is not None:
+        (out / "unit.log").write_text(log, encoding="utf-8")
+    return out
+
+
+def test_a_unit_run_with_unhandled_errors_is_not_cleared_by_a_passing_rerun(
+    tmp_path: Path,
+) -> None:
+    """Vitest's report does not record unhandled errors and exits 1 for them: the files that
+    failed pass when rerun alone, so the rerun may hide the errors. The step is new."""
+    failures = suite_failures("check", _unit_out(tmp_path, _banner(2, other=2)))
+    assert failures.first == frozenset({UNIT_MARKER, UNIT_ID})
+    assert failures.confirmed == frozenset({UNIT_MARKER, UNIT_ID})
+    verdict = compare(failures, None)
+    assert verdict == Verdict(
+        new=frozenset({UNIT_MARKER, UNIT_ID}), known=frozenset(), flaky=frozenset()
+    )
+
+
+def test_a_unit_run_with_unhandled_errors_is_new_even_when_main_shows_them_too(
+    tmp_path: Path,
+) -> None:
+    head = suite_failures("check", _unit_out(tmp_path / "head", _banner(1, other=1)))
+    base = suite_failures("check", _unit_out(tmp_path / "base", _banner(1, other=1)))
+    assert UNIT_MARKER in compare(head, base).new
+
+
+@pytest.mark.parametrize("plural", ["1 unhandled error", "3 unhandled errors"])
+def test_the_banner_is_found_when_vitest_colours_it(tmp_path: Path, plural: str) -> None:
+    """The container's log keeps Vitest's colour codes; a bold count must not hide the banner."""
+    count = plural.split(" ")[0]
+    log = f"\x1b[31mVitest caught \x1b[1m{count}\x1b[22m{plural[1:]} during the test run.\x1b[39m\n"
+    failures = suite_failures("check", _unit_out(tmp_path, log))
+    assert UNIT_MARKER in failures.confirmed
+
+
+def test_a_unit_run_whose_only_failure_is_an_unhandled_error_is_new(tmp_path: Path) -> None:
+    """Every test passed, yet Vitest exited 1: the banner is the only evidence of the failure."""
+    out = tmp_path / "head-check"
+    _write_suite(out, "check", _step("unit", 1))
+    _write_report(out, "unit.json", _entry("src/a.unit.test.ts", "passed", ("a test", "passed")))
+    (out / "unit.log").write_text(_banner(1, other=1), encoding="utf-8")
+    failures = suite_failures("check", out)
+    assert failures == Failures(first=frozenset({UNIT_MARKER}), still=frozenset({UNIT_MARKER}))
+    assert compare(failures, None).new == frozenset({UNIT_MARKER})
+
+
+def test_a_unit_run_with_no_banner_still_clears_a_file_that_passes_on_rerun(
+    tmp_path: Path,
+) -> None:
+    """The rerun still works where the log shows no banner: the real unit log of a green run."""
+    log = (
+        "JSON report written to /tmp/reports/unit.json\n Test Files  1 failed | 808 passed (809)\n"
+    )
+    failures = suite_failures("check", _unit_out(tmp_path, log))
+    assert failures.first == frozenset({UNIT_ID})
+    assert failures.still == frozenset()
+    assert compare(failures, None) == Verdict(
+        new=frozenset(), known=frozenset(), flaky=frozenset({UNIT_ID})
+    )
+
+
+def test_a_unit_rerun_whose_own_log_shows_the_banner_earns_no_credit(tmp_path: Path) -> None:
+    """The rerun passes the test, but its log carries the banner (check.py fails the stage), so
+    what failed first stays failing."""
+    out = _unit_out(tmp_path, "Test Files  1 failed (809)\n")
+    colour = "\x1b[31m" + _banner(1, other=1) + "\x1b[39m"
+    (out / "unit-rerun.log").write_text("Test Files  1 passed (1)\n" + colour, encoding="utf-8")
+    failures = suite_failures("check", out)
+    assert failures == Failures(first=frozenset({UNIT_ID}), still=frozenset({UNIT_ID}))
+    assert compare(failures, None).new == frozenset({UNIT_ID})
+
+
+def test_a_log_with_one_byte_that_is_not_utf8_still_shows_its_banner(tmp_path: Path) -> None:
+    out = _unit_out(tmp_path, None)
+    (out / "unit.log").write_bytes(b"stray \xff byte\n" + _banner(1, other=1).encode())
+    assert UNIT_MARKER in suite_failures("check", out).confirmed
+
+
+A_FILE = "e2e/a.test.ts"
+B_FILE = "e2e/b.test.ts"
+A_ID = "e2e frontend/e2e/a.test.ts > a flaky one"
+B_FILE_ID = "e2e frontend/e2e/b.test.ts"
+
+
+def _e2e_out(
+    tmp_path: Path,
+    log: str | None,
+    first: list[dict[str, object]],
+    rerun: list[dict[str, object]] | None,
+    unfinished: list[str] | None = None,
+) -> Path:
+    out = tmp_path / "head-e2e"
+    _write_suite(out, "e2e", _step("e2e", 1), *([_step("e2e-rerun", 0)] if rerun else []))
+    _write_report(out, "e2e.json", *first)
+    if rerun is not None:
+        _write_report(out, "e2e-rerun.json", *rerun)
+    if log is not None:
+        (out / "e2e.log").write_text(log, encoding="utf-8")
+    if unfinished is not None:
+        (out / "e2e-unfinished.txt").write_text("".join(f"{p}\n" for p in unfinished), "utf-8")
+    return out
+
+
+A_FAILED = _entry(A_FILE, "failed", ("a flaky one", "failed"))
+A_PASSED = _entry(A_FILE, "passed", ("a flaky one", "passed"))
+# A worker died: Vitest reports the file as passed with a test still pending.
+B_PENDING = _entry(B_FILE, "passed", ("never finished", "pending"))
+B_PASSED = _entry(B_FILE, "passed", ("never finished", "passed"))
+
+
+def test_a_browser_file_whose_worker_died_stays_failing_when_another_file_passes_on_rerun(
+    tmp_path: Path,
+) -> None:
+    """A file that did not finish (a `pending` test under a `passed` status) is failing until its
+    own rerun passes: the rerun of the files that failed does not include it."""
+    out = _e2e_out(tmp_path, None, [A_FAILED, B_PENDING], [A_PASSED])
+    verdict = compare(suite_failures("e2e", out), None)
+    assert verdict.new == frozenset({B_FILE_ID})
+    assert verdict.flaky == frozenset({A_ID})
+    assert verdict.known == frozenset()
+
+
+def test_a_dead_worker_the_banner_explains_is_rerun_and_a_finished_rerun_clears_it(
+    tmp_path: Path,
+) -> None:
+    log = _banner(1, B_FILE)
+    out = _e2e_out(tmp_path, log, [A_PASSED, B_PENDING], [B_PASSED])
+    failures = suite_failures("e2e", out)
+    assert failures.first == frozenset({B_FILE_ID})
+    assert failures.still == frozenset()
+    assert compare(failures, None).new == frozenset()
+
+
+def test_an_e2e_rerun_whose_own_log_shows_the_banner_earns_no_credit(tmp_path: Path) -> None:
+    """A rerun that finishes the dead file or passes the failed test, yet whose log has the
+    banner, clears nothing: the first run's failures stay."""
+    out = _e2e_out(tmp_path, _banner(1, B_FILE), [A_FAILED, B_PENDING], [A_PASSED, B_PASSED])
+    (out / "e2e-rerun.log").write_text("\x1b[31m" + _banner(1, other=1) + "\x1b[39m", "utf-8")
+    failures = suite_failures("e2e", out)
+    assert failures == Failures(
+        first=frozenset({A_ID, B_FILE_ID}), still=frozenset({A_ID, B_FILE_ID})
+    )
+    assert compare(failures, None).new == frozenset({A_ID, B_FILE_ID})
+
+
+@pytest.mark.parametrize(
+    "rerun_entry",
+    [
+        _entry(B_FILE, "passed", ("never finished", "pending")),
+        _entry(B_FILE, "passed"),  # a file that holds no test is not a pass
+    ],
+    ids=["a test still pending", "no test"],
+)
+def test_a_rerun_entry_that_did_not_finish_does_not_clear_the_file(
+    tmp_path: Path, rerun_entry: dict[str, object]
+) -> None:
+    out = _e2e_out(tmp_path, _banner(1, B_FILE), [A_PASSED, B_PENDING], [rerun_entry])
+    assert compare(suite_failures("e2e", out), None).new == frozenset({B_FILE_ID})
+
+
+def test_a_rerun_report_that_lacks_the_file_does_not_clear_it(tmp_path: Path) -> None:
+    out = _e2e_out(tmp_path, _banner(1, B_FILE), [A_PASSED, B_PENDING], [A_PASSED])
+    assert compare(suite_failures("e2e", out), None).new == frozenset({B_FILE_ID})
+
+
+def test_an_unhandled_error_that_no_dead_worker_explains_is_new(tmp_path: Path) -> None:
+    """Two errors caught, one of them a dead worker: the other would be lost on a rerun."""
+    out = _e2e_out(tmp_path, _banner(2, B_FILE, other=1), [A_PASSED, B_PENDING], [B_PASSED])
+    failures = suite_failures("e2e", out)
+    assert E2E_MARKER in failures.confirmed
+    assert B_FILE_ID in failures.confirmed
+    assert compare(failures, None).new == frozenset({E2E_MARKER, B_FILE_ID})
+
+
+def test_a_dead_worker_of_a_file_that_finished_does_not_explain_the_banner(tmp_path: Path) -> None:
+    """The banner names a worker that died on a file the report shows finished and passed."""
+    out = _e2e_out(tmp_path, _banner(1, B_FILE), [A_FAILED, B_PASSED], [A_FAILED])
+    failures = suite_failures("e2e", out)
+    assert E2E_MARKER in failures.confirmed
+
+
+def test_a_banner_with_no_dead_worker_line_is_new_in_the_browser_suite(tmp_path: Path) -> None:
+    out = _e2e_out(tmp_path, _banner(1, other=1), [A_FAILED], [A_PASSED])
+    failures = suite_failures("e2e", out)
+    assert failures.confirmed == frozenset({E2E_MARKER, A_ID})
+
+
+def test_a_file_the_report_never_listed_stays_failing_until_its_own_rerun_passes(
+    tmp_path: Path,
+) -> None:
+    """The browser run died before it reported ``b``; run.sh listed it in e2e-unfinished.txt."""
+    out = _e2e_out(tmp_path, _banner(1, B_FILE), [A_FAILED], [A_PASSED], [f"frontend/{B_FILE}"])
+    failures = suite_failures("e2e", out)
+    assert failures.first == frozenset({A_ID, B_FILE_ID})
+    assert failures.still == frozenset({B_FILE_ID})
+    assert compare(failures, None).new == frozenset({B_FILE_ID})
+
+
+def test_a_file_the_report_never_listed_is_cleared_by_a_finished_rerun(tmp_path: Path) -> None:
+    out = _e2e_out(tmp_path, None, [A_PASSED], [B_PASSED], [f"frontend/{B_FILE}"])
+    failures = suite_failures("e2e", out)
+    assert failures.first == frozenset({B_FILE_ID})
+    assert failures.still == frozenset()
+
+
+def test_an_empty_unfinished_list_adds_nothing(tmp_path: Path) -> None:
+    out = _e2e_out(tmp_path, None, [A_FAILED], [A_PASSED], [])
+    assert suite_failures("e2e", out).first == frozenset({A_ID})
+
+
+# -- a step that lists no test fails the head even when main fails it too -------------------------
+
+
+def test_a_new_desktop_test_failure_is_new_when_main_already_fails_that_step(
+    tmp_path: Path,
+) -> None:
+    """A plain step has one id, so main failing it says nothing about why the head fails it:
+    desktop's test, smoke and e2e, lint, typecheck, build, docs, ruff and pyright."""
+    head_out, base_out = tmp_path / "head", tmp_path / "base"
+    for out in (head_out, base_out):
+        _write_suite(out, "desktop", _step("setup", 0), _step("test", 1))
+    verdict = compare(suite_failures("desktop", head_out), suite_failures("desktop", base_out))
+    assert verdict == Verdict(new=frozenset({"desktop test"}), known=frozenset(), flaky=frozenset())
+
+
+@pytest.mark.parametrize(
+    "step", ["lint", "docs", "typecheck", "build"], ids=lambda step: f"check {step}"
+)
+def test_a_check_step_both_sides_fail_is_new(tmp_path: Path, step: str) -> None:
+    sides = []
+    for side in ("head", "base"):
+        out = tmp_path / side
+        _write_suite(out, "check", _step(step, 1))
+        sides.append(suite_failures("check", out))
+    assert compare(*sides) == Verdict(
+        new=frozenset({f"check {step}"}), known=frozenset(), flaky=frozenset()
+    )
+
+
+@pytest.mark.parametrize("label", ["ruff check", "ruff format --check", "pyright"])
+def test_a_python_check_label_both_sides_fail_is_new(tmp_path: Path, label: str) -> None:
+    sides = []
+    for side in ("head", "base"):
+        out = tmp_path / side
+        _write_suite(out, "check", _step("python", 1))
+        (out / "python.log").write_text(f"some output\nFAILED: {label}\n", encoding="utf-8")
+        sides.append(suite_failures("check", out))
+    assert compare(*sides) == Verdict(
+        new=frozenset({f"check python: {label}"}), known=frozenset(), flaky=frozenset()
+    )
+
+
+@pytest.mark.parametrize(
+    ("suite", "step"),
+    [("desktop", "lint"), ("desktop", "smoke"), ("desktop", "e2e"), ("package", "dist"),
+     ("package", "packaged-test"), ("compile", "compile"), ("compile", "worker-smoke"),
+     ("compile", "app-smoke")],
+)  # fmt: skip
+def test_every_plain_step_both_sides_fail_is_new(tmp_path: Path, suite: str, step: str) -> None:
+    sides = []
+    for side in ("head", "base"):
+        out = tmp_path / side
+        _write_suite(out, suite, _step(step, 1))
+        sides.append(suite_failures(suite, out))
+    assert compare(*sides).new == frozenset({f"{suite} {step}"})
+
+
+def test_a_plain_step_only_main_fails_is_not_new(tmp_path: Path) -> None:
+    head, base = tmp_path / "head", tmp_path / "base"
+    _write_suite(head, "check")
+    _write_suite(base, "check", _step("lint", 1))
+    assert compare(suite_failures("check", head), suite_failures("check", base)) == Verdict(
+        new=frozenset(), known=frozenset(), flaky=frozenset()
+    )
+
+
+def test_a_named_test_both_sides_fail_is_still_known() -> None:
+    """Only steps that list no test lose the known rule: a named test shared with main is main's."""
+    ids = frozenset({"check tests/test_a.py::test_x", f"e2e {A_FILE} > t", UNIT_ID})
+    verdict = compare(Failures(first=ids, still=ids), Failures(first=ids, still=ids))
+    assert verdict == Verdict(new=frozenset(), known=ids, flaky=frozenset())
+
+
+# -- a run that passed, passes ------------------------------------------------------------------
+
+# The steps.jsonl of a real green check run (every step exit 0).
+_REAL_GREEN_STEPS = """\
+{"step": "setup", "exit": 0, "seconds": 9}
+{"step": "python", "exit": 0, "seconds": 659}
+{"step": "lint", "exit": 0, "seconds": 1}
+{"step": "docs", "exit": 0, "seconds": 3}
+{"step": "typecheck", "exit": 0, "seconds": 3}
+{"step": "unit", "exit": 0, "seconds": 171}
+{"step": "build", "exit": 0, "seconds": 1}
+"""
+_REAL_GREEN_UNIT_LOG = """\
+
+[2m Test Files [22m [1m[32m809 passed[39m[22m[90m (809)[39m
+[2m      Tests [22m [1m[32m21755 passed[39m[22m[90m (21755)[39m
+
+JSON report written to /tmp/reports/unit.json
+"""
+
+
+def test_a_green_run_reports_nothing_new_known_or_flaky(tmp_path: Path) -> None:
+    out = tmp_path / "head-check"
+    out.mkdir()
+    (out / "steps.jsonl").write_text(_REAL_GREEN_STEPS, encoding="utf-8")
+    (out / "unit.log").write_text(_REAL_GREEN_UNIT_LOG, encoding="utf-8")
+    failures = suite_failures("check", out)
+    assert failures == Failures(frozenset(), frozenset())
+    base = Failures(first=frozenset({"check lint"}), still=frozenset({"check lint"}))
+    for against in (None, base):
+        assert compare(failures, against) == Verdict(frozenset(), frozenset(), frozenset())
+
+
 # -- to_json / from_json ---------------------------------------------------------------------------
 
 

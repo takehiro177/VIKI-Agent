@@ -751,9 +751,13 @@ async def test_recovery_of_removal_row(tmp_path: Path) -> None:
     assert await _remove(case, present) == REMOVED
 
 
-async def test_recovery_keeps_a_removal_row_with_an_archive_or_an_adopted_one(
+async def test_recovery_settles_a_removal_renamed_aside_with_an_archive_and_keeps_an_adopted_one(
     tmp_path: Path,
 ) -> None:
+    """Changed on purpose in 0.3.0: a removal cut short after its archive was saved and its tree
+    renamed aside (or gone) has its work in the archive, so the launch unregisters the path and
+    settles the row `removed`, its archive listed for restore. An adopted tree still in place
+    stays `kept`."""
     case = _case(tmp_path, real=False)
     aside = case.tree("t0", "feat/a")
     gone = case.tree("t2", "feat/c")
@@ -767,11 +771,18 @@ async def test_recovery_keeps_a_removal_row_with_an_archive_or_an_adopted_one(
 
     await case.service.recover()
 
-    # The archive may be the only copy of a tree that is no longer where it was.
-    for kept in (*archived, adopted.worktree_id):
-        row = case.store.get_worktree(kept)
-        assert row is not None and row["state"] == "kept"
+    for removed in archived:
+        row = case.store.get_worktree(removed)
+        assert row is not None and row["state"] == "removed"
+    row = case.store.get_worktree(adopted.worktree_id)
+    assert row is not None and row["state"] == "kept"
     assert sorted(_archives(case)) == sorted(archived)
+    listed = case.service.archives(case.workspace_id)
+    assert sorted(found.worktree_id for found in listed) == sorted(archived)
+    assert not _listed(case, aside) and not _listed(case, gone)
+    # Recovery deletes no tree: the renamed one is still there, and the adopted one still listed.
+    assert (aside.parent / f".trash-{archived[0]}").is_dir()
+    assert _listed(case, Path(adopted.path))
 
 
 async def test_recovery_drops_the_archive_of_a_removal_cut_short_with_its_tree_in_place(

@@ -202,10 +202,11 @@ def _hold(trash: Path) -> None:
 
 def delete_folder(tree: Path, name: str, trash: Path) -> bool:
     """Move the folder `tree/<name>` out of the tree to `trash`, then delete it there with
-    everything in it; True when it is gone from the tree. `trash` is the `.trash-<worktree_id>`
-    the worktree service names beside the tree, on the same volume, so what a failed delete
-    leaves there is purged with the sweep's other trash (`WorktreeService._purge_trash`); it
-    must not exist yet. `tree`, each folder on the way and the folder itself must be plain
+    everything in it; True only when it is gone from the tree and deleted from `trash` too
+    (through long paths, `_delete_trash`). `trash` is the `.trash-<worktree_id>` the worktree
+    service names beside the tree, on the same volume, so what a failed delete leaves there is
+    purged with the sweep's other trash (`WorktreeService._purge_trash`), and the answer is
+    False; it must not exist yet. `tree`, each folder on the way and the folder itself must be plain
     folders, and the folder's real path must be `tree`'s real path joined with `name`, so
     nothing outside `tree` is reached. A refused move (on Windows, a program holds a file open
     inside) deletes nothing and is False. The moved folder must still be the plain folder
@@ -242,7 +243,7 @@ def delete_folder(tree: Path, name: str, trash: Path) -> bool:
                 _hold(trash)
             return False
         _delete_trash(trash)
-        return not os.path.lexists(folder)
+        return not os.path.lexists(folder) and not os.path.lexists(trash)
     finally:
         for path, info in chain[:-1]:
             try:
@@ -379,7 +380,8 @@ class Reclaimer:
         """Delete what the held plan pinned, tree by tree under `reclaim_in`'s guard, and only
         folders a fresh listing there still names. The plan is used once: it is dropped before
         anything is deleted. A token that is not the held plan's, or a plan past its time, is
-        `reclaim_expired`. `bytes` counts the previewed sizes of the folders deleted."""
+        `reclaim_expired`. `bytes` counts the previewed sizes of the folders deleted; a folder
+        moved out of the tree whose trash could not be deleted counts as `left`."""
         self._claim()
         try:
             plan = self._plan
@@ -413,8 +415,8 @@ class Reclaimer:
                 if name in fresh and delete_folder(tree, name, trash):
                     deleted += 1
                     size += measured
-                elif os.path.lexists(tree / name):
-                    left += 1
+                elif name in fresh or os.path.lexists(tree / name):
+                    left += 1  # still in the tree, or moved out but still on disk in the trash
             outcome = "partial" if left else "reclaimed"
             return {"outcome": outcome, "bytes": size, "deleted": deleted, "left": left}
 

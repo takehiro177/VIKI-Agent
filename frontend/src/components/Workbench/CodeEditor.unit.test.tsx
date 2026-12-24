@@ -719,6 +719,10 @@ describe("refusals", () => {
       "VIKI can't save this file.",
     ],
     [
+      ["path_too_long"],
+      "This path is too long for Windows to open. Use a shorter file name or folder.",
+    ],
+    [
       ["publication_busy", "recovery_required"],
       "A previous save of this file needs recovery. Restart VIKI Agent, or forget its record under Stopped saves.",
     ],

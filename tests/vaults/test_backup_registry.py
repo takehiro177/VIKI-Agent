@@ -85,14 +85,16 @@ async def test_a_registration_attempt_mid_copy_waits_until_the_backup_is_publish
 
     with ThreadPoolExecutor(max_workers=1) as workers:
 
-        def copy_while_registering(ref: str, source: Path, target: Path) -> Any:
+        def copy_while_registering(
+            ref: str, source: Path, target: Path, identity: tuple[int, int]
+        ) -> Any:
             nonlocal registration
             if registration is None:
                 registration = workers.submit(register_destination)
                 assert attempted.wait(0.05)
                 assert not committed.wait(0.05)
                 assert all(Path(w.root.display) != destination for w in kit.workspaces.list())
-            return copy(ref, source, target)
+            return copy(ref, source, target, identity)
 
         monkeypatch.setattr(service, "_copy", copy_while_registering)
         monkeypatch.setattr(osfs, "rename_no_replace", publish)

@@ -53,6 +53,7 @@ REASONS = (
     "changed",
     "in_use",
     "git_refused",
+    "protected_inside",
 )
 
 # The outcomes of a `decide` without a proof that a proof can change (to `merged` or

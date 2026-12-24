@@ -197,6 +197,124 @@ describe("NewWorktreeDialog", () => {
       expect(text).not.toContain(retired);
   });
 
+  describe("a name the server would refuse", () => {
+    const RULE =
+      "Use lowercase letters, digits, dots, dashes and underscores, up to 64 characters.";
+
+    test.each(["Fix Login Bug", "新機能", "fix login"])(
+      "%s keeps the dialog open with the hint, Create off and the typed text kept",
+      (name) => {
+        const props = open();
+        type("Name", name);
+        type("First message (not sent)", "a long first message the user typed");
+        expect(screen.getByText(RULE)).toBeTruthy();
+        expect(isOff(createButton())).toBe(true);
+        fireEvent.keyDown(screen.getByLabelText("Name"), { key: "Enter" });
+        click(createButton());
+        expect(props.onCreate).not.toHaveBeenCalled();
+        expect(props.onClose).not.toHaveBeenCalled();
+        expect((screen.getByLabelText("First message (not sent)") as HTMLInputElement).value).toBe(
+          "a long first message the user typed",
+        );
+      },
+    );
+
+    test("a suggestion is offered and takes the field", () => {
+      const props = open();
+      type("Name", "Fix Login Bug");
+      click(screen.getByRole("button", { name: "Use fix-login-bug" }));
+      expect((screen.getByLabelText("Name") as HTMLInputElement).value).toBe("fix-login-bug");
+      expect(screen.queryByText(RULE)).toBeNull();
+      click(createButton());
+      expect(props.onCreate).toHaveBeenCalledWith(APP, { name: "fix-login-bug" });
+    });
+
+    test.each(["a", "fix-login", "v1.2_x", "a".repeat(64), "x-"])(
+      "%s is a name the server takes, so there is no hint",
+      (name) => {
+        open();
+        type("Name", name);
+        expect(screen.queryByText(RULE)).toBeNull();
+        expect(isOff(createButton())).toBe(false);
+      },
+    );
+
+    test.each(["con", "nul", "com1", "aux.notes", "a..b", "fix.lock", "lpt9", "CON.txt"])(
+      "%s is refused as the server refuses it (a device name, two dots or a .lock end)",
+      (name) => {
+        const props = open();
+        type("Name", name);
+        expect(screen.getByText(RULE)).toBeTruthy();
+        expect(isOff(createButton())).toBe(true);
+        fireEvent.keyDown(screen.getByLabelText("Name"), { key: "Enter" });
+        click(createButton());
+        expect(props.onCreate).not.toHaveBeenCalled();
+        expect(props.onClose).not.toHaveBeenCalled();
+      },
+    );
+
+    test("a suggestion is never a name the server refuses", () => {
+      open();
+      type("Name", "Con");
+      expect(screen.queryByRole("button", { name: /^Use / })).toBeNull();
+      type("Name", "Fix Login.lock");
+      expect(screen.queryByRole("button", { name: /^Use / })).toBeNull();
+    });
+
+    test("the Use button sits on its own line, outside the line that holds the rule", () => {
+      open();
+      type("Name", "Fix Login Bug");
+      const button = screen.getByRole("button", { name: "Use fix-login-bug" });
+      const rule = screen.getByText(RULE);
+      expect(rule.contains(button)).toBe(false);
+      expect(button.parentElement).not.toBe(rule.parentElement);
+      expect(button.parentElement?.textContent).toBe("Use fix-login-bug");
+    });
+
+    test.each(["fix.", "-x", ".x"])("%s is refused, as the server refuses it", (name) => {
+      open();
+      type("Name", name);
+      expect(screen.getByText(RULE)).toBeTruthy();
+      expect(isOff(createButton())).toBe(true);
+    });
+  });
+
+  describe("a project removed while the dialog is open", () => {
+    const REMOVED = "This project was removed. Choose another one.";
+
+    test("Create is off and says so, and nothing is handed on", () => {
+      const props = {
+        onCreate: vi.fn(),
+        onClose: vi.fn(),
+      };
+      const both = [
+        { workspaceId: APP, name: "app" },
+        { workspaceId: SITE, name: "site" },
+      ];
+      const view = render(
+        <NewWorktreeDialog projects={both} start={{ workspaceId: APP }} {...props} />,
+      );
+      type("Name", "fix-login");
+      view.rerender(
+        <NewWorktreeDialog
+          projects={[{ workspaceId: SITE, name: "site" }]}
+          start={{ workspaceId: APP }}
+          {...props}
+        />,
+      );
+      expect(screen.getByRole("alert").textContent).toBe(REMOVED);
+      expect(isOff(createButton())).toBe(true);
+      click(createButton());
+      expect(props.onCreate).not.toHaveBeenCalled();
+      // Choosing the project that is left clears it.
+      type("Project", SITE);
+      expect(screen.queryByText(REMOVED)).toBeNull();
+      expect(isOff(createButton())).toBe(false);
+      click(createButton());
+      expect(props.onCreate).toHaveBeenCalledWith(SITE, { name: "fix-login" });
+    });
+  });
+
   describe("Also in", () => {
     const three = [
       { workspaceId: APP, name: "app" },

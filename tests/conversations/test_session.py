@@ -473,8 +473,8 @@ async def test_a_permission_card_round_trips_to_the_cli(tmp_path: Path) -> None:
     await actor.send("Use WebFetch on https://example.com")
     card = (await seen.until("permission.requested"))["data"]
     assert card["kind"] == "tool" and card["tool"] == "WebFetch"
-    # The rest only: the card prints the tool's name itself, in its own colour.
-    assert card["summary"] == "example.com"
+    # The request's own arguments: the card prints the tool's name itself, in its own colour.
+    assert card["summary"] == 'https://example.com\n{"prompt": "What is the page title?"}'
     assert actor.respond(card["tool_use_id"], PermissionAnswer(allow=False))
     assert not actor.respond(card["tool_use_id"], PermissionAnswer(allow=True))  # already answered
     await seen.until("turn.done")

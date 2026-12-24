@@ -42,6 +42,7 @@ export const OUTSIDE_REASONS = [
   "changed",
   "in_use",
   "pr_open",
+  "protected_inside",
   "unknown",
 ] as const;
 /** How a branch was proven merged: `pr` is a merged pull request, `git` is git alone. */

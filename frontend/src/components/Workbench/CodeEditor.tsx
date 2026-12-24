@@ -72,6 +72,7 @@ function editorCopy() {
       busy: "Another app is using this file. Close it, then save again.",
       tooLarge: "The saved file would be over 2 MiB, so it can't be saved.",
       invalid: "VIKI can't save this file.",
+      pathTooLong: "This path is too long for Windows to open. Use a shorter file name or folder.",
       recovery:
         "A previous save of this file needs recovery. Restart VIKI Agent, or forget its record under Stopped saves.",
       overloaded: "Saving is busy. Try again in a moment.",
@@ -101,6 +102,7 @@ const REFUSAL_GROUPS = new Map<string, RefusalGroup>([
   ["private_path", "invalid"],
   ["invalid_content", "invalid"],
   ["invalid_body", "invalid"],
+  ["path_too_long", "pathTooLong"],
   ["publication_busy", "recovery"],
   ["recovery_required", "recovery"],
   ["overloaded", "overloaded"],

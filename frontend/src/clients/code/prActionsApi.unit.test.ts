@@ -157,6 +157,7 @@ test("every refusal the server names keeps its code", async () => {
       "worktree_moved",
       "gh_timeout",
       "gh_failed",
+      "merge_unconfirmed",
       "overloaded",
       "unknown_worktree",
       "invalid_body",

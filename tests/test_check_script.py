@@ -44,7 +44,8 @@ PY_COMMANDS = [
     PYTEST_COMMAND,
 ]
 FE_COMMANDS = [
-    [NPM, "run", stage] for stage in ("lint", "typecheck", "test:docs", "test", "build", "e2e")
+    [NPM, "run", stage]
+    for stage in ("lint", "typecheck", "test:docs", "check:docs", "test", "build", "e2e")
 ]
 DESKTOP_COMMANDS = [[NPM, "run", stage] for stage in ("lint", "test")]
 
@@ -75,8 +76,12 @@ def _isolated_runner(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(check, "PYTEST_LASTFAILED", tmp_path / "lastfailed")
     monkeypatch.setattr(check, "_rerun", True)
     monkeypatch.delenv("PYTEST_ADDOPTS", raising=False)
-    FE_COMMANDS[3] = _unit_command(tmp_path / ".check" / "unit.json")
-    FE_COMMANDS[5] = _e2e_command(tmp_path / ".check" / "e2e.json")
+    # The private-word list is present unless a test says otherwise: no `[NOT RUN]` line.
+    words = tmp_path / ".private-words.json"
+    words.write_text("{}", encoding="utf-8")
+    monkeypatch.setattr(check, "_private_words_file", lambda: words)
+    FE_COMMANDS[4] = _unit_command(tmp_path / ".check" / "unit.json")
+    FE_COMMANDS[6] = _e2e_command(tmp_path / ".check" / "e2e.json")
 
 
 def _fake_runs(monkeypatch: pytest.MonkeyPatch, run) -> None:
@@ -643,7 +648,7 @@ def test_a_failed_unit_stage_reruns_only_its_failed_files_once(
     monkeypatch: pytest.MonkeyPatch,
     capsys,
 ) -> None:
-    cmd = FE_COMMANDS[3]
+    cmd = FE_COMMANDS[4]
     calls: list[list[str]] = []
 
     def run(command: list[str], cwd: Path) -> bool:
@@ -775,7 +780,7 @@ def test_a_unit_stage_that_reported_unhandled_errors_is_not_rerun(
 ) -> None:
     # Vitest exits 1 for unhandled errors even when every test passed and its JSON report does
     # not record them: a rerun of the one flaky file would pass and hide them.
-    cmd = FE_COMMANDS[3]
+    cmd = FE_COMMANDS[4]
     calls: list[list[str]] = []
 
     def run(command: list[str], cwd: Path) -> bool:
@@ -810,7 +815,7 @@ def test_a_unit_stage_whose_log_cannot_be_read_is_not_rerun(
 ) -> None:
     # Without its log nobody can say whether Vitest reported unhandled errors: no rerun, as for
     # a missing or unreadable report.
-    cmd = FE_COMMANDS[3]
+    cmd = FE_COMMANDS[4]
     calls: list[list[str]] = []
 
     def run(command: list[str], cwd: Path) -> bool:
@@ -899,7 +904,7 @@ def test_pytest_is_rerun_only_after_exit_1_and_a_list_this_run_wrote(
 def test_a_unit_stage_that_did_not_end_with_test_failures_is_not_rerun(
     code: int | None, monkeypatch: pytest.MonkeyPatch, capsys
 ) -> None:
-    cmd = FE_COMMANDS[3]
+    cmd = FE_COMMANDS[4]
     check.CHECK_DIR.mkdir(parents=True)
     (check.CHECK_DIR / "unit.json").write_text(_failed_unit_report(), encoding="utf-8")
     run = Mock(return_value=code)
@@ -934,9 +939,9 @@ def test_no_rerun_leaves_both_stages_failed_after_one_run(
 
     def run(cmd: list[str], cwd: Path) -> bool:
         calls.append(cmd)
-        if cmd == FE_COMMANDS[3]:
+        if cmd == FE_COMMANDS[4]:
             (check.CHECK_DIR / "unit.json").write_text(_failed_unit_report(), encoding="utf-8")
-        return cmd not in (PYTEST_COMMAND, FE_COMMANDS[3])
+        return cmd not in (PYTEST_COMMAND, FE_COMMANDS[4])
 
     _fake_runs(monkeypatch, run)
     assert check.main() == 1
@@ -1095,12 +1100,17 @@ def _dead_log(root: Path, files: tuple[str, ...], errors: int | None = None) -> 
 
 
 def _flaky(out: str) -> list[str]:
-    return [line for line in out.splitlines() if line.startswith("FLAKY")]
+    """The `FLAKY:` id lines; the release-rule line that follows three or more is not one."""
+    return [
+        line
+        for line in out.splitlines()
+        if line.startswith("FLAKY") and "tests failed once" not in line
+    ]
 
 
 def _rerun_command(*files: str) -> list[str]:
     return [
-        *FE_COMMANDS[5][:3],
+        *FE_COMMANDS[6][:3],
         "--",
         *files,
         "--no-file-parallelism",
@@ -1119,8 +1129,8 @@ def test_a_browser_test_that_fails_once_and_passes_alone_is_flaky(
     first = _e2e_report(frontend, {scroll: ["Scroll sticks", "Scroll jumps"], tabs: []}, (), slash)
     rerun = _e2e_report(frontend, missing=(projects,), slash=slash)
     calls = _fake_e2e(monkeypatch, (1, "FAIL scroll\n", first), (0, "ok\n", rerun))
-    assert check._run_stage(FE_COMMANDS[5], check.FRONTEND) is True
-    assert [cmd for cmd, _ in calls] == [FE_COMMANDS[5], _rerun_command(scroll, tabs)]
+    assert check._run_stage(FE_COMMANDS[6], check.FRONTEND) is True
+    assert [cmd for cmd, _ in calls] == [FE_COMMANDS[6], _rerun_command(scroll, tabs)]
     assert _flaky(capsys.readouterr().out) == [
         "FLAKY: frontend/e2e/scenarios/chat/scroll.test.ts > Scroll sticks,"
         " frontend/e2e/scenarios/chat/scroll.test.ts > Scroll jumps,"
@@ -1137,8 +1147,8 @@ def test_a_file_that_never_reported_passes_on_the_rerun_as_flaky(
     rerun = _e2e_report(frontend, missing=(scroll, tabs))
     log = _dead_log(frontend, (projects,))
     calls = _fake_e2e(monkeypatch, (1, log, first), (0, "ok\n", rerun))
-    assert check._run_stage(FE_COMMANDS[5], check.FRONTEND) is True
-    assert [cmd for cmd, _ in calls] == [FE_COMMANDS[5], _rerun_command(projects)]
+    assert check._run_stage(FE_COMMANDS[6], check.FRONTEND) is True
+    assert [cmd for cmd, _ in calls] == [FE_COMMANDS[6], _rerun_command(projects)]
     assert _flaky(capsys.readouterr().out) == [
         "FLAKY: frontend/e2e/scenarios/code/projects.test.ts"
     ]
@@ -1154,8 +1164,8 @@ def test_a_file_whose_tests_never_finished_is_rerun_though_its_entry_says_passed
     rerun = _e2e_report(frontend, missing=(scroll, tabs))
     log = _dead_log(frontend, (projects,))
     calls = _fake_e2e(monkeypatch, (1, log, first), (0, "ok\n", rerun))
-    assert check._run_stage(FE_COMMANDS[5], check.FRONTEND) is True
-    assert [cmd for cmd, _ in calls] == [FE_COMMANDS[5], _rerun_command(projects)]
+    assert check._run_stage(FE_COMMANDS[6], check.FRONTEND) is True
+    assert [cmd for cmd, _ in calls] == [FE_COMMANDS[6], _rerun_command(projects)]
     assert _flaky(capsys.readouterr().out) == [
         "FLAKY: frontend/e2e/scenarios/code/projects.test.ts"
     ]
@@ -1182,7 +1192,7 @@ def test_an_unhandled_error_that_a_dead_worker_does_not_explain_is_not_rerun(
     # it runs. Another unhandled error (a finished file's, a teardown's) would be lost.
     first = _e2e_report(frontend, shapes={E2E_FILES[1]: "pending"})
     calls = _fake_e2e(monkeypatch, (1, _dead_log(frontend, named, errors), first))
-    assert check._run_stage(FE_COMMANDS[5], check.FRONTEND) is False, why
+    assert check._run_stage(FE_COMMANDS[6], check.FRONTEND) is False, why
     assert len(calls) == 1
     out = capsys.readouterr().out
     assert "not rerun: an unhandled error is not explained by a dead worker" in out
@@ -1207,7 +1217,7 @@ def test_a_browser_rerun_whose_own_log_is_missing_leaves_the_stage_failed(
     first = _e2e_report(frontend, {scroll: ["Scroll sticks"]})
     rerun = _e2e_report(frontend, missing=E2E_FILES[1:])
     calls = _fake_e2e(monkeypatch, (1, "FAIL\n", first), (0, None, rerun))
-    assert check._run_stage(FE_COMMANDS[5], check.FRONTEND) is False
+    assert check._run_stage(FE_COMMANDS[6], check.FRONTEND) is False
     assert len(calls) == 2
 
 
@@ -1218,8 +1228,8 @@ def test_a_file_with_only_skipped_tests_is_finished_and_not_rerun(
     first = _e2e_report(frontend, {scroll: ["Scroll sticks"]}, shapes={tabs: "skipped"})
     rerun = _e2e_report(frontend, missing=E2E_FILES[1:])
     calls = _fake_e2e(monkeypatch, (1, "FAIL\n", first), (0, "ok\n", rerun))
-    assert check._run_stage(FE_COMMANDS[5], check.FRONTEND) is True
-    assert [cmd for cmd, _ in calls] == [FE_COMMANDS[5], _rerun_command(scroll)]
+    assert check._run_stage(FE_COMMANDS[6], check.FRONTEND) is True
+    assert [cmd for cmd, _ in calls] == [FE_COMMANDS[6], _rerun_command(scroll)]
 
 
 @pytest.mark.parametrize(
@@ -1255,7 +1265,7 @@ def test_a_browser_rerun_that_does_not_prove_the_file_leaves_the_stage_failed(
         rerun = _e2e_report(frontend, missing=E2E_FILES)
     log = BANNER if banner else "ok\n"
     calls = _fake_e2e(monkeypatch, (1, "FAIL\n", first), (rerun_code, log, rerun))
-    assert check._run_stage(FE_COMMANDS[5], check.FRONTEND) is False, reason
+    assert check._run_stage(FE_COMMANDS[6], check.FRONTEND) is False, reason
     assert len(calls) == 2
     assert _flaky(capsys.readouterr().out) == []
 
@@ -1266,7 +1276,7 @@ def test_an_unhandled_error_with_every_file_reported_is_not_rerun(
     # Not a dead worker: one failed test and an error Vitest's report does not record.
     first = _e2e_report(frontend, {E2E_FILES[0]: ["Scroll sticks"]})
     calls = _fake_e2e(monkeypatch, (1, f"FAIL\n{BANNER}", first))
-    assert check._run_stage(FE_COMMANDS[5], check.FRONTEND) is False
+    assert check._run_stage(FE_COMMANDS[6], check.FRONTEND) is False
     assert len(calls) == 1
     out = capsys.readouterr().out
     assert "not rerun: an unhandled error is not explained by a dead worker" in out
@@ -1294,7 +1304,7 @@ def test_a_browser_stage_without_a_usable_report_or_log_is_not_rerun(
     elif report == "fail":
         report = _e2e_report(frontend, {E2E_FILES[0]: ["Scroll sticks"]})
     calls = _fake_e2e(monkeypatch, (1, log, report))
-    assert check._run_stage(FE_COMMANDS[5], check.FRONTEND) is False
+    assert check._run_stage(FE_COMMANDS[6], check.FRONTEND) is False
     assert len(calls) == 1
 
 
@@ -1304,7 +1314,7 @@ def test_no_rerun_leaves_a_failed_browser_stage_after_one_run(
     monkeypatch.setattr(check, "_rerun", False)
     first = _e2e_report(frontend, {E2E_FILES[0]: ["Scroll sticks"]})
     calls = _fake_e2e(monkeypatch, (1, "FAIL\n", first))
-    assert check._run_stage(FE_COMMANDS[5], check.FRONTEND) is False
+    assert check._run_stage(FE_COMMANDS[6], check.FRONTEND) is False
     assert len(calls) == 1
 
 
@@ -1331,9 +1341,9 @@ def test_the_browser_rerun_runs_only_the_planned_files_in_its_own_evidence_folde
     first = _e2e_report(frontend, {scroll: ["Scroll sticks"]}, (projects,))
     rerun = _e2e_report(frontend, missing=(tabs,))
     calls = _fake_e2e(monkeypatch, (1, _dead_log(frontend, (projects,)), first), (0, "ok\n", rerun))
-    assert check._run_stage(FE_COMMANDS[5], check.FRONTEND) is True
+    assert check._run_stage(FE_COMMANDS[6], check.FRONTEND) is True
     (first_cmd, first_env), (rerun_cmd, rerun_env) = calls
-    assert first_cmd == FE_COMMANDS[5]
+    assert first_cmd == FE_COMMANDS[6]
     assert first_env is None
     assert rerun_cmd == _rerun_command(scroll, projects)
     assert rerun_env == {**before, "VIKI_E2E_EVIDENCE": evidence}
@@ -1346,7 +1356,7 @@ def test_a_browser_stage_that_did_not_end_with_test_failures_is_not_rerun(
 ) -> None:
     first = _e2e_report(frontend, {E2E_FILES[0]: ["Scroll sticks"]})
     calls = _fake_e2e(monkeypatch, (code, "FAIL\n", first))
-    assert check._run_stage(FE_COMMANDS[5], check.FRONTEND) is False
+    assert check._run_stage(FE_COMMANDS[6], check.FRONTEND) is False
     assert len(calls) == 1
     shown = "killed" if code is None else f"exit {code}"
     assert f"not rerun: the first run did not end with test failures ({shown})" in (
@@ -1360,7 +1370,7 @@ def test_the_browser_stage_writes_vitests_json_report_beside_the_default_reporte
     commands: list[list[str]] = []
     monkeypatch.setattr(check, "_run_stage", lambda cmd, cwd, stopped=None: commands.append(cmd))
     check._frontend_checks(NPM, ["e2e"])
-    assert commands == [FE_COMMANDS[5]]
+    assert commands == [FE_COMMANDS[6]]
 
 
 def test_the_disk_guard_watches_the_drive_of_pytests_temp_root(
@@ -1940,9 +1950,182 @@ def test_an_environment_a_stage_is_given_reaches_its_process_unchanged(
     monkeypatch.setattr(check.sys, "platform", "win32")
     monkeypatch.setattr(check.shutil, "disk_usage", _free(100))
     given = {"PATH": str(git / "cmd"), "VIKI_E2E_EVIDENCE": "test-results/e2e-evidence-rerun"}
-    for cmd in (FE_COMMANDS[5], PYTEST_COMMAND):
+    for cmd in (FE_COMMANDS[6], PYTEST_COMMAND):
         process = Mock(stdout=io.BytesIO(b""), returncode=0)
         popen = Mock(return_value=process)
         monkeypatch.setattr(check.subprocess, "Popen", popen)
         assert check._run_code(cmd, check.REPO, env=given) == 0
         assert popen.call_args.kwargs.get("env") == given
+
+
+# --- what this computer could not run, and the many-flaky rule ------------------------------
+
+SKIP_MESSAGES = [  # each is the message of a real skip in tests/
+    ("this account may not make symbolic links", "this account may not create symbolic links"),
+    (
+        "this account may not make symbolic links",
+        "Creating directory symlinks requires host privileges",
+    ),
+    (
+        "this account may not make symbolic links",
+        "symbolic links need Developer Mode or elevation here",
+    ),
+    ("this volume refuses junctions", "this volume refuses junctions"),
+    ("this volume refuses junctions", "directory junctions unavailable"),
+    ("this volume makes no 8.3 short names", "this volume makes no 8.3 short names"),
+    ("this volume makes no 8.3 short names", "this volume generates no 8.3 names"),
+    ("git is not available", "git is not available"),
+    ("a port is in use", "dedicated Magpie ports are in use"),
+    ("a port is in use", "port 8765 is in use (is VIKI Agent running?)"),
+    (
+        "this account may not make symbolic links",
+        "this account may not make file links (Windows needs a privilege)",
+    ),
+    ("no free drive letter for subst", "no free drive letter for subst"),
+    ("sh, node or bash is not on PATH", "no sh on PATH"),
+]
+SKIP_NOT_FOR_THE_COMPUTER = [  # real fixed skips: they skip on every machine of a platform
+    "junctions are Windows only",
+    "the POSIX mode bits",
+    "root bypasses the mode bits",
+    "POSIX symlink resolution",
+    "dangling symlinks are created here on POSIX",
+    "unprivileged symlinks need POSIX",
+    "symlinks need privileges on Windows",
+    "a dangling link needs symlink rights on Windows",
+    "a plain user cannot always create a symlink",
+    "git is not available, or not Windows (checks and previews run on Windows only)",
+    "git is not available, or not Windows (8.3 short names exist only on NTFS)",
+    "needs an NTFS junction; the POSIX symlink twin is test_vault_mutation_posix.py",
+    "8.3 short names are Windows only",
+]
+
+
+def _pytest_xml(*messages: str) -> str:
+    cases = "".join(
+        f'<testcase classname="t" name="n{i}"><skipped type="pytest.skip" message="{m}">'
+        "x</skipped></testcase>"
+        for i, m in enumerate(messages)
+    )
+    return f'<?xml version="1.0"?><testsuites><testsuite name="p">{cases}</testsuite></testsuites>'
+
+
+def _run_py(
+    monkeypatch: pytest.MonkeyPatch, junit: str | None, *flags: str, passes: bool = True
+) -> int:
+    """`check.py --py` with every stage faked; the pytest stage leaves `junit` in .check."""
+    monkeypatch.setattr(sys, "argv", ["check.py", "--py", "--no-rerun", *flags])
+
+    def run(cmd: list[str], cwd: Path) -> bool:
+        if (cmd is PYTEST_COMMAND or cmd[0] == "pytest") and junit is not None:
+            check.CHECK_DIR.mkdir(parents=True, exist_ok=True)
+            (check.CHECK_DIR / "pytest.xml").write_text(junit, encoding="utf-8")
+        return passes
+
+    _fake_runs(monkeypatch, run)
+    return check.main()
+
+
+@pytest.mark.parametrize(("reason", "message"), SKIP_MESSAGES)
+def test_a_real_computer_skip_message_is_named_in_the_not_run_line(
+    reason: str, message: str, monkeypatch: pytest.MonkeyPatch, capsys
+) -> None:
+    unrelated = SKIP_NOT_FOR_THE_COMPUTER[0]
+    assert _run_py(monkeypatch, _pytest_xml(message, message, unrelated)) == 0
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[-3:] == [
+        f"[NOT RUN] 2 tests skipped because of this computer: {reason} (2)",
+        "",
+        "All checks passed.",
+    ]
+
+
+@pytest.mark.parametrize("message", SKIP_NOT_FOR_THE_COMPUTER)
+def test_a_skip_that_is_not_about_this_computer_prints_nothing(
+    message: str, monkeypatch: pytest.MonkeyPatch, capsys
+) -> None:
+    assert _run_py(monkeypatch, _pytest_xml(message)) == 0
+    assert capsys.readouterr().out == "\nAll checks passed.\n"
+
+
+@pytest.mark.parametrize("junit", [None, "{not xml"])
+def test_a_missing_or_unreadable_junit_file_prints_nothing(
+    junit: str | None, monkeypatch: pytest.MonkeyPatch, capsys
+) -> None:
+    assert _run_py(monkeypatch, junit) == 0
+    assert capsys.readouterr().out == "\nAll checks passed.\n"
+
+
+def test_require_env_fails_when_a_test_was_skipped_for_this_computer(
+    monkeypatch: pytest.MonkeyPatch, capsys
+) -> None:
+    junit = _pytest_xml("git is not available")
+    assert _run_py(monkeypatch, junit, "--require-env") == 1
+    out = capsys.readouterr().out
+    assert "[NOT RUN] 1 tests skipped because of this computer: git is not available (1)" in out
+    assert out.endswith("FAILED: skipped for this computer\n")
+
+
+def test_require_env_passes_when_nothing_was_skipped_for_this_computer(
+    monkeypatch: pytest.MonkeyPatch, capsys
+) -> None:
+    assert _run_py(monkeypatch, _pytest_xml(SKIP_NOT_FOR_THE_COMPUTER[0]), "--require-env") == 0
+    assert capsys.readouterr().out == "\nAll checks passed.\n"
+
+
+def test_a_missing_private_word_list_prints_the_scan_line(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys
+) -> None:
+    monkeypatch.setattr(check, "_private_words_file", lambda: tmp_path / "absent.json")
+    assert _run_py(monkeypatch, None) == 0  # it never changes the exit code
+    assert capsys.readouterr().out.splitlines() == [
+        "[NOT RUN] the private-word scan is off: no .private-words.json",
+        "",
+        "All checks passed.",
+    ]
+
+
+def test_the_frontend_lane_runs_check_docs_right_after_test_docs() -> None:
+    assert check.FE_SCRIPTS[2:4] == ["test:docs", "check:docs"]
+    assert check.FE_SCRIPTS[-1] == "e2e"
+
+
+def _flaky_pytest(ids: list[str], monkeypatch: pytest.MonkeyPatch, capsys) -> list[str]:
+    def run(command: list[str], cwd: Path) -> bool:
+        if command is PYTEST_COMMAND:
+            check.PYTEST_LASTFAILED.write_text(json.dumps(dict.fromkeys(ids, True)), "utf-8")
+        return command is not PYTEST_COMMAND
+
+    _fake_runs(monkeypatch, run)
+    assert check._run_stage(PYTEST_COMMAND, check.REPO) is True
+    return capsys.readouterr().out.splitlines()
+
+
+def test_three_flaky_ids_print_the_release_rule(monkeypatch: pytest.MonkeyPatch, capsys) -> None:
+    lines = _flaky_pytest([f"tests/t.py::test_{n}" for n in range(3)], monkeypatch, capsys)
+    assert lines[-1] == (
+        "FLAKY: 3 tests failed once and passed alone. Many failures that pass alone usually mean"
+        " load or shared state. Rerun each alone three times before you merge (the release"
+        " gate's rule)."
+    )
+
+
+def test_two_flaky_ids_print_no_rule(monkeypatch: pytest.MonkeyPatch, capsys) -> None:
+    lines = _flaky_pytest([f"tests/t.py::test_{n}" for n in range(2)], monkeypatch, capsys)
+    assert [line for line in lines if line.startswith("FLAKY")] == [
+        "FLAKY: tests/t.py::test_0, tests/t.py::test_1"
+    ]
+
+
+def test_a_broken_private_word_list_is_still_just_present(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys
+) -> None:
+    """The scan line only asks whether the file is there; reading it must not raise."""
+    broken = tmp_path / "words.json"
+    broken.write_text("{not json", encoding="utf-8")
+    monkeypatch.undo()  # the fixture's stub off, so the real lookup runs
+    monkeypatch.setenv("VIKI_PRIVATE_WORDS", str(broken))
+    assert check._private_words_file() == broken
+    monkeypatch.setattr(check, "CHECK_DIR", tmp_path / ".check")
+    assert check._report_not_run(False) == []
+    assert "private-word" not in capsys.readouterr().out

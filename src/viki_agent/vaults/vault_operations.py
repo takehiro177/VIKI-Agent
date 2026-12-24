@@ -186,9 +186,10 @@ def _dump(steps: tuple[OperationStep, ...], operation_id: str | None = None) -> 
 def _load(raw: object, operation_id: str) -> tuple[OperationStep, ...]:
     try:
         steps = tuple(OperationStep(**item) for item in json.loads(raw))  # type: ignore[arg-type]
+        valid = _valid_steps(steps)
     except TypeError, ValueError:
         raise PublicationError("journal_corrupt", operation_id) from None
-    if not _valid_steps(steps):
+    if not valid:
         raise PublicationError("journal_corrupt", operation_id)
     return steps
 
@@ -363,6 +364,44 @@ class OperationJournal:
             raise PublicationError("journal_corrupt")
         return [self._row(row) for row in rows]
 
+    def scan(self, workspace_id: str | None) -> tuple[list[OperationRow], list[str]]:
+        """The readable rows and the ids of the unreadable ones, in `list_pending`'s order: one
+        vault's when `workspace_id` is given (matched on the raw column, so a row that cannot be
+        parsed still belongs to the vault it names), else every vault's. One bad row never hides
+        the others; it is answered by its id so it can be listed and forgotten. A row whose id
+        is not a string of at most 64 characters is skipped."""
+        where, args = (
+            ("", ()) if workspace_id is None else (" WHERE workspace_id=?", (workspace_id,))
+        )
+        with self._store._connection() as connection:
+            rows = connection.execute(
+                f"SELECT {','.join(_COLUMNS)} FROM vault_operations{where} "
+                f"ORDER BY created_at,operation_id LIMIT {MAX_LIVE_OPERATIONS + 1}",
+                args,
+            ).fetchall()
+        if len(rows) > MAX_LIVE_OPERATIONS:
+            raise PublicationError("journal_corrupt")
+        parsed: list[OperationRow] = []
+        unreadable: list[str] = []
+        for values in rows:
+            try:
+                parsed.append(self._row(values))
+            except PublicationError:
+                operation_id = values[0]
+                if isinstance(operation_id, str) and len(operation_id) <= 64:
+                    unreadable.append(operation_id)
+        return parsed, unreadable
+
+    def delete_unparsed(self, operation_id: str) -> None:
+        """Delete one row by id without reading it: its steps cannot be read, so no state is
+        checked and no recovery entry is re-armed (the entries it named wait for their sweep)."""
+        with self._store._connection(write=True) as connection:
+            deleted = connection.execute(
+                "DELETE FROM vault_operations WHERE operation_id=? RETURNING 1", (operation_id,)
+            ).fetchall()
+            if len(deleted) != 1:
+                raise PublicationError("recovery_required", operation_id)
+
     @staticmethod
     def _row(values: tuple[Any, ...]) -> OperationRow:
         operation_id, workspace_id, physical_id, revision, kind, request, raw, state = values[:8]
@@ -490,9 +529,12 @@ class RecoveryStore:
     def sweep(self, now: datetime) -> list[RecoveryEntry]:
         """Drop expired entries (file first, then row) that no operation row names, rows with
         no file and files with no row; answer the entries that remain, oldest first. One file
-        that cannot go is logged by id and left for the next sweep."""
+        that cannot go is logged by id and left for the next sweep. While any operation row
+        cannot be read (it may name a kept copy) nothing is removed and the sweep still answers.
+        """
         cutoff = _stamp(now)
         kept: list[RecoveryEntry] = []
+        holding = False
         with self._lock:
             self._ready()
             try:
@@ -525,7 +567,13 @@ class RecoveryStore:
                             continue
                         # Read under the write lock, so no row can come to name the entry
                         # between this check and its removal.
-                        if present and entry.recovery_id in self._named(connection):
+                        named, unreadable = self._named(connection)
+                        if unreadable:
+                            holding = True
+                            if present:
+                                kept.append(entry)
+                            continue
+                        if present and entry.recovery_id in named:
                             kept.append(entry)
                             continue
                         try:
@@ -538,11 +586,16 @@ class RecoveryStore:
                         connection.execute(
                             "DELETE FROM vault_recovery WHERE recovery_id=?", (entry.recovery_id,)
                         )
+                if not holding:
+                    with self._store._connection() as connection:
+                        holding = self._named(connection)[1]
                 with os.scandir(self.root) as found:
                     orphans = [
                         Path(item.path)
                         for item in found
-                        if item.name not in indexed and not item.is_dir(follow_symlinks=False)
+                        if not holding
+                        and item.name not in indexed
+                        and not item.is_dir(follow_symlinks=False)
                     ]
                 for orphan in orphans:
                     try:
@@ -608,18 +661,23 @@ class RecoveryStore:
         return self._from_row(row)
 
     @staticmethod
-    def _named(connection: sqlite3.Connection) -> set[str]:
+    def _named(connection: sqlite3.Connection) -> tuple[set[str], bool]:
         # A delete's remove step keeps its copy as `preimage`, and a restore's create step names
         # its source there; a row in any state holds its entry until it is reconciled or
-        # forgotten. A corrupt row raises `journal_corrupt`, so nothing is swept unread.
-        return {
-            step.preimage
-            for operation_id, raw in connection.execute(
-                "SELECT operation_id,steps FROM vault_operations"
-            )
-            for step in _load(raw, operation_id)
-            if step.preimage is not None
-        }
+        # forgotten. A row that cannot be read may name a copy too, so the flag says one was
+        # skipped and the sweep then removes nothing.
+        named: set[str] = set()
+        unreadable = False
+        for operation_id, raw in connection.execute(
+            "SELECT operation_id,steps FROM vault_operations"
+        ):
+            try:
+                steps = _load(raw, operation_id)
+            except PublicationError:
+                unreadable = True
+                continue
+            named.update(step.preimage for step in steps if step.preimage is not None)
+        return named, unreadable
 
     @staticmethod
     def _from_row(row: tuple[Any, ...]) -> RecoveryEntry:

@@ -129,7 +129,13 @@ async def _body(request: Request) -> tuple[int, str, bytes, str | None]:
 
 
 def _status(code: str) -> int:
-    if code in {"invalid_publication", "invalid_ref", "excluded_path", "invalid_content"}:
+    if code in {
+        "invalid_publication",
+        "invalid_ref",
+        "excluded_path",
+        "invalid_content",
+        "path_too_long",
+    }:
         return 400
     if code == "publication_too_large":
         return 413
@@ -195,6 +201,8 @@ def _failure(error: PublicationError | MutationError) -> Response:
             message = "This note is read-only or locked. Make it writable, then save again."
     elif code == "vault_recovery_required":
         message = "Another operation in this vault needs recovery first."
+    elif code == "path_too_long":
+        message = "This path is too long for Windows to open. Use a shorter note name or folder."
     else:
         message = "The note could not be saved."
     body: dict[str, Any] = {"error": {"code": code, "message": message}}

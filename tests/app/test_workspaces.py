@@ -11,14 +11,16 @@ import hashlib
 import inspect
 import json
 import os
+import shutil
 import sys
+import time
 import uuid
 from pathlib import Path
 from typing import Any
 
 import pytest
 
-from viki_agent import rails, winproc, workspaces
+from viki_agent import file_ids, rails, winproc, workspaces
 from viki_agent.code.code_files import PRIVATE_NAMES as CODE_PRIVATE_NAMES
 from viki_agent.code.code_files import PRIVATE_SUFFIXES
 from viki_agent.domain import CanonicalRoot, RootIdentity
@@ -393,7 +395,11 @@ def test_identity_dedupes_aliases_refuses_case_collisions_and_reattaches_moves(
     assert (again.workspace_id, created_again) == (first.workspace_id, False)
     assert len(service.list()) == 1
 
-    # An equal key with a different identity is a per-directory case difference, refused.
+    # An equal key with a different identity is a per-directory case difference, refused while
+    # the registered folder still resolves to its own identity (a folder made again at the
+    # same path is re-pointed instead: see the recreated-root tests).
+    live = first.root
+    monkeypatch.setattr(service, "current_root", lambda workspace: live)
     monkeypatch.setattr(os, "stat", fake_stat({"st_ino": 7}))
     with pytest.raises(WorkspaceError) as collision:
         service.register_existing(OTHER_COMMAND, str(root))
@@ -975,9 +981,18 @@ def test_a_failure_while_binding_protected_leaves_no_registration(
 def test_register_existing_cannot_bind_ordinary(tmp_path: Path) -> None:
     """The one binding the keyword offers is protected: no argument names a policy."""
     params = inspect.signature(WorkspaceService.register_existing).parameters
-    assert list(params) == ["self", "command_id", "raw_path", "bind_protected", "kind"]
+    assert list(params) == [
+        "self",
+        "command_id",
+        "raw_path",
+        "bind_protected",
+        "kind",
+        "confirm_recreated",  # the owner's word that a protected vault was deleted: no policy
+    ]
     assert params["bind_protected"].kind is inspect.Parameter.KEYWORD_ONLY
     assert params["kind"].kind is inspect.Parameter.KEYWORD_ONLY
+    assert params["confirm_recreated"].kind is inspect.Parameter.KEYWORD_ONLY
+    assert params["confirm_recreated"].default is False
     service = service_at(tmp_path)
     for name in ("asked", "plain", "bound"):
         (tmp_path / name).mkdir()
@@ -1192,7 +1207,7 @@ def test_trust_probes_a_code_folder_once_trusted_after_the_commit(
     commit. A vault moving to ordinary and a code row moving to protected still probe once,
     untrusted, before it."""
     seen: list[bool] = []
-    real = workspaces.probe_identity
+    real = workspaces.probe_git_identity  # the Git half of every identity probe
 
     def recorder(*args: Any, **kwargs: Any) -> Any:
         seen.append(kwargs.get("trusted", False))
@@ -1208,10 +1223,10 @@ def test_trust_probes_a_code_folder_once_trusted_after_the_commit(
         folder = tmp_path / f"folder{index}"
         folder.mkdir()
         workspace, _ = service.register_existing(COMMAND, str(folder), kind=kind)
-        monkeypatch.setattr(workspaces, "probe_identity", recorder)
+        monkeypatch.setattr(workspaces, "probe_git_identity", recorder)
         seen.clear()
         service.set_policy(COMMAND, workspace.workspace_id, 1, policy, ())
-        monkeypatch.setattr(workspaces, "probe_identity", real)
+        monkeypatch.setattr(workspaces, "probe_git_identity", real)
         assert seen == expected, (kind, policy)
 
 
@@ -1501,3 +1516,760 @@ def test_the_claude_home_claude_config_dir_names_is_denied(tmp_path: Path) -> No
         {"CLAUDE_CONFIG_DIR": "claude-work"}, data_dir=data_dir, home=home, install=install
     )
     assert len(relative) == len(deny) - 1
+
+
+# --- every spelling of a denied folder ----------------------------------------------------------
+
+
+def _outcome(call: Any) -> str:
+    try:
+        return f"admitted {call()}"
+    except WorkspaceError as exc:
+        return exc.code
+
+
+@windows_only
+def test_a_claude_home_behind_a_junction_is_denied_by_every_spelling(tmp_path: Path) -> None:
+    # A dotfile manager's layout: ~/.claude is a junction to the folder that really holds it.
+    home = tmp_path / "home"
+    home.mkdir()
+    real = tmp_path / "dotfiles" / "claude"
+    real.mkdir(parents=True)
+    make_junction(home / ".claude", real)
+    service = service_at(tmp_path)
+    outcomes = {
+        raw: _outcome(lambda raw=raw: service.canonicalise(raw).display)
+        for raw in (str(home / ".claude"), str(real), str(real.parent))
+    }
+    outcomes["register ~/.claude"] = _outcome(
+        lambda: service.register_existing(COMMAND, str(home / ".claude"))
+    )
+    # A new vault's destination is judged by `planned_key`, through the same deny set.
+    for raw in (home / ".claude" / "NewVault", real / "NewVault"):
+        outcomes[f"planned {raw}"] = _outcome(lambda raw=raw: service.planned_key(raw))
+    assert set(outcomes.values()) == {"denied_location"}, outcomes
+    assert service.list(kind=None) == []
+
+
+@windows_only
+def test_a_profile_behind_a_junction_still_denies_its_data_folder_and_homes(
+    tmp_path: Path,
+) -> None:
+    # A profile moved elsewhere with a junction left at its old path: USERPROFILE and
+    # LOCALAPPDATA keep the junction spelling.
+    real_home = tmp_path / "moved" / "user"
+    (real_home / "AppData" / "Local" / "viki-agent").mkdir(parents=True)
+    (real_home / ".claude").mkdir()
+    home = tmp_path / "home"
+    make_junction(home, real_home)
+    local = home / "AppData" / "Local"
+    service = WorkspaceService(
+        store_at(tmp_path),
+        env={"LOCALAPPDATA": str(local)},
+        data_dir=local / "viki-agent",
+        home=home,
+        install_dir=tmp_path / "install",
+        git_available=lambda: False,
+        hide_previews=lambda: False,
+    )
+    outcomes = {
+        raw: _outcome(lambda raw=raw: service.canonicalise(raw).display)
+        for raw in (
+            str(local / "viki-agent"),
+            str(home / ".claude"),
+            str(home),
+            str(real_home),
+            str(real_home / ".claude"),
+        )
+    }
+    assert set(outcomes.values()) == {"denied_location"}, outcomes
+
+
+@windows_only
+def test_a_claude_config_dir_behind_a_junction_denies_its_real_folder(tmp_path: Path) -> None:
+    real = tmp_path / "config-real"
+    real.mkdir()
+    link = tmp_path / "config-link"
+    make_junction(link, real)
+    deny = denied_roots(
+        {"CLAUDE_CONFIG_DIR": str(link)},
+        data_dir=tmp_path / "data",
+        home=tmp_path / "home",
+        install=tmp_path / "install",
+    )
+    with pytest.raises(WorkspaceError) as refused:
+        canonical_root(str(real), deny=deny)
+    assert (refused.value.code, refused.value.extra) == (
+        "denied_location",
+        {"denied": "claude_home"},
+    )
+
+
+@windows_only
+def test_a_data_dir_or_temp_named_by_an_8dot3_form_denies_its_long_form(tmp_path: Path) -> None:
+    long_data = tmp_path / "App Data Folder"
+    long_temp = tmp_path / "Temporary Files"
+    for each in (long_data, long_temp / "notes"):
+        each.mkdir(parents=True)
+    short_data, short_temp = short_path(long_data), short_path(long_temp)
+    if short_data == str(long_data) or short_temp == str(long_temp):
+        pytest.skip("this volume generates no 8.3 names")
+    deny = denied_roots(
+        {"TEMP": short_temp},
+        data_dir=Path(short_data),
+        home=tmp_path / "home",
+        install=tmp_path / "install",
+    )
+    outcomes = {
+        raw: _outcome(lambda raw=raw: canonical_root(raw, deny=deny))
+        for raw in (str(long_data), str(long_temp / "notes"), short_data)
+    }
+    assert set(outcomes.values()) == {"denied_location"}, outcomes
+
+
+@windows_only
+def test_contains_data_dir_finds_a_registration_through_a_junction(tmp_path: Path) -> None:
+    vault = tmp_path / "vault"
+    vault.mkdir()
+    service = service_at(tmp_path)
+    workspace, _ = service.register_existing(COMMAND, str(vault))
+    alias = tmp_path / "alias"
+    make_junction(alias, vault)
+    held = service.contains_data_dir(alias / "app-data")
+    assert held is not None and held.workspace_id == workspace.workspace_id
+
+
+@windows_only
+def test_the_deny_set_never_resolves_drive_roots_or_network_drives(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    resolved: list[str] = []
+    real = os.path.realpath
+
+    def recording(path: Any, *args: Any, **kwargs: Any) -> str:
+        resolved.append(str(path))
+        return real(path, *args, **kwargs)
+
+    monkeypatch.setattr(os.path, "realpath", recording)
+    denied_roots({}, data_dir=tmp_path / "data", home=tmp_path / "home", install=tmp_path / "i")
+    assert resolved and not any(len(path) <= 3 for path in resolved), resolved
+    # An entry on a mapped network drive is never followed: only its literal spelling counts.
+    resolved.clear()
+    monkeypatch.setattr(workspaces, "drive_type", lambda drive: 4)
+    deny = denied_roots(
+        {}, data_dir=tmp_path / "data", home=tmp_path / "home", install=tmp_path / "i"
+    )
+    assert resolved == []
+    assert {entry.key for entry in deny} >= {os.path.normcase(str(tmp_path / "data"))}
+
+
+def test_the_deny_set_is_read_once_per_service(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls: list[int] = []
+    real = workspaces.denied_roots
+
+    def counting(*args: Any, **kwargs: Any) -> Any:
+        calls.append(1)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(workspaces, "denied_roots", counting)
+    service = service_at(tmp_path)
+    assert service.deny() is service.deny()
+    assert len(calls) == 1
+    variable = "TEMP" if sys.platform == "win32" else "TMPDIR"
+    other = service_at(tmp_path, env={variable: str(tmp_path / "elsewhere")})
+    assert {entry.key for entry in other.deny()} != {entry.key for entry in service.deny()}
+
+
+# --- a protected vault that moved ---------------------------------------------------------------
+
+PROTECT = "33333333-3333-4333-8333-333333333333"
+TRUST = "44444444-4444-4444-8444-444444444444"
+
+
+def _protect(service: WorkspaceService, root: Path) -> str:
+    workspace, _ = service.register_existing(PROTECT, str(root), bind_protected=True)
+    assert workspace.policy == "protected"
+    return workspace.workspace_id
+
+
+def _trust(service: WorkspaceService, workspace_id: str) -> workspaces.Workspace:
+    inspection = service.inspect_policy(workspace_id)
+    return service.set_policy(
+        TRUST,
+        workspace_id,
+        inspection.policy_revision,
+        "ordinary",
+        inspection.acknowledgements_required,
+    )
+
+
+@pytest.mark.parametrize("outer_kind", ["vault", "code"])
+@pytest.mark.parametrize("leave_junction", [False, True])
+def test_a_folder_around_a_moved_protected_vault_is_refused(
+    tmp_path: Path, leave_junction: bool, outer_kind: workspaces.RowKind
+) -> None:
+    if leave_junction and sys.platform != "win32":
+        pytest.skip("junctions are Windows links")
+    private = tmp_path / "Private"
+    private.mkdir()
+    (private / "secret.md").write_text("mine", encoding="utf-8")
+    service = service_at(tmp_path)
+    protected_id = _protect(service, private)
+    outer = tmp_path / "Everything"
+    outer.mkdir()
+    private.rename(outer / "Private")  # same volume: the file index survives the move
+    if leave_junction:
+        make_junction(private, outer / "Private")
+        assert service.current_root(service.get(protected_id)) is not None
+    with pytest.raises(WorkspaceError) as refused:
+        service.register_existing(OTHER_COMMAND, str(outer), kind=outer_kind)
+    assert refused.value.code == "protected_overlap"
+    assert refused.value.extra["workspace_id"] == protected_id
+    assert [row.workspace_id for row in service.list(kind=None)] == [protected_id]
+    assert (outer / "Private" / "secret.md").read_text(encoding="utf-8") == "mine"
+
+
+def test_a_registered_folder_a_protected_vault_moved_into_cannot_be_trusted_or_chosen(
+    tmp_path: Path,
+) -> None:
+    private = tmp_path / "Private"
+    private.mkdir()
+    outer = tmp_path / "Everything"
+    outer.mkdir()
+    service = service_at(tmp_path)
+    protected_id = _protect(service, private)
+    registered, _ = service.register_existing(OTHER_COMMAND, str(outer))
+    private.rename(outer / "Private")
+
+    with pytest.raises(WorkspaceError) as trust:
+        _trust(service, registered.workspace_id)
+    assert (trust.value.code, trust.value.extra) == (
+        "protected_overlap",
+        {"workspace_id": protected_id},
+    )
+    with pytest.raises(WorkspaceError) as choose:
+        service.select(COMMAND, registered.workspace_id)
+    assert choose.value.code == "protected_overlap"
+    assert service.selected_id() is None
+    assert service.get(registered.workspace_id).policy == "existing_readonly"
+
+    # Opening the protected vault from its new place reattaches it, outer row or not: the
+    # protection follows the folder, and the outer row is then held back by its stored key.
+    reopened, created = service.register_existing(str(uuid.uuid4()), str(outer / "Private"))
+    assert (reopened.workspace_id, reopened.policy, created) == (protected_id, "protected", False)
+    assert reopened.root.display == str(outer / "Private")
+    inspection = service.inspect_policy(registered.workspace_id)
+    assert inspection.admissible["ordinary"] is False
+    assert inspection.admissible["reason"] == "protected_overlap"
+    assert protected_id in inspection.overlaps
+    with pytest.raises(WorkspaceError) as still:
+        _trust(service, registered.workspace_id)
+    assert still.value.code == "protected_overlap"
+
+
+@windows_only
+def test_the_trust_page_names_a_protected_vault_reached_through_a_junction(
+    tmp_path: Path,
+) -> None:
+    private = tmp_path / "Private"
+    private.mkdir()
+    outer = tmp_path / "Everything"
+    outer.mkdir()
+    service = service_at(tmp_path)
+    protected_id = _protect(service, private)
+    registered, _ = service.register_existing(OTHER_COMMAND, str(outer), kind="code")
+    private.rename(outer / "Private")
+    make_junction(private, outer / "Private")
+    inspection = service.inspect_policy(registered.workspace_id)
+    assert inspection.admissible == {
+        "ordinary": False,
+        "protected": True,
+        "reason": "protected_overlap",
+    }
+    assert inspection.overlaps == [protected_id]
+
+
+def _stale_protected(tmp_path: Path, service: WorkspaceService) -> str:
+    """A protected row whose folder is no longer at the registered path."""
+    lost = tmp_path / "Lost"
+    lost.mkdir()
+    protected_id = _protect(service, lost)
+    # Keep its file id allocated outside both search trees. A freshly created
+    # directory can otherwise inherit the id that the search is looking for.
+    lost.rename(tmp_path / "Elsewhere")
+    assert service.current_root(service.get(protected_id)) is None
+    return protected_id
+
+
+def _tree(root: Path, count: int) -> Path:
+    for index in range(count):
+        (root / f"d{index:03}").mkdir(parents=True)
+    return root
+
+
+def _counted_scandir(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    listed: list[str] = []
+    real = os.scandir
+
+    def counting(path: Any = ".") -> Any:
+        listed.append(str(path))
+        return real(path)
+
+    monkeypatch.setattr(os, "scandir", counting)
+    return listed
+
+
+def _cannot_ask(monkeypatch: pytest.MonkeyPatch) -> list[tuple[Any, ...]]:
+    """The file system cannot say where a folder is now, as on macOS and Linux or a Windows
+    volume without file ids. Returns the lookups asked."""
+    asked: list[tuple[Any, ...]] = []
+
+    def unknown(*args: Any) -> tuple[str, None]:
+        asked.append(args)
+        return "unknown", None
+
+    # Count the service's attempts on every platform. Only Windows goes
+    # through the volume-specific find_folder call.
+    monkeypatch.setattr(workspaces, "_look_up", unknown)
+    return asked
+
+
+def _counted_lookups(monkeypatch: pytest.MonkeyPatch) -> list[tuple[Any, ...]]:
+    asked: list[tuple[Any, ...]] = []
+    real = workspaces.find_folder
+
+    def counting(*args: Any) -> file_ids.Found:
+        asked.append(args)
+        return real(*args)
+
+    monkeypatch.setattr(workspaces, "find_folder", counting)
+    return asked
+
+
+def test_the_protected_search_stops_at_its_folder_bound(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    service = service_at(tmp_path)
+    _cannot_ask(monkeypatch)
+    protected_id = _stale_protected(tmp_path, service)
+    lost = service.get(protected_id).root.display
+    big = _tree(tmp_path / "big", 30)
+    small = _tree(tmp_path / "small", 3)
+    monkeypatch.setattr(workspaces, "MAX_PROTECTED_SEARCH_DIRS", 10)
+    listed = _counted_scandir(monkeypatch)
+    with pytest.raises(WorkspaceError) as unresolved:
+        service.register_existing(COMMAND, str(big))
+    # The refusal names the vault and its old path, and both ways out.
+    assert (unresolved.value.code, unresolved.value.extra) == (
+        "protected_unresolved",
+        {"workspace_id": protected_id, "name": "Lost", "path": lost},
+    )
+    assert unresolved.value.message == (
+        f"VIKI Agent can't tell whether this folder holds the protected vault Lost, which is no "
+        f"longer at {lost}. Open that vault from where it is now. If you deleted it, make a "
+        f"folder at {lost}, open it as a vault and confirm that it replaces the old one."
+    )
+    assert 0 < len(listed) <= 10
+    # A folder the search can finish is admitted: the lost vault is not inside it.
+    listed.clear()
+    admitted, created = service.register_existing(OTHER_COMMAND, str(small))
+    assert created and admitted.policy == "existing_readonly"
+    assert len(listed) == 4
+    # The way out the words give: a folder made at the old path, opened and confirmed.
+    Path(lost).mkdir()
+    again, created = service.register_existing(str(uuid.uuid4()), lost, confirm_recreated=True)
+    assert (again.workspace_id, again.policy, created) == (protected_id, "protected", False)
+    listed.clear()
+    project, created = service.register_existing(str(uuid.uuid4()), str(big))
+    assert created and project.policy == "existing_readonly"
+    assert listed == []
+
+
+def test_the_protected_search_stops_at_its_time_bound(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert (workspaces.MAX_PROTECTED_SEARCH_DIRS, workspaces.PROTECTED_SEARCH_S) == (20_000, 2.0)
+    service = service_at(tmp_path)
+    _cannot_ask(monkeypatch)
+    _stale_protected(tmp_path, service)
+    folder = _tree(tmp_path / "folder", 30)
+    ticks = iter(range(10_000))
+    monkeypatch.setattr(workspaces, "_clock", lambda: next(ticks) * 0.5)  # each look: 0.5 s
+    listed = _counted_scandir(monkeypatch)
+    with pytest.raises(WorkspaceError) as unresolved:
+        service.register_existing(COMMAND, str(folder))
+    assert unresolved.value.code == "protected_unresolved"
+    assert 0 < len(listed) <= 5  # 2 s at 0.5 s a folder, whatever the folder count
+    # The real clock and the real bound: the same search over 30 folders finishes at once.
+    monkeypatch.setattr(workspaces, "_clock", time.monotonic)
+    listed.clear()
+    started = time.monotonic()
+    assert workspaces._search_physical_ids(folder, frozenset({"0:1"})) == (None, True)
+    assert len(listed) == 31
+    assert time.monotonic() - started < workspaces.PROTECTED_SEARCH_S
+
+
+def test_the_search_never_runs_while_every_protected_row_on_the_drive_resolves(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    service = service_at(tmp_path)
+    store = service._store
+    resolving = tmp_path / "Kept"
+    resolving.mkdir()
+    _protect(service, resolving)
+    # A protected vault on a drive that is not plugged in: another device, never resolving.
+    away = tmp_path / "Away"
+    away.mkdir()
+    away_id = _protect(service, away)
+
+    def unplugged(current: Any, rows: Any) -> Any:
+        return {**current, "physical_id": "987654321:42"}
+
+    store.update_workspace(away_id, unplugged)
+    assert service.current_root(service.get(away_id)) is None
+    big = _tree(tmp_path / "big", 30)
+    monkeypatch.setattr(workspaces, "MAX_PROTECTED_SEARCH_DIRS", 1)
+    listed = _counted_scandir(monkeypatch)
+    workspace, created = service.register_existing(COMMAND, str(big))
+    assert created and workspace.policy == "existing_readonly"
+    _trust(service, workspace.workspace_id)
+    service.select(OTHER_COMMAND, workspace.workspace_id)
+    assert listed == []
+
+
+# --- a folder made again at its registered path -------------------------------------------------
+
+
+def _replace_folder(root: Path) -> None:
+    """Give the replacement its own file id before the original releases its id."""
+    replacement = root.with_name("Replacement")
+    replacement.mkdir()
+    shutil.rmtree(root)
+    replacement.rename(root)
+
+
+@pytest.mark.parametrize(
+    ("policy", "expected", "policy_step"),
+    [
+        ("existing_readonly", "existing_readonly", 0),
+        ("ordinary", "existing_readonly", 1),
+        ("protected", "protected", 0),
+    ],
+)
+def test_a_vault_folder_made_again_at_its_path_opens_again(
+    tmp_path: Path, policy: str, expected: str, policy_step: int
+) -> None:
+    root = tmp_path / "Notes"
+    root.mkdir()
+    (root / "a.md").write_text("x", encoding="utf-8")
+    service = service_at(tmp_path)
+    first, _ = service.register_existing(COMMAND, str(root), bind_protected=policy == "protected")
+    if policy == "ordinary":
+        first = _trust(service, first.workspace_id)
+    assert first.policy == policy
+    # Restored from a copy: the same path, a new directory.
+    _replace_folder(root)
+    (root / "a.md").write_text("x", encoding="utf-8")
+    assert service.current_root(service.get(first.workspace_id)) is None
+
+    # On Windows the file system says the old folder is gone; elsewhere a protected vault's
+    # place is taken only on the owner's confirmation.
+    confirm = policy == "protected" and sys.platform != "win32"
+    again, created = service.register_existing(OTHER_COMMAND, str(root), confirm_recreated=confirm)
+    assert (again.workspace_id, created, again.policy) == (first.workspace_id, False, expected)
+    assert again.policy_revision == first.policy_revision + policy_step
+    assert again.revision == first.revision + 1
+    assert again.root.physical_id != first.root.physical_id
+    assert service.current_root(again) == again.root
+    assert len(service.list(kind=None)) == 1
+
+
+# --- a protected vault keeps protecting its files wherever its folder is ------------------------
+
+
+def test_a_folder_made_again_where_a_protected_vault_moved_from_leaves_it_protected(
+    tmp_path: Path,
+) -> None:
+    private = tmp_path / "Private"
+    private.mkdir()
+    (private / "secret.md").write_text("mine", encoding="utf-8")
+    service = service_at(tmp_path)
+    protected_id = _protect(service, private)
+    physical_id = service.get(protected_id).root.physical_id
+    outer = tmp_path / "Everything"
+    outer.mkdir()
+    private.rename(outer / "Private")  # the real vault: same volume, same file id
+    private.mkdir()  # a fresh clone, a restore or an empty folder at the old path
+
+    with pytest.raises(WorkspaceError) as refused:
+        service.register_existing(OTHER_COMMAND, str(private))
+    assert refused.value.extra["workspace_id"] == protected_id
+    assert refused.value.extra["name"] == "Private"
+    if sys.platform == "win32":
+        # The file system says where the vault is now, and the refusal names that place.
+        now = canonical_root(str(outer / "Private"), deny=()).display
+        assert (refused.value.code, refused.value.extra["path"]) == ("protected_moved", now)
+        assert refused.value.message == (
+            f"The protected vault Private now lives at {now}. Open it from there, or move it "
+            "back before you use this path."
+        )
+        # The owner's confirmation never takes the place of a vault that is still there.
+        with pytest.raises(WorkspaceError) as confirmed:
+            service.register_existing(str(uuid.uuid4()), str(private), confirm_recreated=True)
+        assert confirmed.value.code == "protected_moved"
+    else:
+        assert refused.value.code == "protected_recreated"
+
+    # The moved vault keeps its protection: the folder around it is still refused.
+    with pytest.raises(WorkspaceError) as around:
+        service.register_existing(str(uuid.uuid4()), str(outer), kind="code")
+    assert around.value.code == "protected_overlap"
+    assert [place.physical_id for place in service.protected_places()] == [physical_id]
+    assert [row.workspace_id for row in service.list(kind=None)] == [protected_id]
+    assert (outer / "Private" / "secret.md").read_text(encoding="utf-8") == "mine"
+
+
+def _found_at(monkeypatch: pytest.MonkeyPatch, display: str) -> None:
+    """The lookup finds every unresolved protected row at `display` (nothing real is moved)."""
+
+    def look_up(row: Any) -> Any:
+        found = CanonicalRoot(
+            key=display.casefold(), display=display, physical_id=row["physical_id"], aliased=False
+        )
+        return "moved", found
+
+    monkeypatch.setattr(workspaces, "_look_up", look_up)
+
+
+@pytest.mark.parametrize(
+    ("place", "in_bin"),
+    [
+        (r"C:\$Recycle.Bin\S-1-5-21-1-2-3-1001\$R7DPXHW", True),
+        (r"d:\$RECYCLE.BIN\S-1-5-21-1-2-3-1001\$RABC", True),
+        (r"D:\Work\$Recycle.Bin\Notes", False),  # not directly under a drive root
+        (r"C:\Recycle Bin Notes\Private", False),
+    ],
+)
+def test_a_protected_vault_found_in_the_recycle_bin_is_refused_in_words_the_owner_can_act_on(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, place: str, in_bin: bool
+) -> None:
+    private = tmp_path / "Private"
+    private.mkdir()
+    service = service_at(tmp_path)
+    protected_id = _protect(service, private)
+    _replace_folder(private)
+    _found_at(monkeypatch, place)
+
+    with pytest.raises(WorkspaceError) as refused:
+        service.register_existing(OTHER_COMMAND, str(private))
+    assert refused.value.code == "protected_moved"
+    assert refused.value.extra["workspace_id"] == protected_id
+    assert refused.value.extra["path"] == place
+    if in_bin:
+        assert refused.value.extra["in_bin"] is True
+        assert refused.value.message == (
+            "The protected vault Private is in the Recycle Bin. Restore it, or empty the "
+            "Recycle Bin, then try again."
+        )
+    else:
+        assert "in_bin" not in refused.value.extra
+        assert refused.value.message == (
+            f"The protected vault Private now lives at {place}. Open it from there, or move it "
+            "back before you use this path."
+        )
+    # The owner's confirmation never takes the place of a vault that is still somewhere.
+    with pytest.raises(WorkspaceError) as confirmed:
+        service.register_existing(str(uuid.uuid4()), str(private), confirm_recreated=True)
+    assert confirmed.value.code == "protected_moved"
+
+
+def test_a_folder_around_a_protected_vault_in_the_recycle_bin_is_not_refused_for_holding_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    outer = tmp_path / "Everything"
+    private = outer / "Private"
+    private.mkdir(parents=True)
+    service = service_at(tmp_path)
+    _protect(service, private)
+    shutil.rmtree(private)
+    _found_at(monkeypatch, r"C:\$Recycle.Bin\S-1-5-21-1-2-3-1001\$R7DPXHW")
+
+    workspace, created = service.register_existing(OTHER_COMMAND, str(outer), kind="code")
+    assert created and workspace.policy == "existing_readonly"
+
+
+@windows_only
+def test_a_protected_vault_moved_three_levels_down_is_found_without_a_search(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    private = tmp_path / "Private"
+    private.mkdir()
+    outer = tmp_path / "Every Thing Long Name"
+    deep = outer / "l1" / "l2" / "l3"
+    deep.mkdir(parents=True)
+    service = service_at(tmp_path)
+    protected_id = _protect(service, private)
+    registered, _ = service.register_existing(OTHER_COMMAND, str(outer))
+    private.rename(deep / "Private")
+    junction = tmp_path / "jn"
+    make_junction(junction, outer / "l1")
+    listed = _counted_scandir(monkeypatch)
+    asked = _counted_lookups(monkeypatch)
+
+    [place] = service.protected_places()
+    now = canonical_root(str(deep / "Private"), deny=())
+    assert (place.workspace_id, place.located, place.current_key, place.current_display) == (
+        protected_id,
+        "moved",
+        now.key,
+        now.display,
+    )
+    assert len(asked) == 1
+    spellings = {
+        "plain": str(outer / "l1"),
+        "upper": str(outer / "l1").upper(),
+        "short": short_path(outer / "l1"),
+        "junction": str(junction),
+        "middle": str(outer / "l1" / "l2"),
+    }
+    outcomes = {
+        name: _outcome(
+            lambda raw=raw: service.register_existing(str(uuid.uuid4()), raw, kind="code")
+        )
+        for name, raw in spellings.items()
+    }
+    assert set(outcomes.values()) == {"protected_overlap"}, outcomes
+    with pytest.raises(WorkspaceError) as trust:
+        _trust(service, registered.workspace_id)
+    assert trust.value.code == "protected_overlap"
+    with pytest.raises(WorkspaceError) as choose:
+        service.select(COMMAND, registered.workspace_id)
+    assert choose.value.code == "protected_overlap"
+    assert listed == []  # found by its file id: no folder was listed
+
+
+@windows_only
+def test_a_deleted_protected_vault_blocks_nothing_and_its_path_opens_again_protected(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    private = tmp_path / "Private"
+    private.mkdir()
+    service = service_at(tmp_path)
+    protected_id = _protect(service, private)
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    private.rename(elsewhere / "Private")
+    shutil.rmtree(elsewhere / "Private")  # moved, then deleted
+    big = tmp_path / "big"
+    for index in range(21_000):
+        (big / f"p{index // 100:03}" / f"c{index % 100:02}").mkdir(parents=True)
+    listed = _counted_scandir(monkeypatch)
+    asked = _counted_lookups(monkeypatch)
+
+    project, created = service.register_existing(COMMAND, str(big), kind="code")
+    assert created and listed == []
+    # A launch-like check costs one lookup and no search.
+    asked.clear()
+    current = service.current_root(project)
+    assert current is not None
+    service.refuse_protected_overlap(
+        current.key,
+        physical_id=current.physical_id,
+        search=Path(current.display),
+        skip=project.workspace_id,
+    )
+    assert (len(asked), listed) == (1, [])
+
+    # A folder made again at the old path takes the row's place and stays protected.
+    private.mkdir()
+    again, created = service.register_existing(OTHER_COMMAND, str(private))
+    assert (again.workspace_id, again.policy, created) == (protected_id, "protected", False)
+    assert service.current_root(again) is not None
+    asked.clear()
+    _trust(service, project.workspace_id)
+    assert (asked, listed) == ([], [])
+
+
+@windows_only
+def test_a_protected_row_whose_drive_holds_another_volume_now_is_never_looked_up(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    away = tmp_path / "Away"
+    away.mkdir()
+    service = service_at(tmp_path)
+    away_id = _protect(service, away)
+    away.rmdir()
+
+    def other_volume(current: Any, rows: Any) -> Any:
+        index = current["physical_id"].partition(":")[2]
+        return {**current, "physical_id": f"987654321:{index}"}
+
+    service._store.update_workspace(away_id, other_volume)
+
+    def never(*args: Any) -> Any:
+        raise AssertionError("the volume was opened")
+
+    monkeypatch.setattr(file_ids, "_final_path_by_id", never)
+    [place] = service.protected_places()
+    assert (place.located, place.current_key) == ("unknown", None)
+    # An unplugged drive never blocks a folder on this one.
+    listed = _counted_scandir(monkeypatch)
+    folder = _tree(tmp_path / "folder", 3)
+    workspace, created = service.register_existing(COMMAND, str(folder))
+    assert created and workspace.policy == "existing_readonly"
+    assert listed == []
+
+
+def test_a_folder_made_again_at_a_protected_path_takes_its_place_only_on_confirmation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = tmp_path / "Notes"
+    root.mkdir()
+    service = service_at(tmp_path)
+    protected_id = _protect(service, root)
+    stored = service.get(protected_id).root.display
+    _replace_folder(root)
+    _cannot_ask(monkeypatch)
+
+    with pytest.raises(WorkspaceError) as refused:
+        service.register_existing(OTHER_COMMAND, str(root))
+    assert (refused.value.code, refused.value.extra) == (
+        "protected_recreated",
+        {"workspace_id": protected_id, "name": "Notes", "path": stored},
+    )
+    assert refused.value.message == (
+        "A protected vault, Notes, was registered at this path, and the folder here now is a "
+        "different one. If you moved that vault, open it from where it is now. If you deleted "
+        "it, confirm that this folder takes its place and stays protected."
+    )
+    assert service.current_root(service.get(protected_id)) is None
+
+    again, created = service.register_existing(str(uuid.uuid4()), str(root), confirm_recreated=True)
+    assert (again.workspace_id, again.policy, created) == (protected_id, "protected", False)
+    assert service.current_root(again) == again.root
+
+
+def test_the_lookup_runs_a_bounded_number_of_times_per_check(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert (workspaces.MAX_PROTECTED_LOOKUPS, workspaces.PROTECTED_LOOKUP_S) == (16, 0.5)
+    service = service_at(tmp_path)
+    roots = [tmp_path / f"Lost{i}" for i in range(workspaces.MAX_PROTECTED_LOOKUPS + 3)]
+    for lost in roots:
+        lost.mkdir()
+        service.register_existing(str(uuid.uuid4()), str(lost), bind_protected=True)
+    for lost in roots:
+        lost.rmdir()
+    asked = _cannot_ask(monkeypatch)
+    monkeypatch.setattr(workspaces, "_clock", lambda: 0.0)
+    places = service.protected_places()
+    assert len(asked) == workspaces.MAX_PROTECTED_LOOKUPS
+    assert {place.located for place in places} == {"unknown"}
+    # The time bound: once the budget has passed, no further row is looked up.
+    asked.clear()
+    ticks = iter(range(10_000))
+    monkeypatch.setattr(workspaces, "_clock", lambda: next(ticks) * workspaces.PROTECTED_LOOKUP_S)
+    service.protected_places()
+    assert len(asked) == 1

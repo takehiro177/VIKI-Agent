@@ -254,11 +254,25 @@ _EMPTY_TASKS = TaskFacts(
 )
 
 
+def _with_inline_tags(own: tuple[str, ...] | None, text: str) -> tuple[str, ...] | None:
+    """`own` (a note's frontmatter tags) then each inline tag written anywhere in `text`, once
+    each. `None` (unknown) stays `None`: the note is then held under any tag rule. The scan reads
+    the whole text it is given, frontmatter included, so a tag-like word there can over-hold,
+    which is the safe side."""
+    if own is None:
+        return None
+    return tuple(dict.fromkeys((*own, *inline_tags(text))))
+
+
 def _inbox_item(entry: NoteEntry, note: Note, at: datetime) -> InboxItem:
     display = note.display_metadata
     title = display.display_title if display is not None else None
     excerpt = _body_text(note.text)[:INBOX_EXCERPT_CHARS]
-    return InboxItem(entry.ref, title, stamp(at), excerpt, tags_of(note))
+    # The excerpt is cut, but the capture's tags come from its whole text (at most
+    # MAX_INBOX_NOTE_BYTES, checked before and after the read): a tag below the cut still holds it.
+    return InboxItem(
+        entry.ref, title, stamp(at), excerpt, _with_inline_tags(tags_of(note), note.text)
+    )
 
 
 def _inbox_facts(reader: VaultService, workspace_id: str, scan: ScanResult) -> InboxFacts:
@@ -274,6 +288,8 @@ def _inbox_facts(reader: VaultService, workspace_id: str, scan: ScanResult) -> I
     # them (rather than streaming through a heap) is cheap, and `items` below re-reads nothing.
     dated: list[tuple[datetime, NoteEntry, Note]] = []
     for entry in checked:
+        # A capture too large to scan for tags is never read and never used: it cannot be told
+        # clear of a Never send tag, so none of its text goes anywhere.
         if entry.bytes > MAX_INBOX_NOTE_BYTES:
             undated += 1
             continue
@@ -281,6 +297,9 @@ def _inbox_facts(reader: VaultService, workspace_id: str, scan: ScanResult) -> I
             note = reader.read(workspace_id, entry.ref)
         except VaultError:
             read_failed = True
+            continue
+        if note.byte_size > MAX_INBOX_NOTE_BYTES:  # grew since the scan: the same rule
+            undated += 1
             continue
         at = captured_at(note.frontmatter.get("captured"))
         if at is None:
@@ -317,10 +336,7 @@ def _task_overview_tags(
             missing = error.code == "missing_note" and not _listed(scan, ref)
             tags_by_slug[slug] = () if missing else None
             continue
-        own = tags_of(note)
-        tags_by_slug[slug] = (
-            own if own is None else tuple(dict.fromkeys((*own, *inline_tags(note.text))))
-        )
+        tags_by_slug[slug] = _with_inline_tags(tags_of(note), note.text)
     return tags_by_slug
 
 
@@ -378,17 +394,12 @@ def _task_facts(
                 read_failed = True
                 continue
             pairs.append((entry.ref, note.sha256))
-            own_tags = tags_of(note)  # joined with the overview's below, once the best are known
+            # The file's frontmatter tags, then each inline tag written anywhere in the file: one
+            # Never send tag holds every task and ticked line of the file, wherever it sits.
+            # Joined with the overview's below, once the best are known.
+            own_tags = _with_inline_tags(tags_of(note), note.text)
             ticked_lines = parse_ticked(note.text)  # same read as above: never a second open
-            # TickedFile's own tags also gain the file's inline tags (an inline never-send tag
-            # may sit on some other line than the ticked ones, which TickedFile's own evidence
-            # excerpt is too short to reach); TaskItem's `own_tags` above is left as it is, since
-            # its own excerpt is the task's own line, whose inline tags state already reads.
-            ticked_tags = (
-                own_tags
-                if own_tags is None
-                else tuple(dict.fromkeys((*own_tags, *inline_tags(note.text))))
-            )
+            ticked_tags = own_tags
             ticked.append(
                 TickedFile(
                     entry.ref,
@@ -489,7 +500,7 @@ def read_goals(reader: VaultService, workspace_id: str, scan: ScanResult) -> tup
             Goal(
                 note.ref,
                 display.display_title,
-                tags_of(note),
+                _with_inline_tags(tags_of(note), note.text),
                 None if scan.partial else _instant(newest.get(slug)),
             )
         )

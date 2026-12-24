@@ -39,7 +39,8 @@ Or open its **Note actions** menu to attach an excerpt to your message, or for *
 Archived notes move under `archive/` and can be moved back.
 Deleting a note creates a recovery copy when there's room, restorable for 30 days while that copy lasts.
 Select **Save note** to write your change.
-If the note changed elsewhere first, saving stops and your draft stays so you don't lose it.
+If the note changed elsewhere first, saving stops, your draft stays, and the version on disk is shown beside it. Choose **Use this version** or **Keep my draft**, then save again.
+A note with invisible control characters can't be saved until you remove them; **Remove them** does it for you.
 The `bot-memory/` folder is read-only here; it holds notes Bots saved with Claude Code's auto memory, which Bots don't use. **Recovery** and **Memory** sit at the end of the page; Recovery opens by itself when a save or note operation did not finish.
 
 ## A protected vault

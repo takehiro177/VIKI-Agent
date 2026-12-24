@@ -66,6 +66,8 @@ STATUS = {
         ),
         409,
     ),
+    # The merge was sent; the read after it failed, like `gh_failed`.
+    "merge_unconfirmed": 503,
 }
 MESSAGES = {
     **pulls_api.MESSAGES,
@@ -79,6 +81,9 @@ MESSAGES = {
     "merge_refused": _REFUSED,
     "gh_timeout": "GitHub didn't answer in time. Refresh to see whether it went through.",
     "gh_failed": "The GitHub CLI (gh) didn't finish. Refresh to see whether it went through.",
+    "merge_unconfirmed": (
+        "The merge was sent, but VIKI couldn't read the result. Refresh to see whether it finished."
+    ),
 }
 
 

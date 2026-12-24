@@ -15,6 +15,40 @@ import "./Projects.css";
 /** The server caps a name at 64 characters (the `invalid_name` refusal). */
 const NAME_MAX = 64;
 
+/** The server's rule for a worktree name (`worktrees.valid_name`): it starts with a lowercase
+ * letter or digit, does not end in a dot, has no `..` and no `.lock` end, and its part before the
+ * first dot is not a Windows device name (`con`, `com1`; any letter case). A name outside it is
+ * stopped here, where the typed text is still on screen. */
+const NAME_RULE = /^[a-z0-9](?:[a-z0-9._-]{0,62}[a-z0-9_-])?$/;
+const DEVICE_NAMES = new Set([
+  "CON",
+  "PRN",
+  "AUX",
+  "NUL",
+  ...Array.from({ length: 9 }, (_, i) => `COM${i + 1}`),
+  ...Array.from({ length: 9 }, (_, i) => `LPT${i + 1}`),
+]);
+
+function nameOk(name: string): boolean {
+  return (
+    NAME_RULE.test(name) &&
+    !name.includes("..") &&
+    !name.endsWith(".lock") &&
+    !DEVICE_NAMES.has((name.split(".")[0] ?? "").toUpperCase())
+  );
+}
+
+/** The nearest name the rule takes ("Fix Login Bug" is "fix-login-bug"), or null when none is left. */
+function suggestion(name: string): string | null {
+  const fixed = name
+    .toLowerCase()
+    .replace(/[^a-z0-9._-]+/g, "-")
+    .replace(/^[^a-z0-9]+/, "")
+    .slice(0, NAME_MAX)
+    .replace(/\.+$/, "");
+  return fixed !== name && nameOk(fixed) ? fixed : null;
+}
+
 /** One task makes trees in at most 8 projects: the chosen one and 7 others (`rootsApi.startTask`). */
 const MAX_OTHERS = 7;
 
@@ -69,7 +103,13 @@ export function NewWorktreeDialog({
   const dialogRef = useRef<HTMLDivElement>(null);
   const nameRef = useRef<HTMLInputElement>(null);
   const headingId = useId();
-  const ids = { project: useId(), name: useId(), purpose: useId(), message: useId() };
+  const ids = {
+    project: useId(),
+    name: useId(),
+    rule: useId(),
+    purpose: useId(),
+    message: useId(),
+  };
   useModalFocus({
     active: true,
     dialogRef,
@@ -100,7 +140,16 @@ export function NewWorktreeDialog({
     });
   }
 
-  const ready = workspaceId !== "" && name.trim() !== "" && (!fromBranch || branch.trim() !== "");
+  // The chosen project can be removed while the dialog is open: nothing is made until another is chosen.
+  const removed = workspaceId !== "" && chosenProject === undefined;
+  const typed = name.trim();
+  const nameRefused = typed !== "" && !nameOk(typed);
+  const fixed = nameRefused ? suggestion(typed) : null;
+  const ready =
+    chosenProject !== undefined &&
+    typed !== "" &&
+    !nameRefused &&
+    (!fromBranch || branch.trim() !== "");
 
   function create(): void {
     if (!ready) return;
@@ -130,15 +179,25 @@ export function NewWorktreeDialog({
         <label htmlFor={ids.project}>{t("projects.new.project")}</label>
         <select
           id={ids.project}
-          value={workspaceId}
+          value={removed ? "" : workspaceId}
           onChange={(event) => chooseProject(event.target.value)}
         >
+          {removed ? (
+            <option value="" disabled>
+              {t("projects.new.choose_project")}
+            </option>
+          ) : null}
           {projects.map((project) => (
             <option key={project.workspaceId} value={project.workspaceId}>
               {project.name}
             </option>
           ))}
         </select>
+        {removed ? (
+          <p role="alert" className="projects-dialog-choice">
+            {t("projects.new.project_removed")}
+          </p>
+        ) : null}
         <label htmlFor={ids.name}>{t("projects.new.name")}</label>
         <input
           id={ids.name}
@@ -146,6 +205,8 @@ export function NewWorktreeDialog({
           value={name}
           maxLength={NAME_MAX}
           placeholder={t("projects.new.name_hint")}
+          aria-invalid={nameRefused}
+          aria-describedby={nameRefused ? ids.rule : undefined}
           onChange={(event) => setName(event.target.value)}
           onKeyDown={(event) => {
             if (event.key !== "Enter" || isComposingKeydown(event.nativeEvent)) return;
@@ -153,6 +214,20 @@ export function NewWorktreeDialog({
             create();
           }}
         />
+        {nameRefused ? (
+          <>
+            <p id={ids.rule} className="projects-dialog-choice">
+              {t("projects.new.name_rule")}
+            </p>
+            {fixed !== null ? (
+              <div>
+                <button type="button" className="btn txt sm" onClick={() => setName(fixed)}>
+                  {tf("projects.new.name_use", { name: fixed })}
+                </button>
+              </div>
+            ) : null}
+          </>
+        ) : null}
         <fieldset className="projects-dialog-start">
           <legend>{t("projects.new.start_from")}</legend>
           <label className="projects-dialog-choice">

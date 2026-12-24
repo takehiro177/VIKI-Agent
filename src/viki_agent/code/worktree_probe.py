@@ -2,8 +2,9 @@
 
 `inspect` reads real Git state and walks the tree to build a `worktree_rules.Facts`; it never
 raises, fails closed to the all-false, zero `Facts()` ("unreadable") on any Git or parse failure,
-so a cleanup decision never trusts a partial guess. `has_process_inside` is the per-OS "is
-anything using this folder" check the sweep's act phase runs before it renames a tree aside.
+so a cleanup decision never trusts a partial guess. `git_keep` is the Git half alone, without the
+walk, for the window's Remove of a clean tree. `has_process_inside` is the per-OS "is anything
+using this folder" check the sweep's act phase runs before it renames a tree aside.
 
 New modules import neither `worktrees` nor `code_checkout` (an import cycle), so the in-progress
 markers `code_checkout._IN_PROGRESS` names are duplicated here as `_IN_PROGRESS`; a test imports
@@ -22,11 +23,12 @@ import sys
 import time
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Literal
 
 from viki_agent import osfs, winproc
 from viki_agent.code.code_files import CodeError
 from viki_agent.code.code_git import CodeGit, StatusRecord, chunks, status_records
-from viki_agent.code.worktree_archive import LONG_PATHS
+from viki_agent.code.worktree_archive import LONG_PATHS, tracked_differences
 from viki_agent.code.worktree_rules import MAX_WALK_ENTRIES, WALK_TIMEOUT_S, Facts
 
 # `code_checkout._IN_PROGRESS`, duplicated to avoid importing a module that imports `worktrees`.
@@ -173,6 +175,45 @@ def _hidden(git: CodeGit, tree: Path) -> bool:
     return hidden
 
 
+def git_keep(
+    git: CodeGit, tree: Path, *, detached: bool
+) -> Literal["in_progress", "hidden_changes", "worktree_refs", "unpushed"] | None:
+    """Why a clean tree still holds work `git status` does not show, from Git's answers alone
+    (no walk, so a sparse checkout stays cheap and removable), or None: the first of
+    `in_progress` (a merge, rebase, cherry-pick or revert marker), `hidden_changes` (an
+    assume-unchanged entry, or a skip-worktree one whose file is on disk: one that is not is a
+    sparse checkout), `worktree_refs` (a per-worktree, bisect or rewritten ref, which lives in
+    the admin folder Git deletes with the tree) and, only for a `detached` HEAD, `unpushed`
+    (commits on it no branch, tag or remote-tracking ref holds). Malformed output raises
+    `ValueError`; Git's refusals propagate."""
+    markers = _git_paths(git, tree)[-len(_IN_PROGRESS) :]
+    if any(os.path.lexists(tree / marker) for marker in markers):
+        return "in_progress"
+    sparse: set[str] = set()
+    raw = git.output(tree, *LONG_PATHS, "ls-files", "-z", "-v")
+    for record in raw.split("\0"):
+        if not record:
+            continue
+        if record[1:2] != " " or not record[2:]:
+            raise ValueError("malformed ls-files -v record")
+        tag = record[0]
+        if tag.islower() or (tag == "S" and os.path.lexists(_long(tree / record[2:]))):
+            return "hidden_changes"
+        if tag == "S":
+            sparse.add(record[2:])
+    refs = git.output(
+        tree, "for-each-ref", "--format=%(refname)", "refs/worktree/", "refs/bisect/",
+        "refs/rewritten/",
+    )  # fmt: skip
+    if refs.strip():
+        return "worktree_refs"
+    if detached and _unpushed(git, tree, None) > 0:
+        return "unpushed"
+    if tracked_differences(git, tree, "HEAD") - sparse:
+        return "hidden_changes"
+    return None
+
+
 def _filtered(git: CodeGit, tree: Path, records: tuple[StatusRecord, ...]) -> bool:
     """Whether an archive could not hold `tree` as it is, because Git runs there without a
     filter driver (`CodeGit.unfiltered`): one that rewrites files on checkout, where any file
@@ -222,19 +263,7 @@ def _reparse(info: os.stat_result) -> bool:
     )
 
 
-def _long(path: Path | str) -> str:
-    """`path` as the walk's OS calls take it: on Windows its absolute `\\\\?\\` form, so a path
-    past MAX_PATH (a deep `node_modules`) lists and stats with LongPathsEnabled off; elsewhere
-    the path as it is."""
-    raw = os.fspath(path)
-    if sys.platform != "win32" or raw.startswith("\\\\?\\"):
-        return raw
-    full = os.path.abspath(raw)
-    if full.startswith("\\\\.\\"):
-        return full
-    if full.startswith("\\\\"):
-        return "\\\\?\\UNC\\" + full[2:]
-    return "\\\\?\\" + full
+_long = osfs.long_path
 
 
 def _walk(root: Path) -> tuple[int | None, datetime, bool]:

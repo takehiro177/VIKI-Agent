@@ -84,12 +84,13 @@ def _envelope_id(frame: dict[str, Any]) -> str:
     return identity
 
 
-def _remember(seen: set[str], key: str) -> bool:
+def _remember(seen: dict[str, None], key: str) -> bool:
+    """Record a key in a rolling window; the oldest key leaves when the window is full."""
     if key in seen:
         return False
-    if len(seen) >= _DEDUP_LIMIT:
-        raise ValueError("dedup_exhausted")
-    seen.add(key)
+    while len(seen) >= max(_DEDUP_LIMIT, 1):
+        del seen[next(iter(seen))]
+    seen[key] = None
     return True
 
 
@@ -102,7 +103,7 @@ async def _envelope(
     socket: Any,
     frame: dict[str, Any],
     binding: RemoteBinding,
-    seen: set[str],
+    seen: dict[str, None],
     cutoff: int | None,
 ) -> RemotePost | None:
     identity = _envelope_id(frame)
@@ -149,7 +150,7 @@ async def _envelope(
     return post if cutoff is not None and post.created_ms >= cutoff else None
 
 
-async def _authenticate(socket: Any, binding: RemoteBinding, seen: set[str]) -> None:
+async def _authenticate(socket: Any, binding: RemoteBinding, seen: dict[str, None]) -> None:
     while True:
         frame = _object(await socket.recv())
         if frame.get("type") == "hello":
@@ -160,7 +161,7 @@ async def _authenticate(socket: Any, binding: RemoteBinding, seen: set[str]) -> 
         await _envelope(socket, frame, binding, seen, None)
 
 
-async def _discard_buffered(socket: Any, binding: RemoteBinding, seen: set[str]) -> None:
+async def _discard_buffered(socket: Any, binding: RemoteBinding, seen: dict[str, None]) -> None:
     while True:
         try:
             # Safe public recv cancellation consumes buffered frames without waiting for new ones.
@@ -215,7 +216,7 @@ async def posted(
             logger=_QUIET_LOGGER,
         ) as socket:
             try:
-                seen: set[str] = set()
+                seen: dict[str, None] = {}
                 async with asyncio.timeout(AUTH_DEADLINE_S):
                     await _authenticate(socket, binding, seen)
                     cutoff = await fresh_cutoff()

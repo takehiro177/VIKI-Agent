@@ -18,6 +18,7 @@ export function CodeRecovery({
 }) {
   const [rows, setRows] = useState<VaultRecoveryStatus[]>([]);
   const [failed, setFailed] = useState(false);
+  const [readFailed, setReadFailed] = useState(false);
   const readTarget = useRef<{ recovery: CodeRecoveryApi; workspaceId: string } | null>(null);
   const readCall = useRef<AbortController | null>(null);
 
@@ -30,11 +31,15 @@ export function CodeRecovery({
     return target.recovery.list(controller.signal).then(
       (list) => {
         if (!controller.signal.aborted) {
+          setReadFailed(false);
           setRows(list.filter((r) => r.workspace_id === target.workspaceId));
         }
       },
       () => {
-        if (!controller.signal.aborted) setRows([]);
+        if (!controller.signal.aborted) {
+          setRows([]);
+          setReadFailed(true);
+        }
       },
     );
   }
@@ -44,6 +49,7 @@ export function CodeRecovery({
     readTarget.current = { recovery, workspaceId };
     setRows([]);
     setFailed(false);
+    setReadFailed(false);
     void read();
     return () => {
       readTarget.current = null;
@@ -70,6 +76,16 @@ export function CodeRecovery({
     await read();
   }
 
+  if (readFailed && rows.length === 0) {
+    return (
+      <section className="code-recovery">
+        <p role="alert">Couldn't read the recovery state.</p>
+        <button type="button" className="btn txt sm" onClick={() => void read()}>
+          Retry
+        </button>
+      </section>
+    );
+  }
   if (rows.length === 0) return null;
   return (
     <section className="code-recovery">

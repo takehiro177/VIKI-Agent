@@ -31,7 +31,8 @@ const CHOICE_CONFIRM: Record<ResolveChoice, string> = {
   drop_previous:
     "This deletes the previous version (the backup) of this save. This can't be undone.",
 };
-const KIND_LABEL: Record<OperationKind, string> = {
+const KIND_LABEL: Record<OperationKind | "unreadable", string> = {
+  unreadable: "Unreadable record",
   rename: "Rename",
   move: "Move",
   archive: "Archive",
@@ -64,7 +65,9 @@ const REFUSALS: Record<string, string> = {
   unknown_publication: "This record has already been handled. The list has been refreshed.",
   unknown_operation: "This record has already been handled. The list has been refreshed.",
   unsupported_filesystem: "This vault's drive can't save here.",
+  path_too_long: "That location's path is too long for Windows. Restore it to a shorter folder.",
 };
+const LOAD_ERROR = "Couldn't read the recovery list.";
 // A 200 answer that is not "done": the restore did not happen, and the sentence says why.
 const notDone = ({ status, reason }: OperationOutcome): string =>
   status === "conflict"
@@ -113,32 +116,38 @@ export function RecoveryPanel({
   const [stuck, setStuck] = useState<StuckOperation[]>([]);
   const [confirmingStuck, setConfirmingStuck] = useState<string | null>(null);
   const [handled, setHandled] = useState<readonly string[]>([]);
+  // A failed read is not an empty list: it says so and offers a retry.
+  const [loadError, setLoadError] = useState(false);
+  const [retries, setRetries] = useState(0);
   // A restore's command id per entry, kept only while its outcome is unknown, so a retry replays
   // the server's real answer; a definitive answer drops it, since the server remembers it per id.
   const commands = useRef(new Map<string, string>());
 
   useEffect(() => {
     void refreshKey;
+    void retries;
     const controller = new AbortController();
     setEntries(null);
+    setLoadError(false);
     api
       .recovery(workspaceId, controller.signal)
       .then((list) => {
         setEntries(list.entries);
         setStuck(list.stuck);
       })
-      .catch((error: unknown) => {
+      .catch(() => {
         if (controller.signal.aborted) return;
         setEntries([]);
-        setMessage(refusal(error));
+        setLoadError(true);
       });
     return () => controller.abort();
-  }, [api, workspaceId, refreshKey]);
+  }, [api, workspaceId, refreshKey, retries]);
 
   async function reload() {
     const list = await api.recovery(workspaceId);
     setEntries(list.entries);
     setStuck(list.stuck);
+    setLoadError(false);
   }
 
   async function run(work: () => Promise<void>) {
@@ -235,6 +244,14 @@ export function RecoveryPanel({
 
   return (
     <section className="recovery-panel" aria-label="Recovery">
+      {loadError ? (
+        <p role="alert">
+          {LOAD_ERROR}{" "}
+          <button type="button" className="btn alt sm" onClick={() => setRetries((n) => n + 1)}>
+            Retry
+          </button>
+        </p>
+      ) : null}
       {forgetOnly ? (
         <p className="recovery-meta">
           The vault's folder can't be opened, so this can only clear the app's records. The vault's
@@ -244,7 +261,7 @@ export function RecoveryPanel({
         <>
           <h3>Deleted notes</h3>
           {entries === null ? <Loading announce={false}>Loading…</Loading> : null}
-          {entries !== null && deleted.length === 0 ? (
+          {entries !== null && !loadError && deleted.length === 0 ? (
             <p>There are no deleted notes to restore.</p>
           ) : null}
           <ul>
@@ -319,12 +336,14 @@ export function RecoveryPanel({
         ))}
       </ul>
       <h3>Unfinished operations</h3>
-      {stuck.length === 0 ? <p>There are no unfinished operations.</p> : null}
+      {stuck.length === 0 && !loadError ? <p>There are no unfinished operations.</p> : null}
       <ul>
         {stuck.map((op) => (
           <li key={op.operation_id}>
             <span>{KIND_LABEL[op.kind]}</span>
-            <span className="recovery-ref">{op.paths.join(" → ")}</span>
+            <span className="recovery-ref">
+              {op.paths.length === 0 ? "—" : op.paths.join(" → ")}
+            </span>
             {confirmingStuck === op.operation_id ? (
               <span className="recovery-confirm">
                 <span>{FORGET_STUCK_CONFIRM}</span>

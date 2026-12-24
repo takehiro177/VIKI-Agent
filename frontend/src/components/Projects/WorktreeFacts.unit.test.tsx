@@ -172,6 +172,51 @@ describe("whyText", () => {
   });
 });
 
+describe("whyText in review says which wait it is", () => {
+  const pull = (
+    checks: "passed" | "failed" | "pending",
+    review: "required" | "approved" | "none",
+  ) =>
+    facts({
+      branch: "b",
+      pr: {
+        read: "ok",
+        pull: {
+          number: 41,
+          state: "open",
+          draft: false,
+          headMatches: true,
+          headOid: "4".repeat(40),
+          title: "Fix",
+          base: "main",
+          checks,
+          review,
+          mergeable: "yes",
+          mergeState: "clean",
+          url: "https://github.com/o/r/pull/41",
+        },
+      },
+    });
+
+  test.each<[string, ProjectFacts, string]>([
+    [
+      "checks passed, review required",
+      pull("passed", "required"),
+      "Checks passed; waiting on review.",
+    ],
+    ["checks pending, review approved", pull("pending", "approved"), "Waiting on checks."],
+    ["checks pending, no review", pull("pending", "none"), "Waiting on checks."],
+    [
+      "checks pending, review required",
+      pull("pending", "required"),
+      "The pull request is open and waiting on checks or review.",
+    ],
+    ["nothing known", facts(), "The pull request is open and waiting on checks or review."],
+  ])("%s", (_name, f, words) => {
+    expect(whyText(f, "in_review")).toBe(words);
+  });
+});
+
 describe("whyText when the GitHub CLI cannot open the pull request", () => {
   const COMPARE = "https://github.com/o/r/compare/main...viki/fix-login?quick_pull=1";
   const unpublished = (pr: ProjectFacts["pr"]): ProjectFacts =>

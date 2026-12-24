@@ -16,6 +16,25 @@ from viki_agent import winproc
 
 needs_git = pytest.mark.skipif(shutil.which("git") is None, reason="git is unavailable")
 HANG_GUARD_S = 30.0
+# What every Git child's argv starts with after the program.
+FIRST = [
+    "--no-optional-locks",
+    "-c",
+    "core.quotepath=off",
+    "-c",
+    "core.useReplaceRefs=false",
+    "-c",
+    "core.commitGraph=false",
+    "-c",
+    "advice.graftFileDeprecated=false",
+    "-c",
+    "diff.ignoreSubmodules=none",
+]
+
+
+def _history_env() -> dict[str, str]:
+    """Replace refs ignored and the grafts file at null (`os.devnull` as the test sets it)."""
+    return {"GIT_NO_REPLACE_OBJECTS": "1", "GIT_GRAFT_FILE": winproc.os.devnull}
 
 
 @pytest.fixture(autouse=True)
@@ -76,10 +95,13 @@ def test_default_git_argv_and_environment_are_unchanged(
     assert (
         winproc.git(tmp_path, "status", timeout=0.04, index=index, **options) == "synthetic-output"
     )
-    argv = [str(tmp_path / "git-native"), "--no-optional-locks", "-c", "core.quotepath=off"]
+    argv = [str(tmp_path / "git-native"), *FIRST]
     if index is not None:
         argv += ["-c", "core.sparseCheckout=false", "-c", f"core.hooksPath={index.parent}"]
-    expected_env = {**parent, "GIT_INDEX_FILE": str(index)} if index is not None else None
+    # The settings every Git child gets: replace refs ignored, the grafts file at null.
+    expected_env = {**parent, **_history_env()}
+    if index is not None:
+        expected_env["GIT_INDEX_FILE"] = str(index)
     assert seen == [(argv + ["status"], {"cwd": tmp_path, "timeout": 0.04, "env": expected_env})]
     assert parent == {"PATH": "synthetic-bin", "GIT_CONFIG_PARAMETERS": "synthetic-parent"}
 
@@ -123,7 +145,7 @@ def test_isolation_clears_injection_case_insensitively_in_child_only(
     monkeypatch.setattr(winproc, "run", run)
     index = tmp_path / "private" / "index" if with_index else None
     winproc.git(tmp_path, "config", "--list", index=index, isolated_config=True)
-    argv = [str(tmp_path / "git-native"), "--no-optional-locks", "-c", "core.quotepath=off"]
+    argv = [str(tmp_path / "git-native"), *FIRST]
     if index is not None:
         argv += ["-c", "core.sparseCheckout=false", "-c", f"core.hooksPath={index.parent}"]
     expected = {
@@ -136,6 +158,7 @@ def test_isolation_clears_injection_case_insensitively_in_child_only(
         "GIT_CONFIG_NOSYSTEM": "1",
         "HOME": seen[0][1]["HOME"],
         "XDG_CONFIG_HOME": seen[0][1]["HOME"],
+        **_history_env(),
     }
     assert seen == [(argv + ["config", "--list"], expected)] and seen[0][1] is not parent
     assert parent == before
@@ -209,7 +232,9 @@ def test_native_isolation_hides_home_and_xdg_configuration(
     native = winproc.run
 
     def run(*args: Any, **kwargs: Any) -> Any:
-        if kwargs.get("env"):
+        # Every Git child gets an environment; an isolated one points the global config at
+        # the null device.
+        if kwargs["env"].get("GIT_CONFIG_GLOBAL") == os.devnull:
             homes.append(kwargs["env"]["HOME"])
         return native(*args, **kwargs)
 
@@ -275,3 +300,37 @@ def test_native_ordinary_and_isolated_calls_overlap_without_parent_changes(
         assert isolated.result(timeout=HANG_GUARD_S) == "guard.value\nsnapshot\0"
         assert control.result(timeout=HANG_GUARD_S) is None
     assert dict(os.environ) == before
+
+
+@needs_git
+def test_an_untrusted_read_refuses_a_git_folder_below_a_path_separator(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Git splits `GIT_CEILING_DIRECTORIES` on the path separator, so a `.git` whose parent
+    folder's path holds one could not stop Git's search there: such a read is refused before
+    any Git starts. Without the separator, Git starts and the search stops at the folder."""
+    outer = tmp_path / "outer"
+    outer.mkdir()
+    winproc.git(outer, "init", "-q")
+    started: list[list[str]] = []
+    native = winproc.run
+
+    def run(argv: list[str], **kwargs: Any) -> Any:
+        started.append(argv)
+        return native(argv, **kwargs)
+
+    monkeypatch.setattr(winproc, "run", run)
+    control = outer / "ab" / "vault"
+    (control / ".git").mkdir(parents=True)  # an unusable `.git` folder
+    with winproc.untrusted_git(), pytest.raises(RuntimeError):
+        winproc.git(control, "rev-parse", "--absolute-git-dir")
+    assert started  # Git ran, and its search stopped at the vault's folder
+    vault = outer / f"a{os.pathsep}b" / "vault"
+    (vault / ".git").mkdir(parents=True)
+    started.clear()
+    with (
+        winproc.untrusted_git(),
+        pytest.raises(RuntimeError, match="^git repository metadata refused$"),
+    ):
+        winproc.git(vault, "rev-parse", "--absolute-git-dir")
+    assert started == []

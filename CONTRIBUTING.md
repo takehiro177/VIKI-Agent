@@ -16,7 +16,16 @@ does not require a CLA.
   change to documentation alone needs fewer checks and no Linux run: `AGENTS.md`, "Repository
   rules", names them. A test that fails and then passes when rerun alone is reported as flaky and
   does not fail the check, for the stages the check reruns (the top of `scripts/check.py` lists
-  them).
+  them). If three or more tests pass only on a rerun, run each alone three times before merging.
+- After editing a page under `docs/`, run `npm --prefix frontend run build:docs` and commit the
+  rebuilt pages in `docs/manual/`. The full check runs `check:docs` to catch a stale manual.
+- The Linux check compares your branch with `public/main` if that ref exists, otherwise with
+  `origin/main`. Use `--base <ref>` to choose another base. If a step such as lint or build
+  fails without listing individual tests, the check reports a new failure even if the same
+  step failed on the base. Compare both logs.
+- Look for `[NOT RUN]` in the Python check output. It lists tests skipped because of the
+  computer's settings and says if the private-word scan was off. For the release check on
+  Windows, enable Developer Mode, close VIKI Agent to free port 8765 and add `--require-env`.
 - Describe the change, how you verified it, and any remaining limitations.
 - Include only material you are authorized to contribute. Identify third-party files, their
   sources and licenses, and any rights you cannot grant; their licenses must allow distribution

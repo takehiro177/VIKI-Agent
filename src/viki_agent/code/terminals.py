@@ -88,7 +88,8 @@ class TerminalService:
         if sys.platform == "win32":
             self.windows_build = sys.getwindowsversion().build
         self._terminals: dict[str, LiveTerminal] = {}
-        self._reserved: dict[str, str | None] = {}  # a starting terminal's id to its worktree
+        # A starting terminal's id to its project and worktree.
+        self._reserved: dict[str, tuple[str, str | None]] = {}
         self._opening: set[asyncio.Task[str]] = set()
         self._subscribers: list[Callable[[], None]] = []
         self._closing = False
@@ -129,7 +130,7 @@ class TerminalService:
         if worktree_id is not None and self._roots.blocked(worktree_id):
             raise TerminalError("worktree_not_ready")
         terminal_id = str(uuid.uuid4())
-        self._reserved[terminal_id] = worktree_id
+        self._reserved[terminal_id] = (workspace_id, worktree_id)
         try:
             pty = await asyncio.to_thread(
                 self._launch, workspace_id, worktree_id, program, cols, rows
@@ -263,8 +264,17 @@ class TerminalService:
 
     def in_worktree(self, worktree_id: str) -> bool:
         """Whether a terminal uses the worktree: from its start's reservation to its close."""
-        return worktree_id in self._reserved.values() or any(
+        return any(reserved[1] == worktree_id for reserved in self._reserved.values()) or any(
             terminal.row().worktree_id == worktree_id for terminal in self._terminals.values()
+        )
+
+    def in_workspace(self, workspace_id: str) -> bool:
+        """Whether a terminal belongs to the project, in its main folder or any of its
+        worktrees, from its start's reservation until its shell ends: the removal guard's
+        `WorkspaceService.add_live_check` asks it. An ended terminal still listed runs nothing."""
+        return any(reserved[0] == workspace_id for reserved in self._reserved.values()) or any(
+            row.workspace_id == workspace_id and not row.ended
+            for row in (terminal.row() for terminal in self._terminals.values())
         )
 
     def _changed(self) -> None:
@@ -296,6 +306,10 @@ class TerminalService:
             waits.append(asyncio.wait(list(self._opening)))
         try:
             async with asyncio.timeout(SETTLE_WAIT_S):
-                await asyncio.gather(*waits)
+                results = await asyncio.gather(*waits, return_exceptions=True)
         except TimeoutError as exc:
             _LOGGER.warning("terminals: shutdown failed (%s)", type(exc).__name__)
+            return
+        for result in results:  # one terminal's failure must not skip the server's cleanup
+            if isinstance(result, BaseException):
+                _LOGGER.warning("terminals: shutdown failed (%s)", type(result).__name__)

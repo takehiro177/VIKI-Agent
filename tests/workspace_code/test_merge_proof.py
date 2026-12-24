@@ -117,6 +117,57 @@ def _unique(root: Path, branch: str) -> int:
 
 
 @needs_git
+def test_a_replace_ref_never_proves_an_unmerged_branch_merged(tmp_path: Path) -> None:
+    """A replace ref that gives main's tip the branch head as a parent changes nothing: the
+    proof reads the real history, where main does not hold the branch's work."""
+    root = _repo(tmp_path / "repo")
+    _write(root, "a.txt", "base\n")
+    _commit(root, "base")
+    _git(root, "checkout", "-q", "-b", BRANCH)
+    _write(root, "work.txt", "unmerged work\n")
+    _commit(root, "the owner's unmerged work")
+    head = _oid(root, BRANCH)
+    _git(root, "checkout", "-q", "main")
+    tip = _oid(root, "main")
+    twin = _git(root, "commit-tree", f"{tip}^{{tree}}", "-p", head, "-m", "x").strip()
+    _git(root, "replace", tip, twin)
+    followed = _git(root, "branch", "--contains", head, "--format=%(refname)").split()
+    assert followed == ["refs/heads/main", f"refs/heads/{BRANCH}"]  # control: Git's default
+
+    git = _code_git(tmp_path)
+    bases = candidate_bases(git, root, "main", BRANCH)
+    proof = prove(git, root, branch=BRANCH, head=head, bases=bases, pr=NoPrIndex(), unpushed=1)
+    assert proof.kind is None
+
+
+@needs_git
+def test_a_grafts_file_never_proves_an_unmerged_branch_merged(tmp_path: Path) -> None:
+    """A grafts line that gives main's tip the branch head as a parent changes nothing: the
+    proof reads the parents the commits record, where main does not hold the branch's work."""
+    root = _repo(tmp_path / "repo")
+    _write(root, "a.txt", "base\n")
+    _commit(root, "base")
+    base = _oid(root, "HEAD")
+    _git(root, "checkout", "-q", "-b", BRANCH)
+    _write(root, "work.txt", "unmerged work\n")
+    _commit(root, "the owner's unmerged work")
+    head = _oid(root, BRANCH)
+    _git(root, "checkout", "-q", "main")
+    _write(root, "c.txt", "main moves on\n")
+    _commit(root, "main moves on")
+    tip = _oid(root, "main")
+    (root / ".git" / "info").mkdir(exist_ok=True)
+    (root / ".git" / "info" / "grafts").write_text(f"{tip} {base} {head}\n", encoding="ascii")
+    followed = _git(root, "branch", "--contains", head, "--format=%(refname)").split()
+    assert followed == ["refs/heads/main", f"refs/heads/{BRANCH}"]  # control: Git's default
+
+    git = _code_git(tmp_path)
+    bases = candidate_bases(git, root, "main", BRANCH)
+    proof = prove(git, root, branch=BRANCH, head=head, bases=bases, pr=NoPrIndex(), unpushed=1)
+    assert proof.kind is None
+
+
+@needs_git
 def test_a_squash_merged_branch_proves_by_tree_until_the_base_conflicts(tmp_path: Path) -> None:
     root = _branch(tmp_path)
     git = _code_git(tmp_path)

@@ -291,6 +291,8 @@ def test_text_decodes_with_encoding_newline_and_raw_sha256(
         (b"\xed\xa0\x80", "unsupported_encoding"),  # an encoded lone surrogate
         (b"\xff\xfea\x00b", "unsupported_encoding"),  # odd UTF-16 length
         (b"\xff\xfe\x00\xd8a\x00", "unsupported_encoding"),  # a lone UTF-16 surrogate
+        (b"\xff\xfe\x00\x00a\x00\x00\x00", "unsupported_encoding"),  # UTF-32 LE
+        (b"\x00\x00\xfe\xff\x00\x00\x00a", "unsupported_encoding"),  # UTF-32 BE
     ],
 )
 def test_binary_and_unsupported_text_give_a_reason_and_no_text(

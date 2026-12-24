@@ -21,7 +21,13 @@ from viki_agent.code.code_git import _OID, CodeGit
 MAX_DIFF_SOURCE_BYTES = 1_048_576
 
 _LOGGER = logging.getLogger(__name__)
-_DIFF_FLAGS = ("--no-color", "--no-ext-diff", "--no-textconv", "--unified=3")
+# Each flag settles a way the repository's own settings could change what the owner reads: a
+# diff program, a conversion filter, color codes, another file's rename, the `a/` and `b/` names
+# in the headers, and how near changes merge into one hunk.
+_DIFF_FLAGS = (
+    *("--no-color", "--no-ext-diff", "--no-textconv", "--no-renames"),
+    *("--src-prefix=a/", "--dst-prefix=b/", "--inter-hunk-context=0", "--unified=3"),
+)
 
 Reason = Literal["binary", "too_large", "no_commits", "no_diff"]
 
@@ -105,7 +111,8 @@ def diff_at(
 ) -> FileDiff:
     """`ref` in the checkout at `root`: its worktree against HEAD, or with `between` the change
     from one commit to another, which reads no worktree. `between` holds two full object ids, so
-    no revision reaches Git as an option; anything else is `ValueError` before any Git call."""
+    no revision reaches Git as an option; anything else is `ValueError` before any Git call.
+    The text keeps every carriage return of the changed lines, so a line-ending change shows."""
     parts = _parts(ref)
     if between is not None and not all(_OID.fullmatch(oid) for oid in between):
         raise ValueError("between needs two full object ids")
@@ -133,11 +140,12 @@ def _diff_at(
     if any(_too_large_at(git, root, rev, ref) for rev in revs):
         return FileDiff(ref, None, "too_large")
     try:
-        text = git.git(root, "diff", *_DIFF_FLAGS, *revs, "--", ref)
+        text = git.git(root, "diff", *_DIFF_FLAGS, *revs, "--", ref, keep_cr=True)
     except Exception as exc:  # RuntimeError, or TimeoutExpired (TID251 bans naming it)
         raise _unavailable("diff", exc) from None
     if not text:
         return FileDiff(ref, None, "no_diff")
-    if any(line.startswith("Binary files ") for line in text.splitlines()):
+    # Lines end at `\n` alone: a carriage return inside a changed line is part of that line.
+    if any(line.startswith("Binary files ") for line in text.split("\n")):
         return FileDiff(ref, None, "binary")
     return FileDiff(ref, text, None)

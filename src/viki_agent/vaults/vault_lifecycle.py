@@ -5,7 +5,10 @@ step. Apply observes the source under the mutation lease, checks it through the 
 plans the row, keeps a delete's bytes in the recovery store, and only then runs the step. A
 refusal before the step raises its typed code and leaves the vault as it was. A failed step is
 classified from the filesystem: nothing of ours changed is `failed` (`conflict` when another
-writer caused it), anything else is `recovery_required`, which blocks the workspace. Folders are
+writer caused it), anything else is `recovery_required`, which blocks the workspace. A move or
+remove the native layer refused as `conflict` changed nothing of ours (its pre-check, or a
+rename it undid), so it is `conflict` whatever another writer left at the path. A destination
+a plain-path reader could not open is refused `path_too_long` before any row. Folders are
 never removed again. Finished rows are deleted, since every row freezes registration, so a
 bounded in-memory receipt answers a retried command instead.
 """
@@ -127,7 +130,8 @@ class StuckOperation:
     Its note paths only: no hash and no absolute path."""
 
     operation_id: str
-    kind: OperationKind
+    # `unreadable` is a row whose steps cannot be read: it names no paths and can only be forgotten.
+    kind: OperationKind | Literal["unreadable"]
     state: str
     paths: tuple[str, ...]
 
@@ -352,26 +356,32 @@ class VaultLifecycleService:
         return outcome
 
     def require_writable(self, workspace_id: str) -> None:
-        """Refuse every write to a workspace that holds a `recovery_required` operation."""
-        if any(
-            row.workspace_id == workspace_id and row.state == "recovery_required"
-            for row in self._journal.list_pending()
-        ):
+        """Refuse every write to a workspace that holds a `recovery_required` operation or a row
+        that cannot be read. A bad row holds only the workspace it names."""
+        rows, unreadable = self._journal.scan(workspace_id)
+        if unreadable or any(row.state == "recovery_required" for row in rows):
             raise PublicationError("vault_recovery_required")
 
     async def stuck(self, workspace_id: str) -> list[StuckOperation]:
         """The workspace's rows no apply in this launch holds, oldest first."""
         try:
-            rows = await run_sync(self._journal.list_pending)
+            rows, unreadable = await run_sync(self._journal.scan, workspace_id)
         except PublicationError:
             raise
         except RuntimeError as exc:
             raise PublicationError("journal_unavailable") from exc
-        return [
+        listed: list[StuckOperation] = [
             StuckOperation(row.operation_id, row.kind, row.state, row.steps[-1].paths())
             for row in rows
-            if row.workspace_id == workspace_id and row.operation_id not in self._running
+            if row.operation_id not in self._running
         ]
+        # An id the window and `forget` can name; any other still holds the vault.
+        listed.extend(
+            StuckOperation(operation_id, "unreadable", "unreadable", ())
+            for operation_id in unreadable
+            if _canonical_uuid(operation_id)
+        )
+        return listed
 
     async def forget(self, operation_id: str) -> ForgottenOperation:
         """Delete one stuck row and touch no vault file, as `VaultPublicationService.resolve`'s
@@ -381,7 +391,20 @@ class VaultLifecycleService:
         if operation_id in self._running:
             raise PublicationError("op_in_progress", operation_id)
         try:
-            row = await run_sync(self._journal.get, operation_id)
+            try:
+                row = await run_sync(self._journal.get, operation_id)
+            except PublicationError as exc:
+                if exc.code != "journal_corrupt":
+                    raise
+                # Its steps cannot be read, so there is no state to check and no copy to name.
+                try:
+                    await run_sync(self._journal.delete_unparsed, operation_id)
+                except PublicationError as gone:
+                    if gone.code != "recovery_required":
+                        raise
+                    raise PublicationError("unknown_operation", operation_id) from None
+                self._receipts.pop(operation_id, None)
+                return ForgottenOperation(operation_id, (), False)
             if row is None:
                 raise PublicationError("unknown_operation", operation_id)
             await run_sync(self._journal.delete, operation_id, row.state)
@@ -402,10 +425,13 @@ class VaultLifecycleService:
         none is `failed`, anything else `recovery_required`, left for the user. A row whose
         ref, admission or lease now refuses is blocked alone and stays for the next launch."""
         try:
-            rows = await run_sync(self._journal.list_pending)
+            rows, unreadable = await run_sync(self._journal.scan, None)
         except RuntimeError as exc:
             logger.warning("vault operations unreadable: %s", _code(exc))
             return []
+        for operation_id in unreadable:
+            # The id only: the row holds its own vault until it is forgotten.
+            logger.warning("vault operation %s unreadable", operation_id)
         outcomes: list[OperationOutcome] = []
         for row in rows:
             if row.state == "recovery_required":
@@ -525,7 +551,9 @@ class VaultLifecycleService:
                 state = "diverged"
             if state == "applied":
                 return self._finish(row, root, lease, "done")
-            if state == "pending":
+            # A `conflict` from a move or remove means nothing of ours changed: whatever
+            # another writer left at the path is theirs, so the vault is not blocked for it.
+            if state == "pending" or (reason == "conflict" and step.action in ("move", "remove")):
                 failed = "conflict" if reason == "conflict" else "failed"
                 return self._finish(row, root, lease, failed, reason)
             return self._finish(row, root, lease, "recovery_required", reason)
@@ -666,7 +694,13 @@ class VaultLifecycleService:
                 raise PublicationError("conflict")
             post = source.sha256
         if request.to is not None:
-            for folder in self._missing_folders(root, tuple(request.to.split("/"))[:-1]):
+            to_parts = tuple(request.to.split("/"))
+            # A name the app's readers could not open is refused here, before any row or folder.
+            if not osfs.readable_path(root.path.joinpath(*to_parts)):
+                raise PublicationError("path_too_long")
+            for folder in self._missing_folders(root, to_parts[:-1]):
+                if not osfs.readable_path(root.path.joinpath(*folder.split("/")), folder=True):
+                    raise PublicationError("path_too_long")
                 steps.append(OperationStep(len(steps), "mkdir", folder, None, None, None, None))
             # A taken name refuses, unless the volume folds case and finds a case-only rename's
             # own source under the new spelling: the rename only respells it.

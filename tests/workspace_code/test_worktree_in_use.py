@@ -306,7 +306,11 @@ def _refusing(
 
     def git(cwd: Path, *args: str, timeout: float = 5.0, index: Path | None = None) -> str:
         if Path(cwd) == path:
-            events.append(args[0])
+            # The private index comparison sets its own Git options on all platforms.
+            at = 0
+            while args[at] == "-c":
+                at += 2
+            events.append(args[at])
         return real_git(cwd, *args, timeout=timeout, index=index)
 
     monkeypatch.setattr(os, "rename", rename)
@@ -342,7 +346,17 @@ async def test_a_rename_refused_every_time_keeps_the_tree_after_the_bounded_atte
 
     assert await rig.refusal(worktree_id) == "worktree_in_use"
 
-    look = ["ls-files", "status", "rename"]  # the status read last before every rename
+    # Each attempt checks status and hidden work, including a fresh content comparison.
+    look = [
+        "ls-files",
+        "status",
+        "rev-parse",
+        "ls-files",
+        "for-each-ref",
+        "read-tree",
+        "diff",
+        "rename",
+    ]
     pause = [f"pause {worktrees.REMOVE_RETRY_S}"]
     assert events == look + (pause + look) * (worktrees.REMOVE_ATTEMPTS - 1)
     after = rig.store.get_worktree(worktree_id)
@@ -496,7 +510,9 @@ async def test_a_leftover_trash_beside_an_unmanaged_tree_stays(tmp_path: Path) -
     leftover.mkdir()
     (leftover / "kept.txt").write_text("kept\n", encoding="utf-8")
 
-    assert await rig.refusal(worktree_id) == "worktree_in_use"
+    removal = await rig.remove(worktree_id)
+
+    assert (removal.outcome, removal.reason, removal.changes) == ("kept", "trash_left", None)
     assert (leftover / "kept.txt").read_text(encoding="utf-8") == "kept\n"
     assert (path / "a.txt").exists() and rig.state(worktree_id) == "ready"
 

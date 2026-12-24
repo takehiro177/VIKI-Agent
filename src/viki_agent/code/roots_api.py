@@ -70,7 +70,7 @@ _STATUS = {
         "not_repository_root no_commits branch_exists worktree_limit worktree_not_ready "
         "worktree_busy worktree_in_use session_exists unsupported_filesystem "
         "git_common_unavailable no_archive branch_moved branch_in_use bot_copy_root "
-        "git_settings_changed baseline_changed too_many_sessions "
+        "git_settings_changed baseline_changed too_many_sessions adopt_changed "
         "name_taken denied_location main_worktree already_managed not_listed holds_base "
         "detached_head not_adopted other_volume has_chats locked submodule embedded_repo "
         "in_progress",
@@ -141,7 +141,14 @@ _MESSAGES = {
     "in_progress": "Finish the merge, rebase, or similar step in this worktree first.",
     "invalid_purpose": "A purpose can be up to 200 characters on one line.",
     "ref_not_found": "Can't find that branch or commit.",
+    "adopt_changed": "The worktree changed since you chose it. Look at it again, then adopt it.",
 }
+# A restore refused with `branch_exists` has words of its own: the user chooses no name there.
+_RESTORE_BRANCH_EXISTS = (
+    "Another branch is in the way: it has the same name as this worktree's branch, or the two "
+    "names can't both exist (like feat/a and feat/a/b). Rename or delete that branch with Git, "
+    "then restore."
+)
 # `done`'s keep reasons (`worktree_rules.REASONS`) that `_STATUS` does not name: each one a 409
 # under its own code, so the window can word it. Only the done route answers these.
 _KEPT_WORDS = "VIKI Agent keeps this worktree for now."
@@ -149,6 +156,10 @@ _KEPT = {
     **dict.fromkeys((reason for reason in REASONS if reason not in _STATUS), _KEPT_WORDS),
     "pinned": "This worktree is pinned to keep. Unpin it first.",
     "pr_open": "Its pull request is still open. VIKI Agent removes it after the PR merges.",
+    "protected_inside": (
+        "Kept the worktree: a protected folder, such as a vault, is inside it. "
+        "Move that folder out of the worktree, then try again."
+    ),
 }
 # What the window's client reads (`OUTSIDE_*` in `frontend/src/clients/code/outsideApi.ts`): a
 # later value goes out as `unknown`, with no action on a row.
@@ -172,7 +183,16 @@ _OUTSIDE_VERDICTS = frozenset(
 )
 _OUTSIDE_OUTCOMES = frozenset({"removed", "archived", "forgotten", "kept"})
 _OUTSIDE_REASONS = frozenset(
-    {"dirty", "git_refused", "unknown_state", "locked", "changed", "in_use", "pr_open"}
+    {
+        "dirty",
+        "git_refused",
+        "unknown_state",
+        "locked",
+        "changed",
+        "in_use",
+        "pr_open",
+        "protected_inside",
+    }
 )
 _ACTIONS = ("remove", "adopt", "forget", "unlock_needed")
 _OID = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
@@ -639,9 +659,15 @@ def root_routes(
                     await run_sync(require_space, Path(view.path))
                 except ProjectError as refused:
                     raise WorktreeError(refused.code) from None
-        worktree = await worktrees.restore(
-            worktree_id, body["policy_revision"], body["root_physical_id"]
-        )
+        try:
+            worktree = await worktrees.restore(
+                worktree_id, body["policy_revision"], body["root_physical_id"]
+            )
+        except WorktreeError as error:
+            if error.code != "branch_exists":
+                raise
+            error_body = {"code": "branch_exists", "message": _RESTORE_BRANCH_EXISTS}
+            return json_response({"error": error_body}, 409)
         await made_ready(worktree, start=False)
         return json_response({"worktree": (await wired(worktree))[0]})
 

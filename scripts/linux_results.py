@@ -52,12 +52,23 @@ against it or caching it.
 
 A step that failed without naming one test is no evidence about any test either: a pytest stage
 killed at its time limit and a collection that crashed on an import both leave the same
-``<suite> python: failed with no test listed``. :func:`named_no_test` recognizes those step
-markers, and :func:`no_evidence` joins them with the two above: :func:`compare` counts every
-such id as new while it is still failing, never as known or flaky, and ``scripts/linux_check.py``
-refuses a base result holding one. The other steps of that suite did run, so their ids are
-compared as usual. A plain step has no breakdown at all, so one that fails on both sides, for
-whatever reason, still counts as known.
+``<suite> python: failed with no test listed``, and Vitest's unhandled-errors banner (errors no
+test owns, which its report does not record) leaves ``<suite> <step>: unhandled errors`` beside
+the failed tests' own ids, with no credit for a passing rerun. :func:`named_no_test` recognizes
+those step markers, and :func:`no_evidence` joins them with the two above: :func:`compare` counts
+every such id as new while it is still failing, never as known or flaky, and
+``scripts/linux_check.py`` refuses a base result holding one. The other steps of that suite did
+run, so their ids are compared as usual.
+
+A plain step lists no test, so main failing it says nothing about why the head fails it:
+:func:`plain_step` recognizes its id (and a ``<suite> python: <label>`` such as ruff or pyright),
+and :func:`compare` counts one as new while it is still failing, even when the base fails the same
+id. It is not :func:`no_evidence`: a base that fails a plain step is still a base to compare the
+suite's named tests with.
+
+A browser file that did not finish (its worker died) is failing until its own rerun finishes it.
+Vitest's report gives such a file the status ``passed`` with a ``pending`` test, or no entry at
+all; ``scripts/linux/run.sh`` lists the files with no entry in ``e2e-unfinished.txt``.
 
 Stdlib only; every file is read as UTF-8.
 """
@@ -65,10 +76,20 @@ Stdlib only; every file is read as UTF-8.
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import dataclass
 from pathlib import Path
 
 _TMP_WORK_PREFIX = "/tmp/work/"
+
+# What ``scripts/check.py`` reads in a Vitest log (``UNHANDLED_ERRORS`` and ``DEAD_WORKER``): the
+# banner Vitest prints for errors no test owns, and the line it prints for a worker that died.
+# The container's log keeps Vitest's colour codes, which can sit around the count.
+_ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
+_UNHANDLED_ERRORS = re.compile(r"Vitest caught (\d+) unhandled errors? during the test run")
+_DEAD_WORKER = re.compile(
+    r"Worker exited unexpectedly .* while running test file (\S.*?)\s*$", re.MULTILINE
+)
 
 # (suite, step) pairs whose report is a vitest json file. Every other failing step is
 # generic: an id of its own, with no further breakdown (desktop's own "e2e" step included, since
@@ -95,6 +116,7 @@ _RERUN_STEPS = {
 
 _NO_RESULT_LINE = "python: no result line"
 _NO_TEST_LISTED = "failed with no test listed"
+_UNHANDLED = "unhandled errors"
 
 _TIMEOUT_INFIX = ": timed out after "
 _TIMEOUT_SUFFIX = " min"
@@ -111,6 +133,7 @@ _NO_TEST_IDS = frozenset(
     [f"{suite} {_NO_RESULT_LINE}" for suite in _PYTHON_SUITES]
     + [f"{suite} python: {_NO_TEST_LISTED}" for suite in _PYTHON_SUITES]
     + [f"{suite} {step}: {_NO_TEST_LISTED}" for suite, step in _VITEST_STEPS]
+    + [f"{suite} {step}: {_UNHANDLED}" for suite, step in _VITEST_STEPS]
 )
 
 # The base cache version: 2 added rerun-only failures; 3 requires complete suite step reports;
@@ -200,10 +223,11 @@ def did_not_run(id_: str) -> bool:
 
 def named_no_test(id_: str) -> bool:
     """Whether ``id_`` is the marker of a step that failed without naming one test: a ``python``
-    step with no result line or no failing node id, or a vitest step whose report is missing,
-    unreadable or lists nothing failed. The suite's other steps did run, so this is not
-    :func:`did_not_run`; but two such markers say nothing about each other, because whatever
-    stopped the step (a time limit, a kill, a crash before the first test) leaves the same id."""
+    step with no result line or no failing node id, a vitest step whose report is missing,
+    unreadable or lists nothing failed, or a vitest step whose log shows unhandled errors. The
+    suite's other steps did run, so this is not :func:`did_not_run`; but two such markers say
+    nothing about each other, because whatever stopped the step (a time limit, a kill, a crash
+    before the first test) leaves the same id."""
     return id_ in _NO_TEST_IDS
 
 
@@ -212,6 +236,20 @@ def no_evidence(id_: str) -> bool:
     :func:`named_no_test`. :func:`compare` never counts one as known or flaky, and
     ``scripts/linux_check.py`` neither runs a base for one nor accepts a base holding one."""
     return did_not_run(id_) or named_no_test(id_)
+
+
+def plain_step(id_: str) -> bool:
+    """Whether ``id_`` is the id of a step that lists no test: ``<suite> <step>`` for a step with
+    no breakdown (not ``setup``, which is :func:`did_not_run`), or ``<suite> python: <label>`` for
+    a non-pytest label of a suite's ``python`` step (ruff, pyright). Nothing about the id tells
+    whether the head and the base fail it for the same reason."""
+    suite, _, rest = id_.partition(" ")
+    steps = _SUITE_STEPS.get(suite)
+    if steps is None:
+        return False
+    if rest.startswith("python: "):
+        return "python" in steps
+    return rest in steps and rest not in ("setup", "python") and (suite, rest) not in _VITEST_STEPS
 
 
 def compare(head: Failures, base: Failures | None) -> Verdict:
@@ -228,15 +266,16 @@ def compare(head: Failures, base: Failures | None) -> Verdict:
     never new, when the base does not.
 
     A :func:`no_evidence` marker (a timeout, a failed setup, or a step that failed without
-    naming a test) is exempt from ``known`` and ``flaky``: while it is still failing on the head
-    it always counts as new, never known, even when the base's own run produces the identical
-    marker string."""
+    naming a test) and a :func:`plain_step` id are exempt from ``known`` and ``flaky``: while one
+    is still failing on the head it always counts as new, never known, even when the base's own
+    run produces the identical id string. When main fails a step that lists no test and the head
+    also fails it, compare the two logs by hand."""
     base_failed = (base.first | base.still) if base is not None else frozenset()
     failed = head.first | head.still
     new = head.confirmed - base_failed
     known = failed & base_failed
     flaky = failed - head.confirmed - base_failed
-    blind = frozenset(id_ for id_ in head.first if no_evidence(id_))
+    blind = frozenset(id_ for id_ in head.first if no_evidence(id_) or plain_step(id_))
     return Verdict(
         new=new | (blind & head.still),
         known=known - blind,
@@ -368,15 +407,31 @@ def _vitest_failures(
     suite: str, step: str, out: Path, first_name: str, rerun_name: str
 ) -> tuple[set[str], set[str]]:
     """The ``<suite> <relpath> > <fullName>`` / ``<suite> <relpath>`` ids a vitest json report
-    and its rerun report show failing."""
-    first_statuses = _vitest_statuses(_read_json_object(out / first_name), suite)
+    and its rerun report show failing.
+
+    Three things Vitest's report hides are read from elsewhere, as ``scripts/check.py`` reads
+    them: unhandled errors (``<step>.log``'s banner; the report does not record them, and a rerun
+    of the failed files could pass and hide them), a file whose worker died (its entry holds a
+    ``pending`` test, or ``e2e-unfinished.txt`` names it because the report has no entry at all)
+    and a rerun entry that finished nothing."""
+    first_data = _read_json_object(out / first_name)
+    first_statuses = _vitest_statuses(first_data, suite)
     first = {id_ for id_, status in first_statuses.items() if status == "failed"}
+    unfinished = _unfinished_files(first_data, out, step)
+    first |= {f"{suite} {path}" for path in unfinished}
+    unexplained = _unexplained_unhandled_errors(suite, step, out, unfinished)
+    if unexplained:
+        first.add(f"{suite} {step}: {_UNHANDLED}")
     if not first:
         # the step's exit code says it failed, but the report lists nothing failing: never read
         # that as a pass, fail closed instead.
         marker = f"{suite} {step}: {_NO_TEST_LISTED}"
         return {marker}, {marker}
-    rerun_statuses = _vitest_statuses(_read_json_object(out / rerun_name), suite)
+    if unexplained:
+        return first, set(first)  # no credit for a rerun: it replays only the failed files
+    if _UNHANDLED_ERRORS.search(_log_text(out, rerun_name.removesuffix(".json"))):
+        return first, set(first)  # the rerun's own run failed on unhandled errors: no credit
+    rerun_statuses = _vitest_statuses(_read_json_object(out / rerun_name), suite, rerun=True)
     # an id absent from the rerun report is not evidence it passed: still drops a first id only
     # when the rerun report shows it passed, so a missing or unreadable rerun report keeps
     # everything. It also gains every id the rerun report itself shows failed, in first or not:
@@ -386,17 +441,73 @@ def _vitest_failures(
     return first, still
 
 
-def _vitest_statuses(data: dict[str, object] | None, suite: str) -> dict[str, str]:
-    """Every id a vitest json report can produce, mapped to its reported status."""
-    statuses: dict[str, str] = {}
-    if data is None:
-        return statuses
-    results = data.get("testResults")
+def _log_text(out: Path, step: str) -> str:
+    """``<step>.log`` without colour codes; empty when it is missing or unreadable. A byte that is
+    not valid UTF-8 is replaced, as ``scripts/check.py`` reads logs."""
+    try:
+        text = (out / f"{step}.log").read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return ""
+    return _ANSI.sub("", text)
+
+
+def _unexplained_unhandled_errors(suite: str, step: str, out: Path, unfinished: set[str]) -> bool:
+    """Whether ``<step>.log`` shows Vitest's unhandled-errors banner that a rerun cannot account
+    for. Any banner of a unit run is: the rerun replays only the failed files. A browser run's
+    banner is explained when every unhandled error is a ``Worker exited unexpectedly`` line
+    naming a file that did not finish, since the rerun re-proves exactly those files.
+    A log that is missing or unreadable reads as no banner."""
+    text = _log_text(out, step)
+    counts = [int(count) for count in _UNHANDLED_ERRORS.findall(text)]
+    if not counts:
+        return False
+    if suite != "e2e":
+        return True
+    dead = [_relpath(path) for path in _DEAD_WORKER.findall(text)]
+    return len(dead) != max(counts) or not set(dead) <= unfinished
+
+
+def _unfinished_files(data: dict[str, object] | None, out: Path, step: str) -> set[str]:
+    """The ``frontend/e2e/...`` files of the browser run that did not finish: an entry of the
+    report holding a ``pending`` test, and every path ``e2e-unfinished.txt`` lists (the browser
+    files that have no entry in the report: ``scripts/linux/run.sh`` writes it, one path per
+    line)."""
+    if step != "e2e":
+        return set()
+    files = {
+        _relpath(result.get("name")) for result in _results(data) if _has_status(result, "pending")
+    }
+    try:
+        listed = (out / "e2e-unfinished.txt").read_text(encoding="utf-8").splitlines()
+    except OSError, UnicodeDecodeError:
+        listed = []
+    return files | {_relpath(line.strip()) for line in listed if line.strip()}
+
+
+def _results(data: dict[str, object] | None) -> list[dict[str, object]]:
+    results = data.get("testResults") if data is not None else None
     if not isinstance(results, list):
-        return statuses
-    for result in results:
-        if not isinstance(result, dict):
-            continue
+        return []
+    return [result for result in results if isinstance(result, dict)]
+
+
+def _has_status(result: dict[str, object], status: str) -> bool:
+    assertions = result.get("assertionResults")
+    return isinstance(assertions, list) and any(
+        isinstance(item, dict) and item.get("status") == status for item in assertions
+    )
+
+
+def _vitest_statuses(
+    data: dict[str, object] | None, suite: str, *, rerun: bool = False
+) -> dict[str, str]:
+    """Every id a vitest json report can produce, mapped to its reported status.
+
+    A file whose entry holds a ``pending`` test and no failed one did not finish (Vitest still
+    gives such a file the status ``passed``): its file id is ``failed``. In a rerun report a
+    file also counts as passed only when it holds at least one test."""
+    statuses: dict[str, str] = {}
+    for result in _results(data):
         relpath = _relpath(result.get("name"))
         assertions = result.get("assertionResults")
         any_failed = False
@@ -413,7 +524,10 @@ def _vitest_statuses(data: dict[str, object] | None, suite: str) -> dict[str, st
             # a failed file with no failed assertion of its own gives the file id.
             status = result.get("status")
             if isinstance(status, str):
-                statuses[f"{suite} {relpath}"] = status
+                finished = not _has_status(result, "pending") and (
+                    not rerun or (isinstance(assertions, list) and bool(assertions))
+                )
+                statuses[f"{suite} {relpath}"] = status if finished else "failed"
     return statuses
 
 

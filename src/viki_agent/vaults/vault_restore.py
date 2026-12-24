@@ -73,7 +73,9 @@ class BackupRestoreError(RuntimeError):
 @dataclass(frozen=True)
 class BackupRestoreProblem:
     ref: str
-    reason: str  # missing | unreadable | reparse_point | not_regular | mismatch
+    # missing | unreadable | reparse_point | not_regular | mismatch | too_long (its restored
+    # path would pass what Windows opens by a plain path)
+    reason: str
 
 
 @dataclass(frozen=True)
@@ -387,6 +389,15 @@ class BackupRestoreService:
         copied: list[_Entry] = []
         problems: list[BackupRestoreProblem] = []
         for entry in manifest.files:
+            # The `.partial` spelling is longer than the final one, so it is the one to check:
+            # a copy no plain-path reader could open is listed, never written.
+            destination = partial.joinpath(*entry.parts)
+            if not osfs.readable_path(destination) or (
+                not destination.parent.is_dir()
+                and not osfs.readable_path(destination.parent, folder=True)
+            ):
+                problems.append(BackupRestoreProblem(entry.ref, "too_long"))
+                continue
             read = _read_entry(source, entry)
             if isinstance(read, BackupRestoreProblem):
                 problems.append(read)

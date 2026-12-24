@@ -176,8 +176,8 @@ def test_upgrade_v21_keeps_state_and_backup(tmp_path: Path) -> None:
         assert saved.execute("PRAGMA quick_check").fetchall() == [("ok",)]
         assert _rows(saved) == before
     _store(tmp_path)
-    # Each step from 21 through the current schema backs up its source version.
-    assert len(list(tmp_path.glob("*backup*"))) == storage.SCHEMA_VERSION - 21
+    # The upgrade run backed up the version it started from, once.
+    assert len(list(tmp_path.glob("*backup*"))) == 1
 
 
 @pytest.mark.parametrize("phase", ["backup", "ddl", "row_loss", "commit"])

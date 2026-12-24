@@ -652,6 +652,107 @@ async def test_heartbeat_request_and_ack_continue_while_cutoff_rest_waits() -> N
     await iterator.aclose()
 
 
+async def test_heartbeat_request_during_pending_ack_keeps_stream() -> None:
+    rig = Rig()
+    iterator = rig.stream()
+    pending = asyncio.create_task(anext(iterator))
+    await waiting(rig)
+    await asyncio.wait_for(rig.timer.scheduled.wait(), 0.05)
+    rig.socket.sent_event.clear()
+    rig.timer.advance(22.5)
+    await asyncio.wait_for(rig.socket.sent_event.wait(), 0.05)
+    rig.socket.sent_event.clear()
+    rig.socket.put({"op": 1, "d": None})
+    await asyncio.wait_for(rig.socket.sent_event.wait(), 0.05)
+    rig.socket.put({"op": 11})
+    rig.socket.put({"op": 11})
+    rig.socket.put(event(2, number=1))
+    try:
+        assert (await asyncio.wait_for(pending, 0.05)).id == str(POST + 1)
+    finally:
+        await iterator.aclose()
+
+
+async def test_ack_with_nothing_pending_after_matching_acks_stops() -> None:
+    rig = Rig()
+    pending = asyncio.create_task(anext(rig.stream()))
+    await waiting(rig)
+    rig.socket.sent_event.clear()
+    rig.socket.put({"op": 1, "d": None})
+    await asyncio.wait_for(rig.socket.sent_event.wait(), 0.05)
+    rig.socket.put({"op": 11})
+    rig.socket.put({"op": 11})
+    with pytest.raises(DiscordTransportError):
+        await asyncio.wait_for(pending, 0.05)
+    assert rig.socket.closed.is_set()
+
+
+async def test_other_members_large_integer_field_does_not_end_the_stream() -> None:
+    rig = Rig()
+    iterator = rig.stream()
+    pending = asyncio.create_task(anext(iterator))
+    await waiting(rig)
+    stranger = event(2)
+    stranger["d"] = {
+        **stranger["d"],
+        "channel_id": OTHER,
+        "author": {"id": OTHER},
+        "nonce": 9007199254740993,
+    }
+    rig.socket.put(stranger)
+    rig.socket.put(event(3, number=1))
+    try:
+        assert (await asyncio.wait_for(pending, 5)).message == "synthetic message 1"
+    finally:
+        await iterator.aclose()
+
+
+async def test_other_members_long_integer_literal_does_not_end_the_stream() -> None:
+    rig = Rig()
+    iterator = rig.stream()
+    pending = asyncio.create_task(anext(iterator))
+    await waiting(rig)
+    stranger = event(2)
+    stranger["d"] = {**stranger["d"], "channel_id": OTHER, "author": {"id": OTHER}, "nonce": 1}
+    rig.socket.put(json.dumps(stranger).replace('"nonce": 1', '"nonce": ' + "9" * 5000))
+    rig.socket.put(event(3, number=1))
+    try:
+        assert (await asyncio.wait_for(pending, 5)).message == "synthetic message 1"
+    finally:
+        await iterator.aclose()
+
+
+@pytest.mark.parametrize("field", ["op", "d"])
+async def test_large_integer_in_a_field_the_stream_reads_still_stops(field: str) -> None:
+    rig = Rig()
+    pending = asyncio.create_task(anext(rig.stream()))
+    await waiting(rig)
+    large = "9" * 5000
+    rig.socket.put('{"op":' + large + "}" if field == "op" else '{"op":1,"d":' + large + "}")
+    with pytest.raises(DiscordTransportError):
+        await asyncio.wait_for(pending, 0.05)
+    assert rig.socket.closed.is_set()
+
+
+async def test_repeated_post_is_dropped_inside_the_window_and_read_after_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(discord_transport, "_DEDUP_LIMIT", 2)
+    rig = Rig()
+    iterator = rig.stream()
+    pending = asyncio.create_task(anext(iterator))
+    await waiting(rig)
+    for seq, number in enumerate((1, 1, 2, 3, 1), start=2):
+        rig.socket.put(event(seq, number=number))
+    try:
+        posts = [await asyncio.wait_for(pending, 5)]
+        posts += [await asyncio.wait_for(anext(iterator), 5) for _ in range(3)]
+        assert [post.id for post in posts] == [str(POST + number) for number in (1, 2, 3, 1)]
+        assert not rig.socket.closed.is_set()
+    finally:
+        await iterator.aclose()
+
+
 async def test_ack_loss_stops_even_when_the_consumer_is_paused() -> None:
     rig = Rig()
     iterator = rig.stream()

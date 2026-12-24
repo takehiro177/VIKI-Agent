@@ -22,7 +22,7 @@ import {
 } from "../../state/projects";
 import type { PrFacts, PrPull } from "../../state/pullFacts";
 import { refreshRoots, resetRoots, useRoots } from "../../state/sessionRoots";
-import { gitWords, WorktreeTable } from "./WorktreeTable";
+import { gitWords, outcomeWords, refusalText, WorktreeTable } from "./WorktreeTable";
 
 const W = "00000000-0000-4000-8000-0000000000a1";
 const OTHER = "00000000-0000-4000-8000-0000000000a2";
@@ -771,6 +771,31 @@ test("the Branch column names the base, not a commit", async () => {
 
 const keptDecision = (row: WorktreeJson) => decision(row, { action: "archive", reason: "dirty" });
 
+/** Clean up asks first: press the row's button, then answer the card. */
+const cleanUpRow = async (branch?: string) => {
+  const scope = branch === undefined ? screen : rowOf(branch);
+  fireEvent.click(scope.getByRole("button", { name: "Clean up" }));
+  fireEvent.click(dialogButton("Clean up"));
+  await settle();
+};
+
+test("Clean up asks first, naming the worktree, its branch and the ignored files", async () => {
+  const row = worktree({ branch: "viki/merged" });
+  const done = vi.fn().mockResolvedValue(decision(row));
+  await setup(stub([row], { done }), { extra: { decisions: planOf(decision(row)) } });
+  fireEvent.click(rowOf("viki/merged").getByRole("button", { name: "Clean up" }));
+  const card = screen.getByRole("alertdialog");
+  expect(card.getAttribute("aria-label")).toBe("Clean up viki/merged?");
+  expect(text(card)).toContain(
+    "This deletes the worktree's folder, including git-ignored files such as .env and build output. When its work is proven merged, its local branch viki/merged is deleted too; otherwise its work is archived and the branch stays.",
+  );
+  expect(document.activeElement).toBe(dialogButton("Cancel"));
+  fireEvent.click(dialogButton("Cancel"));
+  await settle();
+  expect(screen.queryByRole("alertdialog")).toBeNull();
+  expect(done).not.toHaveBeenCalled();
+});
+
 test("a merged worktree offers Clean up, which finishes it and says so", async () => {
   const row = worktree({ branch: "viki/merged" });
   const done = vi.fn().mockResolvedValue(decision(row));
@@ -778,21 +803,33 @@ test("a merged worktree offers Clean up, which finishes it and says so", async (
   await setup(api, { extra: { decisions: planOf(decision(row)) } });
   expect(rowOf("viki/merged").getByText("Merged")).toBeTruthy();
   const reads = vi.mocked(api.worktrees).mock.calls.length;
-  fireEvent.click(rowOf("viki/merged").getByRole("button", { name: "Clean up" }));
-  await settle();
+  await cleanUpRow("viki/merged");
   expect(done).toHaveBeenCalledWith(row.worktree_id, expect.any(AbortSignal));
-  expect(screen.getByRole("status").textContent).toBe("The worktree is removed.");
+  expect(screen.getByRole("status").textContent).toBe(
+    "The worktree and its ignored files are removed.",
+  );
   expect(vi.mocked(api.worktrees).mock.calls.length).toBeGreaterThan(reads);
 });
 
-test("Clean up that archives says the work is archived and its branch kept", async () => {
+test("Clean up that archives says the work is archived, its branch kept and ignored files deleted", async () => {
   const row = worktree({ branch: "viki/arch" });
   const done = vi.fn().mockResolvedValue(keptDecision(row));
   await setup(stub([row], { done }), { extra: { decisions: planOf(decision(row)) } });
-  fireEvent.click(screen.getByRole("button", { name: "Clean up" }));
-  await settle();
+  await cleanUpRow();
   expect(screen.getByRole("status").textContent).toBe(
-    "Its work is archived and its branch is kept.",
+    "Its work is archived and its branch is kept. Ignored files were deleted.",
+  );
+});
+
+test("Clean up that keeps the tree for a protected folder inside says how to go on", async () => {
+  const row = worktree({ branch: "viki/vaulted" });
+  const done = vi
+    .fn()
+    .mockResolvedValue(decision(row, { action: "keep", reason: "protected_inside" }));
+  await setup(stub([row], { done }), { extra: { decisions: planOf(decision(row)) } });
+  await cleanUpRow();
+  expect(screen.getByRole("status").textContent).toBe(
+    "Kept the worktree: a protected folder, such as a vault, is inside it. Move that folder out of the worktree, then try again.",
   );
 });
 
@@ -818,8 +855,7 @@ test.each([
   const row = worktree({ branch: "viki/kept" });
   const done = vi.fn().mockRejectedValue(new RootsApiError(code));
   await setup(stub([row], { done }), { extra: { decisions: planOf(decision(row)) } });
-  fireEvent.click(screen.getByRole("button", { name: "Clean up" }));
-  await settle();
+  await cleanUpRow();
   expect(rowOf("viki/kept").getByRole("alert").textContent).toBe(words);
   // Still offered, so it can be tried again.
   expect(screen.getByRole("button", { name: "Clean up" })).toBeTruthy();
@@ -891,21 +927,66 @@ test("a removed outcome drops the row and names the kept branch", async () => {
   expect(removeButtons()).toHaveLength(0);
 });
 
-test.each([
-  ["git_refused", 0],
-  ["unknown_state", null],
-])("a kept outcome with reason %s says Git did not remove it", async (reason, changes) => {
+const keptRemoval = (reason: string, changes: number | null = null) => {
   const row = worktree({ branch: "viki/k" });
-  const api = stub([row], {
+  return stub([row], {
     remove: vi
       .fn()
       .mockResolvedValue({ worktree: { ...row, state: "kept" }, outcome: "kept", reason, changes }),
   });
-  await setup(api);
+};
+
+test("a kept outcome with reason unknown_state says Git did not remove it", async () => {
+  await setup(keptRemoval("unknown_state"));
   await removeFirst();
   expect(screen.getByRole("status").textContent).toBe(
     "Git did not remove the worktree. Check its folder, then try again.",
   );
+});
+
+test("a kept outcome with reason git_refused also names the way out of an occupied path", async () => {
+  await setup(keptRemoval("git_refused", 0));
+  await removeFirst();
+  expect(screen.getByRole("status").textContent).toBe(
+    "Git did not remove the worktree. Check its folder, then try again. If another folder stands at the worktree's path, delete that folder, then remove again.",
+  );
+});
+
+test.each([
+  ["hidden_changes", "Some files are marked assume-unchanged or skip-worktree."],
+  ["worktree_refs", "It holds Git state only this worktree has, such as a bisect or rebase."],
+  ["in_progress", "A merge, rebase, cherry-pick or revert is in progress."],
+  ["unpushed", "It has commits on no other branch or remote."],
+])("a kept outcome with reason %s says why in the catalog's words", async (reason, why) => {
+  await setup(keptRemoval(reason));
+  await removeFirst();
+  expect(screen.getByRole("status").textContent).toBe(`Kept the worktree. ${why}`);
+});
+
+test("a kept outcome with reason trash_left warns that the folder beside it may hold the only copy", async () => {
+  await setup(keptRemoval("trash_left"));
+  await removeFirst();
+  expect(screen.getByRole("status").textContent).toBe(
+    "Kept the worktree. A folder from an earlier removal is still beside it (.trash-…), and it may hold files that exist nowhere else. Move out anything you need, delete the folder, then remove again.",
+  );
+});
+
+test("a kept outcome with reason protected_inside says to move the protected folder out", async () => {
+  await setup(keptRemoval("protected_inside"));
+  await removeFirst();
+  expect(screen.getByRole("status").textContent).toBe(
+    "Kept the worktree: a protected folder, such as a vault, is inside it. Move that folder out of the worktree, then try again.",
+  );
+});
+
+test("an adopt refused because the worktree changed says to look again", async () => {
+  expect(refusalText("adopt_changed")).toBe(
+    "The worktree changed since you chose it. Look at it again, then adopt it.",
+  );
+});
+
+test("a draft project that was changed since the pick reads as the picker's line", () => {
+  expect(refusalText("untrusted")).toBe("Project changed — choose again");
 });
 
 const REFUSALS: [string, string][] = [
@@ -1219,6 +1300,10 @@ test.each([
   ["no_archive", "This worktree has no archive to restore."],
   ["branch_moved", "Its branch has moved since the archive. Restore it with Git by hand."],
   ["branch_in_use", "Its branch is checked out in another worktree."],
+  [
+    "branch_exists",
+    "Another branch is in the way: it has the same name as this worktree's branch, or the two names can't both exist (like feat and feat/b). Rename or delete that branch with Git, then restore.",
+  ],
   ["low_disk", EN["projects.refusal.low_disk"]],
   ["work_home_unusable", EN["projects.refusal.work_home_unusable"]],
   ["unavailable", "That did not work. Try again."],
@@ -1501,8 +1586,7 @@ test.each([
       await setup(settingsStub({ done: vi.fn().mockRejectedValue(changedError()) }, [row]), {
         extra: { decisions: planOf(decision(row)) },
       });
-      fireEvent.click(screen.getByRole("button", { name: "Clean up" }));
-      await settle();
+      await cleanUpRow();
     },
   ],
 ])("a %s refused for changed settings shows the sentence once, with the button", async (_, run) => {
@@ -1879,4 +1963,25 @@ test.each([
 ])("git words for %j read %s", (git, words) => {
   const row = { facts: { git: { ahead: 0, behind: 0, ...git } }, gitUnknown: false };
   expect(gitWords(row as never)).toBe(words);
+});
+
+test("outcomeWords says why a worktree was kept, with no doubled prefix", () => {
+  const wt = { branch: "viki/fix" };
+  const kept = (reason: string | null, changes: number | null = null) =>
+    ({ outcome: "kept", reason, changes }) as never;
+  expect(outcomeWords(wt, { outcome: "removed", reason: null, changes: null } as never)).toBe(
+    "Removed the worktree. The branch viki/fix stays.",
+  );
+  expect(outcomeWords(wt, kept("dirty", 3))).toBe(
+    "Not removed: 3 changed or new files. Commit or discard them first.",
+  );
+  expect(outcomeWords(wt, kept("in_progress"))).toBe(
+    "Kept the worktree. A merge, rebase, cherry-pick or revert is in progress.",
+  );
+  expect(outcomeWords(wt, kept("protected_inside"))).toBe(
+    "Kept the worktree: a protected folder, such as a vault, is inside it. Move that folder out of the worktree, then try again.",
+  );
+  expect(outcomeWords(wt, kept("unknown_state"))).toBe(
+    "Git did not remove the worktree. Check its folder, then try again.",
+  );
 });

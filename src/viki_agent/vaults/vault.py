@@ -1164,7 +1164,16 @@ class VaultService:
         index = _Index(scan.entries, self._platform)
         target_key = index.key(target_ref)
         if target_key not in index.exact:
-            raise VaultError("missing_note")
+            if not scan.partial_reasons:
+                raise VaultError("missing_note")
+            # The stopped scan may simply not have reached an existing note: it has no backlinks
+            # the scan can show, and the answer says the list is partial.
+            try:
+                self._read_root(root, target_ref)
+            except VaultError:
+                raise VaultError("missing_note") from None
+            ordered = _reason_tuple(set(scan.partial_reasons))
+            return BacklinkResult((), True, ordered, 0, scan.omitted)
         reasons = set(scan.partial_reasons)
         omitted = scan.omitted
         consumed = 0
@@ -1422,12 +1431,14 @@ else:
             if excluded_part(os.path.basename(osfs.final_path(fd)), write=False):
                 raise VaultError("private_path")
 
+    _DirectoryScope = Literal["ancestor", "vault"]
+
     @contextmanager
     def _open_root_fd(
         root: CanonicalRoot,
         *,
         checkpoint: Callable[[], None] | None = None,
-        observe: Callable[[int, int | None, str], None] | None = None,
+        observe: Callable[[int, int | None, str, _DirectoryScope], None] | None = None,
     ) -> Iterator[int]:
         path = PurePosixPath(root.display)
         if not path.is_absolute() or root_key(root.display) != root.key:
@@ -1439,7 +1450,7 @@ else:
             parent = os.open("/", _ANCESTOR_FLAGS)
             if observe is not None:
                 held.append(parent)
-                observe(parent, None, "/")
+                observe(parent, None, "/", "ancestor")
             try:
                 for part in path.parts[1:-1]:
                     if checkpoint is not None:
@@ -1449,7 +1460,7 @@ else:
                         os.close(parent)
                     else:
                         held.append(child)
-                        observe(child, parent, part)
+                        observe(child, parent, part, "ancestor")
                     parent = child
                 # For the root `/` itself the last part is absolute, and dir_fd is ignored.
                 if checkpoint is not None:
@@ -1461,7 +1472,7 @@ else:
             try:
                 info = os.fstat(fd)
                 if observe is not None:
-                    observe(fd, parent, path.parts[-1])
+                    observe(fd, parent, path.parts[-1], "vault")
             except BaseException:
                 os.close(fd)
                 raise
@@ -1503,12 +1514,15 @@ else:
     # APFS counts every directory entry, not just subdirectories, in st_nlink.
     _DIRECTORY_NLINK = sys.platform != "darwin"
 
-    def _posix_prefix_stamp(info: os.stat_result, *, directory: bool = False) -> tuple[int, ...]:
+    def _posix_prefix_stamp(
+        info: os.stat_result, *, directory: _DirectoryScope | None = None
+    ) -> tuple[int, ...]:
         if directory:
             birth = getattr(
                 info, "st_birthtime_ns", int(getattr(info, "st_birthtime", 0) * 1_000_000_000)
             )
-            if _DIRECTORY_NLINK:
+            # Above the vault a sibling folder can change the link count during a read.
+            if _DIRECTORY_NLINK and directory == "vault":
                 return info.st_dev, info.st_ino, info.st_mode, info.st_nlink, int(birth)
             return info.st_dev, info.st_ino, info.st_mode, int(birth)
         return (
@@ -1524,12 +1538,11 @@ else:
     def _read_prefix_at(
         root: CanonicalRoot, parts: tuple[str, ...], budget: _PrefixBudget, limit: int
     ) -> tuple[bytes, bool]:
-        observations: list[tuple[int, int | None, str, tuple[int, ...]]] = []
+        observations: list[tuple[int, int | None, str, _DirectoryScope, tuple[int, ...]]] = []
 
-        def observe(fd: int, parent: int | None, name: str) -> None:
-            observations.append(
-                (fd, parent, name, _posix_prefix_stamp(os.fstat(fd), directory=True))
-            )
+        def observe(fd: int, parent: int | None, name: str, scope: _DirectoryScope) -> None:
+            stamp = _posix_prefix_stamp(os.fstat(fd), directory=scope)
+            observations.append((fd, parent, name, scope, stamp))
 
         try:
             with (
@@ -1540,7 +1553,7 @@ else:
                 for part in parts[:-1]:
                     child = _open_dir_at(parent, part, checkpoint=budget.check)
                     stack.callback(os.close, child)
-                    observe(child, parent, part)
+                    observe(child, parent, part, "vault")
                     parent = child
                 budget.check()
                 try:
@@ -1574,13 +1587,13 @@ else:
                         os.stat(parts[-1], dir_fd=parent, follow_symlinks=False)
                     ):
                         raise VaultError("changed")
-                    for held, binding_parent, name, stamp in observations:
+                    for held, binding_parent, name, scope, stamp in observations:
                         if stamp != _posix_prefix_stamp(
-                            os.fstat(held), directory=True
+                            os.fstat(held), directory=scope
                         ) or stamp != (
                             _posix_prefix_stamp(
                                 os.stat(name, dir_fd=binding_parent, follow_symlinks=False),
-                                directory=True,
+                                directory=scope,
                             )
                         ):
                             raise VaultError("changed")

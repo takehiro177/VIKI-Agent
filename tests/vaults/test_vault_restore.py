@@ -22,6 +22,7 @@ import pytest
 
 from tests.app.test_workspaces import make_junction, protected_at, service_at
 from tests.vaults.test_vault_backup import snapshot
+from viki_agent import osfs
 from viki_agent.domain import Workspace
 from viki_agent.storage import StateError
 from viki_agent.vaults import vault_restore
@@ -564,6 +565,26 @@ async def test_a_reparse_point_in_the_backup_is_not_followed(tmp_path: Path) -> 
     assert result.verified is False
     assert {problem.reason for problem in result.problems} == {"reparse_point"}
     assert set(tree(h.restores / "Restored")) == {"a.md"}
+
+
+async def test_an_entry_whose_restored_path_would_pass_the_limit_is_a_problem_too_long(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Windows with long paths off: an entry whose `.partial` copy would pass 259 units is not
+    written where no program could open it; it is listed `too_long` and the rest restores."""
+    monkeypatch.setattr(osfs, "max_path_applies", lambda: True)
+    parent = tmp_path / "restores" / ("r" * 40)
+    leaf = 260 - osfs.path_units(parent / "Restored.partial") - 1
+    ref = "n" * (leaf - 3) + ".md"
+    h = await harness(tmp_path, extra={ref: "long\n"})
+    assert ref in {row["path"] for row in h.manifest()["files"]}  # the backup holds it
+    parent.mkdir()
+
+    result = await h.apply(parent=parent)
+
+    assert result.verified is False
+    assert result.problems == (BackupRestoreProblem(ref, "too_long"),)
+    assert tree(parent / "Restored") == {key: text.encode("utf-8") for key, text in NOTES.items()}
 
 
 async def test_a_copy_that_reads_back_wrong_is_never_registered(

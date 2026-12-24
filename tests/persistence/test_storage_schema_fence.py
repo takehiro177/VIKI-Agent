@@ -508,7 +508,7 @@ def test_upgrade_from_29_keeps_rows_behind_backup(tmp_path: Path) -> None:
             _after_step_49(_after_step_48(_after_step_46(before)))
         )
     (backup,) = tmp_path.glob("app.sqlite3.v29-backup-*.sqlite3")
-    assert len(list(tmp_path.glob("*backup*"))) == storage.SCHEMA_VERSION - 29
+    assert len(list(tmp_path.glob("*backup*"))) == 1
     with contextlib.closing(sqlite3.connect(f"{backup.as_uri()}?mode=ro", uri=True)) as saved:
         state.store._validate(saved, (29,))  # the store's own check, at the version it names
         assert saved.execute("PRAGMA user_version").fetchone() == (29,)
@@ -562,7 +562,7 @@ def test_upgrade_from_30_keeps_rows_behind_backup(tmp_path: Path) -> None:
             _after_step_49(_after_step_48(_after_step_46(before)))
         )
     (backup,) = tmp_path.glob("app.sqlite3.v30-backup-*.sqlite3")
-    assert len(list(tmp_path.glob("*backup*"))) == storage.SCHEMA_VERSION - 30
+    assert len(list(tmp_path.glob("*backup*"))) == 1
     with contextlib.closing(sqlite3.connect(f"{backup.as_uri()}?mode=ro", uri=True)) as saved:
         state.store._validate(saved, (30,))  # the store's own check, at the version it names
         assert saved.execute("PRAGMA user_version").fetchone() == (30,)
@@ -616,7 +616,7 @@ def test_upgrade_from_31_keeps_rows_behind_backup(tmp_path: Path) -> None:
             _after_step_49(_after_step_48(_after_step_46(before)))
         )
     (backup,) = tmp_path.glob("app.sqlite3.v31-backup-*.sqlite3")
-    assert len(list(tmp_path.glob("*backup*"))) == storage.SCHEMA_VERSION - 31
+    assert len(list(tmp_path.glob("*backup*"))) == 1
     with contextlib.closing(sqlite3.connect(f"{backup.as_uri()}?mode=ro", uri=True)) as saved:
         state.store._validate(saved, (31,))  # the store's own check, at the version it names
         assert saved.execute("PRAGMA user_version").fetchone() == (31,)
@@ -670,7 +670,7 @@ def test_upgrade_from_32_keeps_rows_behind_backup(tmp_path: Path) -> None:
             _after_step_49(_after_step_48(_after_step_46(before)))
         )
     (backup,) = tmp_path.glob("app.sqlite3.v32-backup-*.sqlite3")
-    assert len(list(tmp_path.glob("*backup*"))) == storage.SCHEMA_VERSION - 32
+    assert len(list(tmp_path.glob("*backup*"))) == 1
     with contextlib.closing(sqlite3.connect(f"{backup.as_uri()}?mode=ro", uri=True)) as saved:
         state.store._validate(saved, (32,))  # the store's own check, at the version it names
         assert saved.execute("PRAGMA user_version").fetchone() == (32,)
@@ -724,7 +724,7 @@ def test_upgrade_from_33_keeps_rows_behind_backup(tmp_path: Path) -> None:
             _after_step_49(_after_step_48(_after_step_46(before)))
         )
     (backup,) = tmp_path.glob("app.sqlite3.v33-backup-*.sqlite3")
-    assert len(list(tmp_path.glob("*backup*"))) == storage.SCHEMA_VERSION - 33
+    assert len(list(tmp_path.glob("*backup*"))) == 1
     with contextlib.closing(sqlite3.connect(f"{backup.as_uri()}?mode=ro", uri=True)) as saved:
         state.store._validate(saved, (33,))  # the store's own check, at the version it names
         assert saved.execute("PRAGMA user_version").fetchone() == (33,)
@@ -778,7 +778,7 @@ def test_upgrade_from_34_keeps_rows_behind_backup(tmp_path: Path) -> None:
             _after_step_49(_after_step_48(_after_step_46(before)))
         )
     (backup,) = tmp_path.glob("app.sqlite3.v34-backup-*.sqlite3")
-    assert len(list(tmp_path.glob("*backup*"))) == storage.SCHEMA_VERSION - 34
+    assert len(list(tmp_path.glob("*backup*"))) == 1
     with contextlib.closing(sqlite3.connect(f"{backup.as_uri()}?mode=ro", uri=True)) as saved:
         state.store._validate(saved, (34,))  # the store's own check, at the version it names
         assert saved.execute("PRAGMA user_version").fetchone() == (34,)

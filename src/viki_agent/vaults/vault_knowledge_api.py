@@ -53,6 +53,12 @@ MAX_BACKUP_RESPONSE_BYTES = 256 * 1024
 MAX_BACKUP_RESPONSE_ROWS = 2_000
 _MAX_REVISION = 9_007_199_254_740_991
 _MESSAGE = "The vault request did not complete."
+# A refusal whose cause the user can fix gets its own words; every other one gets `_MESSAGE`.
+_MESSAGES = {
+    "path_too_long": (
+        "This path is too long for Windows to open. Use a shorter file name or folder."
+    ),
+}
 _Handler = Callable[[Request], Coroutine[Any, Any, Response]]
 # The keys a refusal may carry beyond its code: ids, revisions and grammar reasons, never a ref,
 # a path, a claim or manifest text.
@@ -86,6 +92,7 @@ _STATUS = {
                 "not_found",
                 "not_directory",
                 "unsafe_path",
+                "path_too_long",
             ),
         ),
         (
@@ -106,6 +113,7 @@ _STATUS = {
                 "conflict",
                 "stale_revision",
                 "invalid_transition",
+                "already_corrected",
                 "invalid_record",
                 "vault_locked",
                 "vault_recovery_required",
@@ -256,7 +264,7 @@ def _failure(
     | MutationError,
 ) -> Response:
     code = error.code
-    body: dict[str, Any] = {"code": code, "message": _MESSAGE}
+    body: dict[str, Any] = {"code": code, "message": _MESSAGES.get(code, _MESSAGE)}
     extra = dict(getattr(error, "extra", {}))
     operation_id = getattr(error, "operation_id", None)
     if operation_id is not None:

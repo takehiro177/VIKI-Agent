@@ -5,22 +5,31 @@ from __future__ import annotations
 import asyncio
 import dataclasses
 import math
+import uuid
 from collections.abc import AsyncIterator
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
 
 from tests.messaging.test_desktop_questions import Desk, on, shown
 from tests.messaging.test_desktop_questions import ask as desk_ask
-from tests.messaging.test_mattermost_bot import Driver, Rig, take
+from tests.messaging.test_mattermost_bot import HANG_GUARD_S, Driver, Rig, take
 from tests.messaging.test_question_picks import two_questions
 from tests.messaging.test_remote_conversation import Conversation
 from tests.messaging.test_remote_steer import reads
-from viki_agent.conversations.approvals import PermissionChoice, QuestionChoice
+from viki_agent.conversations import approval_runtime
+from viki_agent.conversations.approvals import (
+    ApprovalError,
+    ChoiceInput,
+    NativeRequest,
+    PermissionChoice,
+    QuestionChoice,
+)
 from viki_agent.drivers.base import PermissionAnswer, QuestionAnswer
 from viki_agent.events import PermissionRequested, QuestionAsked, RequestCancelled
 from viki_agent.messaging import mattermost_bot as module
+from viki_agent.messaging.mattermost_http import MattermostHttp
 from viki_agent.messaging.messaging_channel import Provider
 
 GONE = (
@@ -376,3 +385,153 @@ async def test_other_providers_answer_in_plain_text(tmp_path: Path, provider: Pr
         await conversation.close()
         await rig.approvals.close()
         await rig.manager.close_all()
+
+
+NOT_WAITING = (
+    "That request is no longer waiting, so this answer was not recorded. Check VIKI Agent desktop."
+)
+
+
+async def hold_desktop_choice(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch, actor: Any, nonce: str
+) -> tuple[asyncio.Task[Any], asyncio.Event]:
+    """Record the desktop's Allow for the own card, then hold its delivery: the request is
+    answered but still looks pending to the chat. Release the returned event to deliver."""
+    card = rig.bot._cards[nonce]
+    original = approval_runtime.storage_call
+    calls = 0
+    recorded, release = asyncio.Event(), asyncio.Event()
+
+    async def paused(operation: Any, observer: Any = None) -> Any:
+        nonlocal calls
+        result = await original(operation, observer)
+        calls += 1
+        if calls == 3:  # The desktop choice is committed; its delivery has not run yet.
+            recorded.set()
+            await release.wait()
+        return result
+
+    monkeypatch.setattr(approval_runtime, "storage_call", paused)
+    desktop = asyncio.create_task(
+        rig.approvals.decide(
+            ChoiceInput(
+                str(uuid.uuid4()),
+                actor.session_id,
+                actor.generation,
+                card.tool_id,
+                NativeRequest(**card.native),
+                PermissionChoice(True),
+            )
+        )
+    )
+    async with asyncio.timeout(HANG_GUARD_S):
+        await recorded.wait()
+    return desktop, release
+
+
+async def test_chat_answer_after_the_desktop_choice_is_recorded_keeps_the_bridge(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    actor, driver = await rig.chat()
+    nonce = await rig.nonce(driver)
+    desktop, release = await hold_desktop_choice(rig, monkeypatch, actor, nonce)
+    rig.post(f"!viki allow {nonce}")  # The owner also taps Allow in the chat.
+    try:
+        reply, root = await take(rig.http.sent)
+    finally:
+        release.set()
+    summary, _ = await desktop
+    answer = await take(driver.answers)
+    # The first recorded answer is the one delivered; the chat's second answer is refused.
+    assert (rig.bot._armed, answer, summary.state) == (
+        True,
+        ("card", PermissionAnswer(True)),
+        "delivered_locally",
+    ), f"stop={rig.bot._stop} posted={reply!r}"
+    assert reply == NOT_WAITING and root  # Under the command's own post.
+    assert rig.bot._cards == {} and driver.answers.empty() and driver.sent.empty()
+    assert choices(rig) == [PermissionChoice(True)]
+    # The bridge still answers: a new request is shown and decided.
+    driver.ask("next")
+    await take(rig.http.sent)
+    nonce = (await take(rig.http.sent))[0].split("!viki deny ")[1].split()[0]
+    rig.post(f"!viki deny {nonce}")
+    assert await take(driver.answers) == ("next", PermissionAnswer(False))
+    assert (await take(rig.http.sent))[0] == "Denied. Choice receipt: delivered_locally."
+    assert rig.bot._armed
+
+
+async def test_plain_text_answer_after_the_desktop_choice_is_recorded_keeps_the_bridge(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    actor, driver = await rig.chat()
+    nonce = await rig.nonce(driver)
+    desktop, release = await hold_desktop_choice(rig, monkeypatch, actor, nonce)
+    rig.post("deny")
+    try:
+        reply = (await take(rig.http.sent))[0]
+    finally:
+        release.set()
+    summary, _ = await desktop
+    assert await take(driver.answers) == ("card", PermissionAnswer(True))
+    assert (reply, summary.state, rig.bot._armed) == (NOT_WAITING, "delivered_locally", True)
+    assert choices(rig) == [PermissionChoice(True)] and driver.answers.empty()
+
+
+@pytest.fixture
+async def reaction_rig(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[Rig]:
+    from tests.messaging.test_remote_reactions import ReactionHttp
+
+    value = Rig(tmp_path)
+    value.http = ReactionHttp()
+    value.bot.http = cast(MattermostHttp, value.http)
+    value.manager.bind_observer(value.bot.observe)
+    await value.start(monkeypatch)
+    yield value
+    await value.bot.close()
+    if value.run is not None:
+        await value.run
+    await value.approvals.close()
+    await value.manager.close_all()
+
+
+async def test_reaction_after_the_desktop_choice_is_recorded_keeps_the_bridge(
+    reaction_rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tests.messaging.test_remote_reactions import permission, react
+
+    rig = reaction_rig
+    actor, driver = await rig.chat()
+    detail, _ = await permission(rig, driver, "card")
+    (nonce,) = rig.bot._cards
+    desktop, release = await hold_desktop_choice(rig, monkeypatch, actor, nonce)
+    react(rig, detail, "-1")  # The owner also reacts with a thumbs down in the chat.
+    try:
+        reply, root = await take(rig.http.sent)
+    finally:
+        release.set()
+    summary, _ = await desktop
+    answer = await take(driver.answers)
+    assert (rig.bot._armed, answer, summary.state) == (
+        True,
+        ("card", PermissionAnswer(True)),
+        "delivered_locally",
+    ), f"stop={rig.bot._stop} posted={reply!r}"
+    assert reply == NOT_WAITING and root == rig.bot._thread
+    assert choices(rig) == [PermissionChoice(True)] and driver.answers.empty()
+
+
+async def test_other_approval_errors_on_an_own_card_still_stop_the_bridge(rig: Rig) -> None:
+    _, driver = await rig.chat()
+    nonce = await rig.nonce(driver)
+
+    async def decide(_: object) -> None:
+        raise ApprovalError("invalid_choice")
+
+    rig.approvals.decide = decide  # type: ignore[method-assign]
+    rig.post(f"!viki allow {nonce}")
+    async with asyncio.timeout(HANG_GUARD_S):
+        assert rig.run is not None
+        await rig.run
+    assert (rig.bot.state, rig.bot.stop_reason) == ("stopped", "internal_error")
+    assert await take(driver.answers) == ("card", PermissionAnswer(False))  # The stop denies it.

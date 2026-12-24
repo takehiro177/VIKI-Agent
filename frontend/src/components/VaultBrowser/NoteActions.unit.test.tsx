@@ -309,6 +309,21 @@ describe("NoteActions", () => {
     expect(alert.textContent).toBe("The operation failed. Check the vault's status.");
   });
 
+  it("says when the destination path is too long for Windows, in a rename dialog", async () => {
+    mount(
+      fakeApi({
+        preview: vi.fn(async () => {
+          throw new VaultOpsError("path_too_long");
+        }),
+      }).api,
+    );
+    open("Rename");
+    click("Review");
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      "This path is too long for Windows to open. Use a shorter note name or folder.",
+    );
+  });
+
   it("shows a preview refusal as its sentence and keeps apply off", async () => {
     const { api } = fakeApi({
       preview: vi.fn(async () => ({ ...PLAN, refusal: "read_only_target" })),
@@ -544,12 +559,25 @@ describe("NoteActions pending navigation ownership", () => {
         else apply.resolve(OUTCOME);
       });
       expect(release).toHaveBeenCalledTimes(1);
-      expect(onDone).not.toHaveBeenCalled();
+      // A dismissed preview reports nothing; an operation that landed is still reported once.
+      expect(onDone).toHaveBeenCalledTimes(kind === "preview" ? 0 : 1);
       expect(onRefresh).not.toHaveBeenCalled();
       expect(api.preview).toHaveBeenCalledTimes(1);
       expect(api.apply).toHaveBeenCalledTimes(kind === "preview" ? 0 : 1);
     },
   );
+  it("reports a dismissed operation that did not finish through onRefresh", async () => {
+    const apply = hold<OperationOutcome>();
+    const api = fakeApi({ apply: vi.fn(() => apply.promise) }).api;
+    const { onDone, onRefresh } = owned(api, () => () => {});
+    open("Delete");
+    await act(async () => click("Review"));
+    await act(async () => click("Apply"));
+    await act(async () => click("Cancel"));
+    await act(async () => apply.resolve({ ...OUTCOME, status: "conflict" }));
+    expect(onRefresh).toHaveBeenCalledTimes(1);
+    expect(onDone).not.toHaveBeenCalled();
+  });
   it.each(["preview", "apply"])(
     "releases rejected %s exactly once without replay",
     async (kind) => {

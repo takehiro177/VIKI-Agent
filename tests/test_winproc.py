@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import ast
 import asyncio
+import contextlib
 import io
 import os
 import re
 import shutil
+import signal
 import sys
 import time
 import tokenize
@@ -293,6 +295,41 @@ def test_resolve_exe_refuses_batch_shims_and_missing_files(tmp_path: Path) -> No
     with pytest.raises(FileNotFoundError):
         winproc.resolve_exe(tmp_path / "claude.exe")
     assert winproc.resolve_exe(sys.executable) == Path(sys.executable)
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows path spelling")
+@pytest.mark.parametrize(
+    "spelling", ["shim.bat ", "shim.bat.", "shim.cmd ", "shim.cmd. .", "SHIM.BAT. ", "shim.cmd.."]
+)
+def test_resolve_exe_refuses_a_batch_file_under_any_spelling(tmp_path: Path, spelling: str) -> None:
+    """Windows drops trailing dots and spaces from a name, so each spelling opens a batch file,
+    which CreateProcess would run through cmd.exe."""
+    assert sys.platform == "win32"
+    (tmp_path / spelling.rstrip(". ")).write_text("@echo off\r\n", encoding="ascii")
+    with pytest.raises(ValueError, match="batch"):
+        winproc.resolve_exe(f"{tmp_path}\\{spelling}")
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows path spelling")
+def test_resolve_exe_refuses_a_link_whose_target_is_a_batch_file(tmp_path: Path) -> None:
+    assert sys.platform == "win32"
+    target = tmp_path / "shim.cmd"
+    target.write_text("@echo off\r\n", encoding="ascii")
+    link = tmp_path / "tool.exe"
+    try:
+        link.symlink_to(target)
+    except OSError:
+        pytest.skip("symbolic links need Developer Mode or elevation here")
+    with pytest.raises(ValueError, match="batch"):
+        winproc.resolve_exe(link)
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows path spelling")
+def test_resolve_exe_refuses_a_name_of_only_dots_and_spaces(tmp_path: Path) -> None:
+    assert sys.platform == "win32"
+    for name in ("...", ". ."):
+        with pytest.raises(FileNotFoundError):
+            winproc.resolve_exe(f"{tmp_path}\\{name}")
 
 
 # Starting a process outside winproc is allowed only in winproc itself and in the dev-tooling
@@ -599,20 +636,25 @@ def test_git_always_skips_optional_locks(monkeypatch: pytest.MonkeyPatch, tmp_pa
     assert winproc.git(Path.cwd(), "status", "--porcelain", index=index) == "ok\n"
 
     (argv_plain, kwargs_plain), (argv_indexed, kwargs_indexed) = seen
-    assert argv_plain == [
+    first = [
         str(exe),
         "--no-optional-locks",
         "-c",
         "core.quotepath=off",
-        "status",
-        "--porcelain",
+        "-c",
+        "core.useReplaceRefs=false",
+        "-c",
+        "core.commitGraph=false",
+        "-c",
+        "advice.graftFileDeprecated=false",
+        "-c",
+        "diff.ignoreSubmodules=none",
     ]
-    assert kwargs_plain.get("env") is None
+    history = {"GIT_NO_REPLACE_OBJECTS": "1", "GIT_GRAFT_FILE": os.devnull}
+    assert argv_plain == [*first, "status", "--porcelain"]
+    assert kwargs_plain["env"] == {**os.environ, **history}
     assert argv_indexed == [
-        str(exe),
-        "--no-optional-locks",
-        "-c",
-        "core.quotepath=off",
+        *first,
         "-c",
         "core.sparseCheckout=false",
         "-c",
@@ -620,7 +662,11 @@ def test_git_always_skips_optional_locks(monkeypatch: pytest.MonkeyPatch, tmp_pa
         "status",
         "--porcelain",
     ]
-    assert kwargs_indexed["env"] == {**os.environ, "GIT_INDEX_FILE": os.fspath(index)}
+    assert kwargs_indexed["env"] == {
+        **os.environ,
+        "GIT_INDEX_FILE": os.fspath(index),
+        **history,
+    }
 
 
 def test_git_rejects_a_relative_index_before_any_process_starts(
@@ -711,6 +757,95 @@ def test_run_feeds_input_to_stdin(tmp_path: Path) -> None:
     argv = [sys.executable, "-c", "import sys; print(sys.stdin.read().upper())"]
     done = winproc.run(argv, cwd=tmp_path, input="abc")
     assert (done.returncode, done.stdout.strip()) == (0, "ABC")
+
+
+_ECHO_BYTES = (
+    "import sys; data = sys.stdin.buffer.read();"
+    " sys.stdout.buffer.write(data + b'\\xff\\r'); sys.stderr.buffer.write(b'e\\r\\n')"
+)
+
+
+def test_run_keeps_carriage_returns_only_when_asked(tmp_path: Path) -> None:
+    """With `keep_cr` the output is UTF-8 with every `\\r` kept and bytes that are not UTF-8
+    replaced, and the input goes in as UTF-8 bytes; a default run still reads text."""
+    argv = [sys.executable, "-c", _ECHO_BYTES]
+    kept = winproc.run(argv, cwd=tmp_path, input="a\r\nbé", keep_cr=True)
+    assert (kept.returncode, kept.stdout, kept.stderr) == (0, "a\r\nbé�\r", "e\r\n")
+    plain = winproc.run(argv, cwd=tmp_path, input="ab")
+    assert (plain.stdout, plain.stderr) == ("ab�\n", "e\n")
+
+
+def test_a_timed_out_run_returns_when_a_pipe_holder_outlives_the_kill(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """After a timeout ends the Job, the read of what is left is bounded too: when something
+    outside the Job still holds a pipe, the pipes close and the timeout is raised with what
+    was read."""
+    killed: list[str] = []
+    monkeypatch.setattr(
+        winproc,
+        "Job",
+        lambda: SimpleNamespace(
+            adopt=lambda _: None,
+            terminate=lambda: killed.append("terminate"),
+            close=lambda: killed.append("close"),
+        ),
+    )
+    waits: list[float | None] = []
+    made: list[Any] = []
+
+    class Pipe:
+        closed = False
+
+        def close(self) -> None:
+            self.closed = True
+
+    class Process:
+        pid, returncode = 1, -9
+
+        def __init__(self, args: Any, **_: Any) -> None:
+            self.args = args
+            self.stdout, self.stderr = Pipe(), Pipe()
+            made.append(self)
+
+        def __enter__(self) -> Process:
+            return self
+
+        def __exit__(self, *_: Any) -> None:
+            pass
+
+        def communicate(self, input: str | None = None, timeout: float | None = None) -> Any:
+            waits.append(timeout)
+            raise winproc.subprocess.TimeoutExpired(self.args, timeout or 0.0, output=b"partial")
+
+        def kill(self) -> None:
+            killed.append("kill")
+
+    monkeypatch.setattr(winproc.subprocess, "Popen", Process)
+    with pytest.raises(winproc.subprocess.TimeoutExpired) as caught:
+        winproc.run(["synthetic"], cwd=tmp_path, timeout=2.0)
+    assert waits == [2.0, 5.0]
+    assert (caught.value.timeout, caught.value.output) == (2.0, "partial")
+    assert killed == ["terminate", "close"]
+    assert [made[0].stdout.closed, made[0].stderr.closed] == [True, True]
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="a POSIX session outside the group")
+def test_a_timed_out_run_returns_while_a_new_session_holds_its_pipe(tmp_path: Path) -> None:
+    code = (
+        "import subprocess, sys, time;"
+        "p = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'],"
+        " start_new_session=True);"
+        "print(p.pid, flush=True); time.sleep(60)"
+    )
+    started = time.monotonic()
+    with pytest.raises(winproc.subprocess.TimeoutExpired) as caught:
+        winproc.run([sys.executable, "-c", code], cwd=tmp_path, timeout=2.0)
+    elapsed = time.monotonic() - started
+    output = caught.value.output
+    with contextlib.suppress(TypeError, ValueError, OSError):
+        os.kill(int(output), signal.SIGTERM)  # the session is outside the Job: end it here
+    assert elapsed < 20
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="the Windows Job ends git.exe's tree")

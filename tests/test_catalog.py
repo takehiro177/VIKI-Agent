@@ -10,18 +10,20 @@ import hashlib
 import json
 import logging
 import os
+import re
+import sys
 import threading
 import time
 import tracemalloc
 from collections.abc import Callable
 from datetime import UTC, datetime
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 import pytest
 
 from viki_agent import catalog as catalog_module
-from viki_agent import config
+from viki_agent import config, osfs
 from viki_agent.catalog import (
     CHAIN_CACHE,
     PAGE_ENTRIES,
@@ -1501,3 +1503,58 @@ def test_a_search_retry_past_the_deadline_is_not_read(
     assert len(reads) == 1
     assert result.hits == [] and result.scanned == 0
     assert (result.state, result.reason) == ("partial", "read_failed")
+
+
+LONG_FOLDER = (
+    "/srv/work/shared notes/"
+    "oncology-trial-design-and-label-mechanics/oncology-trial-design-and-label-mechanics/"
+    "oncology-trial-design-and-label-mechanics/oncology-trial-design-and-label-mechanics/"
+    "2026 phase III readout preparation/team vault"
+)
+LONG_ID = "3f2504e0-4f89-41d3-9a0c-0305e82c3301"
+
+
+def test_a_long_folder_s_transcript_directory_is_named_as_claude_code_names_it() -> None:
+    # Claude Code's own name for a 203-character path: the first 200 characters, "-", a hash.
+    assert project_dir(Path("home"), Path("a" * 203)).name == "a" * 200 + "-9xx4u9"
+    assert project_dir(Path("home"), Path("ab-" * 70)).name.startswith("ab-" * 66 + "ab-")
+
+
+def test_a_long_folder_name_is_found_by_its_prefix_when_the_hash_differs(tmp_path: Path) -> None:
+    sanitized = re.sub("[^a-zA-Z0-9]", "-", str(Path(LONG_FOLDER)))
+    written = tmp_path / "projects" / (sanitized[:200] + "-zzzzzz")
+    Path(osfs.long_path(written)).mkdir(parents=True)
+    # Its transcript records this very folder, so the folder is this project's.
+    record = {"type": "user", "uuid": "u1", "parentUuid": None, "cwd": str(Path(LONG_FOLDER))}
+    (Path(osfs.long_path(written)) / f"{LONG_ID}.jsonl").write_text(
+        json.dumps(record) + "\n", encoding="utf-8"
+    )
+
+    assert project_dir(tmp_path, Path(LONG_FOLDER)).name == written.name
+    assert project_dir(tmp_path, Path(LONG_FOLDER)) == project_dir(tmp_path, Path(LONG_FOLDER))
+
+
+def test_a_short_folder_name_is_unchanged() -> None:
+    assert project_dir(Path("home"), Path("/a/b c")).name == "-a-b-c"
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the folder passes MAX_PATH on Windows")
+def test_the_catalog_finds_a_long_folder_s_transcript(tmp_path: Path) -> None:
+    claude_home = tmp_path / "claude-home"
+    vault = Path(str(PurePosixPath(LONG_FOLDER)))
+    sanitized = re.sub("[^a-zA-Z0-9]", "-", os.path.realpath(vault))
+    written = claude_home / "projects" / (sanitized[:200] + "-zzzzzz")
+    written.mkdir(parents=True)
+    transcript = written / f"{LONG_ID}.jsonl"
+    record = {"type": "user", "uuid": "u1", "parentUuid": None, "sessionId": LONG_ID}
+    # A different hash needs the transcript's working directory to distinguish
+    # folders with the same long prefix.
+    transcript.write_text(json.dumps(record) + "\n", encoding="utf-8")
+    assert not Catalog(claude_home, vault).exists(LONG_ID)
+    record["cwd"] = os.path.realpath(vault.with_name("other"))
+    transcript.write_text(json.dumps(record) + "\n", encoding="utf-8")
+    assert not Catalog(claude_home, vault).exists(LONG_ID)
+
+    record["cwd"] = os.path.realpath(vault)
+    transcript.write_text(json.dumps(record) + "\n", encoding="utf-8")
+    assert Catalog(claude_home, vault).exists(LONG_ID)

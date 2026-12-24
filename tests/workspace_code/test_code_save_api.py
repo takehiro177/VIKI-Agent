@@ -675,6 +675,7 @@ def test_a_vault_or_unknown_id_is_404_unknown_workspace(tmp_path: Path) -> None:
 STATUS_TABLE: list[tuple[Exception, int, str]] = [
     (CodeError("invalid_content"), 400, "invalid_content"),
     (MutationError("invalid_ref"), 400, "invalid_path"),
+    (MutationError("path_too_long"), 400, "path_too_long"),
     (MutationError("excluded_path"), 403, "private_path"),
     (MutationError("ordinary_workspace_required"), 409, "trust_required"),
     (MutationError("stale_root"), 409, "root_unavailable"),
@@ -711,6 +712,10 @@ def test_each_service_refusal_has_its_status(
         response = env.put(client)
     error = _refused(response, status, code, env)
     assert str(raised) not in error["message"]
+    if code == "path_too_long":
+        assert error["message"] == (
+            "This path is too long for Windows to open. Use a shorter file name or folder."
+        )
     assert env.state() == before
 
 

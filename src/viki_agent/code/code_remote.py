@@ -72,10 +72,25 @@ def _one_line(answer: str | None) -> str | None:
 
 def select_remote(git: CodeGit, root: Path, branch: str) -> tuple[Remote | None, RemoteState]:
     """The remote `branch` pushes to: its `branch.<b>.remote`, else `origin`. `ready` only for
-    one fetch URL that the push URLs repeat exactly and a remote that is not a mirror."""
+    one fetch URL that the push URLs repeat exactly and a remote that is not a mirror, and only
+    when Git itself would push the branch there. Git pushes to `branch.<b>.pushRemote`, else
+    `remote.pushDefault`, else the branch's remote: a branch that has one of the first two set to
+    another remote is `unsupported`, so the review never names a remote that Push does not use."""
     _check_branch(branch)
     with git.operation(root):
         return _select_remote(git, root, branch)
+
+
+def _push_remote(git: CodeGit, root: Path, branch: str) -> str | None | Literal[False]:
+    """The remote Git's own settings name for pushing `branch` (`branch.<b>.pushRemote`, else
+    `remote.pushDefault`); None when neither is set, False when the one that counts is not a
+    remote name."""
+    for key in (f"branch.{branch}.pushRemote", "remote.pushDefault"):
+        answer = git.answer(root, "config", "--get", key)
+        if answer is not None:
+            name = _one_line(answer)
+            return name if name is not None and REMOTE_NAME.fullmatch(name) else False
+    return None
 
 
 def _select_remote(git: CodeGit, root: Path, branch: str) -> tuple[Remote | None, RemoteState]:
@@ -83,6 +98,9 @@ def _select_remote(git: CodeGit, root: Path, branch: str) -> tuple[Remote | None
     configured = answer is not None
     name = DEFAULT_REMOTE if answer is None else _one_line(answer)
     if name is None or REMOTE_NAME.fullmatch(name) is None:
+        return None, "unsupported"
+    pushes_to = _push_remote(git, root, branch)
+    if pushes_to is not None and pushes_to != name:
         return None, "unsupported"
     fetch = git.answer(root, "remote", "get-url", "--all", name)
     if fetch is None:

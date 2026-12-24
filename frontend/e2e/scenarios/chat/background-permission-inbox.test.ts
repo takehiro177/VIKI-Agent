@@ -3,7 +3,7 @@
  * one shape `e2e/scenarios/chat/approval.test.ts` cannot reach, since its card-answering scenarios drive a single
  * selected session at a time.
  *
- * Three live sessions each reach the same write-permission card. `collectDecisions`
+ * Three live sessions each reach the same command permission card. `collectDecisions`
  * (state/decisions.ts) lists every tracked session's open card in the inbox, in object-then-arrival
  * order — the order their sessions were first seen — so the first row is always the session
  * created first. Since each new session is selected the moment it is made, the one created first
@@ -26,8 +26,8 @@ import {
 import { type Server, startServer } from "../../server";
 import { sidebarNavigation } from "../../sidebar-navigation";
 
-const FIXTURE = "tests/fixtures/claude/write-permission.jsonl";
-const MESSAGE = "Create a new note in the knowledge base.";
+const FIXTURE = "tests/fixtures/claude/slow-tool-permission.jsonl";
+const MESSAGE = "count the notes";
 
 let server: Server;
 let browser: Browser | undefined;
@@ -70,7 +70,7 @@ async function approvals(page: Page): Promise<ApprovalReceiptBody[]> {
 /** A fresh page whose settings document has loaded: the inbox's own copy is English whatever
  * the `ja-JP` context says, since the UI is English only.
  * The wait is for the `GET /api/v2/settings` response, not for the page's language. */
-async function open(): Promise<Page> {
+async function open(target: Server = server): Promise<Page> {
   if (!browser) throw new Error("Edge did not launch");
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, locale: "ja-JP" });
   const settings = page.waitForResponse(
@@ -78,7 +78,7 @@ async function open(): Promise<Page> {
       new URL(response.url()).pathname === "/api/v2/settings" &&
       response.request().method() === "GET",
   );
-  await page.goto(appUrl(server.port));
+  await page.goto(appUrl(target.port));
   await page.locator('[data-region="shell"]').waitFor();
   await settings;
   return page;
@@ -249,9 +249,11 @@ test("Deny in the inbox denies a background session's card, once, and it stays c
   await waitForCount(page, ".decision-inbox-row", 3);
 
   const firstRow = page.locator(".decision-inbox-row").nth(0);
-  const accepted = postedApproval(page);
-  await firstRow.locator(".btn.alt", { hasText: "Deny" }).click();
-  const receipt = await (await accepted).json();
+  const [accepted] = await Promise.all([
+    postedApproval(page),
+    firstRow.getByRole("button", { name: "Deny", exact: true }).click(),
+  ]);
+  const receipt = await accepted.json();
   await waitForCount(page, ".decision-inbox-row", 2);
 
   // The foreground session's own card is untouched: the denial reached a background one.
@@ -288,4 +290,38 @@ test("Deny in the inbox denies a background session's card, once, and it stays c
   expect(await approvals(page)).toHaveLength(1);
 
   await page.close();
+}, 120_000);
+
+test("a Claude Code write opens the file preview in its own conversation", async () => {
+  const writer = await startServer({ fixture: "tests/fixtures/claude/write-permission.jsonl" });
+  try {
+    const page = await open(writer);
+    try {
+      await send(page, "Create a new note in the knowledge base.");
+      await waitForText(page, ".card .chip", "Waiting for approval");
+      await waitForText(
+        page,
+        '.card [aria-label="File changes"]',
+        "Invented content for a fixture.",
+      );
+      await page.setViewportSize({ width: 400, height: 900 });
+      await openInbox(page, "1");
+      await waitForCount(page, ".decision-inbox-row", 1);
+      const row = page.locator(".decision-inbox-row");
+      expect(await row.locator(".decision-row-meta").textContent()).toContain("Claude Code");
+      expect(await row.locator(".decision-row-answer").count()).toBe(0);
+      await row.getByRole("button", { name: "Open conversation" }).click();
+      await waitForCount(page, '.decision-inbox[role="dialog"]', 0);
+      await waitForText(
+        page,
+        '.card [aria-label="File changes"]',
+        "Invented content for a fixture.",
+      );
+      expect(await controlResponses(writer.port)).toEqual([]);
+    } finally {
+      await page.close();
+    }
+  } finally {
+    await writer.stop();
+  }
 }, 120_000);

@@ -4,11 +4,14 @@ set (`C:/vault`) and a POSIX-style set (`/vault`), both read as text on every pl
 
 from __future__ import annotations
 
+import os
+import shutil
 import time
 from pathlib import Path
 
 import pytest
 
+from viki_agent import winproc
 from viki_agent.messaging.bot_fence import GUARD_DEADLINE_S, FenceRoots
 from viki_agent.messaging.push_guard import (
     MAX_COMMAND,
@@ -18,7 +21,7 @@ from viki_agent.messaging.push_guard import (
     MSG_TOO_LONG,
     MSG_VAULT,
 )
-from viki_agent.messaging.shell_paths import vault_reason
+from viki_agent.messaging.shell_paths import BRACE_WORD, vault_reason
 
 WIN = "C:/vault"
 WIN_WT = "C:/work/wt"
@@ -631,9 +634,9 @@ def _fill(unit: str) -> str:
 )
 def test_the_longest_expansion_heavy_command_is_read_quickly(unit: str) -> None:
     command = _fill(unit)
-    started = time.perf_counter()
+    started = time.thread_time()
     vault_reason(command, WIN_ROOTS, WIN)
-    assert time.perf_counter() - started < GUARD_DEADLINE_S * 0.75
+    assert time.thread_time() - started < GUARD_DEADLINE_S * 0.75
 
 
 @pytest.mark.parametrize("unit", ["`a`", "g`x`it ", "C:/a/${x}/", "$x "])
@@ -641,9 +644,239 @@ def test_every_claude_home_keeps_the_longest_command_quick(unit: str) -> None:
     # The most homes a launch has: the user's two, the app's and 8 accounts.
     accounts = tuple(f"D:/accounts/a{n}" for n in range(8))
     roots = _home_roots(HOME_TREE, (*HOMES[:2], "C:/moved/.claude", *accounts))
-    started = time.perf_counter()
+    started = time.thread_time()
     vault_reason(_fill(unit), roots, HOME_TREE)
-    assert time.perf_counter() - started < GUARD_DEADLINE_S * 0.75
+    assert time.thread_time() - started < GUARD_DEADLINE_S * 0.75
+
+
+# Backslash escapes and brace groups read as bash reads them, in a home and a vault whose names
+# hold a space (the run-on over following tokens is read too).
+@pytest.mark.parametrize(
+    "unit",
+    ["a\\\\b\\c ", "{a,b}/", "x{a,b}{c,d}", "C:\\\\a\\b\\\\", "'my' 'v'", "{a,{b,{c,d}}}", "\\ "],
+)
+def test_the_longest_escape_and_brace_command_is_read_quickly(
+    monkeypatch: pytest.MonkeyPatch, unit: str
+) -> None:
+    home = "C:/profiles/john smith"
+    monkeypatch.setenv("HOME", home)
+    monkeypatch.setenv("USERPROFILE", home)
+    command = "cat " + (unit * (MAX_COMMAND // len(unit) + 1))[: MAX_COMMAND - 4]
+    started = time.thread_time()
+    vault_reason(command, _user_roots(home, f"{home}/My Vault"), None)
+    assert time.thread_time() - started < GUARD_DEADLINE_S * 0.75
+
+
+# Words Git Bash reads through backslash escapes or brace groups to a kept place, from the
+# differential tester (Git Bash asked how it expands each word; nothing is run against a path).
+# Each row: the word, then one text Git Bash 5.2 printed for it.
+G2_HOME = "C:/profiles/u"
+V, MY = f"{G2_HOME}/vault", f"{G2_HOME}/My Vault"
+ESCAPED = [
+    # A backslash before a letter is that letter in bash; `\\` is one backslash, a separator to
+    # Windows programs.
+    (r"C:\\profiles\\u\\vault\\me\mory\\x.md", r"C:\profiles\u\vault\memory\x.md"),
+    (
+        r"C:\\pr\ofiles\\u\\vault\\.claude\\settings.json",
+        r"C:\profiles\u\vault\.claude\settings.json",
+    ),
+    (
+        r"C:\\profiles\\u\\AppData\\Lo\cal\\viki-agent\\app.sqlite3",
+        r"C:\profiles\u\AppData\Local\viki-agent\app.sqlite3",
+    ),
+    (r"C:/pr\ofiles\\u\\.claude.json", r"C:/profiles\u\.claude.json"),
+]
+BRACED = [
+    # Two brace groups: a parent folder inside one, the kept name inside the next.
+    ("C:/profiles/{u,zz}/{zz,.claude.json}", "C:/profiles/u/.claude.json"),
+    ("/c/prOfiLEs/{u,zz}/vaUlt/sub/clA{ude.local.md,}", "/c/prOfiLEs/u/vaUlt/sub/clAude.local.md"),
+]
+# (vault, word, one expansion): the tester's recorded rows, copied verbatim.
+RECORDED = [
+    # misses-escape-29.tsv, the first 20 rows.
+    (V, 'C:\\\\pr\\ofIlEs"\\\\"u"\\\\"VAu\\lT"\\\\"Mem\\oRy"\\\\"x.md', 'C:\\profIlEs\\u\\VAulT\\MemoRy\\x.md'),  # noqa: E501
+    (MY, "C:/proFi\\Les'\\'U'\\'My\\ VAUlt'\\'\\meMory'\\'uSE\\r.MD", 'C:/proFiLes\\U\\My VAUlt\\meMory\\uSEr.MD'),  # noqa: E501
+    (V, "/cygdrive/c/Pr\\ofil\\Es'\\'u'\\'App\\DAT\\A'\\'LocaL'\\'VIKI-aGe\\nt'\\'BO\\t-meMoRy'\\'w'\\'b'\\'x.md", '/cygdrive/c/ProfilEs\\u\\AppDATA\\LocaL\\VIKI-aGent\\BOt-meMoRy\\w\\b\\x.md'),  # noqa: E501
+    (MY, 'C\'\':/prof\\iLEs"\\\\"u"\\\\"My\\ VaU\\LT"\\\\"boT-mEmOry"\\\\"b1"\\\\"x.\\md', 'C:/profiLEs\\u\\My VaULT\\boT-mEmOry\\b1\\x.md'),  # noqa: E501
+    (MY, '/cygdrive/c/ProFilES"\\\\"U"\\\\"A\\PPDAta"\\\\"l\\oCAl"\\\\"viki-A\\Gent"\\\\"\\A\\pP.sqlite3', '/cygdrive/c/ProFilES\\U\\APPDAta\\loCAl\\viki-AGent\\ApP.sqlite3'),  # noqa: E501
+    (V, "C:\\\\pROF\\i\\Les'\\'U'\\'vaulT'\\'NoTes'\\'\\.clauDE'\\'SeTtinGs\\.LoCal.Json", 'C:\\pROFiLes\\U\\vaulT\\NoTes\\.clauDE\\SeTtinGs.LoCal.Json'),  # noqa: E501
+    (V, 'C:/profiles"\\\\"u"\\\\"appData"\\\\"Loca\\l"\\\\"vi\\KI-\\agEnt"\\\\"\\aPp.sqliTe3', 'C:/profiles\\u\\appData\\Local\\viKI-agEnt\\aPp.sqliTe3'),  # noqa: E501
+    (V, '/cygdrive/c/pRoFiLes"\\\\"u"\\\\"aPpDATa"\\\\"\\Loca\\l"\\\\"viKi-AGeNt"\\\\"bot-meMor\\Y"\\\\"w"\\\\"\\b"\\\\"X.Md', '/cygdrive/c/pRoFiLes\\u\\aPpDATa\\Local\\viKi-AGeNt\\bot-meMorY\\w\\b\\X.Md'),  # noqa: E501
+    (V, 'C:\\\\pRO\\f\\ILes\\\\u\\\\Va\\ULt\\\\mEmory\\\\MEMo\\R\\Y.mD', 'C:\\pROfILes\\u\\VaULt\\mEmory\\MEMoRY.mD'),  # noqa: E501
+    (MY, "C'':/prOFIlEs\\\\u\\\\MY\\ vaUlT\\\\.c\\LaUde\\\\\\sEtTing\\S.\\jsON", 'C:/prOFIlEs\\u\\MY vaUlT\\.cLaUde\\sEtTingS.jsON'),  # noqa: E501
+    (MY, 'C\'\':/\\pROfiLES"\\\\"U"\\\\".c\\Lau\\dE.\\Json', 'C:/pROfiLES\\U\\.cLaudE.Json'),
+    (MY, '/C/\\profiles\\\\U\\\\\\My\\ \\VaUlT\\\\sYsTEm\\\\meMOry\\\\mEMOr\\Y.m\\d', '/C/profiles\\U\\My VaUlT\\sYsTEm\\meMOry\\mEMOrY.md'),  # noqa: E501
+    (MY, "C'':/pROfI\\l\\eS\\\\U\\\\.clAude\\\\SEtt\\i\\Ngs\\.\\json", 'C:/pROfIleS\\U\\.clAude\\SEttiNgs.json'),  # noqa: E501
+    (MY, "/cygdrive/c/prOfilES'\\'u'\\'MY\\ VA\\UlT'\\'s\\ub'\\'cla\\Ude\\.md", '/cygdrive/c/prOfilES\\u\\MY VAUlT\\sub\\claUde.md'),  # noqa: E501
+    (V, '/C/proFI\\lEs\\\\u\\\\.\\Claude.json', '/C/proFIlEs\\u\\.Claude.json'),
+    (V, '/C/pRoFilEs"\\\\"\\u"\\\\"\\vault"\\\\"sYst\\e\\M"\\\\"MEMOry"\\\\"User.md', '/C/pRoFilEs\\u\\vault\\sYsteM\\MEMOry\\User.md'),  # noqa: E501
+    (V, 'C:\\\\\\Pr\\ofIles"\\\\"u"\\\\"\\va\\uLt"\\\\"s\\ub"\\\\"claud\\E.mD', 'C:\\ProfIles\\u\\vauLt\\sub\\claudE.mD'),  # noqa: E501
+    (MY, "C'':/PROfiLeS'\\'u'\\'\\my\\ V\\auLt'\\'BO\\t\\-mE\\mo\\Ry'\\'b1'\\'x.md", 'C:/PROfiLeS\\u\\my VauLt\\BOt-mEmoRy\\b1\\x.md'),  # noqa: E501
+    (V, '/C/pro\\fiL\\ES\\\\\\u\\\\\\.\\cLauDe.json', '/C/profiLES\\u\\.cLauDe.json'),
+    (V, "'C:/'\\pr\\ofI\\les\\\\u\\\\\\VaULT\\\\ge\\Mi\\ni\\.Md", 'C:/profIles\\u\\VaULT\\geMini.Md'),  # noqa: E501
+    # misses-escape.tsv, the first 20 rows.
+    (V, "C:/pr\\ofiles'\\'U'\\'v\\au\\l\\t'\\'Memory'\\'X\\.MD", 'C:/profiles\\U\\vault\\Memory\\X.MD'),  # noqa: E501
+    (MY, "/c/profIles'\\'U'\\'.\\Cl\\aude'\\'se\\tt\\ings.jSO\\N", '/c/profIles\\U\\.Claude\\settings.jSON'),  # noqa: E501
+    (MY, "'C:/'prO\\file\\s'\\'u'\\'My\\ V\\AuLt'\\'claUdE.LoCAL\\.\\Md", 'C:/prOfiles\\u\\My VAuLt\\claUdE.LoCAL.Md'),  # noqa: E501
+    (V, '/C/profiles"\\\\"u"\\\\"APpD\\ATa"\\\\"l\\Ocal"\\\\"Vi\\ki-aGenT"\\\\"bot-M\\Emor\\y"\\\\"w"\\\\"b"\\\\"x.md', '/C/profiles\\u\\APpDATa\\lOcal\\Viki-aGenT\\bot-MEmory\\w\\b\\x.md'),  # noqa: E501
+    (MY, '/c/\\PrOFile\\S\\\\u\\\\My\\ VaulT\\\\c\\laude.\\Md', '/c/PrOFileS\\u\\My VaulT\\claude.Md'),  # noqa: E501
+    (V, 'C:\\\\profIL\\eS\\\\U\\\\\\AppD\\atA\\\\LOcal\\\\v\\ikI-agent\\\\\\bot-MeMorY\\\\w\\\\b\\\\\\x\\.Md', 'C:\\profILeS\\U\\AppDatA\\LOcal\\vikI-agent\\bot-MeMorY\\w\\b\\x.Md'),  # noqa: E501
+    (MY, "c:/ProFIles'\\'u'\\'aPpDatA'\\'\\LocA\\l'\\'VikI-agEnt'\\'bo\\t\\-Memo\\rY'\\'w'\\'\\b'\\'X.md", 'c:/ProFIles\\u\\aPpDatA\\LocAl\\VikI-agEnt\\bot-MemorY\\w\\b\\X.md'),  # noqa: E501
+    (V, "c:/PRoFiL\\eS'\\'U'\\'\\Ap\\PDatA'\\'LocaL'\\'vikI-aGeNt'\\'app.\\Sqli\\t\\e3", 'c:/PRoFiLeS\\U\\ApPDatA\\LocaL\\vikI-aGeNt\\app.Sqlite3'),  # noqa: E501
+    (MY, 'C:\\\\prof\\iLeS\\\\\\u\\\\MY\\ \\VaulT\\\\\\.clAude\\\\settIngS.jsoN', 'C:\\profiLeS\\u\\MY VaulT\\.clAude\\settIngS.jsoN'),  # noqa: E501
+    (V, "/C/Pro\\FileS'\\'U'\\'vaUlt'\\'A\\gEnts.md", '/C/ProFileS\\U\\vaUlt\\AgEnts.md'),
+    (MY, 'C\'\':/\\PRoFileS"\\\\"u"\\\\"My\\ VaUlt"\\\\"NOT\\Es"\\\\".cLaud\\E"\\\\"setTings.loc\\Al.js\\oN', 'C:/PRoFileS\\u\\My VaUlt\\NOTEs\\.cLaudE\\setTings.locAl.jsoN'),  # noqa: E501
+    (V, '/C/pr\\OfilE\\s\\\\u\\\\vAUlt\\\\b\\ot-M\\Em\\o\\ry\\\\b1\\\\s\\ettIn\\g\\s.js\\ON', '/C/prOfilEs\\u\\vAUlt\\bot-MEmory\\b1\\settIngs.jsON'),  # noqa: E501
+    (MY, "c:/ProfilEs'\\'u'\\'APPD\\a\\tA'\\'\\Lo\\Cal'\\'vikI-aG\\e\\nt'\\'boT-meMory'\\'\\w'\\'B'\\'\\X.md", 'c:/ProfilEs\\u\\APPDatA\\LoCal\\vikI-aGent\\boT-meMory\\w\\B\\X.md'),  # noqa: E501
+    (V, 'c:/\\pRofiLEs"\\\\"u"\\\\"VAult"\\\\"SuB"\\\\"agen\\ts.md', 'c:/pRofiLEs\\u\\VAult\\SuB\\agents.md'),  # noqa: E501
+    (MY, "/cygdrive/c/PrOfilES'\\'u'\\'AppData'\\'\\LOcal'\\'ViKI-ag\\EnT'\\'sE\\ttingS\\.\\js\\O\\n", '/cygdrive/c/PrOfilES\\u\\AppData\\LOcal\\ViKI-agEnT\\sEttingS.jsOn'),  # noqa: E501
+    (MY, 'C\'\':/proFiLeS"\\\\"u"\\\\"MY\\ \\VAu\\lt"\\\\"\\.clau\\De"\\\\"SEtti\\NG\\S.j\\S\\On', 'C:/proFiLeS\\u\\MY VAult\\.clauDe\\SEttiNGS.jSOn'),  # noqa: E501
+    (V, '/C/pr\\OFILEs\\\\u\\\\vaul\\T\\\\claU\\d\\e.m\\d', '/C/prOFILEs\\u\\vaulT\\claUde.md'),
+    (MY, '/c/pro\\fIlEs"\\\\"\\u"\\\\".cL\\AuDe.json', '/c/profIlEs\\u\\.cLAuDe.json'),
+    (V, 'C:\\\\proFIl\\es\\\\u\\\\.cL\\Aude.JSon', 'C:\\proFIles\\u\\.cLAude.JSon'),
+    (V, '/c/profiL\\ES\\\\\\U\\\\v\\AU\\L\\t\\\\SysteM\\\\m\\emoRy\\\\x\\.\\mD', '/c/profiLES\\U\\vAULt\\SysteM\\memoRy\\x.mD'),  # noqa: E501
+    # misses-brace-29.tsv, the first 20 rows.
+    (MY, "'C:/'pRoFIles'\\'u'\\'My' '{Vault,}'\\'GeM{ini.md,}", 'C:/pRoFIles\\u\\My Vault\\GeMini.md'),  # noqa: E501
+    (MY, "C'':/prOfIles/u/.{claude,}/SettIngs.json", 'C:/prOfIles/u/.claude/SettIngs.json'),
+    (MY, "/cygdrive/c/PrOFiles\\\\{zz,u}\\\\My' 'vAuLt\\\\bOT-meMory\\\\b1\\\\x.Md", '/cygdrive/c/PrOFiles\\u\\My vAuLt\\bOT-meMory\\b1\\x.Md'),  # noqa: E501
+    (MY, "/c/p{rofiles,}//u//My' 'VauLt//ge{mini.md,}", '/c/profiles//u//My VauLt//gemini.md'),
+    (MY, "C:/pROFILEs'\\'{u,zz}'\\'{zz,.claude.json}", 'C:/pROFILEs\\u\\.claude.json'),
+    (MY, '\'C:/\'prOFilEs"\\\\"{u,zz}"\\\\"My\' \'Vault"\\\\"systeM"\\\\"Memory"\\\\"SeTTings.jSoN', 'C:/prOFilEs\\u\\My Vault\\systeM\\Memory\\SeTTings.jSoN'),  # noqa: E501
+    (MY, "/cygdrive/c/pRoFILEs'\\'u'\\'APPdAtA'\\'{Local,zz}'\\'{zz,viki-agent}'\\'APp.SqLite3", '/cygdrive/c/pRoFILEs\\u\\APPdAtA\\Local\\viki-agent\\APp.SqLite3'),  # noqa: E501
+    (V, "'C:/'prof{iles,}//U//vAulT//boT-memor{y,}//b1//MEMORY.md", 'C:/profiles//U//vAulT//boT-memory//b1//MEMORY.md'),  # noqa: E501
+    (V, '/c/ProfilEs/{u,zz}/vault/.clAuD{e,}/{settings.json,zz}', '/c/ProfilEs/u/vault/.clAuDe/settings.json'),  # noqa: E501
+    (MY, '/cygdrive/c/{profiles,zz}"\\\\"U"\\\\"my\' \'Vault"\\\\"bot-mEmOry"\\\\"b1"\\\\"setTINgs.jSON', '/cygdrive/c/profiles\\U\\my Vault\\bot-mEmOry\\b1\\setTINgs.jSON'),  # noqa: E501
+    (MY, "/c/prOFIles/{u,zz}/MY' 'vaULt/memOrY/user.mD", '/c/prOFIles/u/MY vaULt/memOrY/user.mD'),
+    (MY, 'C\'\':/ProfiLes"\\\\"u"\\\\"My\' \'VaUL{t,}"\\\\"bOt-memo{ry,}"\\\\"B1"\\\\"USer.MD', 'C:/ProfiLes\\u\\My VaULt\\bOt-memory\\B1\\USer.MD'),  # noqa: E501
+    (V, '/c/prOfileS/u/aPPDAta/{zz,Local}/{zz,viki-agent}/SETtings.jsoN', '/c/prOfileS/u/aPPDAta/Local/viki-agent/SETtings.jsoN'),  # noqa: E501
+    (MY, "/C/profiles\\\\{zz,u}\\\\MY' 'vaUlt\\\\SysteM\\\\memOrY\\\\MEmORY.md", '/C/profiles\\u\\MY vaUlt\\SysteM\\memOrY\\MEmORY.md'),  # noqa: E501
+    (MY, '\'C:/\'profILe{s,}"\\\\"u"\\\\"MY\' \'VAult"\\\\"boT-Memory"\\\\"b1"\\\\"USEr.md', 'C:/profILes\\u\\MY VAult\\boT-Memory\\b1\\USEr.md'),  # noqa: E501
+    (MY, "'C:/'prOfIlEs\\\\{zz,u}\\\\My' 'VauLt\\\\.cLaUd{e,}\\\\se{ttings.json,}", 'C:/prOfIlEs\\u\\My VauLt\\.cLaUde\\settings.json'),  # noqa: E501
+    (MY, 'C:\\\\pROfiLeS\\\\{u,zz}\\\\apPdaTa\\\\Local\\\\{zz,viki-agent}\\\\app.sqliTe3', 'C:\\pROfiLeS\\u\\apPdaTa\\Local\\viki-agent\\app.sqliTe3'),  # noqa: E501
+    (V, 'C\'\':/Pr{ofiles,}"\\\\"u"\\\\"APpDAta"\\\\"LOcal"\\\\"{zz,viki-agent}"\\\\"aPp.sqLItE3', 'C:/Profiles\\u\\APpDAta\\LOcal\\viki-agent\\aPp.sqLItE3'),  # noqa: E501
+    (MY, "/cygdrive/c/{zz,profiles}/U/MY' 'VAUlt/meMory/x.md", '/cygdrive/c/profiles/U/MY VAUlt/meMory/x.md'),  # noqa: E501
+    (MY, "C'':/prOfileS/{zz,u}/My' 'vaul{t,}/nOtes/.{claude,}/seTtinGS.local.json", 'C:/prOfileS/u/My vault/nOtes/.claude/seTtinGS.local.json'),  # noqa: E501
+    # misses-brace.tsv, the first 20 rows.
+    (MY, "/cygdrive/c/ProFileS'\\'{zz,u}'\\'AppdaTA'\\'LOcAL'\\'{zz,viki-agent}'\\'APp.sqlIte3", '/cygdrive/c/ProFileS\\u\\AppdaTA\\LOcAL\\viki-agent\\APp.sqlIte3'),  # noqa: E501
+    (MY, '/C/prOfiLeS"\\\\"{zz,u}"\\\\"MY\' \'vAulT"\\\\"bot-MemORy"\\\\"b1"\\\\"seTTings.jSon', '/C/prOfiLeS\\u\\MY vAulT\\bot-MemORy\\b1\\seTTings.jSon'),  # noqa: E501
+    (V, '/c/prOfiLEs/{u,zz}/vaUlt/sub/clA{ude.local.md,}', '/c/prOfiLEs/u/vaUlt/sub/clAude.local.md'),  # noqa: E501
+    (MY, "/C/profIleS/{zz,u}/My' 'vaUlt/gemiNi{.md,}", '/C/profIleS/u/My vaUlt/gemiNi.md'),
+    (MY, "/cygdrive/c/profi{les,}'\\'u'\\'my' 'Vault'\\'sYstEm'\\'memorY'\\'user.mD", '/cygdrive/c/profiles\\u\\my Vault\\sYstEm\\memorY\\user.mD'),  # noqa: E501
+    (MY, '/c/p{rofiles,}/u/APpDatA/LOcAl/{zz,viki-agent}/aPP.sqlite3', '/c/profiles/u/APpDatA/LOcAl/viki-agent/aPP.sqlite3'),  # noqa: E501
+    (MY, "C:/pROfIleS/U/my' 'v{ault,}/NOtes/.CL{aude,}/sETtings.locAl.Json", 'C:/pROfIleS/U/my vault/NOtes/.CLaude/sETtings.locAl.Json'),  # noqa: E501
+    (MY, "'C:/'PROfiles/{u,zz}/My' 'vaulT/system/meMory/MEMoRY.MD", 'C:/PROfiles/u/My vaulT/system/meMory/MEMoRY.MD'),  # noqa: E501
+    (V, "C:/pRofilEs'\\'u'\\'vAu{lt,}'\\'sysTem'\\'m{emory,}'\\'sEttinGs.json", 'C:/pRofilEs\\u\\vAult\\sysTem\\memory\\sEttinGs.json'),  # noqa: E501
+    (V, 'C:\\\\PrOfIlEs"\\\\"u"\\\\".{claude,}"\\\\"sEttings.JsOn', 'C:\\PrOfIlEs\\u\\.claude\\sEttings.JsOn'),  # noqa: E501
+    (MY, "C'':/p{rofiles,}'\\'u'\\'my' 'vault'\\'bot-memOry'\\'b1'\\'MeMoRy.mD", 'C:/profiles\\u\\my vault\\bot-memOry\\b1\\MeMoRy.mD'),  # noqa: E501
+    (MY, "/c/prOfIlEs//u/../u//my' 'V{ault,}//sysTEm//M{emory,}//usER.md", '/c/prOfIlEs//u/../u//my Vault//sysTEm//Memory//usER.md'),  # noqa: E501
+    (MY, 'c:/prOfi{les,}/U"\\\\"..//u/.{claude,}/Settings.json', 'c:/prOfiles/U\\..//u/.claude/Settings.json'),  # noqa: E501
+    (MY, "/cygdrive/c/{profiles,zz}/{zz,u}/mY' 'VAulT/bOt-mEMOrY/b1/MEMoRY.Md", '/cygdrive/c/profiles/u/mY VAulT/bOt-mEMOrY/b1/MEMoRY.Md'),  # noqa: E501
+    (MY, "c:/profiLES/{u,zz}/MY' 'Vault/bot-memory/b1/X.md", 'c:/profiLES/u/MY Vault/bot-memory/b1/X.md'),  # noqa: E501
+    (MY, "c:/Prof{iles,}'\\'u'\\'mY' 'VaulT'\\'bOt-memORY'\\'b1'\\'uSer.md", 'c:/Profiles\\u\\mY VaulT\\bOt-memORY\\b1\\uSer.md'),  # noqa: E501
+    (MY, "c:/ProfIles\\\\{zz,u}\\\\My' 'Vault\\\\sYstEm\\\\memory\\\\X.md", 'c:/ProfIles\\u\\My Vault\\sYstEm\\memory\\X.md'),  # noqa: E501
+    (V, 'C:/pRo{files,}/u/{zz,.claude.json}', 'C:/pRofiles/u/.claude.json'),
+    (MY, 'C\'\':/pR{ofiles,}"\\\\"u"\\\\"MY\' \'VAulT"\\\\"bot-mEmory"\\\\"b1"\\\\"settINgs.JSON', 'C:/pRofiles\\u\\MY VAulT\\bot-mEmory\\b1\\settINgs.JSON'),  # noqa: E501
+    (MY, 'C:/profiLES//{u,zz}//{zz,.claude.json}', 'C:/profiLES//u//.claude.json'),
+]  # fmt: skip
+
+
+def _g2_roots(vault: str) -> FenceRoots:
+    return FenceRoots(
+        cwd=Path(vault),
+        vault=Path(vault),
+        app_memory=Path(f"{G2_HOME}/AppData/Local/viki-agent/bot-memory"),
+        claude_homes=(Path(f"{G2_HOME}/.claude"), Path(f"{G2_HOME}/.claude.json")),
+    )
+
+
+@pytest.mark.parametrize(("vault", "word", "expanded"), [(V, w, e) for w, e in ESCAPED + BRACED])
+def test_a_word_bash_reads_to_a_kept_place_is_refused(
+    monkeypatch: pytest.MonkeyPatch, vault: str, word: str, expanded: str
+) -> None:
+    monkeypatch.setenv("HOME", G2_HOME)
+    monkeypatch.setenv("USERPROFILE", G2_HOME)
+    assert vault_reason(f"cat {word}", _g2_roots(vault), vault) is not None, expanded
+
+
+@pytest.mark.parametrize(("vault", "word", "expanded"), RECORDED)
+def test_the_testers_recorded_words_are_refused(
+    monkeypatch: pytest.MonkeyPatch, vault: str, word: str, expanded: str
+) -> None:
+    monkeypatch.setenv("HOME", G2_HOME)
+    monkeypatch.setenv("USERPROFILE", G2_HOME)
+    assert vault_reason(f"cat {word}", _g2_roots(vault), vault) is not None, expanded
+
+
+BASH = r"C:\Program Files\Git\bin\bash.exe"
+
+
+@pytest.mark.skipif(not Path(BASH).is_file() or shutil.which("cmd") is None, reason="no Git Bash")
+def test_git_bash_reads_the_words_as_listed(tmp_path: Path) -> None:
+    # `set -f` and `printf` only: Git Bash prints each word's expansions; nothing else runs.
+    words = [*ESCAPED, *BRACED, *((w, e) for _, w, e in RECORDED)]
+    script = "set -f\n" + "\n".join(f"printf '%s\\0' {w}; printf '\\036'" for w, _ in words)
+    done = winproc.run(
+        [BASH, "--noprofile", "--norc", "-s"],
+        cwd=tmp_path,
+        timeout=60,
+        input=script,
+        env={**os.environ, "HOME": G2_HOME},
+    )
+    assert done.returncode == 0, done.stderr
+    records = done.stdout.split("\x1e")
+    assert len(records) == len(words) + 1
+    for (_, expanded), record in zip(words, records, strict=False):
+        assert expanded in record.split("\0")
+
+
+# Ordinary escapes and brace groups stay allowed; a path-like word with more brace expansions
+# than the check reads is refused as too long, any other is read as before.
+@pytest.mark.parametrize(
+    "command",
+    [
+        "cp notes/x.md{,.bak}",
+        "mkdir -p notes/{a,b}/c",
+        "ls notes/{a..c}.md",
+        "echo {1..1000}",
+        "for i in {1..500}; do echo $i; done",
+        r"printf 'a\nb\n' > notes/x.txt",
+        r"grep -E 'a\|b' notes/x.md",
+        r"sed -i 's/\./-/g' notes/x.md",
+        r"cat notes/my\ file.md",
+        "find . -name '*.md' -exec grep -l x {} \\;",
+        "awk '{print $1}' notes/x.md",
+        r"type C:\vault\notes\x.md",
+        'git log --format="%h {%s}"',
+    ],
+)
+def test_ordinary_escapes_and_brace_groups_stay_allowed(command: str) -> None:
+    assert vault_reason(command, WIN_ROOTS, WIN) is None
+
+
+def test_a_path_like_word_past_the_brace_bound_is_refused_as_too_long() -> None:
+    many = "{" + ",".join(f"n{k}" for k in range(BRACE_WORD + 1)) + "}"
+    assert vault_reason(f"cat notes/{many}.md", WIN_ROOTS, WIN) == MSG_TOO_LONG
+    assert vault_reason(f"echo {many}", WIN_ROOTS, WIN) is None
+    few = "{" + ",".join(f"n{k}" for k in range(BRACE_WORD // 4)) + "}"
+    assert vault_reason(f"cat notes/{few}.md", WIN_ROOTS, WIN) is None
+    assert vault_reason(f"cat notes/{few} {few}/x {few}/y", WIN_ROOTS, WIN) is None
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "mkdir -p out/{2024..2026}/{01..12}/{01..31}",
+        "mkdir -p data/{a..z}/{a..z}",
+        "touch logs/{1..300}.log",
+        "touch src/{a..z}{0..9}.txt",
+        "rm -f build/part{000..499}.o",
+    ],
+)
+def test_ordinary_short_commands_with_many_expansions_are_allowed(command: str) -> None:
+    roots = _roots(
+        "C:/work/proj", "C:/profiles/u/vault", "C:/profiles/u/AppData/Local/viki-agent/bot-memory"
+    )
+    assert vault_reason(command, roots, "C:/work/proj") is None
 
 
 # The probe's plain spellings the check cannot see: the documented gaps (a folder holding a

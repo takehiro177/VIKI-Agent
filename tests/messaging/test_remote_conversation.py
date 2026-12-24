@@ -16,6 +16,7 @@ from viki_agent.drivers.base import PermissionAnswer
 from viki_agent.messaging import mattermost_bot as module
 from viki_agent.messaging.mattermost_http import Binding
 from viki_agent.messaging.messaging_channel import Provider, RemoteBinding, RemotePost, StopReason
+from viki_agent.messaging.messaging_format import render
 from viki_agent.session import SessionActor
 
 
@@ -401,3 +402,43 @@ async def test_stop_reason_prefers_the_channel_reason(
         await rig.bot.close()
         await rig.approvals.close()
         await rig.manager.close_all()
+
+
+class RenderingChannel(Channel):
+    def render(self, formatted: str) -> tuple[str, ...]:
+        return render(self.binding.provider, formatted)
+
+
+TWO_BLOCK_REPLIES = [
+    '```json\n{"port": 8080}\n```\nThen restart it:\n```\nnpm start\n```',
+    "```text\nfirst\n```\nand\n```text\nsecond\n```",
+]
+
+
+@pytest.fixture(params=["slack", "discord"])
+async def rendering_conversation(
+    request: pytest.FixtureRequest, tmp_path: Path
+) -> AsyncIterator[Conversation]:
+    provider: Provider = request.param
+    rig = Rig(tmp_path)
+    value = Conversation(rig, provider)
+    channel = RenderingChannel(provider)
+    value.channel, value.bot.channel = channel, channel
+    try:
+        await value.start()
+        yield value
+    finally:
+        await value.close()
+        await rig.approvals.close()
+        await rig.manager.close_all()
+
+
+@pytest.mark.parametrize("reply", TWO_BLOCK_REPLIES)
+async def test_a_reply_that_starts_and_ends_with_a_code_block_is_posted_and_the_bridge_stays_on(
+    rendering_conversation: Conversation, reply: str
+) -> None:
+    _, driver = await rendering_conversation.chat()
+    driver.finish(reply)
+    assert rendering_conversation.bot._armed, rendering_conversation.bot._stop
+    sent = (await take(rendering_conversation.channel.sent))[0]
+    assert "Then restart it" in sent or "second" in sent

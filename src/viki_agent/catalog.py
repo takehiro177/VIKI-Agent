@@ -160,6 +160,7 @@ from pathlib import Path
 from stat import S_ISREG
 from typing import Any, Literal, Protocol
 
+from viki_agent import osfs
 from viki_agent.conversations.artifacts import MAX_ARTIFACT_PATH_BYTES, MAX_ARTIFACT_PATH_CHARS
 from viki_agent.drivers.claude.mapper import _SUBAGENT_TOOLS, HistoryMedia, Mapper
 from viki_agent.events import (
@@ -247,6 +248,7 @@ MAX_ROOT_ROWS = 4096
 _UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 # The CLI's project-folder naming rule: every non-alphanumeric character becomes "-".
 _SANITIZE_RE = re.compile(r"[^a-zA-Z0-9]")
+_MAX_SANITIZED = 200
 # Entry types that carry a uuid/parentUuid chain link (ported from the SDK's
 # _TRANSCRIPT_ENTRY_TYPES).
 _CHAIN_TYPES = frozenset({"user", "assistant", "progress", "system", "attachment"})
@@ -322,6 +324,100 @@ class RootLookup(Protocol):
 
     def transcript_roots(self) -> Mapping[str, Path]: ...
 
+    # A lookup may also offer `transcript_roots_page() -> (roots, truncated)`: whether the
+    # snapshot was cut short by the cap. Without it the snapshot counts as whole.
+
+
+def _simple_hash(text: str) -> str:
+    """The Claude Code CLI's 32-bit string hash in base 36: the suffix of a long folder's name."""
+    value = 0
+    for char in text:
+        value = ((value << 5) - value + ord(char)) & 0xFFFFFFFF
+    if value >= 0x80000000:
+        value -= 0x100000000
+    value = abs(value)
+    digits = "0123456789abcdefghijklmnopqrstuvwxyz"
+    out = ""
+    while value:
+        value, rest = divmod(value, 36)
+        out = digits[rest] + out
+    return out or "0"
+
+
+_CWD_PEEK_BYTES = 64 * 1024  # how much of a transcript's start is read to find its `cwd`
+_CWD_PEEK_FILES = 3  # how many transcripts of a folder are tried
+
+
+def _first_cwd(path: str) -> str | None:
+    """The `cwd` of the first record of a transcript that has one, from its first 64 KiB."""
+    try:
+        with open(path, "rb") as handle:
+            head = handle.read(_CWD_PEEK_BYTES)
+    except OSError:
+        return None
+    for line in head.splitlines():
+        try:
+            record = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(record, dict) and isinstance(record.get("cwd"), str):
+            return record["cwd"]
+    return None
+
+
+def _same_path(left: str, right: str) -> bool:
+    return os.path.normcase(os.path.normpath(left)) == os.path.normcase(os.path.normpath(right))
+
+
+def _records_path(folder: Path, text: str) -> bool:
+    """Whether a transcript in `folder` records `text` as its working folder."""
+    seen = 0
+    try:
+        with os.scandir(osfs.long_path(folder)) as entries:
+            for entry in entries:
+                if not entry.name.endswith(".jsonl") or not entry.is_file():
+                    continue
+                cwd = _first_cwd(osfs.long_path(folder / entry.name))
+                if cwd is not None:
+                    return _same_path(cwd, text)
+                seen += 1
+                if seen >= _CWD_PEEK_FILES:
+                    break
+    except OSError:
+        return False
+    return False
+
+
+def _long_project_dir(claude_home: Path, text: str, sanitized: str) -> Path:
+    """The folder Claude Code writes for a path whose sanitized name passes 200 characters:
+    `<first 200 characters>-<hash>`. The exact name is the CLI's own and wins when it exists.
+    Otherwise (a CLI that hashes differently) a folder under `projects/` starting with
+    `<first 200 characters>-` counts only if it is the only one and one of its transcripts
+    records this path as its working folder: sibling projects share that prefix. Else the exact
+    name, whose folder may not exist before the first chat."""
+    projects = claude_home / "projects"
+    prefix = sanitized[:_MAX_SANITIZED] + "-"
+    exact = projects / (prefix + _simple_hash(text))
+    if not _is_dir(exact):
+        matches: list[Path] = []
+        try:
+            with os.scandir(osfs.long_path(projects)) as entries:
+                for entry in entries:
+                    if entry.name.startswith(prefix) and entry.is_dir():
+                        matches.append(projects / entry.name)
+        except OSError:
+            matches = []
+        if len(matches) == 1 and _records_path(matches[0], text):
+            return Path(osfs.long_path(matches[0]))
+    return Path(osfs.long_path(exact))
+
+
+def _is_dir(path: Path) -> bool:
+    try:
+        return os.path.isdir(osfs.long_path(path))
+    except OSError:
+        return False
+
 
 def project_dir(claude_home: Path, vault: Path) -> Path:
     """The folder holding the vault's transcripts."""
@@ -334,7 +430,9 @@ def project_dir(claude_home: Path, vault: Path) -> Path:
         if sys.platform == "darwin":
             text = unicodedata.normalize("NFC", text)
     sanitized = _SANITIZE_RE.sub("-", text)
-    return claude_home / "projects" / sanitized
+    if len(sanitized) <= _MAX_SANITIZED:
+        return claude_home / "projects" / sanitized
+    return _long_project_dir(claude_home, text, sanitized)
 
 
 # --- reading and parsing (shared by history, sessions and search) --------------------------------
@@ -950,6 +1048,11 @@ def _read_written(
     return folded, ids, used
 
 
+# Project folders can appear or become ambiguous while the app runs. Resolve them once
+# per root inside a batch, never across requests. Keep the exact spelling used for the hash.
+_ProjectFolders = dict[str, list[tuple[Path, Path]]]
+
+
 class Catalog:
     def __init__(self, claude_home: Path, vault: Path, extra_homes: Sequence[Path] = ()) -> None:
         """`extra_homes` are the extra Claude accounts' homes (`accounts.ClaudeAccounts`): a
@@ -958,7 +1061,6 @@ class Catalog:
         self.vault = vault
         self.claude_home = claude_home
         self.homes = (claude_home, *extra_homes)
-        self._project_dir = project_dir(claude_home, vault)
         self._roots: RootLookup | None = None
         # (size, mtime_ns, row), least recently used first; bounded by ROW_CACHE.
         self._row_cache: OrderedDict[str, tuple[int, int, SessionRow]] = OrderedDict()
@@ -991,16 +1093,25 @@ class Catalog:
         root = self._roots.root_of(session_id) if self._roots is not None else None
         return self.vault if root is None else root
 
-    def _recorded_roots(self) -> Mapping[str, Path] | None:
-        """One snapshot of the recorded roots, or None when the lookup fails: the listing then
-        answers `error` and carries the vault's own rows only (see the module docstring)."""
+    def _recorded_roots_page(self) -> tuple[Mapping[str, Path] | None, bool]:
+        """One snapshot of the recorded roots and whether the cap cut it short. The roots are
+        None when the lookup fails: the listing then answers `error` and carries the vault's
+        own rows only (see the module docstring)."""
         if self._roots is None:
-            return {}
+            return {}, False
         try:
-            return self._roots.transcript_roots()
+            page = getattr(self._roots, "transcript_roots_page", None)
+            if page is not None:
+                roots, truncated = page()
+                return roots, bool(truncated)
+            return self._roots.transcript_roots(), False
         except Exception as exc:
             log.warning("session roots unreadable: %s", type(exc).__name__)
-            return None
+            return None, False
+
+    def _recorded_roots(self) -> Mapping[str, Path] | None:
+        """The roots of `_recorded_roots_page`, for callers that do not report a cut."""
+        return self._recorded_roots_page()[0]
 
     def history_mapper(self, root: Path | None = None) -> Mapper:
         """Use the same launch-bound history grammar for paging and searched windows."""
@@ -1015,27 +1126,29 @@ class Catalog:
         """Bind the launch-scoped, read-only asset correlator after construction."""
         self._history_media = resolver
 
-    def _transcript(self, session_id: str, recorded: Path | None) -> Path:
+    def _transcript(
+        self, session_id: str, recorded: Path | None, projects: _ProjectFolders | None = None
+    ) -> Path:
         """The transcript of a session run in its `recorded` root, or in the vault for None: in
         the first home that holds it, else where the default home would hold it."""
-        candidates = self._candidates(session_id, recorded)
+        candidates = self._candidates(session_id, recorded, projects)
         if len(candidates) > 1:
             for _home, path in candidates:
                 if path.is_file():
                     return path
         return candidates[0][1]
 
-    def _candidates(self, session_id: str, recorded: Path | None) -> list[tuple[Path, Path]]:
+    def _candidates(
+        self, session_id: str, recorded: Path | None, projects: _ProjectFolders | None = None
+    ) -> list[tuple[Path, Path]]:
         """(home, the transcript's path in that home's project) for each home, default first."""
         root = self.vault if recorded is None else recorded
-        return [
-            (
-                home,
-                (self._project_dir if index == 0 and recorded is None else project_dir(home, root))
-                / f"{session_id}.jsonl",
-            )
-            for index, home in enumerate(self.homes)
-        ]
+        folders = projects.get(str(root)) if projects is not None else None
+        if folders is None:
+            folders = [(home, project_dir(home, root)) for home in self.homes]
+            if projects is not None:
+                projects[str(root)] = folders
+        return [(home, folder / f"{session_id}.jsonl") for home, folder in folders]
 
     def transcript_home(self, session_id: str) -> Path | None:
         """The Claude home whose project holds `session_id`'s transcript, the default first, or
@@ -1059,10 +1172,15 @@ class Catalog:
         return self._path_for(session_id).is_file()
 
     def transcript_path(self, session_id: str) -> Path | None:
-        """The file backing `session_id`, or None when the project has none. Session ids reach
-        this from the client, so the UUID guard in exists() — not the caller — is what keeps an
-        id from naming a path outside the project folder."""
-        return self._path_for(session_id) if self.exists(session_id) else None
+        """The file backing a canonical session UUID, or None when it has no transcript."""
+        if not _UUID_RE.match(session_id):
+            return None
+        # A catalog with its own session index decides which transcripts exist.
+        # For filesystem lookup, check and return one path even if the root changes.
+        if type(self).exists is not Catalog.exists:
+            return self._path_for(session_id) if self.exists(session_id) else None
+        path = self._path_for(session_id)
+        return path if path.is_file() else None
 
     def paths_for(self, session_ids: list[str]) -> dict[str, Path]:
         """Each canonical-UUID id's transcript path, the file there or not: in its recorded
@@ -1072,20 +1190,21 @@ class Catalog:
         (_bulk_roots), as every id is when the snapshot fails. An id that is not a canonical
         UUID gets no path, as exists() refuses it."""
         roots = self._recorded_roots()
+        projects: _ProjectFolders = {}
         paths: dict[str, Path] = {}
         unlisted: list[str] = []
         for session_id in session_ids:
             if not _UUID_RE.match(session_id):
                 continue
             if roots is not None and session_id in roots:
-                paths[session_id] = self._transcript(session_id, roots[session_id])
+                paths[session_id] = self._transcript(session_id, roots[session_id], projects)
                 continue
-            path = self._transcript(session_id, None)
+            path = self._transcript(session_id, None, projects)
             if roots is None or (len(roots) >= MAX_ROOT_ROWS and not path.is_file()):
                 unlisted.append(session_id)
             paths[session_id] = path
         for session_id, root in self._bulk_roots(unlisted).items():
-            paths[session_id] = self._transcript(session_id, root)
+            paths[session_id] = self._transcript(session_id, root, projects)
         return paths
 
     def _bulk_roots(self, session_ids: list[str]) -> Mapping[str, Path]:
@@ -1391,15 +1510,17 @@ class Catalog:
         # Then each session VIKI recorded in another folder, from that folder's project in each
         # home; an unrecorded transcript there is never listed. The id guard is defense in depth,
         # since a recorded id becomes a path.
-        roots = self._recorded_roots()
+        roots, truncated = self._recorded_roots_page()
         for home in self.homes:
             vault_project = project_dir(home, self.vault)
-            folders: dict[Path, Path] = {}
+            # As in _candidates, preserve the spelling that went into the CLI's folder hash.
+            folders: dict[str, Path] = {}
             for sid, root in (roots or {}).items():
-                if root not in folders:
-                    folders[root] = project_dir(home, root)
-                if _UUID_RE.match(sid) and folders[root] != vault_project:
-                    candidates.append((folders[root] / f"{sid}.jsonl", root))
+                key = str(root)
+                if key not in folders:
+                    folders[key] = project_dir(home, root)
+                if _UUID_RE.match(sid) and folders[key] != vault_project:
+                    candidates.append((folders[key] / f"{sid}.jsonl", root))
 
         rows: list[SessionRow] = []
         unscanned: list[tuple[Path, os.stat_result, Path]] = []
@@ -1454,11 +1575,15 @@ class Catalog:
         # something omitted would show an incomplete list as if it were the whole one. Only
         # `error` above is free of the rule, because it shows no count at all.
         omitted = overdue + unreadable
+        if truncated:
+            # Recorded sessions beyond the cap were never looked for: an unknown count is never
+            # zero, and a `ready` list would let the window drop labels of chats it cannot see.
+            omitted = max(omitted, 1)
         if omitted == 0:
             return SessionsResult(sessions=rows, state="ready")
         # The deadline wins when both happened: it is the one the next listing will fix by
         # itself, and it says something the user can act on (wait, or look at fewer sessions).
-        reason = "time_budget" if overdue else "read_failed"
+        reason = "time_budget" if overdue else "scan_budget" if truncated else "read_failed"
         return SessionsResult(sessions=rows, state="partial", reason=reason, omitted=omitted)
 
     def _search_transcript(
@@ -1580,6 +1705,7 @@ class Catalog:
         if listing.state == "error":
             # Nothing was searched because nothing could be listed; say which, not "no matches".
             return SearchResult(hits=[], state="error", reason=listing.reason)
+        projects: _ProjectFolders = {}
         eligible = [row for row in listing.sessions if not row.other]
         # One snapshot for every row: a listed session that is not in it is the vault's own.
         roots = self._recorded_roots() or {}
@@ -1608,7 +1734,7 @@ class Catalog:
                 stopped = "time_budget"
                 break
             recorded = roots.get(row.session_id)
-            path = self._transcript(row.session_id, recorded)
+            path = self._transcript(row.session_id, recorded, projects)
             # The title hit comes from the row, which is already in memory. It is computed before
             # the file is touched so that a transcript the CLI pruned between the listing and now
             # costs the session its body hits and not its title match — the module rule says a
@@ -1698,6 +1824,7 @@ class Catalog:
         # so the answer cannot be `ready` (the listing's rule: `ready` would present them as gone).
         lookup = self._recorded_roots()
         roots = lookup or {}
+        projects: _ProjectFolders = {}
         files: list[WrittenFile] = []
         seen: set[str] = set()
         scanned = 0
@@ -1715,7 +1842,7 @@ class Catalog:
                 stopped = "time_budget"
                 break
             recorded = roots.get(sid)
-            path = self._transcript(sid, recorded)
+            path = self._transcript(sid, recorded, projects)
             stat = _stat_for_read(path)
             if isinstance(stat, str):
                 if stat == "unreadable":

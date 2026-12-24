@@ -18,10 +18,10 @@ from typing import Any
 
 import pytest
 
-from tests.app.test_workspaces import COMMAND, service_at, store_at
+from tests.app.test_workspaces import COMMAND, make_junction, protected_at, service_at, store_at
 from tests.workspace_code.test_code_git import _commit, _git, _repo
 from tests.workspace_code.test_workspaces_code import trusted
-from viki_agent.code import worktrees
+from viki_agent.code import worktree_probe, worktrees
 from viki_agent.code.code_files import CodeFiles
 from viki_agent.code.code_git import CodeGit
 from viki_agent.code.session_roots import SessionRoots
@@ -47,6 +47,10 @@ needs_windows_git = pytest.mark.skipif(
     reason="git is not available, or not Windows (8.3 short names exist only on NTFS)",
 )
 needs_git = pytest.mark.skipif(shutil.which("git") is None, reason="git is not available")
+WINDOWS_ONLY = pytest.mark.skipif(
+    sys.platform != "win32",
+    reason="the system finds a moved folder by its file id on Windows only",
+)
 BRANCH = "viki/20261003-ab12"
 SESSION = "33333333-3333-4333-8333-333333333333"
 OID = "a" * 40
@@ -290,6 +294,85 @@ async def test_only_ignored_files_are_removed_with_the_folder(tmp_path: Path) ->
 
 
 @needs_git
+@pytest.mark.parametrize(
+    "how",
+    [
+        "ignored",
+        "tracked",
+        pytest.param("in-ignored-folder", marks=WINDOWS_ONLY),
+        pytest.param("in-ignored-nested-repo", marks=WINDOWS_ONLY),
+    ],
+)
+async def test_a_tree_a_protected_vault_was_moved_into_is_kept(tmp_path: Path, how: str) -> None:
+    """A protected vault's folder (the owner's notes: nothing may change them) moved into a tree
+    where `git status` shows nothing of it, the repository ignoring it whole, a chat having
+    committed it, or Git listing only an ignored folder (or ignored repository) it is below:
+    Remove keeps the tree (`protected_inside`), the vault as it was."""
+    rig = _rig(tmp_path)
+    exclude = rig.repo / ".git" / "info" / "exclude"
+    exclude.parent.mkdir(parents=True, exist_ok=True)
+    ignore = {
+        "tracked": "*.log",
+        "ignored": "Private/",
+        "in-ignored-folder": "node_modules/",
+        "in-ignored-nested-repo": "sub/",
+    }[how]
+    with exclude.open("a", encoding="utf-8") as lines:
+        lines.write(f"\n{ignore}\n")
+    worktree = await rig.create()
+    tree = Path(worktree.path)
+    private = tmp_path / "PrivateSrc"
+    private.mkdir()
+    (private / "secret.md").write_bytes(b"mine\n")
+    (private / "journal.log").write_bytes(b"ignored by the repository\n")
+    protected_at(rig.workspaces, private)
+    inside = tree / {
+        "in-ignored-folder": Path("node_modules", "x"),
+        "in-ignored-nested-repo": Path("sub"),
+    }.get(how, Path())
+    inside.mkdir(parents=True, exist_ok=True)
+    if how == "in-ignored-nested-repo":
+        _git(inside, "init", "-q")
+    private.rename(inside / "Private")
+    if how == "tracked":
+        _commit(tree, "the vault, committed by a chat")
+    assert _git(tree, "status", "--porcelain") == ""
+
+    removal = await rig.remove(worktree.worktree_id)
+
+    assert (removal.outcome, removal.reason) == ("kept", "protected_inside")
+    assert (inside / "Private" / "secret.md").read_bytes() == b"mine\n"
+    assert (inside / "Private" / "journal.log").read_bytes() == b"ignored by the repository\n"
+    assert rig.state(worktree.worktree_id) == "ready"
+    assert root_key(worktree.path) in rig.listed()
+
+
+@needs_git
+@WINDOWS_ONLY
+async def test_an_ignored_junction_in_a_tree_does_not_keep_it(tmp_path: Path) -> None:
+    """A junction the repository ignores, to an ordinary folder (a dataset on another drive, say):
+    Remove removes the tree, never following the junction, and the folder it points to stays as
+    it was. No protected folder is anywhere near."""
+    rig = _rig(tmp_path)
+    exclude = rig.repo / ".git" / "info" / "exclude"
+    exclude.parent.mkdir(parents=True, exist_ok=True)
+    with exclude.open("a", encoding="utf-8") as lines:
+        lines.write("\nlink\n")
+    worktree = await rig.create()
+    tree = Path(worktree.path)
+    dataset = tmp_path / "dataset"
+    dataset.mkdir()
+    (dataset / "keep.txt").write_bytes(b"data\n")
+    make_junction(tree / "link", dataset)
+
+    removal = await rig.remove(worktree.worktree_id)
+
+    assert (removal.outcome, removal.reason) == ("removed", None)
+    assert not tree.exists()
+    assert (dataset / "keep.txt").read_bytes() == b"data\n"
+
+
+@needs_git
 async def test_a_locked_worktree_is_kept_as_git_refused(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
@@ -326,10 +409,10 @@ def _spy_git(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, ...]]
     calls: list[tuple[str, ...]] = []
     real = rig.git.git
 
-    def spy(root: Path, *args: str, timeout: float = 5.0) -> str:
+    def spy(root: Path, *args: str, timeout: float = 5.0, index: Path | None = None) -> str:
         if args[:1] == ("worktree",):
             calls.append(args[:2])
-        return real(root, *args, timeout=timeout)
+        return real(root, *args, timeout=timeout, index=index)
 
     monkeypatch.setattr(rig.git, "git", spy)
     return calls
@@ -466,8 +549,8 @@ async def test_an_unreadable_status_keeps_the_worktree_as_unknown(
     real = rig.git.git
 
     def odd_status(root: Path, *args: str, timeout: float = 5.0) -> str:
-        if args[:1] == ("status",):
-            return "! unknown\0"
+        if "status" in args[:3]:  # after `-c core.longpaths=true` on Windows
+            return "x unknown\0"  # no record type Git writes (`!` is an ignored entry now)
         return real(root, *args, timeout=timeout)
 
     monkeypatch.setattr(rig.git, "git", odd_status)
@@ -604,6 +687,243 @@ async def test_remove_refuses_off_windows_before_any_lookup(
     assert rig.state(worktree.worktree_id) == "ready"
     assert Path(worktree.path).is_dir()
     assert root_key(worktree.path) in rig.listed()
+
+
+# --- work `git status` does not show ------------------------------------------------------------
+
+
+def _commit_here(tree: Path, name: str, text: str) -> str:
+    """Commit `name` with `text` in `tree`; answers the new commit."""
+    (tree / name).write_text(text, encoding="utf-8")
+    _git(tree, "add", name)
+    _git(tree, "commit", "-q", "-m", name)
+    return _git(tree, "rev-parse", "HEAD").strip()
+
+
+def _held_by_a_ref(repo: Path, oid: str) -> bool:
+    """Whether a branch, tag, remote or archive ref of the repository holds `oid`."""
+    return bool(_git(repo, "for-each-ref", "--contains", oid, "--format=%(refname)").strip())
+
+
+def _assert_kept(rig: Rig, worktree: Worktree, removal: Removal, reason: str) -> None:
+    assert (removal.outcome, removal.reason, removal.changes) == ("kept", reason, None)
+    assert removal.worktree.state == "ready"
+    assert rig.state(worktree.worktree_id) == "ready"
+    assert Path(worktree.path).is_dir()
+    assert root_key(worktree.path) in rig.listed()
+
+
+@needs_git
+@pytest.mark.parametrize("flag", ["--assume-unchanged", "--skip-worktree"])
+async def test_a_local_edit_the_index_hides_keeps_the_worktree_as_hidden_changes(
+    tmp_path: Path, flag: str
+) -> None:
+    rig = _rig(tmp_path)
+    worktree = await rig.create()
+    tree = Path(worktree.path)
+    (tree / "a.txt").write_text("my local settings\n", encoding="utf-8")
+    _git(tree, "update-index", flag, "a.txt")
+    assert _git(tree, "status", "--porcelain=v2", "-z") == ""  # status hides the edit
+
+    removal = await rig.remove(worktree.worktree_id)
+
+    _assert_kept(rig, worktree, removal, "hidden_changes")
+    assert (tree / "a.txt").read_text(encoding="utf-8") == "my local settings\n"
+
+
+def _cached_file(tree: Path) -> tuple[Path, int, bytes]:
+    """An entry older than its index, as on a quiet checkout."""
+    _git(tree, "config", "core.checkStat", "minimal")
+    tracked = tree / "a.txt"
+    stamp = 1_700_000_000 * 10**9
+    os.utime(tracked, ns=(stamp, stamp))
+    _git(tree, "update-index", "--refresh")
+    original = tracked.read_bytes()
+    changed = b"X" + original[1:]
+    assert original != changed
+    return tracked, stamp, changed
+
+
+@needs_git
+async def test_remove_preserves_a_tracked_edit_with_the_same_size_and_timestamp(
+    tmp_path: Path,
+) -> None:
+    rig = _rig(tmp_path)
+    worktree = await rig.create()
+    tree = Path(worktree.path)
+    tracked, stamp, changed = _cached_file(tree)
+    tracked.write_bytes(changed)
+    os.utime(tracked, ns=(stamp, stamp))
+    assert not _git(tree, "status", "--porcelain")
+
+    removal = await rig.remove(worktree.worktree_id)
+
+    _assert_kept(rig, worktree, removal, "hidden_changes")
+    assert tracked.read_bytes() == changed
+
+
+@needs_git
+async def test_a_sparse_checkout_is_still_removed(tmp_path: Path) -> None:
+    """Skip-worktree entries whose files are not on disk are a sparse checkout, not hidden
+    work."""
+    rig = _rig(tmp_path)
+    (rig.repo / "docs").mkdir()
+    (rig.repo / "docs" / "b.txt").write_text("beta\n", encoding="utf-8")
+    _commit(rig.repo, "docs")
+    worktree = await rig.create()
+    tree = Path(worktree.path)
+    _git(tree, "sparse-checkout", "set", "--no-cone", "/a.txt", "/.gitignore")
+    assert not (tree / "docs").exists()
+    assert "S docs/b.txt" in _git(tree, "ls-files", "-v")
+
+    removal = await rig.remove(worktree.worktree_id)
+
+    assert (removal.outcome, removal.reason) == ("removed", None)
+    assert not tree.exists()
+    assert rig.state(worktree.worktree_id) == "removed"
+
+
+@needs_git
+async def test_a_commit_only_a_detached_head_holds_keeps_the_worktree_as_unpushed(
+    tmp_path: Path,
+) -> None:
+    rig = _rig(tmp_path)
+    worktree = await rig.create()
+    tree = Path(worktree.path)
+    _git(tree, "checkout", "-q", "--detach")
+    oid = _commit_here(tree, "work.txt", "an hour of work\n")
+    assert not _held_by_a_ref(rig.repo, oid)
+
+    removal = await rig.remove(worktree.worktree_id)
+
+    _assert_kept(rig, worktree, removal, "unpushed")
+    assert _git(tree, "rev-parse", "HEAD").strip() == oid
+
+
+@needs_git
+async def test_a_detached_head_a_branch_holds_and_a_branch_of_its_own_commits_are_removed(
+    tmp_path: Path,
+) -> None:
+    """Remove deletes a tree whose commits are on its branch: only commits no ref holds keep
+    it."""
+    rig = _rig(tmp_path)
+    detached = await rig.create("viki/20261003-aa11")
+    _git(Path(detached.path), "checkout", "-q", "--detach")
+    own = await rig.create("viki/20261003-bb22")
+    oid = _commit_here(Path(own.path), "work.txt", "on the branch\n")
+
+    first = await rig.remove(detached.worktree_id)
+    second = await rig.remove(own.worktree_id)
+
+    assert (first.outcome, second.outcome) == ("removed", "removed")
+    assert _git(rig.repo, "rev-parse", "viki/20261003-bb22").strip() == oid
+
+
+@needs_git
+@pytest.mark.parametrize("ref", ["refs/worktree/saved", "refs/bisect/bad"])
+async def test_a_commit_only_a_per_worktree_ref_holds_keeps_the_worktree_as_worktree_refs(
+    tmp_path: Path, ref: str
+) -> None:
+    """`refs/worktree/*` and `refs/bisect/*` live in the tree's own admin folder, which `git
+    worktree remove` deletes."""
+    rig = _rig(tmp_path)
+    worktree = await rig.create()
+    tree = Path(worktree.path)
+    oid = _commit_here(tree, "work.txt", "saved aside\n")
+    _git(tree, "update-ref", ref, oid)
+    _git(tree, "reset", "-q", "--hard", "HEAD~1")
+    assert not _held_by_a_ref(rig.repo, oid)
+
+    removal = await rig.remove(worktree.worktree_id)
+
+    _assert_kept(rig, worktree, removal, "worktree_refs")
+    assert _git(tree, "rev-parse", ref).strip() == oid
+
+
+@needs_git
+@pytest.mark.parametrize("marker", ["rebase-merge", "MERGE_HEAD"])
+async def test_an_operation_in_progress_keeps_the_worktree_as_in_progress(
+    tmp_path: Path, marker: str
+) -> None:
+    rig = _rig(tmp_path)
+    worktree = await rig.create()
+    tree = Path(worktree.path)
+    where = Path(_git(tree, "rev-parse", "--git-path", marker).strip())
+    where = where if where.is_absolute() else tree / where
+    if marker == "rebase-merge":
+        where.mkdir()
+        (where / "head-name").write_text(f"refs/heads/{BRANCH}\n", encoding="utf-8")
+    else:
+        where.write_text(_git(tree, "rev-parse", "HEAD").strip() + "\n", encoding="utf-8")
+
+    removal = await rig.remove(worktree.worktree_id)
+
+    _assert_kept(rig, worktree, removal, "in_progress")
+
+
+@needs_git
+async def test_remove_reads_git_facts_only_and_never_walks_the_tree(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rig = _rig(tmp_path)
+    worktree = await rig.create()
+    (Path(worktree.path) / "build").mkdir()
+    (Path(worktree.path) / "build" / "out.o").write_text("object\n", encoding="utf-8")
+    asked: list[tuple[str, ...]] = []
+    real = rig.git.git
+
+    def spy(root: Path, *args: str, timeout: float = 5.0, index: Path | None = None) -> str:
+        asked.append(args)
+        return real(root, *args, timeout=timeout, index=index)
+
+    def no_walk(_root: Path) -> Any:
+        raise AssertionError("Remove walked the tree")
+
+    monkeypatch.setattr(rig.git, "git", spy)
+    monkeypatch.setattr(worktree_probe, "_walk", no_walk)
+
+    removal = await rig.remove(worktree.worktree_id)
+
+    assert removal.outcome == "removed"
+    assert not any("--untracked-files=all" in args for args in asked)
+
+
+@needs_git
+async def test_an_unreadable_hidden_work_read_keeps_the_worktree_as_unknown(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rig = _rig(tmp_path)
+    worktree = await rig.create()
+    real = rig.git.git
+
+    def odd_listing(root: Path, *args: str, timeout: float = 5.0) -> str:
+        if "-v" in args and "ls-files" in args:
+            return "?broken\0"
+        return real(root, *args, timeout=timeout)
+
+    monkeypatch.setattr(rig.git, "git", odd_listing)
+
+    removal = await rig.remove(worktree.worktree_id)
+
+    assert (removal.outcome, removal.reason) == ("kept", "unknown_state")
+    assert Path(worktree.path).is_dir() and rig.state(worktree.worktree_id) == "kept"
+
+
+@needs_git
+async def test_a_kept_removal_leaves_the_rows_last_change_as_it_was(tmp_path: Path) -> None:
+    """A Remove that keeps the tree changed nothing in it: its setup and idle clock stand."""
+    rig = _rig(tmp_path)
+    worktree = await rig.create()
+    (Path(worktree.path) / "new.txt").write_text("new\n", encoding="utf-8")
+    before = rig.store.get_worktree(worktree.worktree_id)
+    assert before is not None
+
+    removal = await rig.remove(worktree.worktree_id)
+
+    after = rig.store.get_worktree(worktree.worktree_id)
+    assert removal.outcome == "kept" and after is not None
+    assert (after["state"], after["updated_at"]) == ("ready", before["updated_at"])
+    assert removal.worktree.updated_at == before["updated_at"]
 
 
 # --- recover ----------------------------------------------------------------------------------

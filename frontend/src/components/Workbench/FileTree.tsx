@@ -36,7 +36,7 @@ export function FileTree({
       else next.delete(ref);
       return next;
     });
-    if (expanding && !dirs[ref]) load(ref);
+    if (expanding && (!dirs[ref] || dirs[ref].phase === "error")) load(ref);
   }
 
   function renderDir(path: string) {
@@ -44,11 +44,16 @@ export function FileTree({
     if (!dir || dir.phase === "loading") return null;
     if (dir.phase === "error") {
       return (
-        <p role="alert">
-          {dir.code === "root_unavailable"
-            ? "The folder is not where it was registered."
-            : "This folder could not be listed."}
-        </p>
+        <>
+          <p role="alert">
+            {dir.code === "root_unavailable"
+              ? "The folder is not where it was registered."
+              : "Couldn't read this folder."}
+          </p>
+          <button type="button" className="btn txt sm" onClick={() => load(path)}>
+            Retry
+          </button>
+        </>
       );
     }
     return (

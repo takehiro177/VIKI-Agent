@@ -223,6 +223,51 @@ async def test_create_refuses_an_existing_branch_and_leaves_nothing(tmp_path: Pa
     assert _git(root, "worktree", "list", "--porcelain").count("worktree ") == 1
 
 
+_PREFIX_CLASHES = [("viki/a", "viki/a/b"), ("viki/a/b", "viki/a"), ("viki", "viki/a/b/c")]
+if sys.platform == "win32":  # Git keeps branches as files there: names that differ in case clash
+    _PREFIX_CLASHES.append(("Viki/A", "viki/a/b"))
+
+
+@needs_git
+@pytest.mark.parametrize(("existing", "asked"), _PREFIX_CLASHES)
+async def test_a_branch_that_clashes_by_prefix_is_named_as_taken(
+    tmp_path: Path, existing: str, asked: str
+) -> None:
+    """Git refuses a branch beside one that is its folder or lies in it (`viki/a/b` beside
+    `viki/a`), so neither the window's check nor the create calls it free, and the create
+    refuses it as taken before any row, folder or branch is made."""
+    from tests.workspace_code.test_worktree_home_cleanup import _home  # it imports this module
+
+    home = _home(tmp_path)
+    rig = home.rig
+    _git(rig.repo, "branch", existing)
+    refs = _git(rig.repo, "for-each-ref", "--format=%(refname)")
+    workspace = rig.workspaces.get(rig.workspace_id, kind="code")
+
+    free = rig.service.branch_free(rig.repo, asked)
+    with pytest.raises(WorktreeError) as refused:
+        await rig.service.create_named(
+            rig.workspace_id, workspace.policy_revision, workspace.root.physical_id,
+            home.folder, home.scratch_root, "proof-1", base=None, branch=asked, purpose="",
+            owner_session="11111111-1111-4111-8111-111111111111",
+        )  # fmt: skip
+
+    assert (free, refused.value.code) == (False, "branch_exists")
+    assert rig.store.worktrees_in_states(("creating", "ready", "removing", "kept")) == []
+    assert _git(rig.repo, "for-each-ref", "--format=%(refname)") == refs
+
+
+@needs_git
+async def test_a_sibling_or_a_longer_name_is_still_free(tmp_path: Path) -> None:
+    root = _committed(tmp_path)
+    for existing in ("viki/a-b", "viki/ab", "viki/b/a", "vikix/a"):
+        _git(root, "branch", existing)
+    rig = _rig(tmp_path, root)
+
+    assert rig.service.branch_free(root, "viki/a")
+    assert (await rig.create("viki/a")).state == "ready"
+
+
 @needs_git
 async def test_create_refuses_a_repository_without_commits(tmp_path: Path) -> None:
     rig = _rig(tmp_path, _repo(tmp_path / "repo"))
@@ -676,3 +721,54 @@ async def test_recovery_and_the_dry_run_find_their_rows_behind_any_history(
 
     assert _state(rig, crashed.worktree_id) == "ready"
     assert {d.worktree_id for d in decisions} == {crashed.worktree_id, ready.worktree_id}
+
+
+# --- adopt pinned to what was shown -------------------------------------------------------------
+
+
+@needs_git
+@pytest.mark.parametrize("changed", ["branch", "head"])
+async def test_adopt_refuses_a_tree_that_changed_since_it_was_shown(
+    tmp_path: Path, changed: str
+) -> None:
+    """The owner approved adopting the tree on `feat/one` at one commit; by Apply a chat has put
+    another tree on another branch at that path, or committed on it. Adopt pins the branch and
+    HEAD it was shown and refuses `adopt_changed`, recording nothing."""
+    from tests.workspace_code.test_outside_adopt import _case  # it imports this module
+
+    case = _case(tmp_path)
+    tree = case.tree()
+    shown = _git(case.root, "rev-parse", "feat/one").strip()
+    if changed == "branch":
+        _git(case.root, "worktree", "remove", str(tree))
+        case.tree(branch="release/prod-hotfix")  # the same commit, another branch
+    else:
+        (tree / "a.txt").write_text("more\n", encoding="utf-8")
+        _commit(tree, "after the card")
+    workspace = case.workspaces.get(case.workspace_id, kind="code")
+
+    with pytest.raises(WorktreeError) as refused:
+        await case.service.adopt(
+            case.workspace_id, workspace.policy_revision, workspace.root.physical_id, str(tree),
+            expect_branch="feat/one", expect_head=shown,
+        )  # fmt: skip
+
+    assert refused.value.code == "adopt_changed"
+    assert case.rows() == []
+
+
+@needs_git
+async def test_adopt_records_the_tree_it_was_shown(tmp_path: Path) -> None:
+    from tests.workspace_code.test_outside_adopt import _case  # it imports this module
+
+    case = _case(tmp_path)
+    tree = case.tree()
+    shown = _git(case.root, "rev-parse", "feat/one").strip()
+    workspace = case.workspaces.get(case.workspace_id, kind="code")
+
+    adopted = await case.service.adopt(
+        case.workspace_id, workspace.policy_revision, workspace.root.physical_id, str(tree),
+        expect_branch="feat/one", expect_head=shown,
+    )  # fmt: skip
+
+    assert (adopted.branch, adopted.base_oid, adopted.state) == ("feat/one", shown, "ready")

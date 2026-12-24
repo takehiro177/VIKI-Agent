@@ -8,6 +8,7 @@ import shutil
 import sqlite3
 import stat
 import sys
+import time
 import uuid
 from collections.abc import Iterator
 from contextlib import ExitStack, contextmanager
@@ -18,7 +19,7 @@ from unittest.mock import Mock
 
 import pytest
 
-from viki_agent import winproc
+from viki_agent import osfs, winproc
 from viki_agent.storage import SessionStore, StateError
 from viki_agent.vaults import vault_mutation
 from viki_agent.vaults.vault import (
@@ -1426,6 +1427,45 @@ async def _save_new(service: VaultPublicationService, root: OrdinaryMutationRoot
     )
 
 
+async def test_a_folder_made_protected_and_moved_in_while_the_save_waits_is_never_written(
+    tmp_path: Path,
+) -> None:
+    """The root resolved under the reservation is the one judged: a folder that became a
+    protected vault and moved into this one after the first resolve is never written."""
+    vault, outside = tmp_path / "vault", tmp_path / "B"
+    vault.mkdir()
+    outside.mkdir()
+    (outside / "secret.md").write_bytes(b"mine\n")
+    root = _root(vault)
+    moved = vault / "B"
+    calls: list[int] = []
+
+    def resolve(workspace_id: str, revision: int, physical_id: str) -> OrdinaryMutationRoot:
+        calls.append(1)
+        if len(calls) == 1:
+            return root
+        if len(calls) == 2:  # the pause: made protected and moved in while the save waited
+            outside.rename(moved)
+        info = moved.stat()
+        return replace(root, protected_ids=frozenset({f"{info.st_dev}:{info.st_ino}"}))
+
+    journal = _journal(tmp_path)
+    service = VaultPublicationService(journal, resolve, MutationCoordinator())
+    with pytest.raises(PublicationError) as refused:
+        await service.save(
+            root.workspace_id,
+            root.policy_revision,
+            root.physical_id,
+            "B/new/n.md",
+            b"theirs\n",
+            expected_sha256=None,
+            create_folders=True,
+        )
+    assert refused.value.code == "workspace_changed"
+    assert [path.name for path in moved.rglob("*")] == ["secret.md"]
+    assert journal.list_pending() == []
+
+
 async def _refused_twice_without_a_row(
     tmp_path: Path, ref: str, error: type[Exception], code: str
 ) -> None:
@@ -2640,3 +2680,151 @@ async def test_a_busy_stage_checkpoint_whose_discard_fails_keeps_its_row(
     assert (caught.value.code, caught.value.operation_id) == ("recovery_required", row.operation_id)
     assert row.state == "reserved"
     assert (tmp_path / row.stage_name).read_bytes() == b"new"
+
+
+# Long paths: on Windows with long paths off, a plain-path reader (the app's own, Explorer's)
+# opens at most 259 UTF-16 units, while the writer's handle-relative opens have no such limit.
+# The writer refuses `path_too_long` before any row, folder or byte, so a save never lands a
+# note where no program can open it again.
+
+
+def _ref_of_units(base: Path, prefix: str, suffix: str, units: int) -> str:
+    """A ref under `base` whose absolute path is exactly `units` UTF-16 units long."""
+    leaf = units - osfs.path_units(base / prefix) - 1
+    assert len(suffix) < leaf <= 255, "the scratch folder does not fit this case"
+    return f"{prefix}/{'n' * (leaf - len(suffix))}{suffix}"
+
+
+def _entries(vault: Path) -> list[str]:
+    return sorted(path.relative_to(vault).as_posix() for path in vault.rglob("*"))
+
+
+async def _save_ref(
+    service: VaultPublicationService,
+    root: OrdinaryMutationRoot,
+    ref: str,
+    *,
+    create_folders: bool = False,
+) -> PublicationOutcome:
+    return await service.save(
+        root.workspace_id,
+        root.policy_revision,
+        root.physical_id,
+        ref,
+        b"# kept\n",
+        expected_sha256=None,
+        create_folders=create_folders,
+    )
+
+
+@pytest.mark.parametrize(
+    ("prefix", "suffix", "create_folders"),
+    [("notes", ".md", False), ("attachments", ".png", False), ("new/deeper", ".md", True)],
+    ids=["note", "attachment", "note-in-new-folders"],
+)
+async def test_a_save_past_the_plain_path_limit_refuses_before_any_row_folder_or_byte(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    prefix: str,
+    suffix: str,
+    create_folders: bool,
+) -> None:
+    monkeypatch.setattr(osfs, "max_path_applies", lambda: True)
+    vault = tmp_path / "vault"
+    (vault / "notes").mkdir(parents=True)
+    (vault / "attachments").mkdir()
+    root = _root(vault)
+    journal = _journal(tmp_path)
+    service = _service(journal, root)
+    before = _entries(vault)
+
+    too_long = _ref_of_units(vault, prefix, suffix, 260)
+    with pytest.raises(MutationError) as caught:
+        await _save_ref(service, root, too_long, create_folders=create_folders)
+    assert (caught.value.code, caught.value.stage_retained) == ("path_too_long", False)
+    assert _entries(vault) == before  # no stage, no folder, no note
+    assert journal.list_pending() == []
+
+    fits = _ref_of_units(vault, prefix, suffix, 259)
+    outcome = await _save_ref(service, root, fits, create_folders=create_folders)
+    assert outcome.status == "saved"
+    assert (vault / fits).read_bytes() == b"# kept\n"
+
+
+async def test_a_new_folder_past_the_folder_limit_refuses_before_any_folder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Windows creates a folder of at most 247 units; a note in it may still fit 259."""
+    monkeypatch.setattr(osfs, "max_path_applies", lambda: True)
+    vault = tmp_path / "vault"
+    vault.mkdir()
+    root = _root(vault)
+    journal = _journal(tmp_path)
+    service = _service(journal, root)
+    folder = _ref_of_units(vault, "a", "", 248)
+    assert osfs.path_units(vault / folder / "n.md") <= 259
+
+    with pytest.raises(MutationError) as caught:
+        await _save_ref(service, root, f"{folder}/n.md", create_folders=True)
+    assert caught.value.code == "path_too_long"
+    assert _entries(vault) == []  # not even the short first folder `a`
+    assert journal.list_pending() == []
+
+    fits = _ref_of_units(vault, "a", "", 247)
+    outcome = await _save_ref(service, root, f"{fits}/n.md", create_folders=True)
+    assert outcome.status == "saved"
+
+
+def _long_paths_enabled_here() -> bool:
+    if sys.platform != "win32":
+        return True
+    return bool(ctypes.WinDLL("ntdll").RtlAreLongPathsEnabled())
+
+
+@pytest.mark.skipif(
+    _long_paths_enabled_here(), reason="needs Windows with long paths off (the Windows default)"
+)
+async def test_every_note_the_writer_saves_is_listed_and_read_by_the_vault_reader(
+    tmp_path: Path,
+) -> None:
+    """The real limit on this machine: 260 units refuses, and the 259-unit note the writer
+    saves is listed and read by the app's own plain-path reader."""
+    from viki_agent.domain import CanonicalRoot
+    from viki_agent.vaults.vault import VaultService
+
+    vault = (tmp_path / "vault").resolve()
+    (vault / "notes").mkdir(parents=True)
+    root = _root(vault)
+    service = _service(_journal(tmp_path), root)
+
+    with pytest.raises(MutationError) as caught:
+        await _save_ref(service, root, _ref_of_units(vault, "notes", ".md", 260))
+    assert caught.value.code == "path_too_long"
+    assert os.listdir(vault / "notes") == []
+
+    ref = _ref_of_units(vault, "notes", ".md", 259)
+    assert (await _save_ref(service, root, ref)).status == "saved"
+    reader = VaultService(cast(Any, Mock()))
+    canonical = CanonicalRoot(root.canonical_key, str(vault), root.physical_id, False)
+    listed = reader._scan_root(canonical, time.monotonic() + 5)
+    assert [entry.ref for entry in listed.entries] == [ref]
+    reader._read_root(canonical, ref)  # raises VaultError if the reader cannot open it
+
+
+async def test_with_long_paths_on_a_long_save_is_written_as_before(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(osfs, "max_path_applies", lambda: False)
+    vault = tmp_path / "vault"
+    (vault / "notes").mkdir(parents=True)
+    root = _root(vault)
+    service = _service(_journal(tmp_path), root)
+    ref = _ref_of_units(vault, "notes", ".md", 270)
+    note = osfs.long_path(vault / ref)
+    try:
+        assert (await _save_ref(service, root, ref)).status == "saved"
+        with open(note, "rb") as handle:
+            assert handle.read() == b"# kept\n"
+    finally:
+        if os.path.lexists(note):
+            os.unlink(note)

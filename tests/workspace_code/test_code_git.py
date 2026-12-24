@@ -348,6 +348,33 @@ def test_fsmonitor_hook_never_runs(tmp_path: Path) -> None:
     assert marker.exists()
 
 
+def test_git_passes_keep_cr_on_only_when_asked(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`keep_cr` reaches `winproc.git` only when asked, so a stand-in without it still answers
+    every other call."""
+    service: WorkspaceService = service_at(tmp_path)
+    git = CodeGit(service, CodeFiles(service), git_available=lambda: True)
+    root = tmp_path / "repo"
+    root.mkdir()
+    index = tmp_path / "private" / "index"
+    seen: list[tuple[tuple[str, ...], dict[str, object]]] = []
+
+    def fake(_cwd: object, *args: str, **kwargs: object) -> str:
+        seen.append((args, kwargs))
+        return "a\r\n"
+
+    monkeypatch.setattr(winproc, "git", fake)
+    assert git.git(root, "diff", keep_cr=True) == "a\r\n"
+    git.git(root, "diff", index=index, keep_cr=True)
+    git.git(root, "diff")
+    assert seen == [
+        ((*HARDENING, "diff"), {"timeout": GIT_TIMEOUT_S, "keep_cr": True}),
+        ((*HARDENING, "diff"), {"timeout": GIT_TIMEOUT_S, "index": index, "keep_cr": True}),
+        ((*HARDENING, "diff"), {"timeout": GIT_TIMEOUT_S}),
+    ]
+
+
 # --- parse_status_v2 --------------------------------------------------------------------------
 
 

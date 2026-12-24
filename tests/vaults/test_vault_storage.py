@@ -307,15 +307,7 @@ def test_cancel_removes_only_app_created_files(
     assert pending is not None
     destination = Path(pending.root.display)
 
-    owned = destination / "my-note.md"
-    owned.write_text("the owner's own file\n", encoding="utf-8")
-    with pytest.raises(WorkspaceError) as refused:
-        bootstrap.cancel(OTHER_COMMAND, pending.workspace_id)
-    assert refused.value.code == "not_app_created"
-    assert owned.is_file() and (destination / "Welcome.md").is_file()
-    assert service_at(tmp_path, store).by_command(COMMAND) is not None
-
-    owned.unlink()
+    # Unchanged, the app's own welcome note goes and the folder stays.
     bootstrap.cancel(OTHER_COMMAND, pending.workspace_id)
     assert list(destination.iterdir()) == []  # the folder stays; only our files went
     assert service_at(tmp_path, store).list() == []
@@ -326,6 +318,39 @@ def test_cancel_removes_only_app_created_files(
         bootstrap.cancel(OTHER_COMMAND, workspace.workspace_id)
     assert complete.value.code == "not_app_created"
     assert (Path(workspace.root.display) / "Welcome.md").is_file()
+
+
+def test_a_welcome_note_that_cannot_be_deleted_still_releases_the_row(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An unchanged welcome note that is read-only or open in another app stays, and the row is
+    released anyway: the folder is never stuck, and Open existing works."""
+    store = store_at(tmp_path)
+    service = service_at(tmp_path, store)
+    bootstrap = bootstrap_at(tmp_path, service)
+    monkeypatch.setattr(vault_storage, "_dumps", _dying_manifest())
+    with pytest.raises(WorkspaceError):
+        bootstrap.create(COMMAND, "Vault", None, None, "en", True)
+    monkeypatch.undo()
+    pending = service.by_command(COMMAND)
+    assert pending is not None
+    destination = Path(pending.root.display)
+    welcome = destination / "Welcome.md"
+    kept = welcome.read_bytes()
+    real_unlink = Path.unlink
+
+    def locked(path: Path, missing_ok: bool = False) -> None:
+        if path == welcome:
+            raise PermissionError("synthetic: read-only or open in another app")
+        real_unlink(path, missing_ok=missing_ok)
+
+    monkeypatch.setattr(Path, "unlink", locked)
+    bootstrap.cancel(OTHER_COMMAND, pending.workspace_id)
+    monkeypatch.undo()
+    assert welcome.read_bytes() == kept
+    assert service.by_command(COMMAND) is None
+    opened, created = service.register_existing(OTHER_COMMAND, str(destination))
+    assert created is True and opened.bootstrap != "pending"
 
 
 def test_the_suggested_parent_is_never_created_inside_a_registration(tmp_path: Path) -> None:
@@ -435,10 +460,10 @@ def test_cancel_leaves_a_manifest_this_bootstrap_never_wrote(
     destination.mkdir(parents=True)
     (destination / ".viki").mkdir()
     (destination / ".viki" / "vault.json").write_text('{"schema": 1}', encoding="utf-8")
-    with pytest.raises(WorkspaceError) as refused:
-        bootstrap.cancel(OTHER_COMMAND, pending.workspace_id)
-    assert refused.value.code == "not_app_created"
-    assert (destination / ".viki" / "vault.json").is_file()
+    before = snapshot(destination)
+    bootstrap.cancel(OTHER_COMMAND, pending.workspace_id)
+    assert snapshot(destination) == before  # kept: the reservation goes, the files stay
+    assert service.by_command(COMMAND) is None
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="mklink /J is a Windows junction")
@@ -553,3 +578,267 @@ def test_create_with_the_suggested_parent_spelled_out_creates_it_like_an_omitted
     with pytest.raises(WorkspaceError) as failure:
         bootstrap.create(OTHER_COMMAND, "Other", str(tmp_path / "elsewhere"), "Other", "en", False)
     assert failure.value.code == "not_found"
+
+
+THIRD_COMMAND = "cccccccc-cccc-4ccc-8ccc-cccccccccccc"
+
+
+def _stalled_blank(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, portable: bool
+) -> tuple[WorkspaceService, VaultBootstrap, Path, str]:
+    """A blank creation that stopped after its welcome note landed: the manifest write failed
+    (portable), or the registration never completed (not portable). The row stays pending."""
+    store = store_at(tmp_path)
+    bootstrap = bootstrap_at(tmp_path, service_at(tmp_path, store))
+    if portable:
+        monkeypatch.setattr(vault_storage, "_dumps", _dying_manifest())
+    else:
+
+        def died(*_: object, **__: object) -> Any:
+            raise OSError(errno.EIO, "synthetic process death")
+
+        monkeypatch.setattr(bootstrap._workspaces, "complete_bootstrap", died)
+    with pytest.raises((WorkspaceError, OSError)):
+        bootstrap.create(COMMAND, "Vault", None, None, "en", portable)
+    monkeypatch.undo()
+    service = service_at(tmp_path, store)
+    pending = service.by_command(COMMAND)
+    assert pending is not None and pending.bootstrap == "pending"
+    destination = Path(pending.root.display)
+    assert (destination / "Welcome.md").is_file()
+    return service, bootstrap_at(tmp_path, service), destination, pending.workspace_id
+
+
+@pytest.mark.parametrize("portable", [True, False])
+def test_cancel_keeps_a_welcome_note_the_user_edited_and_frees_the_folder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, portable: bool
+) -> None:
+    """The welcome note is the app's only while it holds exactly the text the app wrote. Edited,
+    it is the user's: the cancel keeps it, still releases the reservation, and the folder can
+    then be opened as an existing vault."""
+    service, bootstrap, destination, workspace_id = _stalled_blank(
+        tmp_path, monkeypatch, portable=portable
+    )
+    welcome = destination / "Welcome.md"
+    edited = welcome.read_text(encoding="utf-8") + "\nMy own plan for this vault.\n"
+    welcome.write_text(edited, encoding="utf-8")
+    before = snapshot(destination)
+
+    bootstrap.cancel(OTHER_COMMAND, workspace_id)
+
+    assert welcome.read_text(encoding="utf-8") == edited
+    assert snapshot(destination) == before
+    assert service.by_command(COMMAND) is None and service.list() == []
+    opened, created = service.register_existing(THIRD_COMMAND, str(destination))
+    assert created is True and opened.bootstrap != "pending"
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        "my-note.md",  # a note of the user's beside the welcome note
+        ".obsidian/app.json",  # another editor's folder
+        ".obsidian",  # an empty folder is still not the app's
+    ],
+)
+def test_one_extra_entry_keeps_every_file_and_releases_the_reservation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, extra: str
+) -> None:
+    """Mixed: the welcome note and manifest are unchanged, but one entry is not the app's. The
+    cancel deletes nothing at all and still releases the reservation."""
+    service, bootstrap, destination, workspace_id = _stalled_blank(
+        tmp_path, monkeypatch, portable=True
+    )
+    entry = destination / extra
+    if entry.suffix:
+        entry.parent.mkdir(exist_ok=True)
+        entry.write_text("the owner's own file\n", encoding="utf-8")
+    else:
+        entry.mkdir()
+    before = snapshot(destination), sorted(p.name for p in destination.iterdir())
+
+    bootstrap.cancel(OTHER_COMMAND, workspace_id)
+
+    assert (snapshot(destination), sorted(p.name for p in destination.iterdir())) == before
+    assert (destination / "Welcome.md").is_file()
+    assert service.list() == []
+
+
+@pytest.mark.parametrize(
+    "change",
+    ["another_vault_id", "extra_key", "starter_key", "not_json", "folder_in_place"],
+)
+def test_a_blank_manifest_the_app_did_not_write_keeps_every_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, change: str
+) -> None:
+    """A finished blank set whose manifest no longer has the app's exact shape and id: nothing
+    is deleted, and the reservation is released."""
+    store = store_at(tmp_path)
+    bootstrap = bootstrap_at(tmp_path, service_at(tmp_path, store))
+
+    def died(*_: object, **__: object) -> Any:
+        raise OSError(errno.EIO, "synthetic process death")
+
+    monkeypatch.setattr(bootstrap._workspaces, "complete_bootstrap", died)
+    with pytest.raises(OSError):
+        bootstrap.create(COMMAND, "Vault", None, None, "en", True)
+    monkeypatch.undo()
+    service = service_at(tmp_path, store)
+    pending = service.by_command(COMMAND)
+    assert pending is not None
+    destination = Path(pending.root.display)
+    manifest = destination / MANIFEST
+    document = json.loads(manifest.read_text(encoding="utf-8"))
+    if change == "another_vault_id":
+        document["vault_id"] = "00000000-0000-4000-8000-000000000000"
+    elif change == "extra_key":
+        document["notes"] = "mine"
+    elif change == "starter_key":
+        document["starter"] = {"name": "someone-else", "files": {}}
+    if change == "not_json":
+        manifest.write_text("{ not json", encoding="utf-8")
+    elif change == "folder_in_place":
+        manifest.unlink()
+        manifest.mkdir()
+    else:
+        manifest.write_text(json.dumps(document), encoding="utf-8")
+    before = snapshot(destination), sorted(p.as_posix() for p in destination.rglob("*"))
+
+    bootstrap_at(tmp_path, service).cancel(OTHER_COMMAND, pending.workspace_id)
+
+    assert (snapshot(destination), sorted(p.as_posix() for p in destination.rglob("*"))) == before
+    assert service.list() == []
+
+
+def test_cancel_removes_the_apps_own_temporary_files(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A write stopped before its rename leaves a `.viki-bootstrap-<id>.tmp` beside its target:
+    that name is the app's own, so it never keeps the cancel from removing the rest."""
+    service, bootstrap, destination, workspace_id = _stalled_blank(
+        tmp_path, monkeypatch, portable=True
+    )
+    (destination / ".viki-bootstrap-0b0b0b0b-1111-4222-8333-444444444444.tmp").write_bytes(b"x")
+    (destination / ".viki").mkdir(exist_ok=True)
+    (
+        destination / ".viki" / ".viki-bootstrap-0c0c0c0c-1111-4222-8333-444444444444.tmp"
+    ).write_bytes(b"")
+
+    bootstrap.cancel(OTHER_COMMAND, workspace_id)
+
+    assert list(destination.iterdir()) == []
+    assert service.list() == []
+
+
+def test_cancel_of_a_folder_that_is_gone_only_releases_the_reservation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    service, bootstrap, destination, workspace_id = _stalled_blank(
+        tmp_path, monkeypatch, portable=False
+    )
+    (destination / "Welcome.md").unlink()
+    destination.rmdir()
+    bootstrap.cancel(OTHER_COMMAND, workspace_id)
+    assert not destination.exists() and service.list() == []
+
+
+def test_a_refused_completion_keeps_a_welcome_note_edited_before_the_resume(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`create`'s own cancel follows the same rule: a same-command resume that finds the user's
+    edited welcome note, then is refused at completion, keeps that note."""
+    service, _, destination, workspace_id = _stalled_blank(tmp_path, monkeypatch, portable=True)
+    welcome = destination / "Welcome.md"
+    edited = welcome.read_text(encoding="utf-8") + "\nMy own plan for this vault.\n"
+    welcome.write_text(edited, encoding="utf-8")
+    guarded = tmp_path / "guarded"
+    inside = guarded / "resolved-here"
+    inside.mkdir(parents=True)
+    protected, _ = service.register_existing(OTHER_COMMAND, str(guarded))
+    service.set_policy(OTHER_COMMAND, protected.workspace_id, 1, "protected", [])
+    real = service.canonicalise
+
+    def resolves_into_the_protected_root(raw: str) -> Any:
+        return real(str(inside)) if raw == str(destination) else real(raw)
+
+    monkeypatch.setattr(service, "canonicalise", resolves_into_the_protected_root)
+    with pytest.raises(WorkspaceError) as refused:
+        bootstrap_at(tmp_path, service).create(COMMAND, "Vault", None, None, "en", True)
+    assert refused.value.code == "protected_overlap"
+    monkeypatch.undo()
+    assert welcome.read_text(encoding="utf-8") == edited
+    assert service.by_command(COMMAND) is None
+    assert [row.workspace_id for row in service.list()] == [protected.workspace_id]
+    assert workspace_id != protected.workspace_id
+
+
+def _stall_through_the_route(client: Any, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
+    from tests.app.test_workspace_api import MUTATION
+
+    def disk_full(payload: Any, *args: Any, **kwargs: Any) -> Any:
+        if isinstance(payload, dict) and "schema" in payload:
+            raise OSError(errno.ENOSPC, "disk full while writing the manifest")
+        return json.dumps(payload, *args, **kwargs)
+
+    monkeypatch.setattr(vault_storage, "_dumps", disk_full)
+    first = client.post(
+        "/api/v2/vaults/create",
+        headers=MUTATION,
+        json={"command_id": COMMAND, "name": "My Vault", "portable_metadata": True},
+    )
+    monkeypatch.undo()
+    assert first.status_code >= 400
+    listing = client.get("/api/v2/workspaces", headers=MUTATION).json()["workspaces"]
+    pending = [w for w in listing if w["bootstrap"] == "pending"]
+    assert len(pending) == 1
+    return pending[0]
+
+
+@pytest.mark.parametrize("obsidian", [False, True])
+def test_the_cancel_route_keeps_the_users_files_and_the_folder_then_opens(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, obsidian: bool
+) -> None:
+    """Through the window's routes: a stalled creation, the user's edit to the welcome note (and,
+    in the second case, an editor's `.obsidian` folder), then Settings' Cancel. The cancel
+    answers 200 and keeps every file; no pending row is listed; Open existing then opens it."""
+    from starlette.testclient import TestClient
+
+    from tests.app.test_workspace_api import BASE, MUTATION, app_at
+
+    app, _ = app_at(tmp_path)
+    client = TestClient(app, base_url=BASE, raise_server_exceptions=False)
+    pending = _stall_through_the_route(client, monkeypatch)
+    root = Path(pending["root"])
+    welcome = root / "Welcome.md"
+    edited = welcome.read_text(encoding="utf-8") + "\nMy own plan for this vault.\n"
+    welcome.write_text(edited, encoding="utf-8")
+    if obsidian:
+        (root / ".obsidian").mkdir()
+
+    stuck = client.post(
+        "/api/v2/vaults/open",
+        headers=MUTATION,
+        json={"command_id": THIRD_COMMAND, "path": str(root)},
+    ).json()["error"]
+    assert (stuck["code"], stuck.get("hint")) == ("destination_not_empty", "cancel_bootstrap")
+    assert stuck.get("workspace_id") == pending["workspace_id"]
+
+    cancelled = client.post(
+        f"/api/v2/vaults/{pending['workspace_id']}/cancel-bootstrap",
+        headers=MUTATION,
+        json={"command_id": OTHER_COMMAND},
+    )
+    assert cancelled.status_code == 200
+    assert cancelled.json() == {"workspace_id": pending["workspace_id"], "cancelled": True}
+    assert welcome.read_text(encoding="utf-8") == edited
+    assert (root / ".obsidian").is_dir() is obsidian
+    listing = client.get("/api/v2/workspaces", headers=MUTATION).json()["workspaces"]
+    assert [w for w in listing if w["bootstrap"] == "pending"] == []
+
+    opened = client.post(
+        "/api/v2/vaults/open",
+        headers=MUTATION,
+        json={"command_id": THIRD_COMMAND, "path": str(root)},
+    )
+    assert opened.status_code == 201, opened.json()
+    assert welcome.read_text(encoding="utf-8") == edited

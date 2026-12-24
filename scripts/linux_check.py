@@ -20,10 +20,15 @@ container with its anonymous volumes on every path: success, failure, timeout or
 with a confirmed failure (`linux_results.Failures.confirmed`) that is not purely a timeout, a
 failed setup or a step that failed without naming a test (`linux_results.no_evidence`: a base
 run cannot change the verdict of one either way), on the merge base of `--head` (default:
-the working tree) with `--base` (default `origin/main`) — cached by base sha, suite and runner
-fingerprint unless `--fresh` forces a rerun — then compares the two with `linux_results.compare`
-so only a failure the head adds counts. Exit 0 when nothing is new, 1 for a new failure, 2 when
-the check itself could not run.
+the working tree) with `--base` — cached by base sha, suite and runner fingerprint unless
+`--fresh` forces a rerun — then compares the two with `linux_results.compare` so only a failure
+the head adds counts. Exit 0 when nothing is new, 1 for a new failure, 2 when the check itself
+could not run.
+
+`--base` defaults to `public/main` when that ref exists, else `origin/main`, else exit 2 asking
+for `--base` (`origin` can be a private prototype and `public` the published repository). The
+first output line names the ref. With three or more flaky ids the summary also names the release
+rule: rerun each alone three times before you merge.
 
 Whatever keeps the check from running (git, docker, a broken container, a base suite that timed
 out, failed its setup or failed a step without naming a test, and so cannot say what main fails)
@@ -293,9 +298,9 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
     parser.add_argument("--head", metavar="REV", help="a commit-ish; default: the working tree")
     parser.add_argument(
         "--base",
-        default="origin/main",
+        default=None,
         metavar="REF",
-        help="compared against the head (default: origin/main)",
+        help="compared against the head (default: public/main when it exists, else origin/main)",
     )
     parser.add_argument("--fresh", action="store_true", help="ignore a cached base result")
     parser.add_argument(
@@ -400,6 +405,23 @@ def _load_base(cache_path: Path) -> linux_results.Failures | None:
     return linux_results.from_json(data)
 
 
+DEFAULT_BASES = ("public/main", "origin/main")
+FLAKY_RULE_MIN = 3  # this many flaky ids and the summary names the release rule
+
+
+def _default_base() -> str:
+    """The first of ``DEFAULT_BASES`` that names a commit here. This repository's `origin` can be
+    a private prototype and `public` the published repository, while a contributor's clone has
+    only `origin`. A RunnerError when neither is there: pass `--base`."""
+    for ref in DEFAULT_BASES:
+        try:
+            git("rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}")
+        except RunnerError:
+            continue  # not there
+        return ref
+    raise RunnerError(f"neither {' nor '.join(DEFAULT_BASES)} exists here: pass --base REF")
+
+
 def _evidence_lines(run_dir: Path) -> list[str]:
     """`evidence: <path>` (relative to REPO, posix) for each `run_dir/*/e2e-evidence*` folder
     that holds a file, sorted; a folder that cannot be listed gives no line."""
@@ -424,7 +446,8 @@ def _run_check(args: argparse.Namespace) -> int:
     docker_ready()
     rev = args.head if args.head is not None else "HEAD"
     head_sha = git("rev-parse", "--verify", f"{rev}^{{commit}}").decode().strip()
-    base_sha = git("merge-base", head_sha, args.base).decode().strip()
+    base_ref = args.base if args.base is not None else _default_base()
+    base_sha = git("merge-base", head_sha, base_ref).decode().strip()
     head_short = git("rev-parse", "--short", head_sha).decode().strip()
     base_short = git("rev-parse", "--short", base_sha).decode().strip()
     fp = fingerprint()
@@ -448,7 +471,7 @@ def _run_check(args: argparse.Namespace) -> int:
         head_label = f"commit {head_short}"
         head_tree = snapshot_commit(head_sha)
 
-    emit(f"linux check: head {head_label}, base {base_short} (merge base with {args.base})")
+    emit(f"linux check: head {head_label}, base {base_short} (merge base with {base_ref})")
     if _another_run_is_active():
         emit("warning: another linux check looks to be running; containers may compete for load")
 
@@ -513,6 +536,12 @@ def _run_check(args: argparse.Namespace) -> int:
         emit("also failing on main, not counted: " + ", ".join(sorted(known)))
     if flaky:
         emit("flaky, passed on one of its two runs, not counted: " + ", ".join(sorted(flaky)))
+    if len(flaky) >= FLAKY_RULE_MIN:
+        emit(
+            f"flaky ids: {len(flaky)} tests failed once and passed alone. Many failures that "
+            "pass alone usually mean load or shared state. Rerun each alone three times before "
+            "you merge (the release gate's rule)."
+        )
     for line in _evidence_lines(run_dir):
         emit(line)
     emit(f"logs: {run_dir.relative_to(REPO).as_posix()}")

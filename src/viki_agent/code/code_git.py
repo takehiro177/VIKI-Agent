@@ -28,7 +28,7 @@ from contextlib import ExitStack, contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
 from pathlib import Path, PureWindowsPath
-from typing import Literal, cast
+from typing import Any, Literal, cast
 
 from viki_agent import rails, winproc
 from viki_agent.code import git_guard
@@ -555,13 +555,19 @@ class CodeGit:
             yield
 
     def git(
-        self, root: Path, *args: str, timeout: float = GIT_TIMEOUT_S, index: Path | None = None
+        self,
+        root: Path,
+        *args: str,
+        timeout: float = GIT_TIMEOUT_S,
+        index: Path | None = None,
+        keep_cr: bool = False,
     ) -> str:
         """`winproc.git` with `HARDENING` and the operation's options, kept out of nested
         repositories in a Bot copy. A push or `ls-remote` there keeps its transport, and with
         it the programs its remote's settings name: both run only in a registered code folder,
-        which a copy can be. `index`, a private temporary index, goes on only when given, so a
-        stand-in for `winproc.git` without it still answers every other call."""
+        which a copy can be. `index`, a private temporary index, and `keep_cr`, output read
+        with every `\\r` kept, go on only when given, so a stand-in for `winproc.git` without
+        them still answers every other call."""
         with self._verified(root, False) as verified:
             options = verified.options
             if options:  # only a Bot copy's or a pinned operation has any
@@ -571,9 +577,10 @@ class CodeGit:
                     and "".join(args[_subcommand_at(args) :][:1]) in _USES_A_REMOTE
                 ):
                     options = verified.local
-            if index is None:
-                return winproc.git(root, *HARDENING, *options, *args, timeout=timeout)
-            return winproc.git(root, *HARDENING, *options, *args, timeout=timeout, index=index)
+            extra: dict[str, Any] = {} if index is None else {"index": index}
+            if keep_cr:
+                extra["keep_cr"] = True
+            return winproc.git(root, *HARDENING, *options, *args, timeout=timeout, **extra)
 
     def output(
         self, root: Path, *args: str, timeout: float = GIT_TIMEOUT_S, index: Path | None = None

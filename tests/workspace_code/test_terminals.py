@@ -562,6 +562,55 @@ async def test_shutdown_ends_every_terminal_and_refuses_later_starts(rig: Rig) -
     assert len(rig.started.calls) == 2
 
 
+class FailingPty(FakePty):
+    """A shell whose end raises, as a failing `os.close` or a closed executor can."""
+
+    def terminate(self) -> None:
+        self.calls.append("terminate")
+        raise OSError(5, "synthetic I/O error")
+
+
+async def test_shutdown_survives_one_failing_terminal_and_ends_the_rest(
+    rig: Rig, caplog: pytest.LogCaptureFixture
+) -> None:
+    made = iter([FailingPty(), FakePty()])
+    rig.started.make_pty = lambda: next(made)
+    await rig.start()
+    await rig.start()
+    await rig.service.shutdown()  # returns, so the server's cleanup goes on
+    assert rig.started.calls[1].pty.calls[-1] == "release"
+    assert "OSError" in caplog.text and "synthetic I/O error" not in caplog.text
+
+
+async def test_in_workspace_is_true_from_the_reservation_to_the_close(rig: Rig) -> None:
+    _worktree(rig.built, rig.folders)
+    code_id = rig.folders.code_id
+    rig.started.gate = threading.Event()
+    assert not rig.service.in_workspace(code_id)
+    starting = asyncio.create_task(rig.start(WORKTREE))  # in a worktree of the project
+    assert await asyncio.to_thread(rig.started.entered.wait, HANG_GUARD_S)
+    assert rig.service.in_workspace(code_id) and rig.service.rows() == []  # reserved, unlisted
+    rig.started.gate.set()
+    terminal_id = await starting
+    assert rig.service.in_workspace(code_id)
+    assert not rig.service.in_workspace("88888888-8888-4888-8888-888888888888")
+    await rig.service.close(terminal_id)
+    assert not rig.service.in_workspace(code_id)
+
+
+async def test_an_ended_terminal_does_not_hold_the_project(rig: Rig) -> None:
+    terminal_id = await rig.start()
+    [call] = rig.started.calls
+    code_id = rig.folders.code_id
+    call.pty.exit(0)
+    assert await asyncio.to_thread(call.pty.released.wait, HANG_GUARD_S)
+    async with asyncio.timeout(HANG_GUARD_S):
+        while not rig.service.rows()[0].ended:
+            await asyncio.sleep(0.01)
+    assert not rig.service.in_workspace(code_id)  # nothing runs; the tab is still listed
+    await rig.service.close(terminal_id)
+
+
 async def test_a_start_under_way_at_shutdown_ends_its_own_shell(rig: Rig) -> None:
     rig.started.gate = threading.Event()
     starting = asyncio.create_task(rig.start())

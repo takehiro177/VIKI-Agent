@@ -275,7 +275,7 @@ def test_a_vault_or_code_folder_inside_an_account_folder_is_denied(tmp_path: Pat
 def test_exports_backups_and_restores_deny_and_label_each_account_folder(tmp_path: Path) -> None:
     cfg = _cfg(tmp_path)
     work, side = tmp_path / "claude-work", tmp_path / "side"
-    spaces = cast(Any, SimpleNamespace(list=lambda kind="vault": []))
+    spaces = cast(Any, SimpleNamespace(list=lambda kind="vault": [], protected_places=lambda: []))
     active = cast(Any, SimpleNamespace(cwd=tmp_path / "vault"))
     assert {work, side} <= set(launcher._denied_roots(cfg, spaces, active, (work, side))())
     # Moving the app's Claude home with CLAUDE_CONFIG_DIR keeps `~/.claude` denied as well.
@@ -321,3 +321,162 @@ def test_the_launch_reads_the_accounts_before_the_workspaces_and_picks_live(
         ident(), settings.read().document.revision, {PICKS: json.dumps({f"bot:{BOT}": WORK})}
     )
     assert accounts.for_new(None, BOT, None) == work
+
+
+# --- exports, backups and restores never write into a protected vault, wherever it moved --------
+
+
+def _tree(root: Path) -> list[tuple[str, bytes | None]]:
+    return sorted(
+        (path.relative_to(root).as_posix(), None if path.is_dir() else path.read_bytes())
+        for path in root.rglob("*")
+    )
+
+
+def _moved_protected(tmp_path: Path) -> tuple[Any, WorkspaceService, Any, str, Path]:
+    """The launch's deny list inputs, an ordinary vault `Source` with one note, and a protected
+    vault moved into a folder the app does not know, with no junction left behind."""
+    cfg = _cfg(tmp_path)
+    spaces = WorkspaceService(
+        AppState(cfg.state_file, Prefs()).store,
+        env={},
+        data_dir=cfg.data_dir,
+        home=tmp_path / "profile",
+        install_dir=tmp_path / "install",
+        git_available=lambda: False,
+        hide_previews=lambda: False,
+    )
+    source = tmp_path / "Source"
+    source.mkdir()
+    (source / "n.md").write_text("hello\n", encoding="utf-8")
+    registered, _ = spaces.register_existing(ident(), str(source))
+    private = tmp_path / "Private"
+    private.mkdir()
+    (private / "secret.md").write_bytes(b"mine\n")
+    vault, _ = spaces.register_existing(ident(), str(private))
+    spaces.set_policy(ident(), vault.workspace_id, 1, "protected", [])
+    (tmp_path / "Archive").mkdir()
+    moved = tmp_path / "Archive" / "Private"
+    private.rename(moved)
+    return cfg, spaces, spaces.resolve_active(), registered.workspace_id, moved
+
+
+async def test_a_backup_into_a_protected_vault_that_moved_is_denied(tmp_path: Path) -> None:
+    from tests.vaults.test_vault_backup import _Lease
+    from viki_agent.vaults.vault_backup import BackupError, VaultBackupService
+
+    cfg, spaces, active, source, moved = _moved_protected(tmp_path)
+    before = _tree(moved)
+    denied = launcher._denied_roots(cfg, spaces, active)
+    backup = VaultBackupService(spaces, lease=_Lease(), denied_roots=denied, app_version="t")
+
+    with pytest.raises(BackupError) as refused:
+        await backup.run(ident(), source, str(moved))
+    assert refused.value.code == "denied_destination"
+    assert _tree(moved) == before
+
+
+async def test_a_restore_into_a_protected_vault_that_moved_is_denied(tmp_path: Path) -> None:
+    from tests.vaults.test_vault_backup import _Lease
+    from viki_agent.vaults.vault_backup import VaultBackupService
+    from viki_agent.vaults.vault_restore import BackupRestoreError, BackupRestoreService
+
+    cfg, spaces, active, source, moved = _moved_protected(tmp_path)
+    denied = launcher._denied_roots(cfg, spaces, active)
+    elsewhere = tmp_path / "backups"
+    elsewhere.mkdir()
+    await VaultBackupService(spaces, lease=_Lease(), denied_roots=denied, app_version="t").run(
+        ident(), source, str(elsewhere)
+    )
+    backup = next(elsewhere.iterdir())
+    before = _tree(moved)
+
+    with pytest.raises(BackupRestoreError) as refused:
+        await BackupRestoreService(spaces, denied_roots=denied).apply(
+            ident(), str(backup), str(moved), "Restored"
+        )
+    assert refused.value.code == "denied_destination"
+    assert _tree(moved) == before
+
+
+def test_an_export_into_a_protected_vault_that_moved_is_denied(tmp_path: Path) -> None:
+    import threading
+
+    from viki_agent.app.exports import ExportError, ExportService
+
+    cfg, spaces, active, _source, moved = _moved_protected(tmp_path)
+    before = _tree(moved)
+    exports = ExportService(
+        diagnostics_document=lambda paths, identity: {"app": {"version": "t"}},
+        redact=lambda text, roots: (text, 0),
+        roots=lambda: (),
+        settings_export=dict,
+        settings_specs={},
+        workspaces_export=list,
+        denied_roots=launcher._denied_roots(cfg, spaces, active),
+        destination_guard=threading.RLock(),
+        log_path=tmp_path / "app.log",
+        app_version="t",
+        launch_id="launch",
+    )
+    preview = exports.preview("diagnostics", None)
+
+    with pytest.raises(ExportError) as refused:
+        exports.write(command_id=ident(), preview_id=preview.preview_id, destination=str(moved))
+    assert refused.value.code == "denied_destination"
+    assert _tree(moved) == before
+
+
+async def test_a_moved_protected_vault_whose_place_is_unknown_is_denied_by_its_id(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Where the file system cannot say where the vault went, its folder id still refuses it."""
+    from tests.vaults.test_vault_backup import _Lease
+    from viki_agent.app.exports import denied_destination
+    from viki_agent.vaults.vault_backup import BackupError, VaultBackupService
+
+    cfg, spaces, active, source, moved = _moved_protected(tmp_path)
+    places = spaces.protected_places
+    monkeypatch.setattr(
+        spaces,
+        "protected_places",
+        lambda: [
+            p._replace(current_key=None, current_display=None, located="unknown") for p in places()
+        ],
+    )
+    denied = launcher._denied_roots(cfg, spaces, active)
+    assert Path(moved) not in denied()
+    before = _tree(moved)
+
+    with pytest.raises(BackupError) as refused:
+        await VaultBackupService(spaces, lease=_Lease(), denied_roots=denied, app_version="t").run(
+            ident(), source, str(moved)
+        )
+    assert refused.value.code == "denied_destination"
+    assert _tree(moved) == before
+    assert denied_destination(moved / "Notes", denied())  # a folder made inside it, too
+    assert not denied_destination(tmp_path / "Archive", denied())  # the folder beside it
+
+
+def test_a_folder_whose_id_cannot_be_read_is_denied(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import os
+
+    from viki_agent.app import exports
+
+    cfg, spaces, active, _source, _moved = _moved_protected(tmp_path)
+    denied = launcher._denied_roots(cfg, spaces, active)()
+    elsewhere = tmp_path / "Elsewhere"
+    elsewhere.mkdir()
+    assert not exports.denied_destination(elsewhere, denied)
+    assert not exports.denied_destination(elsewhere / "New", denied)  # not made yet: no id
+    real_stat = os.stat
+
+    def stat(path: Any, *args: Any, **kwargs: Any) -> os.stat_result:
+        if Path(path) == elsewhere:
+            raise PermissionError(13, "denied", str(path))
+        return real_stat(path, *args, **kwargs)
+
+    monkeypatch.setattr(exports.os, "stat", stat)
+    assert exports.denied_destination(elsewhere, denied)

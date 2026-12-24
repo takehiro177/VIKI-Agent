@@ -7,7 +7,17 @@
     uv run --directory <repo> python scripts/check.py --since <ref>  # window-only: fewer tests
 
 The frontend lane (`--fe`, and the frontend half of `--parallel`) also runs desktop's own `lint`
-and `test` npm scripts. Exit code 0 only when everything passed.
+and `test` npm scripts. Its npm scripts include `check:docs`, which fails when the generated
+manual is stale. Exit code 0 only when everything passed.
+
+What this computer could not run: after the Python lane, one `[NOT RUN] <n> tests skipped because
+of this computer: <reason> (<count>), ...` line counts the skipped testcases of `.check/pytest.xml`
+whose message matches `ENV_SKIPS` (no symlink privilege, no junctions, no 8.3 names, no git, a port
+in use ...), and `[NOT RUN] the private-word scan is off: no .private-words.json` says that scan
+did not run. Both print before the last line and change no exit code, except that `--require-env`
+(the release gate) fails with the label `skipped for this computer` when any test was skipped
+because of this computer. When 3 or more tests failed once and passed on the rerun, a second
+`FLAKY:` line names the release rule: rerun each alone three times before you merge.
 
 Python lane: `ruff check`, then `ruff format --check`, then the three pyright commands and pytest
 at once (four stages). A failure is reported in the order of `PY_CHECKS`, not the order of finish.
@@ -105,6 +115,7 @@ from pathlib import Path
 from threading import Event, Lock, Thread
 from time import perf_counter, time
 from typing import IO
+from xml.etree import ElementTree as ET  # noqa: S405 (our own pytest's JUnit file)
 
 REPO = Path(__file__).resolve().parents[1]
 FRONTEND = REPO / "frontend"
@@ -128,8 +139,37 @@ WINDOW_ROOTS = ("frontend/", "docs/")  # a change only here (and in root *.md fi
 # Words a test or a script it reaches uses to name a file a window-only change may touch.
 SELECT_TOKENS = re.compile(r"frontend|desktop|docs|CHANGELOG|README|ls-files")
 SINCE_LIST = CHECK_DIR / "pytest-since.txt"  # read at call time: tests move CHECK_DIR
-FE_SCRIPTS = ["lint", "typecheck", "test:docs", "test", "build", "e2e"]  # frontend/package.json
+FE_SCRIPTS = [  # frontend/package.json; check:docs fails on a stale generated manual
+    "lint",
+    "typecheck",
+    "test:docs",
+    "check:docs",
+    "test",
+    "build",
+    "e2e",
+]
 DESKTOP_SCRIPTS = ["lint", "test"]  # npm scripts in desktop/package.json
+# Skip messages (searched, any letter case) of tests that skip because of this computer, each with
+# the reason printed in the `[NOT RUN]` line. Taken from the messages the tests give.
+# A message that names a platform is a fixed skip (it skips on every machine of that platform), not
+# a thing this computer lacks, so it never counts.
+PLATFORM_SKIP = re.compile(
+    r"POSIX|NTFS|not Windows|on Windows|Windows[- ]only|plain user|dangling", re.IGNORECASE
+)
+ENV_SKIPS: tuple[tuple[str, str], ...] = (
+    (
+        "this account may not make symbolic links",
+        r"symlink|symbolic link|file links|host privileges",
+    ),
+    ("this volume refuses junctions", r"refuses junctions|junctions unavailable"),
+    ("this volume makes no 8.3 short names", r"\bno [\w -]*8\.3"),
+    ("git is not available", r"git is (not available|unavailable)"),
+    ("a port is in use", r"\bports?\b.*\bin use\b"),
+    ("no free drive letter for subst", r"drive letter|subst unavailable"),
+    ("sh, node or bash is not on PATH", r"\bno (sh|node|bash)\b"),
+)
+# Printed after FLAKY: when this many tests failed once and passed alone (the release rule).
+FLAKY_RULE_MIN = 3
 
 # A hung stage (a wedged subprocess, a frozen test run) must not block a person or CI forever.
 IDLE_LIMIT_S = 15 * 60  # no growth of the stage's log
@@ -620,6 +660,12 @@ def _run_stage(cmd: list[str], cwd: Path, stopped: Event | None = None) -> bool:
     if browser and not _e2e_rerun_passed(rerun):
         return False
     _echo("FLAKY: " + ", ".join(ids) + "\n")
+    if len(ids) >= FLAKY_RULE_MIN:
+        _echo(
+            f"FLAKY: {len(ids)} tests failed once and passed alone. Many failures that pass alone"
+            " usually mean load or shared state. Rerun each alone three times before you merge"
+            " (the release gate's rule).\n"
+        )
     return True
 
 
@@ -872,6 +918,48 @@ def _frontend_lane(npm: str | None, stopped: Event | None = None) -> list[str]:
     return failed
 
 
+def _private_words_file() -> Path:
+    """Where the private-word list is, worked out as `scrub_fixture` does but without importing it
+    (its loader raises on a broken file, and the scan line only asks whether the file is there)."""
+    named = os.environ.get("VIKI_PRIVATE_WORDS")
+    return Path(named) if named else REPO / ".private-words.json"
+
+
+def _env_skips() -> dict[str, int]:
+    """Skipped testcases of `.check/pytest.xml` whose message names this computer, by reason.
+    A missing or unreadable file gives none."""
+    try:
+        root = ET.parse(CHECK_DIR / "pytest.xml").getroot()
+    except OSError, ET.ParseError:
+        return {}
+    found: dict[str, int] = {}
+    for case in root.iter("testcase"):
+        skipped = case.find("skipped")
+        if skipped is None:
+            continue
+        message = skipped.get("message") or ""
+        if PLATFORM_SKIP.search(message):
+            continue
+        for reason, pattern in ENV_SKIPS:
+            if re.search(pattern, message, re.IGNORECASE):
+                found[reason] = found.get(reason, 0) + 1
+                break
+    return found
+
+
+def _report_not_run(require_env: bool) -> list[str]:
+    """Print what this computer could not run, before the last line; the failed label when
+    `--require-env` is set and something was skipped for the computer."""
+    skips = _env_skips()
+    if skips:
+        total = sum(skips.values())
+        reasons = ", ".join(f"{reason} ({count})" for reason, count in skips.items())
+        _echo(f"[NOT RUN] {total} tests skipped because of this computer: {reasons}\n")
+    if not _private_words_file().is_file():
+        _echo("[NOT RUN] the private-word scan is off: no .private-words.json\n")
+    return ["skipped for this computer"] if skips and require_env else []
+
+
 def _route_stop_signals() -> None:
     # Each POSIX stage now runs in its own session, so a SIGTERM or SIGHUP to check.py's group no
     # longer reaches it; raising KeyboardInterrupt instead runs the same tree cleanup.
@@ -895,6 +983,11 @@ def main() -> int:
         metavar="REF",
         help="a window-only change since REF runs only the Python tests that read window or docs"
         " files and skips ruff and pyright",
+    )
+    parser.add_argument(
+        "--require-env",
+        action="store_true",
+        help="fail when a test was skipped because of this computer (the release gate)",
     )
     args = parser.parse_args()
     if args.since is not None and args.fe and not args.py:
@@ -929,6 +1022,8 @@ def main() -> int:
             npm = shutil.which("npm")
             failed += _frontend_checks(npm, FE_SCRIPTS)
             failed += _desktop_checks(npm)
+    if both or args.py:
+        failed += _report_not_run(args.require_env)
     print("\n" + ("FAILED: " + ", ".join(failed) if failed else "All checks passed."))
     return 1 if failed else 0
 

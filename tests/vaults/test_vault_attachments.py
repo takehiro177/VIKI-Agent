@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import sys
 import tracemalloc
 import uuid
 from collections.abc import AsyncIterator, Iterable
@@ -16,7 +17,7 @@ from typing import Any, cast
 import pytest
 
 from tests.media.test_assets import PNG, FakeStore
-from viki_agent import protection
+from viki_agent import osfs, protection
 from viki_agent.media import assets
 from viki_agent.media.assets import AssetService, DecodedImage
 from viki_agent.storage import SessionStore
@@ -360,3 +361,78 @@ async def test_a_lease_held_at_the_save_refuses_vault_locked_once_the_deadline_p
 
     assert held.asked == 2  # the probe took its lease, then the save asked for its own
     assert rig.native.stages == 0
+
+
+async def test_a_free_name_that_fits_the_cap_is_kept_under_that_name(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The name cap is under test, not the plain-path limit of a long temp folder.
+    monkeypatch.setattr(osfs, "max_path_applies", lambda: False)
+    reader = _Reader(PNG, hashlib.sha256(PNG).hexdigest())
+    name = "x" * 245 + ".png"
+    kept = await rig.keep(str(uuid.uuid4()), name=name, reader=reader)
+    assert kept.ref == "attachments/" + name
+    assert not kept.reused
+
+
+async def test_the_same_attachment_kept_twice_at_once_answers_reused_for_one(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(sys.modules[__name__], "LEASE_WAIT_S", 10.0)
+    for attempt in range(10):
+        reader = _Reader(PNG, hashlib.sha256(PNG).hexdigest())
+        name = f"photo{attempt}.png"
+        results = await asyncio.gather(
+            rig.keep(str(uuid.uuid4()), name=name, reader=reader),
+            rig.keep(str(uuid.uuid4()), name=name, reader=reader),
+        )
+        assert {kept.ref for kept in results} == {f"attachments/{name}"}
+        assert sorted(kept.reused for kept in results) == [False, True]
+        assert len(list((rig.vault / "attachments").glob(f"{name[:-4]}*"))) == 1
+
+
+async def test_a_keep_that_loses_the_create_to_other_bytes_answers_conflict(rig: Rig) -> None:
+    other = b"other bytes"
+    reader = _Reader(PNG, hashlib.sha256(PNG).hexdigest())
+    service = rig.service(reader)
+    pick = service._pick
+
+    async def pick_then_other_bytes(*args: Any) -> tuple[str, bool]:
+        ref, reused = await pick(*args)
+        target = rig.vault / ref
+        target.parent.mkdir(exist_ok=True)
+        target.write_bytes(other)
+        return ref, reused
+
+    service._pick = pick_then_other_bytes  # type: ignore[method-assign]
+    with pytest.raises(AttachmentError) as raised:
+        await service.keep(
+            rig.root.workspace_id,
+            rig.root.policy_revision,
+            rig.root.physical_id,
+            str(uuid.uuid4()),
+            "photo.png",
+        )
+    assert raised.value.code == "conflict"
+    assert (rig.vault / "attachments" / "photo.png").read_bytes() == other
+    assert rig.journal.list_pending() == []
+
+
+async def test_two_keeps_of_different_bytes_at_one_name_never_reuse_or_overwrite(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(sys.modules[__name__], "LEASE_WAIT_S", 10.0)
+    first, second = PNG, PNG + b"\x00"
+    readers = [_Reader(blob, hashlib.sha256(blob).hexdigest()) for blob in (first, second)]
+    results = await asyncio.gather(
+        *(rig.keep(str(uuid.uuid4()), name="same.png", reader=reader) for reader in readers),
+        return_exceptions=True,
+    )
+    kept = [result for result in results if not isinstance(result, BaseException)]
+    assert kept and not any(result.reused for result in kept)
+    blobs = {first, second}
+    for path in (rig.vault / "attachments").iterdir():
+        assert path.read_bytes() in blobs
+    for result, blob in zip(results, (first, second), strict=True):
+        if not isinstance(result, BaseException):
+            assert (rig.vault / result.ref).read_bytes() == blob

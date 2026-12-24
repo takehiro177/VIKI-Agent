@@ -136,6 +136,41 @@ def _copy_index(source: Path, target: Path) -> str | None:
 
 
 @git_operation
+def tracked_differences(git: CodeGit, tree: Path, expected: str) -> set[str]:
+    """Tracked files whose contents on disk differ from the expected Git tree.
+
+    A writer can keep a file's size and modification time. Start with a fresh index so
+    Git has no cached file stats and must compare the contents, with the same line-ending
+    and attribute rules as the worktree. The worktree's own index stays untouched.
+    """
+    try:
+        tmp = tempfile.TemporaryDirectory(prefix="viki-compare-", ignore_cleanup_errors=True)
+    except OSError:
+        raise ArchiveError("git_failed") from None
+    with tmp as folder:
+        index = Path(folder) / "index"
+        config = (*LONG_PATHS, "-c", "core.ignoreStat=false")
+        _run(git, tree, "read-tree", expected, index=index, config=config)
+        raw = _run(
+            git,
+            tree,
+            "diff",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--no-renames",
+            "--ignore-submodules=all",
+            "--name-only",
+            "-z",
+            expected,
+            "--",
+            timeout=FILES_TIMEOUT_S,
+            index=index,
+            config=config,
+        )
+    return {path for path in raw.split("\0") if path}
+
+
+@git_operation
 def snapshot(git: CodeGit, tree: Path) -> Snapshot:
     """The worktree `tree` as a `Snapshot`, built in a private temporary index that starts as a
     copy of its own index (HEAD's tree when it has none): that index's tree, then `add -A` there
@@ -163,6 +198,8 @@ def snapshot(git: CodeGit, tree: Path) -> Snapshot:
         index_tree = _oid(_run(git, tree, "write-tree", index=index))
         _run(git, tree, "add", "-A", timeout=FILES_TIMEOUT_S, index=index, config=LONG_PATHS)
         files_tree = _oid(_run(git, tree, "write-tree", index=index))
+    if tracked_differences(git, tree, files_tree):
+        raise ArchiveError("changed")
     return Snapshot(head, digest, index_tree, files_tree)
 
 

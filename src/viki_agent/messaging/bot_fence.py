@@ -64,9 +64,16 @@ comparison alone is not enough, two ways:
   however deep underneath the root `realpath` actually resolves it.
 
 So, on Windows, any target whose raw or resolved path has such a component, or such a drive, is
-refused outright, rule or not. A hook that fails refuses the write rather than let it through. The
-fence hook sees only the file tools; a shell command that writes a file is read by the guard, from
-its text only (`push_guard.py` says what that cannot see).
+refused outright, rule or not.
+
+A target is also judged as Claude Code may expand it: without whitespace at either end, with a
+leading `~` as the user's home folder and, on Windows, with a leading Git Bash drive path
+(`/c/...`) as `C:\...`. Each reading is judged on its own and the call goes on only when all of
+them are allowed, so the fence does not depend on Claude Code having normalised the path.
+
+A hook that fails refuses the write rather than let it through. The fence hook sees only the
+file tools; a shell command that writes a file is read by the guard, from its text only
+(`push_guard.py` says what that cannot see).
 """
 
 from __future__ import annotations
@@ -256,6 +263,37 @@ def _windows_path_problem(raw: str) -> bool:
     )
 
 
+_DRIVE_FORM = re.compile(r"/(?:proc/cygdrive/|cygdrive/|mnt/)?([A-Za-z])(?=/|$)")
+
+
+def _spellings(raw: str) -> tuple[str, ...]:
+    """`raw` first, then, each once and only when it differs, the readings Claude Code may give
+    it before it writes: `raw` without whitespace (or a byte-order mark) at either end; that with
+    a leading `~` or `~/` (on Windows also `~\\`; elsewhere a backslash is part of a file name)
+    read as the user's home folder (never `~user`); and, on Windows
+    only, that with a leading Git Bash drive path (`/c/...`, `/cygdrive/c/...`,
+    `/proc/cygdrive/c/...`, `/mnt/c/...`) read as `C:/...`. Off Windows a `/c/...` path is just a
+    path. The fence refuses a target when any reading lands in a kept place."""
+    found = [raw]
+    trimmed = raw
+    while (shorter := trimmed.strip().strip("\ufeff")) != trimmed:
+        trimmed = shorter
+    if trimmed != raw:
+        found.append(trimmed)
+    if (
+        trimmed == "~"
+        or trimmed.startswith("~/")
+        or (os.name == "nt" and trimmed.startswith("~\\"))
+    ):
+        home = str(Path.home())
+        found.append(home + trimmed[1:])
+    if os.name == "nt":
+        drive = _DRIVE_FORM.match(trimmed)
+        if drive:
+            found.append(f"{drive[1].upper()}:/{trimmed[drive.end() :].lstrip('/')}")
+    return tuple(dict.fromkeys(spelling for spelling in found if spelling))
+
+
 def fence_reason(
     tool: object,
     tool_input: Mapping[str, Any],
@@ -273,12 +311,41 @@ def fence_reason(
     an untainted Bot may write its own session's plan file in a Claude home (`_own_plan`).
     `card_run` (the session works a card run the app started) refuses the places a tainted
     session is refused, with `MSG_CARD_RUN` unless `tainted` holds too; it opens no plan file
-    and does not close the plan-file exception, which `tainted` alone decides."""
+    and does not close the plan-file exception, which `tainted` alone decides.
+
+    The target is judged as given and as Claude Code may expand it (`_spellings`): the first
+    refusal counts, and the call goes on only when every reading is allowed."""
     if tool not in WRITE_TOOLS:
         return None
     raw = _target(tool_input)
     if raw is None:
         return None
+    for spelling in _spellings(raw):
+        reason = _reason_for(
+            spelling,
+            tool,
+            roots,
+            tainted=tainted,
+            worker=worker,
+            session_id=session_id,
+            card_run=card_run,
+        )
+        if reason is not None:
+            return reason
+    return None
+
+
+def _reason_for(
+    raw: str,
+    tool: object,
+    roots: FenceRoots,
+    *,
+    tainted: bool,
+    worker: bool,
+    session_id: str | None,
+    card_run: bool,
+) -> str | None:
+    """The fence's answer for one spelling `raw` of the target."""
     path = Path(raw)
     resolved = _key(path if path.is_absolute() else roots.cwd / path)
     if os.name == "nt" and (_windows_path_problem(raw) or _windows_path_problem(resolved)):

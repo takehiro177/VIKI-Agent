@@ -270,6 +270,25 @@ async def test_a_run_past_its_time_limit_is_timed_out_and_its_tree_ended(tmp_pat
 
 
 @windows_only
+async def test_in_workspace_follows_a_live_run_of_the_project(tmp_path: Path) -> None:
+    rig = _rig(tmp_path, repo=False)
+    path = rig.short / "w"
+    path.mkdir()
+    rig.row(path)
+    check_id = rig.check("ping -n 30 127.0.0.1 >nul")
+    runner = rig.runner()
+    assert not runner.in_workspace(rig.workspace_id)
+    run = await runner.start(check_id, WORKTREE)  # a run in a worktree of the project counts
+    try:
+        assert runner.in_workspace(rig.workspace_id)
+        assert not runner.in_workspace(UNKNOWN)
+    finally:
+        await runner.cancel(run["run_id"])
+        await _settled(runner, check_id)
+    assert not runner.in_workspace(rig.workspace_id)
+
+
+@windows_only
 async def test_cancel_ends_the_whole_tree(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     rig = _rig(tmp_path)
 
