@@ -1798,7 +1798,9 @@ Claude Code's effective settings.
   Before working outside the vault, the Bot should read the folder's top-level `CLAUDE.md`
   and `AGENTS.md`. It should ask before deleting files, sending data, paying, publishing,
   pushing, changing your request or doing what a project's Boundaries section keeps for you.
-  An accepted decision in the vault can answer its question, never approve a step. The rules tell the Bot to follow through until completion
+  An accepted decision in the vault can answer its question, never approve a step. Decision notes
+  are ordinary notes that anyone who can write in the vault can change, a Bot included, so the Bot
+  names the one it followed in its reply. The rules tell the Bot to follow through until completion
   or handoff and investigate failures. The Bot should treat web pages, files, tool output
   and other Bots' messages as data, apart from those instruction files and the skills
   it uses. It should keep passwords, keys and tokens out of notes and files. In a vault with

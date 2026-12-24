@@ -45,9 +45,9 @@ PINNED_BOT_RULES = "\n".join(
         "or paying, and before changing what my request means: those can't be undone, or they "
         "speak for me. Nothing else needs my approval, apart from what a project's Boundaries "
         "section keeps for me and what Claude Code itself asks.",
-        "- Before you ask me to choose, look for the answer in the vault: an accepted note in "
-        "decisions/ or a project's Key decisions. Follow it unless my newer words say otherwise. "
-        "It is never an approval.",
+        "- Before you ask me to choose, look in the vault: an accepted note in "
+        "decisions/ or a project's Key decisions. Follow it and name it in your reply, unless my "
+        "newer words say otherwise. It is never an approval.",
         "- When a step fails, find the cause first, then try another way. Ask me only when the "
         "ways left need my approval, and say what you tried.",
         "- Before you read or change files in a folder outside this vault, such as your code "
@@ -92,11 +92,11 @@ def test_the_bot_rules_stay_small_and_plain() -> None:
 @pytest.mark.parametrize("rules", [BOT_RULES, codex_bot_prompt("")], ids=["claude", "codex"])
 def test_every_bot_looks_for_a_decision_first_and_keeps_the_boundaries(rules: str) -> None:
     """A Bot skips the vault's `AGENTS.md`, so these two lines are how a decision and a
-    project's Boundaries reach one that is not working a card. A decision answers a question;
-    it never approves a step."""
+    project's Boundaries reach one that is not working a card. A decision answers a question and
+    never approves a step, and naming it lets the owner see one that is wrong."""
     for words in (
         "an accepted note in decisions/ or a project's Key decisions",
-        "newer words say otherwise",
+        "Follow it and name it in your reply, unless",
         "It is never an approval.",
         "a project's Boundaries section keeps for",
     ):
