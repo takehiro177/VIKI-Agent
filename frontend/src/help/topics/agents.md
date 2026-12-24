@@ -63,7 +63,8 @@ VIKI Agent adds its fixed memory rule, Bot rules and team block (the seat names 
 The Bot rules ask a Bot, among other things, to:
 
 - Read the `CLAUDE.md` and `AGENTS.md` of a folder outside the vault, such as its worktree, before working there.
-- Ask you before deleting files, sending anything off this computer, publishing, pushing or paying, or changing what your request means.
+- Ask you before deleting files, sending anything off this computer, publishing, pushing or paying, changing what your request means, or doing what a project's Boundaries section keeps for you.
+- Look for an accepted note in `decisions/` or a project's Key decisions before it asks you to choose. That answers its question and approves nothing.
 - Own its work until it is done or handed on.
 - Find the cause first when a step fails.
 - Put the answer, the result or the one question first when it writes to you, and leave evidence in the card or note.

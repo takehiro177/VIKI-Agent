@@ -110,7 +110,7 @@ Writing conventions:
 
 People decide. You keep what they decided, follow it and act on it.
 
-1. **Look before you choose or ask.** An `accepted` decision that fits settles the question: follow it and name it.
+1. **Look before you choose or ask.** An `accepted` decision that fits settles the question: follow it and name it. The owner can change it at any time, and their newer words win. When a request only runs into it, say who decided it and why, and ask once whether it still holds.
 2. **Settle small things yourself.** When none fits, and the step can be undone and stays inside what was asked, choose, carry on and say what you assumed.
 3. **Ask once for the rest.** When a step is hard to undo, costs money, leaves this computer, is named under the project's Boundaries or trades one thing people care about for another, ask one question: the options, what each costs and the one you recommend.
 4. **Keep the answer.** When a person settles something others will meet again, record it with /decide in the same session: their words, the reason and the options. A choice that ends with this task needs no note.
@@ -130,7 +130,7 @@ People decide. You keep what they decided, follow it and act on it.
 ## Session protocol
 
 - "note this" means /capture; "we decided" means /decide.
-- In a vault shared through Git, run `git status -sb` before you change notes. When this copy is behind, tell the owner, so they can pull first.
+- In a vault shared through Git, run `git fetch`, then `git status -sb`, before you change notes. When this copy is behind, tell the owner, so they can pull first. When the fetch fails, say that it may be behind.
 - Before you read or change files in a folder outside this vault, such as a project added to this chat, read the instruction files at that folder's top level (`CLAUDE.md`, `AGENTS.md`) and follow them for work there. This vault's rules still apply to the vault.
 - Code work goes in a worktree VIKI Agent makes: run `viki-agent worktree new --project <project> --name <name>` (see `/viki-agent`) and work in the folder it prints, not in the project's own folder. When the work is merged, run `viki-agent worktree done <id>`. Don't run `git worktree add` yourself.
 - At session end, record any settled choice that still has no note (/decide) and append to `system/log.md`; if the vault is a Git repository, commit with a conventional message such as `viki(capture): …`; push only when asked.

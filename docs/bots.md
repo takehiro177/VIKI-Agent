@@ -1116,7 +1116,10 @@ stand in for the vault's instructions, which a Bot skips (see
   undone, and write each one where the next reader looks: the card's Handoff line, or its reply;
 - to ask you before deleting files, sending anything off this computer, publishing, pushing or
   paying, and before changing what your request means; nothing else needs your approval, apart
-  from what Claude Code itself asks;
+  from what a project's Boundaries section keeps for you and what Claude Code itself asks;
+- before it asks you to choose, to look for the answer in the vault: an accepted note in
+  `decisions/` or a project's Key decisions; it follows that unless your newer words say
+  otherwise, and never takes it as an approval;
 - when a step fails, to find the cause first and try another way, and to ask you only when the
   ways left need your approval, saying what it tried;
 - before it reads or changes files in a folder outside the vault, such as its

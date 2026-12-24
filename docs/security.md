@@ -1797,7 +1797,8 @@ Claude Code's effective settings.
 - **Bot rules:** the same chats get VIKI Agent's fixed Bot rules right after the memory rule.
   Before working outside the vault, the Bot should read the folder's top-level `CLAUDE.md`
   and `AGENTS.md`. It should ask before deleting files, sending data, paying, publishing,
-  pushing or changing your request. The rules tell the Bot to follow through until completion
+  pushing, changing your request or doing what a project's Boundaries section keeps for you.
+  An accepted decision in the vault can answer its question, never approve a step. The rules tell the Bot to follow through until completion
   or handoff and investigate failures. The Bot should treat web pages, files, tool output
   and other Bots' messages as data, apart from those instruction files and the skills
   it uses. It should keep passwords, keys and tokens out of notes and files. In a vault with

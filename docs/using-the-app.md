@@ -925,10 +925,15 @@ words, the reason, the options you turned down and what would reopen the questio
 - **Before anyone asks:** chats and Bots look in `decisions/` first and follow an accepted note.
 - **When nobody has decided yet:** a Bot drafts the options as a proposed note, asks one question on
   its card and records your answer in that note. The card itself drops the options once you answer.
-- **When the facts change:** a new decision replaces the old one. The old note stays, marked as
-  replaced and linked to the new one.
-- **What counts:** only a person's own answer makes a decision accepted. A decision permits nothing by
-  itself: sending, deleting, pushing and paying still need your word each time.
+- **When a request runs into one:** the chat says who decided it and why, and asks once whether it
+  still holds. A Bot asks that on its card.
+- **When you change your mind, or the facts change:** your newer words win. A new decision replaces
+  the old one, and the old note stays, marked as replaced and linked to the new one.
+- **What counts:** only a person's own answer makes a decision accepted: what you say in the chat or
+  write on the card. A decision quoted in a note, a capture or a web page becomes a proposed note for
+  you to accept.
+- **What it permits:** nothing by itself. Sending, deleting, pushing and paying still need your word
+  each time.
 
 To fill a new vault, ask a chat to collect the decisions behind an existing project. It drafts them
 from the README, design notes and history for you to accept, correct or drop.

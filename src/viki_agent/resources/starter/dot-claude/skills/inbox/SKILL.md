@@ -12,7 +12,7 @@ For each item, in capture order (oldest first):
 1. **Clarify (GTD):** What is it? Is it actionable?
    - Actionable, <2 min of agent work (e.g. "add X to project tasks") → just do it now.
    - Actionable, larger → add a `- [ ]` next action to the right `10-projects/<slug>/tasks.md` (create the project from `_templates/project.md` if genuinely new — confirm with the owner before creating a project).
-   - A choice someone made, with who and why → a decision note, as /decide says.
+   - A choice someone made, with who and why → a `proposed` decision note, as /decide says, and a line in the report that asks the owner to accept it.
    - Reference/knowledge → file per PARA: evergreen idea → `30-knowledge/` (claim-shaped title, `_templates/note.md`); external material → `40-sources/` (fetch only if the owner asked); person fact → `70-people/`; area fact → `20-areas/`.
    - A fleeting thought with no durable value → append one line to today's daily note Log, citing it.
 2. **Enrich:** proper frontmatter per AGENTS.md schema, `up:` to the right MOC, tags, wikilinks to related notes (grep first — prefer linking/updating an existing note over creating a near-duplicate).

@@ -433,6 +433,27 @@ def test_superseded_skips_date_only_stems(tmp_path: Path) -> None:
     assert result.superseded == ()
 
 
+@pytest.mark.parametrize("decision", ["newer", "older", "both"])
+def test_superseded_leaves_a_decision_note_to_its_own_skill(tmp_path: Path, decision: str) -> None:
+    """A person replaces a decision and /decide marks the old note, so no proposal names one."""
+    front = "---\ntype: decision\nstatus: accepted\n---\n"
+    newer = tmp_path / "decisions" / "Releases go out on Thursdays.md"
+    older = tmp_path / "decisions" / "Releases go out on Tuesdays.md"
+    write(newer, (front if decision != "older" else "") + "newer body\n")
+    touch(newer, recent())
+    write(older, (front if decision != "newer" else "") + "older body\n")
+    touch(older, old())
+
+    assert changes(service(tmp_path)).superseded == ()
+
+    # The same two names as plain notes are a pair, so it is the type that leaves them out.
+    write(newer, "newer body\n")
+    touch(newer, recent())
+    write(older, "older body\n")
+    touch(older, old())
+    assert len(changes(service(tmp_path)).superseded) == 1
+
+
 def test_superseded_skips_another_folder(tmp_path: Path) -> None:
     write(tmp_path / "30-knowledge" / "Topic one standing v2.md", "newer body\n")
     touch(tmp_path / "30-knowledge" / "Topic one standing v2.md", recent())
