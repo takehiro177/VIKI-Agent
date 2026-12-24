@@ -27,6 +27,7 @@
 - **Follow up while Codex works.** Use Steer to send another instruction. If Codex cannot take it, the text stays in the message box.
 - **Connectors.** Search Codex skills by name and description, see their source and check which servers have connected.
 - **Worktree cleanup.** A worktree whose folder you deleted leaves the list a day after its last change, or three days for a branch you named, and its scratch folder stays. Cleanup leaves a folder alone when it is no longer that worktree.
+- **Opus 5.6 and Sonnet 5.6.** The model menu shows what your Claude Code offers, and Claude Code 2.1.358 lists both.
 
 - **Approval cards.** Claude Code shows the full web address, command options, skill arguments or workflow script when it asks for permission.
 - **Never send.** A tag anywhere in a tasks file holds back every task in it, and a tag in a project overview holds back its goal and plan offer.

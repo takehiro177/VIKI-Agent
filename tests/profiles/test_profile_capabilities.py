@@ -55,14 +55,16 @@ def test_proven_version_supports_exactly_the_evidenced_capabilities(version: str
         assert rows[name]["evidence"] == f"claude-{version}-compatibility"
 
 
-def test_the_proven_versions_are_the_two_recorded_captures() -> None:
-    assert PROVEN_VERSIONS == ("2.1.281", "2.1.332")
+def test_the_proven_versions_are_the_three_recorded_captures() -> None:
+    assert PROVEN_VERSIONS == ("2.1.281", "2.1.332", "2.1.358")
     assert PROVEN_VERSIONS[-1] == FIXTURE_VERSION
 
 
 def test_proven_versions_share_one_evidence_class() -> None:
-    older, newer = PROVEN_VERSIONS
-    assert same_evidence_class(older, newer) and same_evidence_class(newer, older)
+    older, *_, newer = PROVEN_VERSIONS
+    for one in PROVEN_VERSIONS:
+        for other in PROVEN_VERSIONS:
+            assert same_evidence_class(one, other)
     assert same_evidence_class("2.x", "2.x")
     for other in ("2.x", "2.1.309", "2.1.259"):
         assert not same_evidence_class(older, other) and not same_evidence_class(other, newer)
@@ -183,7 +185,7 @@ def test_steer_is_supported_only_on_the_proven_versions(version: str) -> None:
 def test_the_sdk_pin_and_fixture_version_move_together() -> None:
     # The SDK pin and FIXTURE_VERSION move together: evidence for a CLI the app no longer ships
     # would block every profile launch while every other test stayed green.
-    assert (claude_agent_sdk.__version__, FIXTURE_VERSION) == ("0.2.189", "2.1.332")
+    assert (claude_agent_sdk.__version__, FIXTURE_VERSION) == ("0.2.205", "2.1.358")
 
 
 def test_child_stop_is_unverified_pending_evidence() -> None:

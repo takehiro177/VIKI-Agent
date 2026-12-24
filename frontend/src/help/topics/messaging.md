@@ -166,7 +166,7 @@ current agent. The task and results can reach another provider. Earlier source c
 
 While a Bot works, press Enter or choose **Steer** to send it a message right away: it reads it
 after its current step, and its reply continues under your message. This works in Codex and in
-Claude Code 2.1.281 or 2.1.332. On other Claude Code versions, your text goes back in the box.
+Claude Code 2.1.281, 2.1.332 or 2.1.358. On other Claude Code versions, your text goes back in the box.
 Steer takes text only. While
 files are in the box it is off, and the files go with your next message after the run.
 

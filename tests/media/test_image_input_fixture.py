@@ -15,7 +15,11 @@ from viki_agent.turn_input import Attachment
 
 FIXTURES = Path(__file__).parents[1] / "fixtures" / "transcripts"
 # One smoke transcript per proven Claude Code version (profile_capabilities.PROVEN_VERSIONS).
-TRANSCRIPTS = {"2.1.281": "image-input.jsonl", "2.1.332": "image-input-2.1.332.jsonl"}
+TRANSCRIPTS = {
+    "2.1.281": "image-input.jsonl",
+    "2.1.332": "image-input-2.1.332.jsonl",
+    "2.1.358": "image-input-2.1.358.jsonl",
+}
 SHA256 = "a2d099ed969bdc91a4df7c65ba324846b930de9a7853c2c9fddb4bdb93f6a8ca"
 BYTE_SIZE = 114
 

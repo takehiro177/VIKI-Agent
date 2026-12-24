@@ -809,7 +809,7 @@ def test_a_full_store_evicts_another_class_before_a_proven_one(setup: Any) -> No
     # Under the newer proven version a catalog bound under the older one still starts, so a full
     # store of bound catalogs gives up the oldest "2.x" one first, though a proven one is older.
     service, state, _vault, pid, wid = setup
-    older, newer = PROVEN_VERSIONS
+    older, *_, newer = PROVEN_VERSIONS
     keys: list[str] = []
     sids: list[str] = []
     for index in range(8):
@@ -1166,7 +1166,7 @@ def test_a_binding_holds_between_proven_versions(setup: Any) -> None:
     # the older one starts under the newer one, as when an Agent SDK update moves the bundled
     # Claude Code between them; leaving the proven class still refuses.
     service, state, _vault, pid, wid = setup
-    older, newer = PROVEN_VERSIONS
+    older, *_, newer = PROVEN_VERSIONS
     service.readiness = lambda: ready(older)
     sid = ident()
     prepared = service.prepare(pid, ident(), sid, 1, wid)

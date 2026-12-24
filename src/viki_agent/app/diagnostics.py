@@ -83,9 +83,9 @@ def _classify_billing_problem(message: str) -> ProviderProblem:
 
 
 CLI_TESTED_MIN = "2.1.281"
-CLI_TESTED_MAX = "2.1.332"
+CLI_TESTED_MAX = "2.1.358"
 # The oldest and newest of profile_capabilities.PROVEN_VERSIONS, not a guess at what a newer CLI
-# probably still supports: each had a recorded capture run, and 2.1.332's switched permission
+# probably still supports: each had a recorded capture run, and 2.1.358's switched permission
 # modes live (scenarios 08 and 26, the control call ClaudeDriver.set_permission_mode makes). The
 # releases between them were not run; a profile launch on one passes the start check instead
 # (ADR-060). The minimum is also the model connection floor the window shows (setupSteps.ts

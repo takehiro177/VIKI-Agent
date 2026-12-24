@@ -108,14 +108,16 @@ SLUG_PATH_POSIX = re.compile(r"projects[\\/]+-(?:var-)?(?:home|Users)-(?!owner\b
 # never be committed, scrubbed or not (CLAUDE.md rule 9). capture.py puts this marker in that
 # file's name and main() refuses any raw file carrying it, so the rule is more than a comment.
 DO_NOT_COMMIT = "DO-NOT-COMMIT"
-# Values replaced by key wherever they appear (the initialize reply's `account` block; thinking
-# signatures are opaque base64 that replay never needs and that can spell anything).
+# Values replaced by key wherever they appear (the initialize reply's `account` block and its
+# `stored_login_organization_uuid`; thinking signatures are opaque base64 that replay never
+# needs and that can spell anything).
 BY_KEY = {
     "email": "owner@example.com",
     "organization": "Example Org",
     "organizationName": "Example Org",
     "accountUuid": "00000000-0000-4000-8000-000000000000",
     "organizationUuid": "00000000-0000-4000-8000-000000000001",
+    "stored_login_organization_uuid": "00000000-0000-4000-8000-000000000001",
     "signature": "signature-placeholder",
 }
 # Claude Code keeps a claude.ai-synced plugin under ~/.claude/plugins/synced/<uuid>_<uuid>/: the

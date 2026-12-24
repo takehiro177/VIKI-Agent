@@ -11,7 +11,7 @@ ADAPTER_VERSION = "viki-claude-1"
 # that scripts/compare_capture.py found to match the committed fixtures. Each supports the same
 # rows, so a binding reviewed under one holds under another (same_evidence_class).
 # FIXTURE_VERSION is the newest, the Agent SDK's bundled copy that the interplay tests run.
-PROVEN_VERSIONS = ("2.1.281", "2.1.332")
+PROVEN_VERSIONS = ("2.1.281", "2.1.332", "2.1.358")
 FIXTURE_VERSION = PROVEN_VERSIONS[-1]
 # A 2.x newer than the oldest proven version and not proven itself has no recorded capture. Its
 # START_CHECKED rows rest on the start check instead: before any text is sent,
