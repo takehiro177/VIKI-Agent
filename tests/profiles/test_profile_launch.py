@@ -1164,7 +1164,7 @@ def test_a_static_binding_needs_no_report_but_never_moves_class(setup: Any) -> N
 def test_a_binding_holds_between_proven_versions(setup: Any) -> None:
     # Each proven version's recorded capture proves the same rows, so a binding reviewed under
     # the older one starts under the newer one, as when an Agent SDK update moves the bundled
-    # Claude Code between them; leaving the proven class still refuses.
+    # Claude Code between them. A release below the bound one, or of another major, still refuses.
     service, state, _vault, pid, wid = setup
     older, *_, newer = PROVEN_VERSIONS
     service.readiness = lambda: ready(older)
@@ -1178,7 +1178,7 @@ def test_a_binding_holds_between_proven_versions(setup: Any) -> None:
     assert service.inspect_session(sid)["warnings"] == []
     service.native_initialized(sid, StartFacts(newer, "default", (), None))
     assert native_started(state, sid) == 1
-    for version in (NEWER, "2.1.259", "3.0.0"):
+    for version in ("2.1.259", "3.0.0"):
         service.readiness = lambda version=version: ready(version)
         with pytest.raises(ProfileError, match="capability_changed"):
             service.validate_launch(sid, prefs)
@@ -1290,7 +1290,36 @@ def test_a_binding_stored_with_the_old_steer_row_still_validates(
     assert stored is not None and stored["capabilities"] == old_steer_rows(version)
 
 
-UPDATED_CLI = "2.1.340"
+def _before(version: str) -> str:
+    """The release just before `version`: unproven, so filed as start-checked."""
+    head, _, patch = version.rpartition(".")
+    return f"{head}.{int(patch) - 1}"
+
+
+# Newer than every proven version, whatever the next SDK bump adds to them.
+UPDATED_CLI = "2.99999.0"
+
+
+@pytest.mark.parametrize("evicted", [False, True])
+def test_an_update_counts_from_the_version_the_chat_was_bound_on(setup: Any, evicted: bool) -> None:
+    """An unproven CLI between two proven ones is an update for a chat bound on the older one and
+    a downgrade for a chat bound on the newer one, also once the bound catalog was evicted."""
+    service, state, _vault, pid, wid = setup
+    older, newer = PROVEN_VERSIONS[-2:]
+    between = _before(newer)
+    sids = {}
+    for version in (older, newer):
+        service.readiness = lambda version=version: ready(version)
+        sids[version] = ident()
+        service.prepare(pid, ident(), sids[version], 1, wid)
+        service.native_initialized(sids[version])
+    if evicted:
+        with sqlite3.connect(state.store.path) as connection:
+            connection.execute("DELETE FROM provider_catalogs")
+    service.readiness = lambda: ready(between)
+    service.validate_launch(sids[older], state.prefs(sids[older]))
+    with pytest.raises(ProfileError, match="capability_changed"):
+        service.validate_launch(sids[newer], state.prefs(sids[newer]))
 
 
 @pytest.mark.parametrize("evicted", [False, True])

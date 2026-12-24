@@ -179,6 +179,10 @@ def _reviewed(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     ]
 
 
+def _numbers(version: str) -> tuple[int, ...]:
+    return tuple(int(part) for part in version.split("."))
+
+
 class ProfileLaunchService:
     def __init__(
         self,
@@ -263,8 +267,7 @@ class ProfileLaunchService:
             self.route_can_start()
             and readiness.cli == "ready"
             and checked_version is not None
-            and tuple(int(part) for part in readiness.version.split("."))
-            >= tuple(int(part) for part in PROVEN_VERSIONS[0].split("."))
+            and _numbers(readiness.version) >= _numbers(PROVEN_VERSIONS[0])
         )
 
     def _codex_catalog(self) -> dict[str, Any]:
@@ -1373,17 +1376,22 @@ class ProfileLaunchService:
         if not (self._route_ready(readiness) if connection_route else readiness.can_start):
             raise ProfileError("provider_unavailable")
         label = evidence_version(readiness.version)
-        update = (
-            label == START_CHECK_VERSION
+        # An update is newer than the proven version this chat was bound on, which a later
+        # proven version may already have passed. An evicted catalog's version is found below.
+        bound = PROVEN_VERSIONS if catalog is None else (catalog["native_version"],)
+        older = [
+            version
+            for version in bound
+            if label == START_CHECK_VERSION
             and readiness.version != label
-            and tuple(map(int, readiness.version.split(".")))
-            > tuple(map(int, PROVEN_VERSIONS[-1].split(".")))
-            and (catalog is None or catalog["native_version"] in PROVEN_VERSIONS)
-        )
+            and version in PROVEN_VERSIONS
+            and _numbers(version) < _numbers(readiness.version)
+        ]
+        update = bool(older)
         if catalog is None and update:
             # A catalog can be evicted. The original launch hash still has to match
             # every bound field, including one of the proven native versions.
-            for version in PROVEN_VERSIONS:
+            for version in older:
                 previous = {
                     "provider": "claude",
                     "adapter_version": ADAPTER_VERSION,

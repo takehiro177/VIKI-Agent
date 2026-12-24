@@ -332,7 +332,7 @@ SECURITY_HEADERS = {
 STORAGE_REFUSALS = frozenset({"protection", "corrupt", "unsafe_path", "unavailable", "internal"})
 UNAUTHORIZED = 4401  # WebSocket close code for a missing or wrong token; the client gives up
 POLICY_VIOLATION = 1008  # WebSocket close code for a foreign Host/Origin, refused before accept
-AUTH_TIMEOUT_S = 2.0
+AUTH_TIMEOUT_S = 5.0
 VAULT_POLL_S = 5.0
 KANBAN_POLL_S = 1.0
 # How long a vault's kanban/ folder stays quiet after a change before the card line releases

@@ -1,4 +1,4 @@
-<!-- VIKI starter vault {{viki.vault_id}}, starter version 26 -->
+<!-- VIKI starter vault {{viki.vault_id}}, starter version 27 -->
 
 # VIKI vault: agent instructions
 
