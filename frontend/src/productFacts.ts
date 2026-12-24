@@ -7,7 +7,7 @@
 
 /** Settings > Diagnostics > About, first line: what the product is. */
 export const PRODUCT_LINE =
-  "VIKI Agent is the Decision Engine for an autonomous software factory. It runs Claude Code or Codex on your computer. Replies come from the model you select and can be wrong.";
+  "VIKI Agent is the Decision Engine for an autonomous software factory, using Claude Code or Codex. Replies come from the model you select and can be wrong.";
 
 /** Settings > Diagnostics > About, second line: who makes it. */
 export const NOT_AFFILIATED = "VIKI Agent is independent of Anthropic and OpenAI.";

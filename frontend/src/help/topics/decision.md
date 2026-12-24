@@ -1,6 +1,8 @@
 # Decision
 
-The Decision Engine recognizes when action is needed and works out what should happen next. With **Proactive VIKI** on, it suggests that step in the launcher or starts the work you allow, within daily limits. A call that needs your judgment comes back to you. The optional Decision model also weighs each item against your goals and feedback.
+The Decision Engine recognizes when action is needed, works out what should happen next and tells you why.
+
+With **Proactive VIKI** on, it suggests that step in the launcher or starts the work you allow, within daily limits. A call that needs your judgment comes back to you. The optional Decision model also weighs each item against your goals and feedback.
 
 ## Turning it on
 

@@ -1,10 +1,10 @@
 # Welcome to VIKI Agent
 
-VIKI Agent is the Decision Engine for an autonomous software factory. It runs Claude Code or Codex on your computer. Replies come from the model you select and can be wrong.
+VIKI Agent is the Decision Engine for an autonomous software factory, using Claude Code or Codex. Replies come from the model you select and can be wrong.
 
 ## What VIKI Agent is
 
-Your organization keeps what it knows, what it decided and why in one Markdown vault. For
+The app runs on your computer. Your organization keeps what it knows, what it decided and why in one Markdown vault. For
 example, it decided to keep identical rows because they can represent separate orders.
 With that note, Claude Code or Codex can explain why a retry should resume after the
 last saved row. Discarding matching rows could lose a valid order.

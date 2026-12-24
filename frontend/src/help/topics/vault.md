@@ -1,6 +1,6 @@
 # Vault
 
-The vault holds what your organization knows, what it decided and why. Browse, search and edit its notes here, so the next person, chat or Bot can start from them.
+The vault holds what your organization knows, what it decided and why. Browse, search and edit its notes here for the next person, chat or Bot.
 
 ## Keep a decision
 
