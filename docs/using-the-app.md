@@ -1,7 +1,8 @@
 # Using VIKI Agent
 
-Keep field notes, examples, lessons and decisions in your Markdown vault.
-[Decision](#decision) can suggest a next step or start work you allow.
+VIKI Agent is the Decision Engine for an autonomous software factory. Your organization keeps
+what it knows, what it decided and why in one Markdown vault.
+[Decision](#decision) works out the next step and can start work you allow.
 [Bots](#bots) can take a card from a request to a verified result.
 To guide the work yourself, start a chat with **Claude Code** or **Codex**
 in a vault, a trusted project or worktree, or without a folder. A chat uses the selected
@@ -292,7 +293,7 @@ the folder label, and one line worked out from what the window already holds, wi
 by the agent for it: the waiting request, why the chat failed to start or stopped, the running tool
 and its target, **Thinking** or **Writing**, how many background agents run, or else the last
 finished reply text (for a failed reply with none, its error). The line is cut at 120 characters. A
-chat's row leads with VIKI's mark, or with its saved connection's letter, and a terminal's row with
+chat's row leads with its agent's logo, or with its saved connection's letter, and a terminal's row with
 its agent's icon; Bot and routine rows keep their own icons.
 A row shows as much of that as fits, and pointing at the line shows all of it. Selecting a row opens
 that chat, from another page too, and closes the drawer in a narrow window. A page with unsaved
@@ -707,7 +708,7 @@ chat's title.
 A chat's tab shows a state mark after its title while the chat needs you, is working, has failed,
 or finished since you last opened it: the same mark as in [Live now](#live-now). The tab of a
 Bot's chat or task thread shows that Bot's icon before the title; a routine run's tab does not. A
-chat's tab leads with VIKI's mark, or with the first letter of its saved model connection's name
+chat's tab leads with its agent's logo, or with the first letter of its saved model connection's name
 when it runs on one; a Bot's chat leads with the Bot's face and a terminal with its agent's icon.
 Hover a chat's tab, or open its **Home** in the right sidebar, to see the model it runs on.
 
@@ -861,8 +862,9 @@ contents.
 
 ## Vaults, notes and projects
 
-A vault is a folder of Markdown notes. Keep what you learn alongside the decisions it led
-to and the sources that shaped them. A chat can use those notes when you return to a project.
+A vault is a folder of Markdown notes that holds what your organization knows, what it decided
+and why, beside the sources behind it. Chats and Bots can read it. A personal vault works the
+same way.
 
 ### Choose or create a vault
 
@@ -875,8 +877,8 @@ Switching takes effect on the next launch.
 
 A new vault starts from one of two choices:
 
-- **Start with VIKI (recommended):** a ready second brain with folders, note templates, empty
-  memory, Kanban, agents and skills. The form lists what **Start with VIKI** writes before you
+- **Start with VIKI (recommended):** a vault ready for knowledge and decisions, with folders,
+  note templates, empty memory, Kanban, agents and skills. The form lists what **Start with VIKI** writes before you
   create it.
 - **Blank folder:** holds only a welcome note, plus `.viki/vault.json` if you tick
   **Write portable metadata**.
@@ -936,8 +938,10 @@ and ask, “How should we resume an interrupted import without losing identical 
 
 An existing clone opens as **Read-only (existing folder)** unless it inherits protection.
 In **Settings › Vault › Details**, changing an eligible clone to **Ordinary** can enable
-Kanban runs. The Vault view still cannot save notes in a clone you opened. For a shared
-queue, [choose one computer to run the cards](sessions-and-data.md#the-apps-own-data-folder).
+Kanban runs. The Vault view still cannot save notes in a clone you opened. On a card there, your
+answer goes to its Bot as a message, and the Bot writes it on the card. Each person approves
+Bot memory on their own computer. For a shared queue,
+[choose one computer to run the cards](sessions-and-data.md#the-apps-own-data-folder).
 
 ### The Vault view
 
@@ -1150,7 +1154,8 @@ A chat can read every worktree's pull request in one project with `viki-agent pr
 A project's page has the tabs **Worktrees** (a table with stage, worktree, branch and base, Git state,
 pull request, size and the main button, plus **Archived worktrees** with **Restore**, and
 [worktrees made outside VIKI Agent](#worktrees-made-outside-viki-agent)), **Files** (the folder's
-tree and quick open; a file opens read-only), **Issues** and **Settings** (see
+tree and quick open; in a trusted project, **Edit** changes an open file), **Issues** and
+**Settings** (see
 [A project's Settings tab](#a-projects-settings-tab)).
 
 A worktree's page shows its stage, one line of why, the main button, its branch and base, and the
@@ -1963,8 +1968,9 @@ one.
 
 ## Bots
 
-The Bots page (**Manage Bots** under **Add or manage Bots** in the left sidebar) lists your team
-first: Chief, Ops, Research, Writer, Engineer, Desk and Checker. The sidebar's **Bots** section
+Bots carry out work: Chief routes a request, a specialist does it and Checker tests it. The Bots
+page (**Manage Bots** under **Add or manage Bots** in the left sidebar) lists your team first:
+Chief, Ops, Research, Writer, Engineer, Desk and Checker. The sidebar's **Bots** section
 lists each Bot with its chats; selecting a Bot's row there opens its main chat as a tab.
 
 - **A Start with VIKI vault:** already has the seven Bots.
@@ -2048,7 +2054,8 @@ do in a copy.
 
 ### Kanban
 
-Open **Kanban** in the sidebar. It shows the notes directly in `kanban/` and updates as
+Bots take cards on Kanban to a checked result and bring back the questions only a person can
+settle. Open **Kanban** in the sidebar. It shows the notes directly in `kanban/` and updates as
 cards change. Select a card to open its note. Edit the note or ask a Bot to change it.
 On a card a Bot has worked on, choose **Open chat** to open that run in a tab. If the Bot
 stops early, the card shows "{Bot} stopped before finishing" with **Resume**
@@ -2208,7 +2215,8 @@ When Claude Code reports that a stopped agent is running again:
 
 ### Skills and memory
 
-A vault `SKILL.md` note is just a note; it installs nothing on its own.
+Put what a chat learned back in the vault for the next one: ask for a note, or approve a skill or
+memory record. A vault `SKILL.md` note is just a note; it installs nothing on its own.
 
 - **Make this a skill:** drafts a request in chat.
 - **Propose this skill:** opens its exact text for review in Approvals. Approving it creates a
@@ -2260,8 +2268,8 @@ after a process restart. The Codex ring updates when Codex reports context use.
 
 ## Decision
 
-Use **Decision** to choose when VIKI should suggest a next step, ask first or act on its
-own. For example, you can let VIKI prepare plans for stalled projects and ask before it
+**Decision** is the page of VIKI's Decision Engine, which works out what should happen next and
+why. Use it to choose when VIKI suggests a step, asks first or acts on its own. For example, you can let VIKI prepare plans for stalled projects and ask before it
 runs your saved checks. Open the launcher to see what VIKI suggests and why.
 
 ### VIKI's launcher and panel

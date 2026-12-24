@@ -1,9 +1,10 @@
 # Bots
 
-Give Chief an outcome and point to the team's decision in your VIKI vault. Chief can
-assign a Kanban card to a specialist. The specialist can read the note, do the work and
-leave evidence on the card. Checker tests the result against the checklist. You review
-the findings and decide whether to accept the work.
+Bots carry out what your organization decided. Give Chief an outcome and name the decision
+note in your VIKI vault. Chief can assign a Kanban card to a specialist, who can read the
+note, do the work and leave evidence on the card. Checker tests the result against the
+checklist. Work you allow can start by itself, and a question only a person can settle comes
+back to you.
 
 Chief, the specialists and Checker are Bots. Each Bot has a profile, a conversation you
 can reopen in a registered vault and a list of routines that use that profile and vault.
@@ -1042,7 +1043,8 @@ vault's instructions.
 
 ### Bot memory
 
-You can view existing Bot memory with either agent. Requests to review, replace or forget
+A Bot keeps the facts and lessons you approve and recalls them in later Claude Code chats on this
+computer. You can view existing Bot memory with either agent. Requests to review, replace or forget
 older memory files need a Claude Code chat. If the main chat uses Codex, choose Claude Code
 and start a new conversation before asking the Bot to change those files.
 
@@ -1459,7 +1461,8 @@ Open the Bot or the individual run in VIKI Agent to continue its conversation.
 
 ## Kanban
 
-Open **Kanban** in the left sidebar for the active vault's Kanban view. It lists the notes directly
+Open **Kanban** in the left sidebar to follow the Bots' work in the active vault and answer the
+questions they leave for you. It lists the notes directly
 in the vault's `kanban/` folder, lowercase and one level deep. With no cards, Kanban says so and
 names the `kanban/` folder, then offers **Open Chief** when the vault has the Kanban skill (it
 opens Chief on the Bots page and sends nothing) or says the vault has no Kanban skill. Kanban updates on its
@@ -1750,7 +1753,8 @@ tags listed on the lines below `tags:`, can leave a card unread. For an unread c
 
 ## A team using Kanban
 
-A card's status coordinates seats.
+Cards let Bots pass work between seats and bring a judgment call back to a person. A card's status
+coordinates them.
 
 Vaults created with **Start with VIKI** include:
 
@@ -2009,7 +2013,7 @@ until you do.
 
 ## Verifier preview
 
-The Verifier diagram and illustrations show a development build. In the current app,
+The Verifier diagram and the pictures on the README and the guide show a development build. In the current app,
 Checker reports **PASS** or **FAIL**. A pass leaves the card in review. Choose **Approve** to
 finish a vault card or **Send back…** to request changes. For code, VIKI Agent can
 open a draft pull request. In **Projects**, choose **Mark ready for review** on the
