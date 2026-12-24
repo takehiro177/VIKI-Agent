@@ -1,14 +1,15 @@
 # How VIKI Agent works
 
-VIKI Agent runs Claude Code and Codex on your computer. Both can use the domain knowledge,
-decisions and reasoning you record in a Markdown vault. You can keep a personal vault or
-[share a vault through Git](using-the-app.md#share-a-vault-through-git) with others in
-your organization.
+VIKI Agent is the Decision Engine for an autonomous software factory. It runs Claude Code and
+Codex on your computer and gives them what your organization knows, what it decided and why, from
+one Markdown vault. You can keep a personal vault or
+[share a vault through Git](using-the-app.md#share-a-vault-through-git) with others in your
+organization.
 
-For example, someone in operations records why the team decided to keep identical rows.
-They can represent separate orders. A chat can use that decision to weigh two fixes for an
-import that repeats rows after a timeout. Dropping matching rows could erase a valid order.
-Resuming after the last saved row preserves both.
+For example, someone in operations records why identical rows are both kept: they can represent
+separate orders. A chat can use that decision to weigh two fixes for an import that repeats rows
+after a timeout. Dropping matching rows could erase a valid order. Resuming after the last saved
+row preserves both.
 
 On Kanban, the Chief Bot assigns the fix to a specialist Bot. The Checker Bot checks
 that an interrupted import saves each order exactly once. Review the test results and
@@ -17,18 +18,88 @@ the draft pull request before you merge the fix.
 Start with [Getting started](getting-started.md) for installation and a first conversation.
 See [Known issues](known-issues.md) for limits you may run into.
 
+## The vision
+
+This is what VIKI Agent is built toward. [What the app does today](#what-the-app-does-today)
+follows it.
+
+What does it take to achieve full autonomy in software engineering?
+
+AI has dramatically accelerated code generation. But can an organization realistically merge
+thousands of pull requests a day?
+
+Every pull request depends on domain knowledge, architectural context, business priorities and
+human judgment. As the volume of generated code increases, the demand for decisions grows with it.
+Communication becomes the bottleneck.
+
+Meanwhile, the knowledge and decisions you and your colleagues share with coding agents remain
+trapped in isolated conversations. Every new session starts with missing context. Every engineer
+repeatedly asks questions someone else has already answered. Every agent rediscovers decisions the
+organization has already made.
+
+We are scaling code generation faster than we are scaling organizational intelligence.
+
+### Bots alone cannot deliver autonomy
+
+To achieve a fully autonomous software factory, agents must understand the collective knowledge,
+reasoning and decisions of the organization. They must also recognize when action is needed and
+proactively act without waiting for human instructions.
+
+Autonomy requires three fundamental capabilities:
+
+- **Collective memory:** continuously capture and preserve organizational knowledge, decisions and
+  their underlying rationale.
+- **Decision intelligence:** understand context, identify dependencies, resolve ambiguity and
+  determine what needs to happen next.
+- **Proactive execution:** initiate and coordinate autonomous agents to carry out decisions within
+  established boundaries, escalating to humans when judgment is required.
+
+### Introducing VIKI
+
+VIKI stands for Virtually Interactive Kinetic Intelligence. VIKI connects human thinking with
+autonomous machine execution.
+
+At its foundation is a single, repository-native knowledge vault shared across your organization.
+It continuously evolves as engineers make decisions, resolve problems and discover new
+information. The VIKI Decision Engine reasons over this collective memory, recognizes when action
+is required and orchestrates autonomous agents to execute it.
+
+Every human decision becomes reusable intelligence. Every interaction strengthens the
+organization's ability to operate autonomously. Over time, the software factory becomes
+increasingly self-directed.
+
+### Beyond harness engineering
+
+Today, engineering teams invest heavily in harnesses, prompts and workflows to compensate for the
+limitations of AI models. As AI advances toward superintelligence, many of these limitations will
+diminish. The competitive advantage of engineering an agent to produce accurate code will diminish
+alongside them.
+
+What will remain uniquely valuable is the intelligence behind engineering decisions. What should
+we build? Why should we build it? Which trade-offs should we accept? When should we act?
+
+These decisions define an organization. VIKI makes them persistent, accessible and actionable.
+
+## What the app does today
+
+| Capability | What VIKI Agent does | What stays with people |
+|---|---|---|
+| Collective memory | Chats and Bots can read one [vault](using-the-app.md#share-a-vault-through-git), and a reply lists the notes it used. A card keeps your answer to its question. VIKI drafts skills, literature notes and links between notes, and [Bots propose lessons](bots.md#learning) | You record knowledge and decisions, or ask a chat to. You approve each draft and lesson, and share the vault by pulling, committing and pushing with Git |
+| Decision intelligence | The [Decision Engine](decision-engine.md) weighs due tasks, stalled projects, cards, inbox captures, chats, runs and repository changes against the titles of your active projects and your feedback. **Why now** gives its reason | You choose the goals, what VIKI watches and what it may read. A chat or a Bot reads the decision itself when it does the work |
+| Proactive execution | VIKI starts the [plans, chats, checks and Bot routines you allow](decision-engine.md#what-viki-may-do), within daily limits. On [Kanban](bots.md#kanban), Bots work cards, check each requirement and can open a draft pull request | You settle the questions Bots stop at, review the result and merge |
+
 ## The parts and the value they provide
 
 You choose what Decision can start. Kanban has separate controls for automatic work.
 
 | Part | What it does | Why it helps |
 |---|---|---|
-| Decision (the Decision Engine) | Uses local rules and an optional model to weigh what needs attention against your goals, recent activity and feedback | Can suggest a next step, prepare a plan or start work you allow |
-| Bots | Chief assigns a card, a specialist does the work and Checker checks each requirement | You can track the result, evidence and any repairs on the card |
+| Markdown vault | Holds what people know, what they decided and why, as notes you can read, link, search and attach as excerpts | The next person, chat or Bot can start from a decision instead of making it again |
+| Decision (the Decision Engine) | Uses local rules and an optional model to weigh what needs attention against your goals, recent activity and feedback | Works out what should happen next, then suggests it, prepares a plan or starts work you allow |
+| Bots | Chief assigns a card, a specialist does the work and Checker checks each requirement | The work reaches a checked result, and a question only a person can settle comes back to you |
 | Chat agent | Uses the installed Claude Code or Codex CLI for the conversation and presents its tool activity and permission requests | Lets you review the work from the chat |
 | Project | Connects a trusted code repository to chat, its worktrees, git health and pull requests | Lets you inspect a change in its project context |
 | Worktree | A separate working folder VIKI Agent makes for a chat, with a git line, pull request buttons and cleanup | Keeps each chat's changes apart from the main checkout |
-| Markdown vault | Holds notes you can read, link, search and attach as excerpts | People can share rules, examples, decisions and sources through one Git repository |
 | Review and recovery controls | Bind supported actions to the version you reviewed and preserve recoverable state | Help you notice changed inputs and recover interrupted work |
 
 This example follows a chat that uses Claude Code.
@@ -127,7 +198,7 @@ rules fallback, and [where goals come from](decision-engine.md#where-goals-come-
 The workflow is covered in several places:
 
 - **[HTML guide](index.html):** explains
-  [how Decision, Claude Code and the vault work together](index.html#system).
+  [why decisions are the bottleneck and how the parts work together](index.html#vision).
 - **This page:** the sections below explain the workflow's operating boundaries.
 - **[Manual](using-the-app.md):** contains the complete feature workflows.
 - **[Getting started](getting-started.md):** gives the installation commands.

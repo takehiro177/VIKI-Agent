@@ -1,8 +1,11 @@
 # Decision
 
-On the **Decision** page, choose what VIKI watches, what it suggests and what it can start
-on its own. The Decision Engine can bring a blocked card to your attention, prepare a plan
+The Decision Engine is the core of VIKI Agent. It weighs what changed against your goals and
+feedback, works out what should happen next and starts the work you allow. A call that needs
+judgment comes back to you. For example, it can bring you a blocked card's question, prepare a plan
 for a stalled project or run saved checks on a new commit.
+
+On the **Decision** page, choose what it watches, what it suggests and what it can start on its own.
 
 Turn on **Proactive VIKI** and keep an app window open. While Decision is active,
 the floating launcher shows why an item came up and what you can do next.
@@ -81,7 +84,8 @@ The **Decision model** row also holds the cost controls:
 
 ## What JEV contributes
 
-Decision is VIKI Agent's proactive loop. JEV is TypeSafe's optional model used by that loop; the app shows it as the **Decision model**.
+Decision is where VIKI Agent works out what should happen next and acts within your grants. JEV is
+TypeSafe's optional model for that judgment. The app shows it as the **Decision model**.
 
 - **JEV:** saving a **Decision model key** lets VIKI request assessments.
 - **What VIKI may do:** determines which work VIKI may start.
@@ -154,8 +158,9 @@ start paths retain their own checks.
 
 ## Where goals come from
 
-You choose the outcome you want; VIKI reads active project overview notes as goal context. There is
-no separate goal form you must fill in before using Chat or Bots.
+The Decision Engine weighs what it notices against the active projects in your vault. Each active
+project overview is one goal, so there is no separate goal form to fill in before using Chat or
+Bots.
 
 For a website project, put its overview at `10-projects/website/website.md`:
 
@@ -241,7 +246,8 @@ do.
 
 ## Items
 
-The panel can show up to 50 open suggestions, including their chat drafts. Each item carries:
+The panel holds what VIKI suggests and the questions it has for you, up to 50 open items with their
+chat drafts. Each item carries:
 
 - a kind chip: **For your information**, **Question**, **Suggestion**, **Ready for you** or
   **Report**;
@@ -379,7 +385,7 @@ chats and VIKI's chat in the launcher are left out. Bot chats are listed like yo
 fills its context starts a check at most once every 30 seconds; the rest wait for the regular
 check.
 
-The picture stays on this computer. It is not part of what is sent to the Decision model.
+The picture is not sent to the Decision model. An [idea run](#ideas) sends Claude a short digest of it.
 
 ### Actions
 
@@ -750,7 +756,8 @@ do.
 
 ## What VIKI may do
 
-Open **What VIKI may do** to set its grants. One legend at the top explains the three choices for
+**What VIKI may do** sets the boundaries for work VIKI starts without a new request. Open it to set
+each grant. One legend at the top explains the three choices for
 every grant:
 
 - **Off:** VIKI doesn't start it.
@@ -1218,8 +1225,8 @@ VIKI reads the vault's policy at each check, so a change applies from the next o
 
 ## Learning
 
-Under **History and learning**, open **Learning** to review how your feedback affects
-reminders. **Prediction accuracy** compares the model’s answers with yours. Each type of
+Under **History and learning**, open **Learning** to review how your feedback changes when VIKI
+speaks up and what it asks about. **Prediction accuracy** compares the model’s answers with yours. Each type of
 work has its own section for results and paused suggestions.
 
 - **Learning details and statistics:** open it for the numeric breakdowns.
@@ -1338,8 +1345,8 @@ up.
 
 ## Self-improvement
 
-VIKI also watches for ways to improve itself, and raises what it finds through the same launcher as
-everything else:
+VIKI also looks for ways to keep what you learned and to improve itself. It raises vault upkeep in
+**Approvals** and the rest in the launcher:
 
 - an offer to turn a chat into a skill;
 - one of your own skills that fits the chat you're in;
@@ -1353,8 +1360,9 @@ everything else:
 
 The first five only prepare a draft in a chat, and nothing is sent until you press Send yourself.
 
-- **Use this skill:** a skill that fits has this one action, which puts its `/` command there
-  instead. It is offered at most once a chat, and never for one already used there.
+- **Use this skill:** a skill that fits has this one action. In Claude Code it adds the skill's `/`
+  command to the chat. In a Codex vault chat it adds a request to use the skill by its path. VIKI
+  offers a skill at most once a chat, and never one already used there.
 - **Stop these:** on a skill that fits, mutes only **Skill suggestions**.
 
 A skill offer's reason shows as that item's **Why now** line in the launcher, not under the chat
