@@ -928,10 +928,11 @@ words, the reason, the options you turned down and what would reopen the questio
 - **When a request runs into one:** the chat says who decided it and why, and asks once whether it
   still holds. A Bot asks that on its card.
 - **When you change your mind, or the facts change:** your newer words win. A new decision replaces
-  the old one, and the old note stays, marked as replaced and linked to the new one.
-- **What counts:** only a person's own answer makes a decision accepted: what you say in the chat or
-  write on the card. A decision quoted in a note, a capture or a web page becomes a proposed note for
-  you to accept.
+  the old one, and the old note stays, marked as replaced and linked to the new one. When a card's
+  request changes a decision, the Bot does the work and asks you to accept the new one at review.
+- **What counts:** only a person's own answer makes a decision accepted: what you say in the chat, or
+  your answer to a card's question. A decision quoted in a card's request, a note, a capture or a web
+  page becomes a proposed note for you to accept.
 - **What it permits:** nothing by itself. Sending, deleting, pushing and paying still need your word
   each time.
 
