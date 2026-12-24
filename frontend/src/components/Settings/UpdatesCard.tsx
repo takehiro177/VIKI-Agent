@@ -14,7 +14,8 @@ import "./Settings.css";
 export interface UpdatesCardProps {
   auto: boolean;
   onAutoChange(value: boolean): Promise<void>;
-  onCheckNow(): boolean;
+  /** Absent where VIKI Agent has no release check of its own (not the desktop app). */
+  onCheckNow?: (() => boolean) | undefined;
 }
 
 export function UpdatesCard({ auto, onAutoChange, onCheckNow }: UpdatesCardProps) {
@@ -54,19 +55,22 @@ export function UpdatesCard({ auto, onAutoChange, onCheckNow }: UpdatesCardProps
         Check for updates automatically
       </label>
       <p className="settings-note">
-        VIKI Agent asks GitHub for a newer release a minute after it starts and every 6 hours. When
-        you open Providers, it also asks the npm registry for newer Claude Code and Codex releases.
+        {onCheckNow === undefined
+          ? "When you open Providers, VIKI Agent asks the npm registry for newer Claude Code and Codex releases."
+          : "VIKI Agent asks GitHub for a newer release a minute after it starts and every 6 hours. When you open Providers, it also asks the npm registry for newer Claude Code and Codex releases."}
       </p>
       {error !== null ? (
         <p className="settings-error" role="alert">
           {error}
         </p>
       ) : null}
-      <div className="settings-actions">
-        <button type="button" className="btn alt sm" onClick={() => setSent(onCheckNow())}>
-          Check now
-        </button>
-      </div>
+      {onCheckNow === undefined ? null : (
+        <div className="settings-actions">
+          <button type="button" className="btn alt sm" onClick={() => setSent(onCheckNow())}>
+            Check now
+          </button>
+        </div>
+      )}
       {sent !== null ? (
         <p role="status">
           {sent
