@@ -6,6 +6,7 @@ import "./styles/base.css";
 import { App } from "./App";
 import { createRest } from "./api";
 import { createAgentChangesApi } from "./clients/app/agentChangesApi";
+import { createCliUpdatesApi } from "./clients/app/cliUpdatesApi";
 import { createCodexProviderApi } from "./clients/app/codexProviderApi";
 import { keepListings } from "./clients/app/connectionListing";
 import {
@@ -138,6 +139,7 @@ const previewsApi = createPreviewsApi(token);
 const storageApi = createStorageApi(token);
 const providerLoginApi = createProviderLoginApi(token);
 const codexProviderApi = createCodexProviderApi(token);
+const cliUpdatesApi = createCliUpdatesApi(token);
 const agentChangesApi = createAgentChangesApi(token);
 const modelConnectionsApi = keepListings(createModelConnectionsApi(token));
 const decisionApi = createDecisionLoopApi(token);
@@ -230,6 +232,7 @@ export function mountApp(
                     storageApi={storageApi}
                     providerLoginApi={providerLoginApi}
                     codexProviderApi={codexProviderApi}
+                    cliUpdatesApi={cliUpdatesApi}
                     agentChangesApi={agentChangesApi}
                     decisionApi={decisionApi}
                     messagingApi={messagingApi}

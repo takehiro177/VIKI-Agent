@@ -17,6 +17,7 @@ import {
 } from "react";
 import type { Rest } from "./api";
 import type { AgentChangesApi } from "./clients/app/agentChangesApi";
+import type { CliUpdatesApi } from "./clients/app/cliUpdatesApi";
 import type { CodexProviderApi } from "./clients/app/codexProviderApi";
 import type { ProviderLoginApi } from "./clients/app/providerLoginApi";
 import type {
@@ -922,6 +923,8 @@ export interface AppProps {
    * off Windows, the card's own words are all. */
   providerLoginApi?: ProviderLoginApi;
   codexProviderApi?: CodexProviderApi;
+  /** Settings > Providers' Update all card; without it the page has none. */
+  cliUpdatesApi?: CliUpdatesApi;
   /** Pending settings/routine changes a chat's agent CLI asked the window to make: the Apply
    * card right after the readiness banner. Without it nothing renders there. */
   agentChangesApi?: AgentChangesApi;
@@ -1920,6 +1923,7 @@ export function App({
   storageApi,
   providerLoginApi,
   codexProviderApi,
+  cliUpdatesApi,
   agentChangesApi,
   contextApi,
   limitsApi,
@@ -8600,6 +8604,7 @@ export function App({
             snapshot={shellSnapshot}
             onOpenUrl={viki.actions.openUrl}
             codexAccount={codexEnabled ? codexAccount : undefined}
+            cliUpdatesApi={cliUpdatesApi}
           />
         );
       case "workspaces":

@@ -67,6 +67,7 @@ from viki_agent.app import folder_dialog
 from viki_agent.app.agent_api import agent_routes
 from viki_agent.app.agent_changes import AgentChangeError, AgentChanges
 from viki_agent.app.agent_grants import AgentGrants
+from viki_agent.app.cli_updates import CliUpdates, cli_update_routes
 from viki_agent.app.codex_login import CodexLogin, codex_login_routes
 from viki_agent.app.data_api import LocationsService, ResetService, data_routes
 from viki_agent.app.diagnostics import ProviderChecks, Readiness
@@ -935,6 +936,7 @@ def create_app(
     update_check_s: tuple[float, float] = (UPDATE_FIRST_S, UPDATE_EVERY_S),
     accounts: ClaudeAccounts | None = None,
     codex_login: CodexLogin | None = None,
+    cli_updates: CliUpdates | None = None,
     switch_vault: Callable[[], None] | None = None,
 ) -> Starlette:
     """The app. The services for settings, workspaces and bootstrap, readiness, checks,
@@ -956,7 +958,7 @@ def create_app(
     spawn runs on the Claude account `accounts.ClaudeAccounts` resolves
     (`manager.bind_accounts`), a new chat's prefs route takes its account, a sign-in can name
     one, and the capabilities list them. `codex_login` and `workspaces` enable Codex for the
-    window's ordinary chats."""
+    window's ordinary chats. `cli_updates` registers the Update all routes."""
     if config.vault is None:
         # The launcher replaces `vault` with the active workspace's working directory before it
         # gets here, and every scope, transcript folder and rails read is derived from it. No
@@ -3108,6 +3110,10 @@ def create_app(
             messaging_runtime.disarm_all()
 
             async def cleanup() -> None:
+                # An update may still need its closing grace: it runs beside the other closes.
+                updates_closing = (
+                    None if cli_updates is None else asyncio.create_task(cli_updates.close())
+                )
                 if decision_engine is not None:
                     # First, so no cycle starts one of VIKI's chats while the chats close.
                     await decision_engine.stop()
@@ -3185,6 +3191,8 @@ def create_app(
                     await manager.close_all()
                 finally:
                     try:
+                        if updates_closing is not None:
+                            await updates_closing
                         if codex_login is not None:
                             await codex_login.close()
                     finally:
@@ -3256,6 +3264,8 @@ def create_app(
     routes.extend(magpie_routes(magpie, authorized=authorized, origins=origins))
     if codex_enabled and codex_login is not None:
         routes.extend(codex_login_routes(codex_login, authorized=authorized, origins=origins))
+    if cli_updates is not None:
+        routes.extend(cli_update_routes(cli_updates, authorized=authorized, origins=origins))
 
     def own_transcript(session_id: str) -> tuple[str, str | None]:
         """The tool-sources lookup's resolver. The chips ask about the open chat's own turns,

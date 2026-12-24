@@ -88,3 +88,12 @@ test("Check now shows the reopen-window status line when the check was not sent"
     "Couldn't ask VIKI Agent to check. Reopen this window and try again.",
   );
 });
+
+test("the note says what the setting asks, including the npm registry lookup", () => {
+  render(<UpdatesCard auto={true} onAutoChange={vi.fn(async () => {})} onCheckNow={vi.fn()} />);
+  expect(
+    screen.getByText(
+      "VIKI Agent asks GitHub for a newer release a minute after it starts and every 6 hours. When you open Providers, it also asks the npm registry for newer Claude Code and Codex releases.",
+    ),
+  ).toBeTruthy();
+});

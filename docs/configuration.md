@@ -196,8 +196,8 @@ skip both keys.
 
 ### Where VIKI Agent looks for Claude Code
 
-VIKI Agent does not install or modify Claude Code; it only looks for it. Without
-`VIKI_CLAUDE_CLI` set, a source checkout uses the CLI bundled with the installed SDK when it is
+VIKI Agent does not install Claude Code. It looks for your installation, and changes it only when
+you choose **Update all**. Without `VIKI_CLAUDE_CLI` set, a source checkout uses the CLI bundled with the installed SDK when it is
 present. Otherwise, VIKI Agent looks for your own installation in the order Anthropic's installer
 and each package manager place it:
 
@@ -229,6 +229,20 @@ Whether your own installation updates itself depends on how it was installed:
   (`winget upgrade Anthropic.ClaudeCode`, `brew upgrade claude-code`).
 
 Settings › Providers flags a version older than the tested range.
+
+**Update all** in **Settings › Providers** updates the Claude Code and Codex installed on this
+computer. It runs `claude update`, then `codex update`, and shows each result. Keep VIKI Agent
+open until it finishes.
+
+- **Package installs:** for a WinGet or Homebrew install, the card shows the command for you to
+  run. For an app's own copy, or on macOS and Linux a folder your account cannot write, update it
+  the way you installed it.
+- **Open chats:** they keep their version. New chats use the new one.
+- **Source checkout:** **Update all** does not change the Claude Code copy bundled with the SDK.
+- **Network:** each updater contacts its own vendor or your package registry.
+- **Newest release:** while **Check for updates automatically** is on in **Settings › Diagnostics
+  and About**, opening Providers asks the npm registry for the newest Claude Code and Codex
+  releases. VIKI Agent keeps the answer for an hour.
 
 For setup and the source-checkout commands, see [Getting started](getting-started.md). For the
 illustrated overview, see the [guide](index.html).

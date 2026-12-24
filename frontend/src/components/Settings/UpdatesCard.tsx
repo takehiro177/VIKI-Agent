@@ -54,7 +54,8 @@ export function UpdatesCard({ auto, onAutoChange, onCheckNow }: UpdatesCardProps
         Check for updates automatically
       </label>
       <p className="settings-note">
-        VIKI Agent asks GitHub for a newer release a minute after it starts and every 6 hours.
+        VIKI Agent asks GitHub for a newer release a minute after it starts and every 6 hours. When
+        you open Providers, it also asks the npm registry for newer Claude Code and Codex releases.
       </p>
       {error !== null ? (
         <p className="settings-error" role="alert">

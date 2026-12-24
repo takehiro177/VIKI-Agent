@@ -40,6 +40,7 @@ from viki_agent import (
 )
 from viki_agent.accounts import ClaudeAccounts
 from viki_agent.app import diagnostics, window_icon
+from viki_agent.app.cli_updates import CliUpdates
 from viki_agent.app.codex_login import CodexLogin
 from viki_agent.app.data_api import LocationsService, ResetService
 from viki_agent.app.diagnostics import ProviderChecks, Readiness
@@ -949,6 +950,12 @@ def _serve_on(
         window_host=host,
         accounts=accounts,
         codex_login=CodexLogin(cfg.data_dir),
+        cli_updates=CliUpdates(
+            readiness=readiness,
+            chat_cli=cfg.cli,
+            version=cli_version,
+            check_latest=lambda: services.settings.flag("updates.check"),
+        ),
     )
 
     def stop_magpie() -> None:
