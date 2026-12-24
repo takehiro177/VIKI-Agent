@@ -237,7 +237,7 @@ def test_routines_test_of_a_draft_exits_0_not_3(tmp_path: Path) -> None:
     assert "run" in json.loads(out)
 
 
-def test_routines_test_of_a_routine_this_chat_did_not_add_exits_1_with_its_fix(
+def test_routines_test_of_a_routine_this_chat_did_not_add_is_held_with_exit_3(
     tmp_path: Path,
 ) -> None:
     agent = _agent_app(tmp_path)
@@ -250,13 +250,8 @@ def test_routines_test_of_a_routine_this_chat_did_not_add_exits_1_with_its_fix(
             _ident(), _document_raw(profile_id=profile_id, workspace_id=agent.workspace_id)
         )[0]["routine_id"]
         code, out = _run(agent, _ident(), ["routines", "test", routine_id])
-    assert code == agent_cli.EXIT_REFUSED
-    assert json.loads(out)["error"] == {
-        "code": "not_added_here",
-        "message": "A chat can test only a routine it added itself.",
-        "fix": "Only a routine this chat added can be tested from a chat. "
-        "Ask the owner to run it from Routines.",
-    }
+    assert code == agent_cli.EXIT_PENDING, out
+    assert "pending" in json.loads(out)
 
 
 def test_routines_add_test_enable_for_a_bot_s_profile_in_its_vault_exit_0(tmp_path: Path) -> None:
@@ -340,12 +335,12 @@ def test_routines_test_of_a_paused_routine_exits_1_with_its_fix(tmp_path: Path) 
     error = json.loads(out)["error"]
     assert error["code"] == "routine_paused"
     assert error["fix"] == (
-        "The owner paused this routine. Leave it off until they turn it back on, and don't "
+        "This routine is paused. Leave it off until the owner turns it back on, and don't "
         "run it again."
     )
 
 
-def test_bots_create_for_a_profile_that_runs_routines_exits_1_with_its_fix(
+def test_bots_create_for_a_profile_that_runs_routines_is_held_with_exit_3(
     tmp_path: Path,
 ) -> None:
     agent = _agent_app(tmp_path)
@@ -353,12 +348,8 @@ def test_bots_create_for_a_profile_that_runs_routines_exits_1_with_its_fix(
         profile_id = _profiled(agent)
         assert _added(agent, _ident(), profile_id)[0] == 0
         code, out = _run(agent, _ident(), ["bots", "create", "--profile", profile_id])
-    assert code == agent_cli.EXIT_REFUSED
-    assert json.loads(out)["error"] == {
-        "code": "profile_has_routines",
-        "message": "A chat can't create a Bot for a profile that runs routines.",
-        "fix": "That profile already runs routines. Ask the owner to create this Bot in Agents.",
-    }
+    assert code == agent_cli.EXIT_PENDING, out
+    assert "pending" in json.loads(out)
 
 
 # --- P18: bots usage / trace against the window's own bot-usage routes ------------------------

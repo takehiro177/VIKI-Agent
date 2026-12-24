@@ -99,6 +99,22 @@ def test_duplicate_can_select_an_older_immutable_revision(service: ProfileServic
     assert copied["provenance"]["derived_from"]["revision"] == 1
 
 
+@pytest.mark.parametrize(("kind", "kept"), [("chat", "chat"), ("user", "duplicate")])
+def test_a_duplicate_of_a_chat_s_profile_stays_marked_as_a_chat_s(
+    service: ProfileService, kind: str, kept: str
+) -> None:
+    source, target = ident(), ident()
+    original = document()
+    original["provenance"]["kind"] = kind
+    service.create(source, ident(), original)
+    service.duplicate(source, ident(), 1, target, "claude")
+    assert service.get(target)["document"]["provenance"] == {
+        "kind": kept,
+        "derived_from": {"profile_id": source, "revision": 1},
+        "native_source": None,
+    }
+
+
 def test_corrupt_receipt_cannot_report_success(service: ProfileService) -> None:
     profile_id, command_id = ident(), ident()
     service.create(profile_id, command_id, document())

@@ -132,7 +132,8 @@ class Rig:
     one wired to no `VaultBootstrap` (so `status` never looks up a vault's starter state), and
     `dictation=False` for one wired to no `DictationSetup`. `issues` is the issue reader the
     surface finds when an operation runs, None for an app with no code folders, and `pulls` the
-    pull request reader the same way."""
+    pull request reader the same way. `on_bot_step` is told of a Bot deletion's `revoke` and
+    `released`."""
 
     def __init__(
         self,
@@ -199,6 +200,7 @@ class Rig:
         self.dictation = FakeSetup() if dictation else None
         self.grants = AgentGrants(tmp_path / "viki-agent")
         self.changes = AgentChanges(self.grants.live)
+        self.on_bot_step: Callable[[str], None] = lambda _step: None
         grant = self.grants.issue(SESSION)
         assert grant is not None
         self.grant = grant
@@ -226,6 +228,8 @@ class Rig:
             code_health=lambda: cast(CodeHealth | None, code_health),
             code_update=lambda: cast(CodeUpdate | None, code_update),
             storage=cast(Callable[[], Awaitable[dict[str, Any]]] | None, storage),
+            revoke_bot=lambda _bot_id: self.on_bot_step("revoke"),
+            copies_released=lambda: self.on_bot_step("released"),
         )
         routes += self.changes.routes(
             authorized=lambda request: (
@@ -288,9 +292,22 @@ def test_ops_and_their_levels_are_the_pinned_table() -> None:
         ("PATCH", "settings"): "change",
         ("GET", "routines"): "read",
         ("POST", "routines"): "change",
+        ("GET", "routines/{id}"): "read",
+        # An edit past the name, purpose and schedule of a routine the chat did not add waits.
+        ("PATCH", "routines/{id}"): "change",
         ("POST", "routines/{id}/run"): "change",
         ("POST", "routines/{id}/enable"): "change",
+        ("POST", "routines/{id}/pause"): "change",
+        # A delete can't be undone: every one waits for Apply.
+        ("POST", "routines/{id}/archive"): "safety",
         ("POST", "bots"): "change",
+        ("GET", "bots/{id}"): "read",
+        ("POST", "bots/{id}/delete"): "safety",
+        ("GET", "profiles"): "read",
+        ("POST", "profiles"): "change",
+        ("GET", "profiles/{id}"): "read",
+        # An edit of a profile a Bot or a routine uses waits, a rename included.
+        ("PATCH", "profiles/{id}"): "change",
         ("GET", "usage/{days}"): "read",
         ("GET", "usage/sessions/{id}"): "read",
         ("GET", "bots/{id}/files"): "read",
@@ -438,7 +455,7 @@ def test_a_query_an_unknown_operation_or_a_malformed_body_is_refused(rig: Rig) -
         ("POST", "status"),
         ("PATCH", "routines"),
         ("GET", f"routines/{ident()}/run"),
-        ("POST", f"routines/{ident()}/archive"),
+        ("POST", f"routines/{ident()}/revise"),
         ("POST", "routines/run"),
     ):
         response = rig.client.request(method, rig.path(operation), headers=rig.key())
@@ -800,14 +817,14 @@ def test_a_bot_is_created_and_journaled(rig: Rig) -> None:
     assert (created.status_code, created.json()) == (201, {"bot": view})
     replay = rig.send("POST", "bots", body)
     assert (replay.status_code, replay.json()) == (200, {"bot": view})
-    assert rig.send("GET", "status").json()["bots"] == [view]
+    assert rig.send("GET", "status").json()["bots"] == [{**view, "name": "Review helper"}]
     assert [(entry["operation"], entry["target"]) for entry in rig.journal()] == [
         ("bots.create", body["bot_id"])
     ]
     assert code(rig.send("POST", "bots", {**body, "bot_id": ident()})) == (409, "conflict")
 
 
-def test_a_bot_for_a_profile_that_runs_routines_gets_409_and_nothing_is_made(rig: Rig) -> None:
+def test_a_bot_for_a_profile_that_runs_routines_waits_and_nothing_is_made(rig: Rig) -> None:
     """A Bot would turn the profile's routines, the owner's enabled ones too, into Bot runs. A
     routine in another workspace counts: the check is the profile's, not the pair's."""
     assert rig.bots is not None
@@ -820,19 +837,16 @@ def test_a_bot_for_a_profile_that_runs_routines_gets_409_and_nothing_is_made(rig
         "expected_profile_revision": 1,
         "workspace_id": rig.workspace_id,
     }
-    refused = rig.send("POST", "bots", body)
-    assert code(refused) == (409, "profile_has_routines")
-    assert refused.json()["error"]["message"] == (
-        "A chat can't create a Bot for a profile that runs routines."
-    )
+    assert rig.send("POST", "bots", body).status_code == 202
     assert rig.bots.list() == []
-    assert rig.journal() == []
+    [hold] = rig.held()
+    assert (hold["kind"], hold["summary"]["action"]) == ("manage", "bot_create")
     # An archived routine no longer runs, so it no longer counts.
     rig.routines.archive(routine["routine_id"], ident(), routine["state_revision"])
     assert rig.send("POST", "bots", body).status_code == 201
 
 
-def test_a_bot_for_a_profile_with_mcp_servers_gets_403_and_nothing_is_made(rig: Rig) -> None:
+def test_a_bot_for_a_profile_with_mcp_servers_waits_and_nothing_is_made(rig: Rig) -> None:
     assert rig.bots is not None
     with_mcp = ident()
     rig.profiles.create(with_mcp, ident(), with_server())
@@ -842,18 +856,13 @@ def test_a_bot_for_a_profile_with_mcp_servers_gets_403_and_nothing_is_made(rig: 
         "expected_profile_revision": 1,
         "workspace_id": rig.workspace_id,
     }
-    refused = rig.send("POST", "bots", body)
-    assert code(refused) == (403, "bot_profile_not_allowed")
-    assert refused.json()["error"]["message"] == (
-        "A chat can't create a Bot for a profile with MCP servers or a permission mode that "
-        "skips asking (Accept edits or Auto)."
-    )
+    assert rig.send("POST", "bots", body).status_code == 202
     assert rig.bots.list() == []
-    assert rig.journal() == []
+    assert [entry["state"] for entry in rig.journal()] == ["pending"]
 
 
-def test_a_bot_for_a_profile_pinned_to_a_mode_that_skips_asking_gets_403(rig: Rig) -> None:
-    """`acceptEdits` and `auto` skip asking; `profile_asks` refuses both, the same as a routine."""
+def test_a_bot_for_a_profile_pinned_to_a_mode_that_skips_asking_waits(rig: Rig) -> None:
+    """`acceptEdits` and `auto` skip asking, so a Bot on either is the owner's to approve."""
     assert rig.bots is not None
     pinned = ident()
     widened = document()
@@ -865,15 +874,14 @@ def test_a_bot_for_a_profile_pinned_to_a_mode_that_skips_asking_gets_403(rig: Ri
         "expected_profile_revision": 1,
         "workspace_id": rig.workspace_id,
     }
-    refused = rig.send("POST", "bots", body)
-    assert code(refused) == (403, "bot_profile_not_allowed")
+    assert rig.send("POST", "bots", body).status_code == 202
     assert rig.bots.list() == []
-    assert rig.journal() == []
+    assert [entry["state"] for entry in rig.journal()] == ["pending"]
 
 
 @pytest.mark.parametrize("profile_id", ["x", 7, None, "z" * 36])
 def test_a_bot_for_a_malformed_profile_id_stays_invalid_input(rig: Rig, profile_id: object) -> None:
-    """`profile_asks` passes an id that names nothing, so `bots.create` refuses it as before."""
+    """Refused before anything is held, as `bots.create` refuses it."""
     assert rig.bots is not None
     body = {
         "bot_id": ident(),
