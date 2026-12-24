@@ -131,7 +131,7 @@ Set up models and connections in **Settings › Providers**.
 ## The viki-agent command in chats
 
 A chat you opened in the VIKI Agent window can run its own `viki-agent` command to read and
-change settings, routines and Bots, to read, start or cancel the dictation install, and to read a
+change settings, routines, Bots and Bot profiles, to read, start or cancel the dictation install, and to read a
 trusted project's open GitHub issues and its branch's pull request, checks and review comments
 ([GitHub issues and pull requests](#github-issues-and-pull-requests)).
 
@@ -158,17 +158,29 @@ trusted project's open GitHub issues and its branch's pull request, checks and r
 - **Apply:** changing how the window looks, its layout, the code editor, a Bot's color or icon,
   or read-aloud speed and voice takes effect at once, and so does starting or cancelling a
   dictation install (`viki-agent dictation install` downloads the same pinned files as
-  **Install dictation**). Every other setting, and turning on a
-  routine the chat didn't add, waits for your **Apply** in the window; that Apply route accepts only the window's own
-  token, never a chat's. **Reject**, or leaving it, changes nothing.
+  **Install dictation**). Every other setting waits for your **Apply** in the window, and so do
+  the routine, Bot and profile changes listed under **Routines and Bots** and **Bot profiles**
+  below. The Apply route accepts only the window's own token, never a chat's. **Reject**, or
+  leaving it, changes nothing.
 - **What Apply shows:** the whole change: a setting's current and new value (for a reset, the
-  value it discards), a routine's schedule, profile, vault and whole prompt. A routine a chat adds shows there as a
-  card when it is added, whether or not it is turned on, with its schedule, profile, vault,
-  whether it runs as the Bot and its whole prompt, and buttons **Pause**, **Remove** (archives
-  it, and can't be undone) and **Dismiss**. The window keeps the 32 newest cards. Each long value
-  shows in its own scrolling box, with any hidden or text-reordering character written out as its
-  code, for example `<U+202E>`. A setting value longer than `agent_api.py`'s `REVIEW_CHARS` is refused
-  rather than held cut short.
+  value it discards), a routine's schedule, profile, vault and whole prompt, or each changed field
+  of a routine or profile with its current and new value. A Bot's card shows its instructions and
+  MCP servers, and a profile edit names the Bots and routines it reaches. **Apply** is refused if
+  what it changes moved since the card: the setting's own value; the routine's text, or for an edit,
+  a delete or a turn-on its state too; the profile's text, or the Bots and routines a profile edit reaches;
+  the profile's text or the list of its routines, for a new Bot; or the Bot's own record, for its
+  delete. It doesn't compare everything: deleting a Bot pauses every routine the Bot has by then,
+  one added after the card included, and a new Bot takes its profile's routines with the prompts
+  they have by then. A routine a
+  chat adds shows there as a card when it is added, whether or not it is turned on, with its
+  schedule, profile, vault, whether it runs as the Bot and its whole prompt, and buttons
+  **Pause**, **Remove** (archives it, and can't be undone) and **Dismiss**. A routine's edit or
+  pause, a profile's create or edit and a new Bot, made at once, show as cards too, with **Pause**
+  on a routine's. A setting changed at once shows no card. The window keeps 32 of these cards and
+  drops the oldest one that isn't for an added routine first. Each long value shows in its own scrolling box, with any hidden or
+  text-reordering character written out as its code, for example `<U+202E>`. A setting value
+  longer than `agent_api.py`'s `REVIEW_CHARS`, or a routine, Bot or profile change over
+  `agent_manage.py`'s `MAX_SUMMARY`, is refused rather than held cut short.
 - **Worktrees:** the same command lists projects and worktrees and makes, labels, pins, finishes
   and restores a worktree in the work home (`viki-agent worktree`; see
   [Worktrees a chat makes in the work home](using-the-app.md#worktrees-a-chat-makes-in-the-work-home)).
@@ -245,8 +257,8 @@ trusted project's open GitHub issues and its branch's pull request, checks and r
     from list** does not wait either, and deletes that scratch folder.
 - **Routines and Bots:** a routine run, a test run included, gets its profile's MCP servers, its
   pinned permission mode (a test run uses the pin) and, for a Bot's profile, that Bot's identity,
-  recall, write fence and MCP gate. So a chat adds, tests and turns on a routine by itself only
-  for a profile with no MCP servers and no pinned permission mode that skips
+  recall, write fence and MCP gate. So a chat adds a routine, and tests and turns it on by itself,
+  only for a profile with no MCP servers and no pinned permission mode that skips
   asking (**Accept edits** or **Auto**; **Default**, **Manual** and **Plan** are allowed, and a
   profile with no pin runs in the **Claude Code permissions** setting, as a new chat does, which
   can be **Auto**) or for
@@ -255,12 +267,31 @@ trusted project's open GitHub issues and its branch's pull request, checks and r
   MCP gate. Each routine a chat adds shows in the Apply list as a card with **Pause**, **Remove**
   and **Dismiss**; **Pause** pauses the routine if it is on and, either way, stops the chat from
   running it or turning it on: that waits for your **Apply**. After a reload the card can't
-  always confirm the pause; it then keeps **Pause** available. A chat tests only a routine it added itself since VIKI Agent last started (a
-  resumed chat keeps its own); turning on any other routine, or one it added before a restart,
-  waits for your **Apply**. A chat creates a Bot only for a profile that runs no routine, has no
-  MCP servers and pins no permission mode that skips asking. Anything else is refused with a fix
-  that sends the chat to you (`agent_api.py`'s `add_routine`, `run_routine` and `create_bot`).
+  always confirm the pause; it then keeps **Pause** available. A chat tests and turns on at once
+  only a routine it added itself since VIKI Agent last started (a resumed chat keeps its own);
+  testing or turning on any other routine waits for your **Apply**. A chat shows any routine,
+  its whole prompt included, and pauses it at once. An edit of only its name, purpose or schedule
+  acts at once, except turning a manual routine into a scheduled one or changing its start or end
+  date, which could start an expired routine again. Any other edit waits for
+  **Apply**, unless the chat added the routine, it isn't paused or stopped, and the chat could
+  still test it. A chat can't move a routine to another profile or vault. Deleting a routine or a
+  Bot always waits for **Apply**. A chat creates a Bot at once only for a profile that runs no
+  routine, has no MCP servers, pins no permission mode that skips asking, uses no model
+  connection and was not written by a chat; any other waits for **Apply**, with the instructions
+  on the card (`agent_api.py`'s `edit_routine`, `run_routine`, `create_bot` and `delete_bot`).
   The Routines and Agents screens themselves are unchanged.
+- **Bot profiles:** a chat shows any profile, its instructions included. A profile's text reaches
+  the prompt of every Bot of its vault, and a Bot can run cards without asking. So a chat creates
+  a profile at once only if it has no MCP servers, pins no **Accept edits** or **Auto** and uses no
+  model connection, and edits one at once only if that also holds before and after and no Bot and
+  no routine that isn't archived uses it. Every other create or edit, a rename included, waits for
+  **Apply**, and so does one that would give a profile a core team seat's name, such as Engineer,
+  or change a seat's own profile, because the window makes that seat's Bot from it. A profile a
+  chat made, or changed at once, is marked as a chat's, and so is a duplicate of it, so a chat's
+  request for a Bot on it waits for **Apply**, also after a restart. An edit you applied adds no
+  mark. A chat names only the fields of the profile's name,
+  purpose, color, shape, instructions, model, effort, permission mode and MCP servers: it can't
+  change allowed folders, denied tools, memory or limits, or give a server a key.
 - **If it doesn't answer:** a command that times out exits with code 4, and its JSON error code
   `no_reply` means the request may already have gone through; its own guidance checks `status`
   before running anything again rather than assuming nothing happened.
