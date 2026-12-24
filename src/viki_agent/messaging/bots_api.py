@@ -183,6 +183,24 @@ def _preview(value: object, bot: dict[str, Any]) -> tuple[dict[str, Any], int]:
     return value, 200
 
 
+async def delete_bot(
+    service: BotService,
+    bot_id: str,
+    expected_state_revision: int,
+    *,
+    revoke: Callable[[str], None],
+    wake: Callable[[], None],
+    released: Callable[[], None],
+) -> dict[str, Any]:
+    """Delete a Bot as the window does; the caller holds the admission lock. Delivery is revoked
+    first, even when the revision turns out stale."""
+    revoke(bot_id)
+    result = await storage_call(lambda: service.remove(bot_id, expected_state_revision))
+    wake()
+    released()
+    return result
+
+
 def bot_routes(
     service: BotService,
     *,
@@ -334,10 +352,9 @@ def bot_routes(
             if request.method == "DELETE" and action is None:
                 raw = _keys(value, {"expected_state_revision"})
                 expected = _revision(raw["expected_state_revision"])
-                revoke(bot_id)
-                result = await storage_call(lambda: service.remove(bot_id, expected))
-                wake()
-                released()
+                result = await delete_bot(
+                    service, bot_id, expected, revoke=revoke, wake=wake, released=released
+                )
                 return _response(result, budget=MAX_RESPONSE)
             if action == "card-run":
                 raw = _keys(value, {"session_id", "ref", "kind", "thread_id", "review_key"})
