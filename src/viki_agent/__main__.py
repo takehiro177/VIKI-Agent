@@ -50,6 +50,7 @@ from viki_agent.catalog import Catalog
 from viki_agent.compiled import COMPILED, INSTALL_DIR
 from viki_agent.domain import ActiveWorkspace, Workspace
 from viki_agent.drivers.claude.driver import DriverConfig
+from viki_agent.drivers.roster import PROVIDERS
 from viki_agent.llm.magpie import Magpie
 from viki_agent.session import SessionManager
 from viki_agent.state import AppState, user_defaults
@@ -1349,10 +1350,9 @@ def _denied_roots(
             [
                 cfg.data_dir,
                 # `~/.claude` stays a provider home when CLAUDE_CONFIG_DIR moves `claude_home`.
-                Path.home() / ".claude",
+                *(Path.home() / record.home for record in PROVIDERS),
                 cfg.claude_home,
                 *claude_homes,
-                Path.home() / ".codex",
                 # The working directory this launch actually serves. A `VIKI_VAULT` override of
                 # an unregistered folder is an ephemeral workspace and never a row, so the
                 # listing below cannot see it — and without this an export could be written

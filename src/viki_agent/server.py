@@ -46,7 +46,7 @@ import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, assert_never
 
 import anyio
 from anyio.to_thread import run_sync
@@ -192,6 +192,7 @@ from viki_agent.drivers.base import StartError, StartFacts
 from viki_agent.drivers.claude.control import EFFORTS, PERMISSION_MODES, Launch
 from viki_agent.drivers.codex import CODEX_MODES, DEFAULT_CODEX_MODE
 from viki_agent.drivers.codex.transport import valid_reasoning_effort
+from viki_agent.drivers.provider import CHAT_AGENTS
 from viki_agent.events import ModelOption, OtherSession, SessionStarted, VaultSessions
 from viki_agent.llm.api import connection_routes
 from viki_agent.llm.connections import PREFIX, Connections
@@ -461,7 +462,7 @@ def _valid_field(name: str, value: Any) -> bool:
     if name in {"allow", "existing_only"}:
         return isinstance(value, bool)
     if name == "provider":
-        return value in events.CHAT_AGENTS
+        return value in CHAT_AGENTS
     if name == "expected_effort":
         return valid_reasoning_effort(value)
     if name == "ui":  # a window's nonce, as `window_host.WindowHost.spawn` records it
@@ -2316,6 +2317,8 @@ def create_app(
                 mode=mode,
             )
             return _attach_codex(binding)
+        if provider not in (None, "claude"):
+            assert_never(provider)
         if exists:
             return manager.open(session_id, profile=False, agent_cli=True)
         if labelled:

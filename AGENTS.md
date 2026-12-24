@@ -553,9 +553,11 @@ route or control only once it is implemented and tested. The read and wire contr
   automatic turn retries (a Kanban card's one retry and an Ops delivery are fresh card starts, as
   an automatic first start is, and neither follows a run its owner stopped; the browser
   WebSocket's reconnect backoff is the one exception). No
-  driver registry or plugin loader; the terminal agent list (`code/terminal_roster.py` `AGENTS`)
-  is static data in the source, not read from disk or settings. A control that is not
-  implemented must not claim a completed operation. Voice is optional.
+  plugin loader or dynamic driver registry: the chat providers (`drivers/roster.py`, and
+  `CHAT_CAPABILITIES` in `frontend/src/state/chatAgents.ts`) and the terminal agent list
+  (`code/terminal_roster.py` `AGENTS`) are static data in the source, not read from disk or
+  settings. A control that is not implemented must not claim a completed operation. Voice is
+  optional.
 
 ## Repository rules
 
@@ -681,6 +683,10 @@ For every change:
   them. Never use `--no-verify`.
 - Only the complexity the task needs: no speculative options, layers or helpers used once.
   Small functions, names that say what things are, comments that say why.
+- A chat feature answers for every provider. Add a field to the provider table
+  (`drivers/provider.py` on the server, `CHAT_CAPABILITIES` in the window) and read it; do not
+  compare with a provider's name outside that provider's folder.
+  `tests/test_provider_seams.py` holds how many such comparisons each file has left.
 - Tests inject timers and never sleep, except to poll real OS state in process tests. A wait for
   something that must happen uses a hang guard of at least 30 s (`HANG_GUARD_S = 30` in Python,
   `HANG_GUARD_MS` in `frontend/src/testing/hangGuard.ts`) and no shorter timeout of its own; a

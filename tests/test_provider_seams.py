@@ -1,0 +1,195 @@
+"""Chat providers are added in one place: `drivers/roster.py` and the window's table.
+
+Code outside a provider's folder asks the table what a provider can do. It does not compare
+against a provider's name, where a third provider would silently take the last branch.
+"""
+
+from __future__ import annotations
+
+import re
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any, cast, get_args
+
+import pytest
+
+from viki_agent import __main__ as launcher
+from viki_agent import config, workspaces
+from viki_agent.code import git_guard, outside_worktrees
+from viki_agent.conversations import artifacts
+from viki_agent.drivers import roster
+from viki_agent.drivers.provider import CHAT_AGENTS, AgentProvider, Provider
+from viki_agent.vaults import vault
+
+REPO = Path(__file__).resolve().parents[1]
+
+# A comparison with a provider's name: `== "codex"`, `!== "claude"`, `in ("claude", "codex")`.
+COMPARISON = re.compile(r"""(?:[!=]==?|\bin|\bnot in)\s*\(?["'](?:claude|codex)["']""")
+
+# How many such comparisons each file still holds. A number may only go down: a new chat feature
+# adds a field to the provider table instead, and every provider answers it there. Some of these
+# stay for good, because the thing they name exists for one provider only (Claude Code's own
+# catalog, its model connections, unattended routines).
+HELD = {
+    "frontend/src/App.tsx": 13,
+    "frontend/src/clients/conversations/inventoryApi.ts": 3,
+    "frontend/src/clients/media/assetsApi.ts": 1,
+    "frontend/src/clients/profiles/nativeAssetsApi.ts": 3,
+    "frontend/src/clients/profiles/profileLaunchApi.ts": 2,
+    "frontend/src/clients/profiles/providerCatalogCache.ts": 1,
+    "frontend/src/components/AgentMark/AgentMark.tsx": 1,
+    "frontend/src/components/Bots/BotAgent.tsx": 1,
+    "frontend/src/components/Bots/BotThreads.tsx": 1,
+    "frontend/src/components/Capabilities/InventoryCapabilities.tsx": 3,
+    "frontend/src/components/Composer/Composer.tsx": 1,
+    "frontend/src/components/Composer/ExcerptChips.tsx": 2,
+    "frontend/src/components/Composer/useSlashSkills.ts": 1,
+    "frontend/src/components/Conversation/Conversation.tsx": 1,
+    "frontend/src/components/Onboarding/OnboardingView.tsx": 1,
+    "frontend/src/components/Profiles/ProfileSessionReview.tsx": 1,
+    "frontend/src/components/Profiles/ProfilesView.tsx": 7,
+    "frontend/src/components/RightRail/ChatHome.tsx": 1,
+    "frontend/src/components/RightRail/SkillsSummary.tsx": 2,
+    "frontend/src/components/Settings/ClaudeBotFields.tsx": 3,
+    "frontend/src/components/Settings/ModelConnectionsPanel.tsx": 3,
+    "frontend/src/state/botThreads.ts": 1,
+    "frontend/src/state/chatAgents.ts": 2,
+    "frontend/src/state/chatHandoff.ts": 2,
+    "frontend/src/state/decisions.ts": 1,
+    "frontend/src/state/sessionOrganization.ts": 1,
+    "frontend/src/state/sessionReducer.ts": 4,
+    "frontend/src/state/socket.ts": 1,
+    "frontend/src/state/store.ts": 2,
+    "frontend/src/state/viki.ts": 1,
+    "src/viki_agent/automation/routines.py": 1,
+    "src/viki_agent/code/outside_worktrees.py": 1,
+    "src/viki_agent/code/worker_chats.py": 1,
+    "src/viki_agent/conversations/inventory_api.py": 2,
+    "src/viki_agent/conversations/stream_state.py": 1,
+    "src/viki_agent/events.py": 1,
+    "src/viki_agent/llm/api.py": 1,
+    "src/viki_agent/profiles/mcp_config.py": 1,
+    "src/viki_agent/profiles/native_assets_api.py": 1,
+    "src/viki_agent/profiles/profile_document.py": 2,
+    "src/viki_agent/profiles/profile_launch.py": 14,
+    "src/viki_agent/server.py": 13,
+    "src/viki_agent/session.py": 12,
+    "src/viki_agent/storage.py": 1,
+}
+
+# A provider this app does not have, to prove a list reads the table.
+SAMPLE = Provider(id="codex", home=".sample-agent", worker_modes=None)
+
+
+def _sources() -> list[Path]:
+    backend = REPO / "src" / "viki_agent"
+    files = [
+        path
+        for path in backend.rglob("*.py")
+        if path.relative_to(backend).parts[0] not in {"drivers", "resources"}
+    ]
+    window = REPO / "frontend" / "src"
+    for pattern in ("*.ts", "*.tsx"):
+        files += [
+            path
+            for path in window.rglob(pattern)
+            if ".test." not in path.name
+            and not path.stem.endswith("Harness")
+            and path.name != "testShell.ts"
+            and path.relative_to(window).parts[0] != "accept"
+        ]
+    return sorted(files)
+
+
+def test_no_file_gains_a_comparison_with_a_provider_name() -> None:
+    found = {
+        path.relative_to(REPO).as_posix(): len(COMPARISON.findall(path.read_text(encoding="utf-8")))
+        for path in _sources()
+    }
+    grown = {name: count for name, count in found.items() if count > HELD.get(name, 0)}
+    assert not grown, (
+        f"new comparisons with a provider's name: {grown}. Add a field to the provider table "
+        "(drivers/provider.py, or CHAT_CAPABILITIES in state/chatAgents.ts) and read it, so "
+        "that every provider answers. If the feature exists for one provider only, raise the "
+        "file's number in HELD and say why in the pull request."
+    )
+
+
+def test_the_comparison_pattern_matches_what_it_should() -> None:
+    for text in ('agent === "codex"', "runtime != 'claude'", 'x not in ("claude", "codex")'):
+        assert COMPARISON.search(text), text
+    for text in ('provider="codex"', 'case "codex":', '"claude": claude'):
+        assert not COMPARISON.search(text), text
+
+
+def test_the_table_holds_every_provider_once() -> None:
+    assert get_args(AgentProvider) == CHAT_AGENTS
+    assert tuple(record.id for record in roster.PROVIDERS) == CHAT_AGENTS
+    assert len({record.home for record in roster.PROVIDERS}) == len(CHAT_AGENTS)
+
+
+def test_an_unknown_provider_is_refused_never_run_as_claude() -> None:
+    with pytest.raises(AssertionError):
+        roster.provider("antigravity")  # pyright: ignore[reportArgumentType]
+
+
+def test_both_sides_name_the_same_providers() -> None:
+    protocol = (REPO / "frontend/src/protocol.ts").read_text(encoding="utf-8")
+    union = re.search(r"export type AgentProvider = ([^;]+);", protocol)
+    assert union and tuple(re.findall(r'"(\w+)"', union.group(1))) == CHAT_AGENTS
+
+
+def test_only_a_provider_s_folder_spells_its_home() -> None:
+    """`.claude` is also where a vault keeps skills, so only the other homes can be searched."""
+    others = [record.home for record in roster.PROVIDERS if record.id != "claude"]
+    hits = [
+        path.relative_to(REPO).as_posix()
+        for path in _sources()
+        if path.suffix == ".py"
+        and any(f'"{home}"' in path.read_text(encoding="utf-8") for home in others)
+    ]
+    assert not hits, f"read the home from drivers/roster.py: {hits}"
+
+
+@pytest.mark.parametrize("record", roster.PROVIDERS, ids=lambda record: record.id)
+def test_every_fixed_list_protects_each_provider_home(record: Provider) -> None:
+    assert record.home in vault.EXCLUDED_DIRS
+    assert f"{record.home}/" in workspaces.CODE_EDITOR_REFUSES
+    assert artifacts._private(record.home)
+    assert f"{record.id}_home" in outside_worktrees._PROTECTED
+    assert record.home in git_guard.PROVIDER_HOMES
+
+
+def test_the_deny_set_reads_the_table(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.setattr(workspaces, "PROVIDERS", (*roster.PROVIDERS, SAMPLE))
+    denied = workspaces.denied_roots(
+        {}, data_dir=tmp_path / "data", home=tmp_path, install=tmp_path / "app"
+    )
+    keys = {entry.key for entry in denied}
+    for home in (".claude", ".codex", SAMPLE.home):
+        assert workspaces.root_key(tmp_path / home) in keys
+
+
+def test_the_data_folder_stays_out_of_every_provider_home(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(config, "PROVIDERS", (*roster.PROVIDERS, SAMPLE))
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    for home in (".claude", ".codex", SAMPLE.home):
+        with pytest.raises(config.ConfigError):
+            config.admit_data_dir(tmp_path / home / "state", {})
+    assert config.admit_data_dir(tmp_path / "elsewhere", {}) == tmp_path / "elsewhere"
+
+
+def test_exports_and_restores_stay_out_of_every_provider_home(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(launcher, "PROVIDERS", (*roster.PROVIDERS, SAMPLE))
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    places = SimpleNamespace(list=lambda kind="vault": [], protected_places=lambda: [])
+    roots = launcher._denied_roots(
+        cast(Any, SimpleNamespace(data_dir=tmp_path / "data", claude_home=tmp_path / "moved")),
+        cast(Any, places),
+        cast(Any, SimpleNamespace(cwd=tmp_path / "vault")),
+    )
+    assert {tmp_path / home for home in (".claude", ".codex", SAMPLE.home)} <= set(roots())
