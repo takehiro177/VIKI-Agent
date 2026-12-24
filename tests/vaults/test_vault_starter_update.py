@@ -124,7 +124,7 @@ assert len(HISTORY.versions[7][NEW_SKILL]) == 2
 # changed after v7, AGENTS.md aside (only its version-number line changed, and its rules compare
 # version-insensitively). v9 added the viki-agent skill's dictation commands; v10 changed
 # /kanban's step 2; v23 added the card template's `## Request` section. V25 adds the
-# weekly starter check. V28 keeps decisions as notes: the skills, agents and templates below
+# weekly starter check. V29 keeps decisions as notes: the skills, agents and templates below
 # look for them, draft them or link them.
 CHANGED_SINCE_V7 = frozenset(
     target
@@ -153,7 +153,7 @@ assert {
     "_templates/weekly.md",
 } == CHANGED_SINCE_V7
 
-# Files that ship only after v7, which the plan offers to add: V28's skill and template.
+# Files that ship only after v7, which the plan offers to add: V29's skill and template.
 ADDED_SINCE_V7 = frozenset(
     target for target in starter.MANAGED if target not in HISTORY.versions[7]
 )

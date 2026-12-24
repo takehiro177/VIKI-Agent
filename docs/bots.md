@@ -62,7 +62,7 @@ Chief's profile and `/kanban` guide this choice. Chief writes the card in the va
 If you [share a vault through Git](using-the-app.md#share-a-vault-through-git), agree on
 one computer to run the cards. Each copy has its own run history. Include the note's path
 in the request so the specialist knows where to find the decision. With the `/kanban` skill from
-starter 28, a seat also looks in `decisions/` itself. See
+starter 29, a seat also looks in `decisions/` itself. See
 [What a Bot reads](#what-a-bot-reads).
 
 ### From a card to automatic work
@@ -1801,7 +1801,7 @@ a vault whose Kanban doesn't save to VIKI Agent. A
 send-back after a FAIL tells the Bot that a failed item it already met gets proof under the item
 and one question to you, not a change. The `/kanban` skill and the card template (`## Request`
 and the new Handoff field) come with starter 23, passing a card on and asking a seat for a
-part come with starter 24, and looking up and recording decisions come with starter 28. All
+part come with starter 24, and looking up and recording decisions come with starter 29. All
 three reach an older vault through starter updates, as **Starter updates** in
 [Using the app](using-the-app.md) describes.
 

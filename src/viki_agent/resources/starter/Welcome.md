@@ -1,7 +1,6 @@
 # Welcome
 
-<<<<<<< HEAD
-This vault was set up from the VIKI starter v28. It is one place for what your organization knows, what it decided and why, so no person, chat or Bot has to ask the same question twice. A vault for one person works the same way.
+This vault was set up from the VIKI starter v29. It is one place for what your organization knows, what it decided and why, so no person, chat or Bot has to ask the same question twice. A vault for one person works the same way.
 
 The assistant `{{viki.assistant_name}}` reads `AGENTS.md` and `.claude/` when a chat starts here.
 
@@ -11,9 +10,6 @@ The assistant `{{viki.assistant_name}}` reads `AGENTS.md` and `.claude/` when a 
 3. **Bring in what you already have.** Ask /decide to collect the decisions behind an existing project, or give /learn a document. You accept or drop each draft decision.
 4. **Let VIKI start work.** On the Decision page, turn on Proactive VIKI and choose what it may start. When you want the Bots on something, ask Chief for the outcome.
 5. **Share it.** Keep this folder in a private Git repository. People pull, commit and push, so a decision one of them made reaches everyone.
-=======
-This vault was set up from the VIKI starter v28. The assistant `{{viki.assistant_name}}` reads `AGENTS.md` and `.claude/` when a chat starts here.
->>>>>>> 58f82d36dff0f2483b57b88648f3831c0ce552c1
 
 ## What is here
 - `AGENTS.md`: the persona between its markers, plus the rules. Change the persona in Settings › Instructions and Persona, by hand, or by asking `{{viki.assistant_name}}`.

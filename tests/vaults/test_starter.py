@@ -592,7 +592,7 @@ def test_agents_md_puts_decisions_first(rendered: dict[str, str]) -> None:
     assert retrieval.lstrip().startswith("1. **Decisions first**")
 
 
-# The rules about decisions that starter 28 promises, word for word, so that dropping one or turning
+# The rules about decisions that starter 29 promises, word for word, so that dropping one or turning
 # it around fails a test. They say who decides, when to follow, ask or replace, and that a decision
 # permits nothing. Any other change of a starter file is `starter-history.json`'s to notice.
 DECISION_RULES: dict[str, tuple[str, ...]] = {
