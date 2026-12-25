@@ -1785,7 +1785,8 @@ For a dependency, repository workflow file or private text, inspect the change b
 choosing **Let it land**. This releases the displayed hold for that commit only. The app
 recognizes common dependency files by name, so a project with an unusual one should not rely on
 this hold alone.
-A hold that lasts 24 hours appears under **Needs you**. A failed check returns
+**Let it land** also appears after GitHub refused a merge. A hold shows on the card at once, and
+after 24 hours under **Needs you**. A failed check returns
 to the author with the name of the check when the service reports it.
 
 The app checks the merged base and asks the author to record the pull request under
@@ -1803,20 +1804,25 @@ restored commit. The previous worktree stays available for inspection and counts
 toward the worktree limit. The repair that follows such a rollback may start without a new
 approval from you. See [Security](security.md#pull-request-writes-from-the-window).
 
-**When a merge pauses.** The card shows one of these under its verdict.
+**When a merge pauses.** The card shows one of these under its verdict, with the next step. A
+pause that needs you shows on the card at once. After 24 hours it also appears under **Needs
+you**.
 
-| What you see | Why | What moves it on |
+| What you see | Why | What the card says to do |
 | --- | --- | --- |
-| GitHub's checks are running | GitHub checks are still running | VIKI Agent continues by itself |
-| GitHub refused the merge | GitHub did not run the merge | Fix the reason on GitHub or in the project, then choose **Let it land**, or merge it on GitHub. VIKI Agent tries a merge at most three times before it waits for you |
-| The pull request can't merge on GitHub yet | A repository rule, such as a required review, blocks the merge | Open the pull request on GitHub and clear what blocks it. You can also merge there; VIKI Agent then checks the main branch |
-| Held for changes under .github/, for dependency changes, or for private files or text | The change touches `.github/`, dependencies or private text | Inspect it, then choose **Let it land** |
-| The project's check hasn't passed on its main branch | Your command fails on the main branch after the merge | Repair the main branch. VIKI Agent checks it again by itself. When your command passes, the project resumes. The card finishes if its change is still there, and goes back if not |
-| Waiting for another card's merge in this project | Another card is still merging or holds the project | It continues when that card is settled |
-| The project's GitHub repository or main branch changed | The remote or branch is not the one the merge began with | Point the project back to the repository and branch it had when the merge began |
-| This project has no proof command | No proof command is saved | Save one, or choose **Publish** and merge on GitHub |
-| Automatic merge is off | **Bots work on their own** was turned off | Turn it on again, or choose **Publish** |
-| Merged, but the main branch wasn't checked after it | Automatic work was off, or the command removed, before a merge was settled | Check the main branch, then choose **Approve** |
+| GitHub's checks are running | The pull request's checks haven't finished | VIKI Agent continues by itself. |
+| Merged. Checking the project's main branch | Your command is running on the merged branch, or the branch can't be read yet and VIKI Agent tries again | VIKI Agent continues by itself. |
+| GitHub refused the merge | GitHub did not run the merge. VIKI Agent tries at most three times | Fix the reason on GitHub or in the project, then choose Let it land. You can also merge it on GitHub. |
+| The pull request can't merge on GitHub yet | A repository rule, such as a required review, blocks it | Open the pull request on GitHub and clear what blocks it. |
+| Held for changes under .github/ | The change touches `.github/` | Review the change, then choose Let it land. |
+| Held for dependency changes | The change touches a dependency file | Review the change, then choose Let it land. |
+| Held for private files or text. Check the diff before allowing publication. | The change holds private files or text | Review the change, then choose Let it land. |
+| The project's check hasn't passed on its main branch | Your command failed on the main branch after the merge | VIKI Agent checks it again by itself and resumes once it passes. Repair the branch. The card then finishes if its change is still there, and goes back if not. |
+| Waiting for another card's merge in this project | Another card's merge is not settled. The line names the card when it can | VIKI Agent continues by itself. |
+| The project's GitHub repository or main branch changed | It is not the one the merge began with | Point the project back to the repository and branch it had when the merge began. |
+| This project has no proof command | No command is saved | Add one in Project settings, or choose Publish. |
+| Automatic merge is off | **Bots work on their own** is off | Turn on Bots work on their own in Project settings, or choose Publish. |
+| Merged, but the main branch wasn't checked after it | Automatic work was switched off before the merge was settled | Check the main branch, then choose Approve to finish. |
 
 **Stop all** pauses landing for one check interval only. To switch it off for good, choose
 **Remove proof command** or turn off **Bots work on their own**. You can change the command or

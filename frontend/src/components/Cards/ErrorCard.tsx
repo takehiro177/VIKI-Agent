@@ -1,8 +1,8 @@
 /** Session errors use fixed copy for known codes and the server message for unknown codes.
  * Rate-limit cards distinguish rejected turns from warnings and format reset times locally.
  * Server-provided messages render as text. */
-import type { ReactElement } from "react";
-import { t } from "../../i18n/t";
+import { Children, type ReactElement, type ReactNode } from "react";
+import { t, tf } from "../../i18n/t";
 import type { ErrorCode, ErrorData, RateLimitData } from "../../protocol";
 import "./Cards.css"; // .card-head, .card-actions, reused rather than a second copy
 import "./Errors.css";
@@ -87,6 +87,12 @@ export function ErrorCard({ data, codex, onRetry, onRaiseLimit }: ErrorCardProps
 
 export interface RateLimitCardProps {
   data: RateLimitData;
+  /** The chat's agent, named in the title of a rejected limit. */
+  agent?: string;
+  /** The limit stopped the last reply. */
+  stopped?: boolean;
+  /** The buttons to go on with another agent. */
+  children?: ReactNode;
 }
 
 /** "HH:MM" in the viewer's own local timezone — the same reading a person glancing at their
@@ -100,7 +106,7 @@ export interface RateLimitCardProps {
  * screen after midnight wearing the label it was given then. That only ages into an
  * over-statement, a bare clock time whose reset has already passed, and never back into the
  * failure fixed here, because a reset on another day always carries its date. */
-function formatResetTime(epochMs: number, nowMs: number): string {
+export function formatResetTime(epochMs: number, nowMs: number): string {
   const at = new Date(epochMs);
   const now = new Date(nowMs);
   const pad = (n: number) => String(n).padStart(2, "0");
@@ -112,7 +118,18 @@ function formatResetTime(epochMs: number, nowMs: number): string {
   return sameDay ? clock : `${at.getMonth() + 1}/${at.getDate()} ${clock}`;
 }
 
-export function RateLimitCard({ data }: RateLimitCardProps): ReactElement {
+/** Limits of one model: the agent's other models still run. */
+const ONE_MODEL: Partial<Record<string, string>> = {
+  seven_day_opus: "Opus",
+  seven_day_sonnet: "Sonnet",
+};
+
+export function RateLimitCard({
+  data,
+  agent,
+  stopped,
+  children,
+}: RateLimitCardProps): ReactElement {
   const refused = data.status === "rejected";
   const resets = data.resets_at
     ? `Usage resets at ${formatResetTime(data.resets_at * 1000, Date.now())}.`
@@ -120,15 +137,24 @@ export function RateLimitCard({ data }: RateLimitCardProps): ReactElement {
   const line =
     resets ||
     (refused ? "Wait a while, then send again." : "You can continue, but the limit is near.");
+  const model = ONE_MODEL[data.kind];
+  const title = !refused
+    ? "Approaching the usage limit"
+    : agent
+      ? model
+        ? tf("chat.agent.limit.title_model", { agent, model })
+        : tf("chat.agent.limit.title", { agent })
+      : "Usage limit reached";
   return (
     <div className={refused ? "error-card" : "error-card notice"}>
       <div className="card-head">
         <span className="chip dim">{refused ? "Error" : "Notice"}</span>
       </div>
-      <div className="error-title jp">
-        {refused ? "Usage limit reached" : "Approaching the usage limit"}
+      <div className="error-title jp">{title}</div>
+      <div className="error-line jp">
+        {stopped ? `${line} ${t("chat.agent.limit.kept")}` : line}
       </div>
-      <div className="error-line jp">{line}</div>
+      {Children.toArray(children).length ? <div className="card-actions jp">{children}</div> : null}
     </div>
   );
 }

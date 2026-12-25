@@ -198,6 +198,7 @@ separately. A refusal for one category leaves any completed resets in effect.
 - **Settings** removes saved model connections and their API keys and resets other preferences
   to their defaults. It keeps permission modes, Never send rules, the send level, hidden
   previews, Decision permissions and limits, and paused routines. It also keeps Bot task limits,
+  the daily run limit,
   automatic learning and project choices, the vaults where Bots ask first, and disabled MCP
   servers.
 - **Send history** removes affected Bot thread groupings and releases the Bot worktree of

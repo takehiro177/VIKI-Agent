@@ -325,6 +325,12 @@ _PLAN_DONE = {
     ),
     "overdue_tasks": "one plan for approval, or one line saying you cannot tell",
 }
+# What a plan's how line adds, but for a look's and a second look's: a plan that would go against
+# a recorded decision says so instead of going around it.
+_FOLLOW_DECISIONS = (
+    " If this folder has a decisions folder, follow the accepted decisions in it that fit, or say "
+    "in the plan which one should change and why."
+)
 # The looks whose waiting plan is a finding (`findings`); they, and the saved plans, are the types
 # whose reconcile and Stop ends go unreported (`_quiet`).
 _FOUND = SECOND_LOOKS + PROJECT_PLANS
@@ -412,7 +418,8 @@ def brief(
     trigger and chat title, its evidence is its vault notes (`_notes`) less those under a Never
     send folder of `held`, and its how line names the kinds in `leave_out`. A project plan's are
     fixed for its type and its evidence is its vault notes, held ones left out too. When given,
-    `allowed_notes` narrows either list to notes that passed the tag check."""
+    `allowed_notes` narrows either list to notes that passed the tag check. The how line of a plan
+    (`prepare`) ends with `_FOLLOW_DECISIONS`, but for a look's and a second look's."""
     if item.candidate in PROJECT_PLANS:
         goal, labels = _PLAN_GOAL[item.candidate], _notes(item, held)
         how, done = _PLAN_HOW[item.candidate], _PLAN_DONE[item.candidate]
@@ -424,6 +431,8 @@ def brief(
     else:
         goal, how, done = _line(item.body.what), _HOW[work], _DONE[work]
         labels = [label for label in map(_line, (e.label for e in item.body.evidence)) if label]
+    if work == "prepare" and item.candidate not in (*LOOK_MISSIONS, *SECOND_LOOKS):
+        how += _FOLLOW_DECISIONS
     if allowed_notes is not None and item.candidate in _FOUND:
         labels = [label for label in labels if label in allowed_notes]
     evidence = "".join(f"\n- {label}" for label in labels[:BRIEF_EVIDENCE]) or " none"

@@ -117,15 +117,19 @@ class Observation:
     (`VaultLookReader.read`) once that read has run. `gather` does not run it: for a vault cycle
     given a `look` reader it leaves `read_look`, that read over the shared scan (None when the scan
     failed) and whether the vault is ordinary, for the engine to run while Vault health is on.
-    Both are None otherwise. `code` is the engine's code-folder read (`CodeHost.read`); `gather`
-    leaves it None. `checks` is the engine's saved-check read (`CheckHost.read`); `gather` leaves
-    it None. `inbox_listed` is the vault's `00-inbox` captures as (ref, modified stamp) pairs, the
-    population and stamps `CaptureService.list` shows: `gather` takes them from the shared scan
-    (no further read) once it succeeded, and leaves them empty otherwise. `inbox` is the engine's
-    inbox-host read (`InboxHost.read`); `gather` leaves it None. `picture` is the engine's picture
-    of the pass (`picture.build_picture`), set just before `detect`; `gather` leaves it None, and so
-    does a picture that failed. `notes` holds all vault-relative note refs from a complete scan,
-    or None when the listing is partial, failed or absent."""
+    Both are None otherwise. `decisions` is the vault's decision notes
+    (`DecisionNotesReader.read`) once that read has run; `gather`, given a `decision_notes` reader,
+    leaves it as `read_decisions` in the same way, whatever the vault's policy, for the engine to
+    run while Decisions is on. `code` is the engine's code-folder read
+    (`CodeHost.read`); `gather` leaves it None. `checks` is the engine's saved-check read
+    (`CheckHost.read`); `gather` leaves it None. `inbox_listed` is the vault's `00-inbox` captures
+    as (ref, modified stamp) pairs, the population and stamps `CaptureService.list` shows: `gather`
+    takes them from the shared scan (no further read) once it succeeded, and leaves them empty
+    otherwise. `inbox` is the engine's inbox-host read (`InboxHost.read`); `gather` leaves it None.
+    `picture` is the engine's picture of the pass (`picture.build_picture`), set just before
+    `detect`; `gather` leaves it None, and so does a picture that failed. `notes` holds all
+    vault-relative note refs from a complete scan, or None when the listing is partial, failed or
+    absent."""
 
     scope: str
     kind: str
@@ -144,6 +148,10 @@ class Observation:
     policy: str | None = "ordinary"
     look: contracts.VaultLook | None = None
     read_look: Callable[[], contracts.VaultLook] | None = field(
+        default=None, compare=False, repr=False
+    )
+    decisions: contracts.DecisionNotes | None = None
+    read_decisions: Callable[[], contracts.DecisionNotes] | None = field(
         default=None, compare=False, repr=False
     )
     code: contracts.CodeLook | None = None
@@ -185,6 +193,7 @@ def gather(
     *,
     catalog: Callable[[str], NativeAssetCatalog] | None = None,
     look: Callable[[str, ScanResult | None, bool], contracts.VaultLook] | None = None,
+    decision_notes: Callable[[str], contracts.DecisionNotes] | None = None,
 ) -> Observation:
     """This cycle's `Observation`. Blocking reads go only through `reader` (one scan shared by
     `read_vault_facts`, `read_goals`, Kanban and the deferred change and Look reads)
@@ -205,9 +214,11 @@ def gather(
     vault's policy first (`_policy`) and appends "policy_unknown" when it cannot. `look`
     (`VaultLookReader.read`) is never called here: a vault cycle given one leaves
     `Observation.read_look`, that read over the shared scan (None when it failed) and whether the
-    policy is "ordinary" (the memory part), for the cycle to run in a worker thread. A vault
-    cycle whose shared scan succeeded also lists the inbox from it (`Observation.inbox_listed`),
-    which costs no read."""
+    policy is "ordinary" (the memory part), for the cycle to run in a worker thread.
+    `decision_notes` (`DecisionNotesReader.read`) is left the same way, as
+    `Observation.read_decisions`; it lists its folder itself, so it needs no scan. A vault cycle
+    whose shared scan succeeded also lists the inbox from it (`Observation.inbox_listed`), which
+    costs no read."""
     try:
         active = workspaces.resolve_active()
         scope = active.workspace.workspace_id
@@ -228,6 +239,7 @@ def gather(
     kanban_read: KanbanRead | None = None
     policy: str | None = None
     pending_look: Callable[[], contracts.VaultLook] | None = None
+    pending_decisions: Callable[[], contracts.DecisionNotes] | None = None
     inbox_listed: tuple[tuple[str, str], ...] = ()
     notes: frozenset[str] | None = None
     failures: list[str] = []
@@ -263,6 +275,8 @@ def gather(
                     failures.append("kanban_partial")
         if look is not None:
             pending_look = functools.partial(look, scope, scan, policy == "ordinary")
+        if decision_notes is not None:
+            pending_decisions = functools.partial(decision_notes, scope)
         try:
             approvals = tuple(decisions.inbox()["items"])
         except Exception:  # any failure leaves the count unknown, never the cycle failed
@@ -294,6 +308,7 @@ def gather(
         kanban_read,
         policy=policy,
         read_look=pending_look,
+        read_decisions=pending_decisions,
         inbox_listed=inbox_listed,
         notes=notes,
     )
@@ -349,7 +364,9 @@ def detect(
     order given - unconditional, since no `decision.watch.*` switch names missions yet - then,
     while `decision.watch.kanban` is on and Kanban was read, the chosen Kanban cards (`_cards`),
     then, while `decision.watch.vault_health` is on and the vault's Look was read, its items
-    (`looks.vault_candidates`, ordinary vaults only), then, while `decision.grant.look` is not
+    (`looks.vault_candidates`, ordinary vaults only), then, while `decision.watch.decisions` is on
+    and the decision notes were read, their one item (`looks.decision_candidates`, in a vault of any
+    policy, since it only drafts a message), then, while `decision.grant.look` is not
     off and the code folders were read (`obs.code`), the `code_look` items
     (`looks.code_candidates`), then, while `decision.grant.project_plan` is not off and the
     policy's work includes prepare (`POLICY_WORK`; none for a None policy), the project plans:
@@ -403,6 +420,8 @@ def detect(
         candidates.extend(_cards(obs, now))
     if settings.watch_vault_health and obs.look is not None:
         candidates.extend(looks.vault_candidates(obs.look, obs.scope, obs.policy, now))
+    if settings.watch_decisions and obs.decisions is not None:
+        candidates.extend(looks.decision_candidates(obs.decisions, obs.scope, now))
     if settings.grant_look != "off" and obs.code is not None:
         candidates.extend(looks.code_candidates(obs.code, obs.scope, now))
     if settings.grant_project_plan != "off" and "prepare" in POLICY_WORK.get(obs.policy or "", ()):

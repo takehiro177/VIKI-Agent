@@ -11,9 +11,10 @@ export interface CodexAccount {
   cancel(): void;
 }
 
+/** Reads the account when `active` starts, and again when its reason changes. */
 export function useCodexProvider(
   api: CodexProviderApi | undefined,
-  active: boolean,
+  active: boolean | "limit",
   refreshOn?: object | null,
 ): CodexAccount {
   const [status, setStatus] = useState<CodexStatus | null>(null);

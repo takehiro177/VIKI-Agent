@@ -11,6 +11,12 @@ export const catalog = defineCatalog({
     "chat.agent.continue_detail":
       "Send up to six recent exchanges with your next message. Only conversation text is shared.",
     "chat.agent.new": "New chat with {agent}",
+    "chat.agent.limit.title": "{agent} has reached its usage limit",
+    "chat.agent.limit.title_model": "{agent} has reached its usage limit for {model}",
+    "chat.agent.limit.kept": "What it did so far is kept.",
+    "chat.agent.limit.too": "{agent} is at its usage limit too.",
+    "chat.agent.limit.too_until": "{agent} is at its usage limit too, until {time}.",
+    "chat.agent.limit.draft": "Continue where this chat stopped.",
 
     "chat.agent.continue.unavailable": "VIKI couldn’t confirm this chat’s folder.",
     "chat.agent.wait": "Finish the current reply or answer its request before switching.",

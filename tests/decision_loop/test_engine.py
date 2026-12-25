@@ -141,6 +141,8 @@ from viki_agent.decision_loop.contracts import (
     CodeLook,
     ContextHint,
     DecisionLoopError,
+    DecisionNote,
+    DecisionNotes,
     DecisionSettings,
     Finding,
     HeavyServer,
@@ -203,6 +205,7 @@ from viki_agent.decision_loop.vault_watch import (
     VaultChanges,
     read_changes,
 )
+from viki_agent.decision_loop.words import type_words
 from viki_agent.events import PermissionRequested, RequestAnswered, SessionClosed, TurnDone, Usage
 from viki_agent.state import AppState, Prefs
 
@@ -3964,6 +3967,88 @@ async def test_the_vault_look_is_read_only_while_vault_health_is_on(rig: Rig) ->
     await rig.engine.recheck()
     assert (len(threads), seen[1].look, seen[1].failures) == (1, None, ("goals_unknown",))
     assert state_of(rig, drift) == "stale"
+
+
+async def test_the_decision_notes_are_read_only_while_their_switch_is_on(rig: Rig) -> None:
+    """While its switch is on, the cycle runs the decision read the gather left, once and off the
+    event loop, adds its failure words to the observation's and lists what waits, in a protected
+    vault too; with the switch off the read does not run and its item closes."""
+    threads: list[int] = []
+    seen: list[Observation] = []
+    waiting = DecisionNote("decisions/a.md", "proposed", None, WALL - timedelta(days=2))
+
+    def read_decisions() -> DecisionNotes:
+        threads.append(threading.get_ident())
+        return DecisionNotes((waiting,), ("decisions_partial",))
+
+    def detect(obs: Observation, *rest: Any) -> Sequence[Candidate]:
+        seen.append(obs)
+        return detectors.detect(obs, *rest)
+
+    rig.engine = rig.build(rig.keys, detect)
+    rig.observation = replace(
+        observation(),
+        policy="protected",
+        failures=("goals_unknown",),
+        read_decisions=read_decisions,
+    )
+    await rig.engine.recheck()
+    assert len(threads) == 1 and threads[0] != threading.get_ident()
+    assert seen[0].decisions is not None and seen[0].decisions.notes == (waiting,)
+    assert (seen[0].read_decisions, seen[0].failures) == (
+        None,
+        ("goals_unknown", "decisions_partial"),
+    )
+    key = item_key("decision_notes", SCOPE, "")
+    assert state_of(rig, key) == "open"
+
+    rig.values["decision.watch.decisions"] = False
+    await rig.engine.recheck()
+    assert (len(threads), seen[1].decisions, seen[1].failures) == (1, None, ("goals_unknown",))
+    assert state_of(rig, key) == "stale"
+
+
+async def test_a_dismissed_decisions_item_stays_away_until_another_comes_up(rig: Rig) -> None:
+    """Neither an answered note nor one a read missed brings a dismissed item back; a decision
+    whose wait ends after that does. The model is never asked about any of it, and a request about
+    another item does not mention it."""
+    a = DecisionNote("decisions/a.md", "proposed", None, WALL - timedelta(days=2))
+    b = DecisionNote("decisions/b.md", "proposed", None, WALL - timedelta(days=3))
+    soon = DecisionNote("decisions/c.md", "proposed", None, WALL - timedelta(hours=23))
+    known: list[DecisionNote] = [a, b, soon]
+    rig.keys.save("k")
+    rig.observation = replace(observation(), read_decisions=lambda: DecisionNotes(tuple(known)))
+
+    def listed() -> list[tuple[str, ...]]:
+        items, _ = rig.agenda.open_items(SCOPE)
+        return [
+            tuple(chip.ref or "" for chip in item.body.evidence)
+            for item in items
+            if item.candidate == "decision_notes" and item.level == "list"
+        ]
+
+    await rig.engine.recheck()
+    assert listed() == [(b.ref, a.ref)]
+    rig.agenda.set_state(
+        SCOPE, item_key("decision_notes", SCOPE, ""), "dismissed", rig.clock.wall()
+    )
+    for left in ([a, b, soon], [b, soon], [soon], []):
+        known[:] = left
+        rig.clock.advance(60)
+        await rig.engine.recheck()
+        assert listed() == []
+
+    known[:] = [a, soon]
+    rig.clock.advance(3600)  # c has waited a day now
+    await rig.engine.recheck()
+    assert listed() == [(a.ref, soon.ref)]
+    assert rig.model.requests == []
+
+    rig.model.answers = dict(STRONG)
+    rig.observation = replace(rig.observation, vault=observation(task("Task a")).vault)
+    await rig.engine.recheck()
+    sent = [canonical_json(request.state) for request in rig.model.requests]
+    assert sent and not any(type_words("decision_notes") in state for state in sent)
 
 
 @pytest.mark.parametrize(

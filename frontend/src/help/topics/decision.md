@@ -56,7 +56,7 @@ Unmute a kind from **How VIKI may reach you**. An item that still offers a way t
 
 ### What VIKI watches
 
-**What VIKI watches** starts with **How often VIKI checks**: **About every minute** (the default), **Every 5 minutes** or **Every 15 minutes**. VIKI also checks soon after you switch chats or notes, open the launcher or come back to the window. Eleven switches, ten on by default, sit in three groups: **In your vault**, **In the app** and **Improvements**.
+**What VIKI watches** starts with **How often VIKI checks**: **About every minute** (the default), **Every 5 minutes** or **Every 15 minutes**. VIKI also checks soon after you switch chats or notes, open the launcher or come back to the window. Twelve switches, eleven on by default, sit in three groups: **In your vault**, **In the app** and **Improvements**.
 
 | Switch | What VIKI lists while it is on |
 |---|---|
@@ -68,6 +68,7 @@ Unmute a kind from **How VIKI may reach you**. An item that still offers a way t
 | **Routines** | Your routines, and your Bots' routine runs waiting for your OK or your answer; the Bot runs VIKI starts or offers follow **Start Bots' work** instead |
 | **Self-improvement** | Offers to improve VIKI and your vault, below |
 | **Kanban** | Kanban cards that need you or stopped moving |
+| **Decisions** | Decisions that wait for your answer or are due a second look |
 | **Vault health** | Stopped saves, deleted notes about to expire, a nearly full store for deleted notes and memories to review |
 | **Messaging** | Messaging bridges that stopped |
 | **Pull requests** | Pull requests and checks of your worktrees' branches, read with your `gh`; off by default |
@@ -88,6 +89,7 @@ With **Pull requests** on, the row also lists failed checks and changes requeste
 ### What else VIKI lists
 
 - Kanban cards: a `blocked` card as a **Question**, a `review` card as **Ready for you**, and a card left `working` for a day or `todo` for three days as a **Report**.
+- Decisions: the notes in `decisions/` still `proposed` after a day, and the `accepted` ones whose `revisit` date has come, together as one **Question**. **Go through them** drafts a message that asks a chat to take them one at a time; a note changes only after you answer.
 - Bot runs: a routine run that waits for your OK or your answer, as a **Question** with **Open session**. While **Start Bots' work** is not **Off**, also the runs VIKI started (with **Stop**), the seats it could start (with **Start**) and why it held a start back.
 - Vault, chats and bridges: stopped saves, deleted notes about to expire, a memory that cites a changed note, a chat whose card has waited five minutes or more, and a stopped messaging bridge. Each has the place that answers it, such as **Open vault** or **Open chat**.
 - Projects: a trusted project whose uncommitted changes have sat for a day, with **Open project** and **Take a look**.
@@ -168,7 +170,7 @@ When Decision holds a chat under **Allowed**, **Why now** tells you why. You can
 
 Set **Pause automatic starts at Claude plan usage** to **Off**, **50%**, **80%** (the default) or **95%**. At or above the threshold, Decision holds its automatic chats, Bot runs, inbox suggestions and idea runs. Automatic Kanban card starts wait too. Look for **Holding** in **What VIKI may do**.
 
-Even with **Off**, these starts wait for Claude Code's first plan usage report after each launch. If you reach your plan limit, they wait until it resets. You can still select **Prepare a plan** or **Start a chat to do it**.
+Even with **Off**, these starts wait for Claude Code's first plan usage report after each launch, except that one Kanban card may start first to get it. If you reach your plan limit, they wait until it resets. You can still select **Prepare a plan** or **Start a chat to do it**.
 
 With **Run my saved checks** set to **Allowed**, checks can still run during the pause, even before the first report. These commands can change files and use the network. Quiet hours hold automatic checks. Choose **Ask first** to have Decision wait for you to select **Run checks**.
 

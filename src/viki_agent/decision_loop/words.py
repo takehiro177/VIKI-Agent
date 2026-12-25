@@ -80,6 +80,7 @@ TYPE_WORDS: Mapping[str, str] = {
     "seat_report": "report on a Bot run",
     "vault_recovery": "vault recovery that needs a look",
     "memory_drift": "memory whose source note changed",
+    "decision_notes": "recorded decision that needs you",
     "bridge_stopped": "messaging bridge that stopped",
     "chat_waiting": "chat waiting for your answer",
     "send_uncertain": "message that may not have reached Claude Code",

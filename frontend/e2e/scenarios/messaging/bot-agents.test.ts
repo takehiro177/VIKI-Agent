@@ -1,7 +1,7 @@
 /** One Bot, two settings entry points and a fresh server. No provider credentials. */
 import type { Locator } from "playwright-core";
 import { expect, test } from "vitest";
-import { appUrl, launchEdge, send, TEST_TOKEN } from "../../harness";
+import { appUrl, catchAnswer, launchEdge, send, TEST_TOKEN } from "../../harness";
 import { startServer } from "../../server";
 import { navigateSidebar } from "../../sidebar-navigation";
 
@@ -201,11 +201,9 @@ test("a Bot's agent survives reload and can be changed from either settings view
     await page.getByRole("button", { name: "Bot settings", exact: true }).click();
     await page.getByRole("button", { name: "Open Bot", exact: true }).click();
     await page.getByRole("button", { name: "Remove Bot", exact: true }).click();
-    const refreshed = page.waitForResponse(
-      (response) => response.url() === url && response.request().method() === "GET",
-    );
+    const refreshed = await catchAnswer(page, "GET", "/api/v2/settings");
     await page.getByRole("button", { name: "Remove", exact: true }).click();
-    expect(await (await refreshed).json()).toMatchObject({
+    expect((await refreshed()).body).toMatchObject({
       effective: { "bots.codex": "[]", "bots.codex_models": "{}" },
     });
   } finally {

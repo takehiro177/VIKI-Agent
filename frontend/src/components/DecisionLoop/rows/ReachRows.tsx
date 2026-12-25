@@ -103,6 +103,13 @@ export const WATCH_ITEMS: readonly WatchItem[] = [
     description: "Cards that need attention or could move to a Bot.",
   },
   {
+    key: "decision.watch.decisions",
+    id: "watch-decisions",
+    label: "Decisions",
+    group: "vault",
+    description: "Decisions that wait for your answer or are due a second look.",
+  },
+  {
     key: "decision.watch.vault_health",
     id: "watch-vault-health",
     label: "Vault health",
@@ -167,9 +174,9 @@ const WATCH_GROUPS: ReadonlyArray<{ group: WatchGroup; title: Key }> = [
 
 type CadenceValue = "change" | "5m" | "15m";
 
-/** "What VIKI watches": eleven switches, ten on by default (Pull requests is off by default), so a
- * missing or non-boolean value in `values` reads as the default. None of these keys are mirrored in
- * `page`, so a successful change needs no `onRefresh`. */
+/** "What VIKI watches": twelve switches, eleven on by default (Pull requests is off by default),
+ * so a missing or non-boolean value in `values` reads as the default. None of these keys are
+ * mirrored in `page`, so a successful change needs no `onRefresh`. */
 export function WatchRow({
   values,
   writable,

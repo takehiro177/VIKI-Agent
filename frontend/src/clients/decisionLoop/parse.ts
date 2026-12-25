@@ -4,7 +4,7 @@
  * `null` for anything else — the caller (`decisionLoopApi.ts`) treats `null` the same as a
  * malformed response. No parser rewrites, trims or escapes text.
  *
- * A type name is one of the 36 in `CANDIDATES` or an action name by shape (`isActionName`). One
+ * A type name is one of the 37 in `CANDIDATES` or an action name by shape (`isActionName`). One
  * added or removed in another release drops only its own row in the launcher, page history,
  * muted list, data summary and decision or suggestion lists. A stored call keeps its row
  * with a null topic. Single records still require a known name.
@@ -253,7 +253,7 @@ function oneOf<T extends string>(value: unknown, allowed: readonly T[]): value i
 function nullableOneOf<T extends string>(value: unknown, allowed: readonly T[]): value is T | null {
   return value === null || oneOf(value, allowed);
 }
-/** One of the 36 types, or a registered action's name by its shape. */
+/** One of the 37 types, or a registered action's name by its shape. */
 function candidateName(value: unknown): value is DecisionCandidate {
   return oneOf(value, CANDIDATES) || isActionName(value);
 }

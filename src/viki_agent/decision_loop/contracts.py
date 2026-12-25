@@ -13,8 +13,8 @@ What lives here:
   `Learned` and its `Calibration` (with `CalibrationBin`), `QuestionRate`, `ShadowStats` and
   `TrialStats`;
 - the team's seat records `SeatRoutine`, `SeatRun`, `SeatWaiting`, `SeatFacts` and `SeatTeam`;
-- the Look records `SaveRow`, `DeletedNote`, `VaultLook`, `WaitingChat`, `HeavyServer`,
-  `UncertainSend`, `StoppedBridge` and `AppLook`;
+- the Look records `SaveRow`, `DeletedNote`, `VaultLook`, `DecisionNote`, `DecisionNotes`,
+  `WaitingChat`, `HeavyServer`, `UncertainSend`, `StoppedBridge` and `AppLook`;
 - the code look's records `CodeFolder` and `CodeLook`;
 - the worker chats' record `WorkerChat`;
 - the second looks' `SECOND_LOOKS`, `SECOND_LOOK_TYPES`, `FINDING_KINDS`, `UNTITLED_CHAT` and
@@ -45,7 +45,7 @@ import unicodedata
 import uuid
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from typing import Any, Protocol
 
 # Vault upkeep Decision may propose: link two notes, mark an older note superseded by a newer
@@ -63,12 +63,15 @@ CARDS = ("card_needs_you", "card_stale")
 # a report on a start VIKI held back.
 SEATS = ("seat_waiting", "seat_working", "seat_start", "seat_report")
 # The Look types, things VIKI sees without a chat in view. The vault ones: a save or recovery that
-# has stopped or runs short, and a memory whose cited note changed after its review. The app ones:
-# a stopped bridge, a chat waiting on the user, a send that may not have gone, and an MCP server
-# that fills the context.
-VAULT_LOOKS = ("vault_recovery", "memory_drift")
+# has stopped or runs short, a memory whose cited note changed after its review, and the recorded
+# decisions that wait for an answer or a second look. The app ones: a stopped bridge, a chat
+# waiting on the user, a send that may not have gone, and an MCP server that fills the context.
+VAULT_LOOKS = ("vault_recovery", "memory_drift", "decision_notes")
 APP_LOOKS = ("bridge_stopped", "chat_waiting", "send_uncertain", "mcp_context")
 LOOKS = VAULT_LOOKS + APP_LOOKS
+# The types only the rules decide: a decision that waits for the user is not the model's to call
+# unimportant, so no request is made about one and no other request mentions it.
+RULES_ONLY = ("decision_notes",)
 # The Look missions: a Look that may also start a chat. `code_look` offers a second look at a
 # trusted code folder whose uncommitted changes have sat untouched.
 LOOK_MISSIONS = ("code_look",)
@@ -230,13 +233,16 @@ CARD_STALE_TODO = timedelta(days=3)
 MAX_CARDS_NEED_YOU = 6
 MAX_CARDS_STALE = 3
 # The Look thresholds: a save row idle this long is stopped; a deleted note expiring within the
-# warning is listed; the recovery store is full at this share of either bound; a card waits this
-# long before its chat is listed (at most `MAX_CHATS_WAITING`); a send is uncertain for a day
-# (at most `MAX_UNCERTAIN_SENDS`); an MCP server is heavy at this share of a chat's context window
-# (at most `MAX_MCP_CONTEXT`).
+# warning is listed; the recovery store is full at this share of either bound; a proposed decision
+# waits this long before it is listed, and an item names at most `MAX_DECISIONS_SHOWN`; a card
+# waits this long before its chat is listed (at most `MAX_CHATS_WAITING`); a send is uncertain for a
+# day (at most `MAX_UNCERTAIN_SENDS`); an MCP server is heavy at this share of a chat's context
+# window (at most `MAX_MCP_CONTEXT`).
 SAVE_STOPPED_AFTER = timedelta(minutes=2)
 RECOVERY_EXPIRY_WARNING = timedelta(days=3)
 RECOVERY_FULL_SHARE = 0.9
+DECISION_WAIT = timedelta(days=1)
+MAX_DECISIONS_SHOWN = 3
 CHAT_WAIT = timedelta(minutes=5)
 MAX_CHATS_WAITING = 6
 UNCERTAIN_SEND_WINDOW = timedelta(days=1)
@@ -477,6 +483,7 @@ class DecisionSettings:
     watch_routines: bool = True
     watch_improve: bool = True
     watch_kanban: bool = True
+    watch_decisions: bool = True
     watch_vault_health: bool = True
     watch_messaging: bool = True
     watch_pulls: bool = False
@@ -909,6 +916,29 @@ class VaultLook:
 
 
 @dataclass(frozen=True)
+class DecisionNote:
+    """A note of the vault's `decisions/` folder: `status` and `revisit` as its frontmatter gives
+    them (None when absent; `revisit` also when it is not a plain date), `changed` when the file
+    was last touched."""
+
+    ref: str
+    status: str | None
+    revisit: date | None
+    changed: datetime
+
+
+@dataclass(frozen=True)
+class DecisionNotes:
+    """The decision `notes` the reader knows, newest change first; `failures` says by its word
+    whether they are only a part of the folder or the folder could not be listed. `closed` is when
+    the user last closed the item about them (`DecisionAgenda.last_closed`), None for never."""
+
+    notes: tuple[DecisionNote, ...]
+    failures: tuple[str, ...] = ()
+    closed: datetime | None = None
+
+
+@dataclass(frozen=True)
 class WaitingChat:
     """A live chat whose oldest open card of `kind` was raised at `since`."""
 
@@ -1257,6 +1287,7 @@ def parse_settings(effective: Mapping[str, object]) -> DecisionSettings:
         watch_routines=_flag(effective, "decision.watch.routines", default.watch_routines),
         watch_improve=_flag(effective, "decision.watch.improve", default.watch_improve),
         watch_kanban=_flag(effective, "decision.watch.kanban", default.watch_kanban),
+        watch_decisions=_flag(effective, "decision.watch.decisions", default.watch_decisions),
         watch_vault_health=_flag(
             effective, "decision.watch.vault_health", default.watch_vault_health
         ),

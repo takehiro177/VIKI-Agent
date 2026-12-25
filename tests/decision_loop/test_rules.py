@@ -56,6 +56,7 @@ def test_reasons_cover_every_rule_with_no_duplicates() -> None:
         "seat_report",
         "recovery_needs_you",
         "memory_source_changed",
+        "decision_needs_you",
         "bridge_stopped",
         "chat_waiting",
         "send_uncertain",
@@ -244,6 +245,7 @@ def test_seat_items_are_present_and_notify(candidate: str, reason: str) -> None:
     [
         ("vault_recovery", "recovery_needs_you"),
         ("memory_drift", "memory_source_changed"),
+        ("decision_notes", "decision_needs_you"),
         ("bridge_stopped", "bridge_stopped"),
         ("chat_waiting", "chat_waiting"),
         ("send_uncertain", "send_uncertain"),

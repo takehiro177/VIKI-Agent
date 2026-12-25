@@ -1,4 +1,4 @@
-import { type Browser, chromium, type Locator, type Page } from "playwright-core";
+import { type Browser, chromium, type Locator, type Page, type Route } from "playwright-core";
 import { HANG_GUARD_MS } from "../src/testing/hangGuard";
 import { watchBrowser } from "./evidence";
 
@@ -247,6 +247,36 @@ export async function send(page: Page, text: string): Promise<void> {
  * side of those two, which is what turns "the turn carried on" into "the turn carried on
  * because the user's actual choice arrived".
  */
+
+/**
+ * Keeps the server's next JSON answer to `method` on `path` (or anywhere under it when it ends in
+ * "/") and passes it to the page unchanged. Call it before the action; the returned function waits for the answer.
+ * The app reads most answers as size-limited streams, and Chrome does not always keep a streamed
+ * body, so `response.json()` on a `waitForResponse` result can fail with "No data found".
+ */
+export async function catchAnswer(page: Page, method: string, path: string) {
+  // biome-ignore lint/suspicious/noExplicitAny: a test reads the server's document as it is
+  const answer = Promise.withResolvers<{ status: number; body: any }>();
+  answer.promise.catch(() => undefined);
+  const matches = (url: URL) =>
+    url.pathname === path || (path.endsWith("/") && url.pathname.startsWith(path));
+  let taken = false;
+  const keep = async (route: Route) => {
+    if (taken || route.request().method() !== method) return route.fallback();
+    taken = true;
+    try {
+      const response = await route.fetch();
+      const body = await response.json();
+      await route.fulfill({ response });
+      answer.resolve({ status: response.status(), body });
+    } catch (error) {
+      answer.reject(error);
+    }
+    await page.unroute(matches, keep).catch(() => undefined);
+  };
+  await page.route(matches, keep);
+  return () => answer.promise;
+}
 
 /** A card answer as claude receives it: what `PermissionResultAllow`/`Deny` serialise to. */
 export interface CardAnswer {

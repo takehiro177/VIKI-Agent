@@ -15,6 +15,7 @@ import type { Browser, Page } from "playwright-core";
 import { afterAll, beforeAll, expect, test } from "vitest";
 import {
   appUrl,
+  catchAnswer,
   controlResponses,
   launchEdge,
   recordControlResponses,
@@ -53,10 +54,7 @@ interface ApprovalReceiptBody {
 /** The POST's own response, set up before the click so a later ledger read is a read of a
  * settled row (e2e/scenarios/chat/approval.test.ts's own reasoning applies here unchanged). */
 function postedApproval(page: Page) {
-  return page.waitForResponse(
-    (response) =>
-      response.request().method() === "POST" && response.url().endsWith("/api/v2/approvals"),
-  );
+  return catchAnswer(page, "POST", "/api/v2/approvals");
 }
 
 async function approvals(page: Page): Promise<ApprovalReceiptBody[]> {
@@ -249,11 +247,9 @@ test("Deny in the inbox denies a background session's card, once, and it stays c
   await waitForCount(page, ".decision-inbox-row", 3);
 
   const firstRow = page.locator(".decision-inbox-row").nth(0);
-  const [accepted] = await Promise.all([
-    postedApproval(page),
-    firstRow.getByRole("button", { name: "Deny", exact: true }).click(),
-  ]);
-  const receipt = await accepted.json();
+  const accepted = await postedApproval(page);
+  await firstRow.getByRole("button", { name: "Deny", exact: true }).click();
+  const { body: receipt } = await accepted();
   await waitForCount(page, ".decision-inbox-row", 2);
 
   // The foreground session's own card is untouched: the denial reached a background one.

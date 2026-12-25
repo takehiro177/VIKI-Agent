@@ -63,6 +63,7 @@ _DEFAULT_VALUES: Mapping[str, object] = {
     "decision.watch.routines": True,
     "decision.watch.improve": True,
     "decision.watch.kanban": True,
+    "decision.watch.decisions": True,
     "decision.watch.vault_health": True,
     "decision.watch.messaging": True,
     "decision.watch.pulls": False,

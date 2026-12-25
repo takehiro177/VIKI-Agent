@@ -52,13 +52,13 @@ function openRow(name: string): void {
 // --- WatchRow ---
 
 describe("WatchRow", () => {
-  test("the status chip counts how many of the eleven are on, visible before opening", () => {
+  test("the status chip counts how many of the twelve are on, visible before opening", () => {
     const h = harness({ values: { "decision.watch.inbox": false } });
     render(<WatchRow {...h} />);
-    expect(screen.getByText("9 of 11 on")).toBeTruthy();
+    expect(screen.getByText("10 of 12 on")).toBeTruthy();
   });
 
-  test("renders ten on-by-default watches, on when a key is missing from values", () => {
+  test("renders eleven on-by-default watches, on when a key is missing from values", () => {
     const h = harness();
     render(<WatchRow {...h} />);
     openRow("What VIKI watches");
@@ -71,6 +71,7 @@ describe("WatchRow", () => {
       "Routines",
       "Self-improvement",
       "Kanban",
+      "Decisions",
       "Vault health",
       "Messaging",
     ]) {
@@ -78,10 +79,10 @@ describe("WatchRow", () => {
     }
   });
 
-  test("a missing pull-request value reads off, the chip says 10 of 11 on, and the switch patches true", async () => {
+  test("a missing pull-request value reads off, the chip says 11 of 12 on, and the switch patches true", async () => {
     const h = harness();
     render(<WatchRow {...h} />);
-    expect(screen.getByText("10 of 11 on")).toBeTruthy();
+    expect(screen.getByText("11 of 12 on")).toBeTruthy();
     openRow("What VIKI watches");
     expect(screen.getByRole("switch", { name: "Pull requests" }).getAttribute("aria-checked")).toBe(
       "false",
@@ -93,7 +94,7 @@ describe("WatchRow", () => {
   test("an explicit true reads the pull-request switch on", () => {
     const h = harness({ values: { "decision.watch.pulls": true } });
     render(<WatchRow {...h} />);
-    expect(screen.getByText("11 of 11 on")).toBeTruthy();
+    expect(screen.getByText("12 of 12 on")).toBeTruthy();
   });
 
   test("the Self-improvement switch is on by default and toggling it patches decision.watch.improve", async () => {
@@ -245,6 +246,7 @@ describe("WatchRow", () => {
           "watch-inbox",
           "watch-vault-changes",
           "watch-kanban",
+          "watch-decisions",
           "watch-vault-health",
         ],
       },

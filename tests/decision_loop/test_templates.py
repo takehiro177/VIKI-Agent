@@ -124,6 +124,7 @@ _SAMPLE_REASON: Mapping[str, str] = {
     "seat_report": "seat_report",
     "vault_recovery": "recovery_needs_you",
     "memory_drift": "memory_source_changed",
+    "decision_notes": "decision_needs_you",
     "bridge_stopped": "bridge_stopped",
     "chat_waiting": "chat_waiting",
     "send_uncertain": "send_uncertain",
@@ -309,7 +310,14 @@ def _filled_candidate(candidate_type: str) -> Candidate:
     if candidate_type in contracts.SEATS:
         return _seat(candidate_type, reason="failed")
     if candidate_type in contracts.LOOKS:
-        return _look(candidate_type, reason="stopped", kind="plan")
+        return _look(
+            candidate_type,
+            reason="stopped",
+            kind="plan",
+            waiting=1,
+            due=1,
+            refs=("decisions/a.md", "decisions/b.md"),
+        )
     if candidate_type in contracts.LOOK_MISSIONS:
         return _code_look(folder="Notes")
     if candidate_type in contracts.SECOND_LOOKS:
@@ -1448,6 +1456,7 @@ _RECOVERY_FULL = (
 _MEMORY_WHY = (
     "Open Memory in the vault view, and Correct or Retire any memory that no longer holds."
 )
+_DECISION_WAITING_WHY = "VIKI follows a decision only once you accept it."
 _PAUSE_WHY = "Claude Code pauses that chat until you answer."
 _MCP_WHY = (
     "Its loaded tools take a tenth or more of that chat's context. Turn it off with the chat's "
@@ -1482,6 +1491,36 @@ _MCP_WHAT_WITHOUT_SERVER = "An MCP server fills a large part of a chat's context
             _look("memory_drift"),
             "A memory cites a note that changed after you approved it.",
             _MEMORY_WHY,
+        ),
+        (
+            _look("decision_notes", waiting=1, due=1),
+            "Some decisions wait for your answer or a second look.",
+            _DECISION_WAITING_WHY,
+        ),
+        (
+            _look("decision_notes", waiting=1, due=0),
+            "A decision waits for your answer.",
+            _DECISION_WAITING_WHY,
+        ),
+        (
+            _look("decision_notes", waiting=7, due=0),
+            "Some decisions wait for your answer.",
+            _DECISION_WAITING_WHY,
+        ),
+        (
+            _look("decision_notes", waiting=0, due=1),
+            "A decision is due a second look.",
+            "The date set for looking at it again has come.",
+        ),
+        (
+            _look("decision_notes", waiting=0, due=2),
+            "Some decisions are due a second look.",
+            "The dates set for looking at them again have come.",
+        ),
+        (
+            _look("decision_notes"),
+            "A recorded decision waits for your answer or a second look.",
+            "A recorded decision waits for your answer or a second look.",
         ),
         (
             _look("bridge_stopped", provider="slack", restart=False),
@@ -1580,6 +1619,30 @@ def test_look_items_open_their_feature(
     )
     assert getattr(action, field) == value
     assert body.evidence == ()
+
+
+@pytest.mark.parametrize("model", [False, True])
+def test_decision_notes_chip_each_ref_and_draft_one_message(model: bool) -> None:
+    refs = ("decisions/Tea comes first.md", "decisions/Plan 2.md")
+    body = _look_body(_look("decision_notes", waiting=1, due=1, refs=refs), model=model)
+    assert [(chip.label, chip.workspace_id, chip.ref) for chip in body.evidence] == [
+        ("Tea comes first", "ws-1", refs[0]),
+        ("Plan 2", "ws-1", refs[1]),
+    ]
+    (action,) = body.actions
+    assert (action.type, action.label, action.primary) == ("draft_new", "Go through them", True)
+    assert action.text == (
+        "Go through the decisions in this vault that need me, one question at a time, your "
+        "recommendation first: each note in decisions/ that is still proposed, then each accepted "
+        "one whose revisit date has come. Use this vault's own decide skill if it has one. Change "
+        "a note only once I have answered. If an accepted one still holds, set its revisit date to "
+        "the day I name, or clear it."
+    )
+    for waiting, due in ((1, 0), (0, 1)):
+        (one,) = _look_body(_look("decision_notes", waiting=waiting, due=due), model=model).actions
+        assert (one.label, one.text) == ("Go through it", action.text)
+    (many,) = _look_body(_look("decision_notes", waiting=2, due=0), model=model).actions
+    assert many.label == "Go through them"
 
 
 # ---- the code look ------------------------------------------------------------------------------

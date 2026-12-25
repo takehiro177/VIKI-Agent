@@ -10,7 +10,7 @@
  */
 import type { Browser, Page } from "playwright-core";
 import { afterAll, afterEach, beforeAll, expect, test } from "vitest";
-import { appUrl, launchEdge, TEST_TOKEN, waitForText } from "../../harness";
+import { appUrl, catchAnswer, launchEdge, TEST_TOKEN, waitForText } from "../../harness";
 import { type Server, startServer } from "../../server";
 
 /**
@@ -193,12 +193,9 @@ test("a reload while an attachment upload is held shows no Ready chip and no com
   const page = await openComposer(server);
   const posts = commandPosts(page);
   const box = page.getByLabel("Message", { exact: true });
-  const saved = page.waitForResponse(
-    (response) =>
-      response.request().method() === "PUT" && response.url().includes("/api/v2/drafts/"),
-  );
+  const saved = await catchAnswer(page, "PUT", "/api/v2/drafts/");
   await box.fill("held upload prompt");
-  const draft = await (await saved).json();
+  const { body: draft } = await saved();
 
   let releaseUpload = () => {};
   await page.route("**/api/v2/assets", async (route) => {

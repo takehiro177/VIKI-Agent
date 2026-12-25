@@ -631,8 +631,8 @@ gh pr merge <number> --repo=<owner>/<name> --squash --match-head-commit=<40-hex 
   It does not isolate a process from your other credentials or files.
 - **Holds** cover changes under `.github/`, dependency files and private content. Dependency files
   are recognized by common names, so a project with an unusual one should not rely on this hold
-  alone. The window-only `POST /api/v2/kanban/{vault_id}/let-it-land` releases a specific hold for
-  the recorded commit. Workflow triggers require separate project permission. Landing is held while
+  alone. The window-only `POST /api/v2/kanban/{vault_id}/let-it-land` releases a specific hold, or a
+  refused merge, for the recorded commit. Workflow triggers require separate project permission. Landing is held while
   any Codex chat of the vault's Bots uses **Approve for me**, or when that setting cannot be read.
   A ruleset requiring review is respected.
 - **Merge** pins the checked commit and uses the repository's normal rules. A failed command or
@@ -1155,11 +1155,11 @@ suggest next steps for a flagged item nothing else covers. It starts no work and
   any run: your user-level `CLAUDE.md` and the path of the run's working folder, whose name
   carries the run's session id. The digest holds the counts, up
   to 20 lines of what VIKI sees as words (the kind of item, its flag, a count or percent where it
-  has one, and how long it has waited), the types of the items already open, and, for at most 3
-  items nothing fits, a few fixed fact sentences. It holds no chat text, title, note name, path,
-  session id or folder name. Text other people wrote reaches it only as a card's question: at most 3,
-  each its first line, cut to 160 characters and marked untrusted. The digest is at most 6,000
-  characters.
+  has one, and how long it has waited), the types of the items already open except decisions that
+  wait, and, for at most 3 items nothing fits, a few fixed fact sentences. It holds no chat text,
+  title, note name, path, session id or folder name. Text other people wrote reaches it only as a
+  card's question: at most 3, each its first line, cut to 160 characters and marked untrusted. The
+  digest is at most 6,000 characters.
 - **What it sends:** the digest goes to the selected model provider through Claude Code, in one
   Claude run, as your other read-only runs do. VIKI starts it only when an item nothing serves has
   waited 30 minutes, and leaves out an item an earlier run was shown in the same state (VIKI
