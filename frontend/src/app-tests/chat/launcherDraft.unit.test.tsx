@@ -4,6 +4,7 @@ import { App } from "../../App";
 import { fakeRest, fakeViki, sessionRow } from "../../accept/m3b/fakes";
 import { createFakeDecisionLoopApi, decisionLoopExamples } from "../../clients/decisionLoop/fake";
 import type { ProfileApi } from "../../clients/profiles/profileApi";
+import { setUnsavedWork } from "../../state/unsavedWork";
 import { fakeDurable } from "../../testDurable";
 import { fakeShellApi, settingsFixture } from "../../testShell";
 import { emptyRootsApi } from "../projects/testProjects";
@@ -14,6 +15,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   sessionStorage.clear();
+  setUnsavedWork("profile", false);
   vi.restoreAllMocks();
 });
 
@@ -34,7 +36,7 @@ async function settled() {
   });
 }
 
-test.each(["saved", "unreadable", "forked"])(
+test.each(["saved", "unreadable", "forked", "kept on another page"])(
   "Draft a handoff adds to the chat's own unsent text when the draft is %s",
   async (state) => {
     const api = createFakeDecisionLoopApi();
@@ -80,6 +82,11 @@ test.each(["saved", "unreadable", "forked"])(
         target: { value: "unsent fork" },
       });
     }
+    if (state === "kept on another page") {
+      await act(async () => void fireEvent.click(screen.getByRole("button", { name: "Decision" })));
+      setUnsavedWork("profile", true);
+      vi.spyOn(window, "confirm").mockReturnValue(false);
+    }
     const button = document.querySelector<HTMLButtonElement>("button.dloop-launcher");
     if (!button) throw new Error("no launcher");
     button.focus();
@@ -94,6 +101,16 @@ test.each(["saved", "unreadable", "forked"])(
     );
     await settled();
     await settled();
+    if (state === "kept on another page") {
+      expect(window.confirm).toHaveBeenCalledTimes(1);
+      expect(api.requests).not.toContainEqual({
+        method: "observe",
+        args: ["acted", [item.item_key]],
+      });
+      expect(durable.drafts.get(draft.session_id)?.text).toBe("my half-written message");
+      expect(screen.getByRole("dialog", { name: "VIKI" })).toBeTruthy();
+      return;
+    }
     const box = screen.getByRole("textbox", { name: "Message" }) as HTMLTextAreaElement;
     const acted = { method: "observe", args: ["acted", [item.item_key]] };
     if (state === "unreadable") {

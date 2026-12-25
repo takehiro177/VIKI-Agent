@@ -169,6 +169,38 @@ test("the inactive pane's original Send and Enter submit only that editor and ge
   expect(durable.submissions[1]).toMatchObject({ session_id: B, generation: GENERATION });
 });
 
+test("a press on a pane's Send keeps the box on screen when the chat also has an unfinished fork", async () => {
+  const durable = fakeDurable();
+  durable.drafts.set(A, { key: A, revision: 1, text: "send Alpha", saved_at: null });
+  const { socket } = await mount({ durable });
+  act(() => socket.synchronize(A, LEFT_GENERATION));
+  const fork = async (index: number, id: string, text: string) => {
+    await activate(box(index));
+    fireEvent.click(document.querySelector(`.sess[data-session-id="${id}"] .sess-menu`) as Element);
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Fork" }));
+    await settled();
+    fireEvent.change(box(index), { target: { value: text } });
+  };
+  await fork(0, A, "fork of Alpha");
+  await fork(1, B, "fork of Beta");
+  expect(box(0).value).toBe("send Alpha");
+  const left = box(0);
+  const send = within(pane(0)).getByRole("button", { name: "Send" });
+  await activate(send);
+  expect(within(pane(0)).getByRole("button", { name: "Send" })).toBe(send);
+  await act(async () => {
+    fireEvent.click(send);
+  });
+  expect(box(0)).toBe(left);
+  expect(durable.submissions).toEqual([
+    expect.objectContaining({ session_id: A, generation: LEFT_GENERATION }),
+  ]);
+  await act(async () => {
+    fireEvent.click(document.querySelector(`.sess[data-session-id="${A}"]`) as Element);
+  });
+  expect(box(0).value).toBe("fork of Alpha");
+});
+
 test.each(["focused", "background"] as const)(
   "an archiving %s pane refuses its original Send without changing either draft or selection",
   async (where) => {
