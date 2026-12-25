@@ -144,6 +144,7 @@ class Windows:
     def __init__(self, *, broken: bool = False) -> None:
         self.admission_lock = asyncio.Lock()
         self.count = 0
+        self.closing = False
         self.broken = broken
         self.ready: Callable[[], Awaitable[None]] | None = None
 

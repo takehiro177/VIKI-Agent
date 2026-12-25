@@ -15,7 +15,7 @@ A routine moves through states: **Draft**, **Tested**, **Enabled**, **Paused**, 
 You can enable it only once it's **Tested** or **Paused**. Editing a **Tested** routine's prompt or schedule sends it back to **Draft**, so it needs another **Test run**.
 Select **Test run** to try it, or, once enabled, **Run now** to run it right away.
 
-A chat you opened in the window can add a routine, test it and turn it on by itself, for a profile with no MCP servers and no pinned permission mode that skips asking (**Accept edits** or **Auto**), or for a Bot's profile in that Bot's own vault. Each routine a chat adds shows as a card in the Apply list with **Pause**, **Remove** (it can't be undone) and **Dismiss**.
+A chat you opened in the window can add a routine, test it and turn it on by itself, for a profile with no MCP servers and no pinned permission mode that skips asking (**Accept edits** or **Auto**), or for a Bot's profile in that Bot's own vault. Turning on one set to **Only when a card is waiting** needs your **Apply**. Each routine a chat adds shows as a card in the Apply list with **Pause**, **Remove** (it can't be undone) and **Dismiss**.
 A chat can also show, edit, pause and delete routines. Deleting one, testing or turning on a routine it didn't add, and most edits of your routines wait for your **Apply**.
 Scheduled runs work in ordinary and protected vaults, not read-only ones.
 

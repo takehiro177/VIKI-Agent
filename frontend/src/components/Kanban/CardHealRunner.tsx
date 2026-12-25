@@ -58,13 +58,14 @@ import { type SessionFor, useStartKeys } from "./useStartKeys";
 
 /** What a launch answers: `started`; `busy` and `held` (asked again later); `used` (the key was
  * used before); `spent` (the card's start budget is spent); `stopped` (the owner stopped W's run);
- * `refused` and `failed` (never again). */
+ * `unapproved` (the owner must start it first); `refused` and `failed` (never again). */
 export type HealLaunchResult =
   | "started"
   | "busy"
   | "held"
   | "used"
   | "spent"
+  | "unapproved"
   | "stopped"
   | "refused"
   | "failed";
@@ -148,6 +149,7 @@ export function CardHealRunner({
   online,
   autoIds,
   autoVault,
+  awaitingStart,
   retry,
   ops,
   onHeal,
@@ -236,6 +238,7 @@ export function CardHealRunner({
       sessions: derived,
       autoIds,
       autoVault,
+      awaitingStart,
       nowMs: Date.now(),
       memory,
       skip,
@@ -320,7 +323,9 @@ export function CardHealRunner({
           const session = workerSession(input, action.ref);
           if (session === null) memory.dead.add(id);
           else memory.stopped.add(session);
-        } else memory.dead.add(id);
+        } else if (result !== "unapproved") memory.dead.add(id);
+        // A first Start still waiting on the owner stays tried. Marking it dead would send
+        // the previous run to Ops as stalled as soon as the owner starts the new run.
       }
       if (!signal.aborted) setSettled((count) => count + 1);
     })();

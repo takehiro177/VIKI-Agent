@@ -369,8 +369,9 @@ The loop reaches you inside the app.
 - It starts a Bot only through that Bot's tested routine set to
   **Only when a card is waiting**, under **Start Bots' work**.
 - Outside Decision, [Kanban](security.md#the-card-starter) can start up to two cards
-  at once in an open vault window. Vault cards can start by default in ordinary and
-  protected vaults. For automatic code card starts, enable **Bots work on their own**
+  at once in an open vault window. A vault card waits for your first **Start**, even
+  if a chat or a Bot wrote it. A run from a routine you turned on, or from Decision,
+  counts as that Start. For automatic code card starts, enable **Bots work on their own**
   in the trusted project. A handoff can start another turn on the same card.
 - [Checker](security.md#the-checker-launcher) can check work and send it back even when
   automatic starts are off for the project.

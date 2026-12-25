@@ -133,6 +133,30 @@ def test_existing_history_or_held_actor_subscribes_without_provider_start(
         make_driver.assert_not_called()
 
 
+@pytest.mark.parametrize(
+    ("provider", "existing_only", "exists"),
+    [
+        ("codex", True, True),
+        ("antigravity", True, True),
+        ("antigravity", False, True),
+        ("antigravity", False, False),
+    ],
+)
+def test_another_provider_never_gets_a_claude_chat(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    provider: str,
+    existing_only: bool,
+    exists: bool,
+) -> None:
+    """The id a new provider gets passes the wire check before its branches exist."""
+    monkeypatch.setattr(server, "CHAT_AGENTS", ("claude", "codex", "antigravity"))
+    catalog = SyntheticCatalog(tmp_path, exists=exists)
+    with running(tmp_path, catalog=catalog) as app, authed(app.client) as ws:
+        assert_refused(ws, NEW, opening(ws, provider=provider, existing_only=existing_only))
+        assert app.manager.get(NEW) is None
+
+
 def test_default_open_still_creates_and_starts_new_session(tmp_path: Path) -> None:
     with running(tmp_path) as app, authed(app.client) as ws:
         request_id = opening(ws, existing_only=False)

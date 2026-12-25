@@ -125,7 +125,7 @@ type VoiceboxController = Pick<ReadAloud, "isCurrent" | "playAudio" | "subscribe
  * `startAudio`, which `deadline` passes on to bound the first-chunk wait only. A stop during the
  * first request surfaces as `startAudio`'s own "stale" and is reported as-is — never as a reason to
  * fall back. Any other failure, including the deadline's own "voicebox_timeout", falls back to the
- * system voice when `speech.fallback` is set, else reports "failed"; both carry the failure's
+ * system voice if it starts, else reports "failed"; both carry the failure's
  * code. */
 export async function playVoicebox(
   controller: VoiceboxController,
@@ -146,8 +146,8 @@ export async function playVoicebox(
   const outcome = await startAudio(controller, ticket, owner, feed, deadline);
   if (outcome === "playing" || outcome === "stale") return { result: outcome, code: null, feed };
   const code = outcome.failed;
-  if (speech.fallback !== null) {
-    controller.play(ticket, owner, speech.fallback.chunks, speech.fallback.voice, rate);
+  const { fallback } = speech;
+  if (fallback && controller.play(ticket, owner, fallback.chunks, fallback.voice, rate)) {
     return { result: "fallback", code, feed };
   }
   return { result: "failed", code, feed };

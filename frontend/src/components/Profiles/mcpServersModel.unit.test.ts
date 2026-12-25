@@ -149,6 +149,24 @@ describe("mcpServersModel", () => {
     expect(readConfiguration({ servers: [] })).toEqual([]);
   });
 
+  it("keeps empty argument positions on a note edit and drops trailing input newlines", () => {
+    const args = ["--flag", "", "--root", "C:/data"];
+    const [draft] = nonNull(
+      readConfiguration({
+        servers: [
+          { name: "runner", transport: "stdio", command: "tool", args, url: null, note: null },
+        ],
+      }),
+    );
+    if (!draft) throw new Error("missing draft");
+    expect(writeConfiguration([{ ...draft, note: "new" }])?.servers[0]?.args).toEqual(args);
+    expect(writeConfiguration([{ ...draft, args: "one\n\ntwo\n\n" }])?.servers[0]?.args).toEqual([
+      "one",
+      "",
+      "two",
+    ]);
+  });
+
   it("writes an empty draft list as no configuration", () => {
     expect(writeConfiguration([])).toBeNull();
   });
@@ -180,7 +198,7 @@ describe("mcpServersModel", () => {
     });
   });
 
-  it("splits args text on CRLF and drops the blank line to two args", () => {
+  it("splits CRLF and counts the middle blank line as an empty argument", () => {
     const written = nonNull(
       writeConfiguration([
         {
@@ -195,7 +213,7 @@ describe("mcpServersModel", () => {
     );
     const stdio = written.servers[0];
     if (stdio === undefined) throw new Error("expected a stdio server");
-    expect(stdio.args).toEqual(["alpha", "beta"]);
+    expect(stdio.args).toEqual(["alpha", "", "beta"]);
   });
 
   it("writes an http draft with a null command and its typed url", () => {

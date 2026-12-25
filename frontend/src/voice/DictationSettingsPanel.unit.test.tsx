@@ -119,15 +119,16 @@ test("ready: the model, backend and device, the language named, the privacy sent
   await screen.findByRole("option", { name: "Desk mic" });
 });
 
-test("setup needed shows the command; an engine problem says so", () => {
-  panel({ ...READY, state: "setup_needed" });
-  expect(screen.getByText("uv run python scripts/voice_setup.py")).toBeTruthy();
+test("missing backend files point to model installation and an engine problem says so", () => {
+  panel({ ...READY, state: "backend_missing" });
+  expect(screen.getByText(/The files for the selected CPU or GPU are missing\./)).toBeTruthy();
+  expect(screen.queryByText(/below/)).toBeNull();
   cleanup();
   panel({ ...READY, state: "engine_unavailable" });
   expect(screen.getByText(/Speech recognition is not available/)).toBeTruthy();
 });
 
-test("setup_needed with api.setup offers a sized Install per row and drops the script line", async () => {
+test("setup_needed with api.setup offers a sized Install per row", async () => {
   const setup = fakeSetup([
     setupModel({ model: "small-q8_0", state: "not_installed", downloadBytes: 265_000_000 }),
     setupModel({
@@ -138,8 +139,8 @@ test("setup_needed with api.setup offers a sized Install per row and drops the s
   ]);
   const api = { ...fakeApi({ ...READY, state: "setup_needed" }), setup };
   panel({ ...READY, state: "setup_needed" }, { api });
-  expect(await screen.findByText("Speech files are not installed.")).toBeTruthy();
-  expect(screen.queryByText("uv run python scripts/voice_setup.py")).toBeNull();
+  expect(await screen.findByText(/Install a dictation model below\./)).toBeTruthy();
+  expect(screen.queryByText(/uv run|scripts\//)).toBeNull();
   expect(screen.getByRole("button", { name: "Install dictation (265 MB)" })).toBeTruthy();
   expect(screen.getByRole("button", { name: "Install dictation (875 MB)" })).toBeTruthy();
   expect(screen.getByText("for Japanese and 13 more languages, slow without a GPU")).toBeTruthy();
@@ -149,9 +150,20 @@ test("setup_needed with api.setup offers a sized Install per row and drops the s
   expect(setup.install).toHaveBeenCalledWith("small-q8_0");
 });
 
-test("without api.setup, setup_needed keeps the script line and offers no Install button", async () => {
+test("the backend hint only points below when an installer is available", async () => {
+  const setup = fakeSetup([
+    setupModel({ model: "small-q8_0", state: "not_installed", downloadBytes: 265_000_000 }),
+  ]);
+  const status = { ...READY, state: "backend_missing" as const };
+  panel(status, { api: { ...fakeApi(status), setup } });
+  expect(await screen.findByRole("button", { name: "Install dictation (265 MB)" })).toBeTruthy();
+  expect(screen.getByText(/Install a dictation model below\./)).toBeTruthy();
+});
+
+test("without api.setup, setup_needed never points to a missing installer", async () => {
   panel({ ...READY, state: "setup_needed" });
-  expect(await screen.findByText("Speech files are not installed. Run:")).toBeTruthy();
+  expect(screen.getByText("Speech files are not installed.")).toBeTruthy();
+  expect(screen.queryByText(/below/)).toBeNull();
   expect(screen.queryByRole("button", { name: /Install dictation/ })).toBeNull();
 });
 
@@ -171,7 +183,7 @@ test("a row still not installed keeps offering Install once the voice state is o
   expect(screen.getByText("Ready: large-v3-turbo-q8_0, cuda, RTX")).toBeTruthy();
 });
 
-test("a rejecting first setup read shows the unread line and the script line; Try again recovers", async () => {
+test("a rejecting first setup read shows the unread line and Try again recovers", async () => {
   const rows = [
     setupModel({ model: "small-q8_0", state: "not_installed", downloadBytes: 265_000_000 }),
   ];
@@ -183,7 +195,7 @@ test("a rejecting first setup read shows the unread line and the script line; Tr
   const api = { ...fakeApi({ ...READY, state: "setup_needed" }), setup };
   panel({ ...READY, state: "setup_needed" }, { api });
   expect(await screen.findByText("The dictation install state could not be read.")).toBeTruthy();
-  expect(screen.getByText("uv run python scripts/voice_setup.py")).toBeTruthy();
+  expect(screen.queryByText(/uv run|scripts\//)).toBeNull();
   expect(screen.queryByRole("button", { name: "Install dictation (265 MB)" })).toBeNull();
   await act(async () => {
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
@@ -372,9 +384,8 @@ test("a fallback names its code and Try GPU again calls onRetryGpu", () => {
 
 test("the CPU-model hint shows off the CPU when none is installed", () => {
   panel({ ...READY, cpu_model: null });
-  expect(
-    screen.getByText("uv run python scripts/voice_setup.py --model small-q8_0 --backend cpu"),
-  ).toBeTruthy();
+  expect(screen.getByText(/No small model is installed for the CPU\./)).toBeTruthy();
+  expect(screen.queryByText(/below/)).toBeNull();
   cleanup();
   panel({ ...READY, backend: "cpu", cpu_model: null });
   expect(screen.queryByText(/No small model/)).toBeNull();

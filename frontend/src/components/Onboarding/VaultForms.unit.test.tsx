@@ -856,6 +856,126 @@ describe("open_existing only hands the Open form a full destination", () => {
   });
 });
 
+describe("recovering an unfinished or moved vault from Open", () => {
+  async function refusedOpen(error: ShellApiError, api = fakeShellApi()) {
+    const open = vi.spyOn(api, "openVault");
+    api.fail("openVault", error);
+    render(
+      <OpenVaultForm
+        api={api}
+        store={makeStore(api)}
+        onBack={vi.fn()}
+        onDone={vi.fn()}
+        onGoToWorkspaces={vi.fn()}
+        renderInspection={() => null}
+      />,
+    );
+    await chooseFolder("/notes");
+    fireEvent.click(screen.getByText("Open"));
+    await flush();
+    return { api, open };
+  }
+
+  const stalled = () =>
+    new ShellApiError(409, "destination_not_empty", {
+      hint: "cancel_bootstrap",
+      extra: { workspace_id: FAKE_WORKSPACE_ID },
+    });
+  const recreated = () =>
+    new ShellApiError(409, "protected_recreated", {
+      extra: { name: "Old notes", path: "/notes", workspace_id: FAKE_WORKSPACE_ID },
+    });
+
+  it("releases a stalled creation only after a click and opens the same folder once", async () => {
+    const { api, open } = await refusedOpen(stalled());
+    expect(api.calls.map((call) => call.method)).not.toContain("cancelBootstrap");
+    expect(screen.getByRole("alert").textContent).toContain("unfinished vault creation");
+    fireEvent.click(screen.getByText("Cancel the unfinished creation"));
+    await flush();
+    const cancel = api.calls.filter((call) => call.method === "cancelBootstrap");
+    expect(cancel).toHaveLength(1);
+    expect(cancel[0]?.args[1]).toBe(FAKE_WORKSPACE_ID);
+    expect(open).toHaveBeenCalledTimes(2);
+    expect(open.mock.calls[1]?.[1]).toBe("/notes");
+    expect(open.mock.calls[0]?.[0]).not.toBe(open.mock.calls[1]?.[0]);
+    expect(screen.getByText("This folder is registered as read-only.")).toBeTruthy();
+  });
+
+  it("keeps the folder editable after a refused cancellation without retrying Open", async () => {
+    const { api, open } = await refusedOpen(stalled());
+    api.fail("cancelBootstrap", new ShellApiError(409, "not_app_created"));
+    fireEvent.click(screen.getByText("Cancel the unfinished creation"));
+    await flush();
+    expect(open).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("alert").textContent).toBeTruthy();
+    expect(api.calls.some((call) => call.method === "selectWorkspace")).toBe(false);
+  });
+
+  it("sends explicit replacement confirmation on the selected path only", async () => {
+    const { open } = await refusedOpen(
+      recreated(),
+      fakeShellApi({ inspection: inspectionFixture({ policy: "protected" }) }),
+    );
+    expect(screen.getByRole("alert").textContent).toContain("Old notes");
+    expect(open.mock.calls[0]?.[2]).toBeUndefined();
+    fireEvent.click(screen.getByText("Use this folder instead"));
+    await flush();
+    expect(open.mock.calls[1]?.slice(1)).toEqual(["/notes", true]);
+    expect(screen.getByText("This folder is protected.")).toBeTruthy();
+  });
+
+  it.each([stalled, recreated])("changing folders clears the previous decision", async (reason) => {
+    const { open } = await refusedOpen(reason());
+    expect(screen.getByRole("alert")).toBeTruthy();
+    await chooseFolder("/elsewhere");
+    expect(screen.queryByRole("alert")).toBeNull();
+    fireEvent.click(screen.getByText("Open"));
+    await flush();
+    expect(open.mock.calls[1]?.[1]).toBe("/elsewhere");
+    expect(open.mock.calls[1]?.[2]).toBeUndefined();
+  });
+
+  it("does not repeat a replacement if its response never arrived", async () => {
+    const { api, open } = await refusedOpen(recreated());
+    api.fail("openVault", new ShellApiError(0, "timeout"));
+    fireEvent.click(screen.getByText("Use this folder instead"));
+    await flush();
+    fireEvent.click(screen.getByText("Retry"));
+    await flush();
+    expect(open).toHaveBeenCalledTimes(3);
+    expect(open.mock.calls[1]?.[2]).toBe(true);
+    expect(open.mock.calls[2]?.[2]).toBeUndefined();
+    expect(open.mock.calls[2]?.[0]).not.toBe(open.mock.calls[1]?.[0]);
+  });
+
+  it.each([
+    new ShellApiError(409, "destination_not_empty", {
+      hint: "cancel_bootstrap",
+      extra: { workspace_id: "unavailable" },
+    }),
+    new ShellApiError(403, "protected_unresolved", {
+      hint: "cancel_bootstrap",
+      extra: { workspace_id: FAKE_WORKSPACE_ID, name: "Notes", path: "/old" },
+    }),
+  ])("shows no cancel or replace action without an identified pending creation", async (error) => {
+    const { api } = await refusedOpen(error);
+    expect(screen.getByRole("alert")).toBeTruthy();
+    expect(screen.queryByText("Cancel the unfinished creation")).toBeNull();
+    expect(screen.queryByText("Use this folder instead")).toBeNull();
+    expect(api.calls.some((call) => call.method === "cancelBootstrap")).toBe(false);
+  });
+
+  it("explains where the missing folder went without offering to replace it", async () => {
+    await refusedOpen(
+      new ShellApiError(403, "protected_moved", {
+        extra: { name: "Saved", path: "/bin", in_bin: true },
+      }),
+    );
+    expect(screen.getByRole("alert").textContent).toContain("Recycle Bin");
+    expect(screen.queryByText("Use this folder instead")).toBeNull();
+  });
+});
+
 describe("opening a folder shows it registered read-only", () => {
   it("renders the inspection through renderInspection and says read-only", async () => {
     const api = fakeShellApi({ inspection: inspectionFixture() });
@@ -907,7 +1027,7 @@ describe("a new vault starts switching immediately", () => {
     expect(selectIndex).toBeGreaterThan(createIndex);
     const selectCall = api.calls[selectIndex];
     expect(selectCall?.args[1]).toBe(FAKE_WORKSPACE_ID);
-    screen.getByText("Switching vaults…"); // throws if absent
+    screen.getByText("Selection saved. The change takes effect when VIKI Agent restarts."); // throws if absent
     screen.getByText("Back to chat"); // throws if absent
   });
 });
@@ -1008,7 +1128,7 @@ describe("Open: a vault select's 409 acknowledgement_required shows the checklis
 
     expect(selectCalls).toHaveLength(2);
     expect(selectCalls[1]?.[2]).toEqual(["hooks_present", "git_present"]);
-    screen.getByText("Switching vaults…"); // the done state, throws if absent
+    screen.getByText("Selection saved. The change takes effect when VIKI Agent restarts."); // the done state, throws if absent
     screen.getByText("Back to chat"); // throws if absent
   });
 
@@ -1071,7 +1191,7 @@ describe("Open: a vault select's 409 acknowledgement_required shows the checklis
     expect(selectCalls).toHaveLength(3);
     expect(selectCalls[1]?.[2]).toEqual(["instructions_present"]);
     expect(selectCalls[2]?.[2]).toEqual(["instructions_present", "claude_config_present"]);
-    screen.getByText("Switching vaults…"); // the done state, throws if absent
+    screen.getByText("Selection saved. The change takes effect when VIKI Agent restarts."); // the done state, throws if absent
     screen.getByText("Back to chat"); // throws if absent
   });
 });

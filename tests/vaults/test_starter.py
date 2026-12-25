@@ -455,6 +455,8 @@ def test_the_kanban_skill_holds_the_card_format_and_every_seats_rules(
         "Card work starts from a card. Work that goes to another seat, or that needs "
         "the owner's decision, goes on a card",
         "Any other request without a card goes to Chief first.",
+        "A new card without a `project/` tag waits for the owner's first Start, unless a routine "
+        "they turned on picks it up: say so in that reply.",
         "Work one card at a time.",
         "The next seat reads the card, not your chat",
         "stop at the first that cannot",
@@ -592,7 +594,7 @@ def test_agents_md_puts_decisions_first(rendered: dict[str, str]) -> None:
     assert retrieval.lstrip().startswith("1. **Decisions first**")
 
 
-# The rules about decisions that starter 29 promises, word for word, so that dropping one or turning
+# The rules about decisions that starter 30 promises, word for word, so that dropping one or turning
 # it around fails a test. They say who decides, when to follow, ask or replace, and that a decision
 # permits nothing. Any other change of a starter file is `starter-history.json`'s to notice.
 DECISION_RULES: dict[str, tuple[str, ...]] = {

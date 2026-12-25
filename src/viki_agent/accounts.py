@@ -34,7 +34,17 @@ class Account:
 
 
 def _key(path: Path) -> str:
-    return os.path.normcase(os.path.normpath(str(path)))
+    normalized = os.path.normpath(path)
+    if os.name == "nt":
+        normalized = os.sep.join(part.rstrip(" .") for part in normalized.split(os.sep))
+    return os.path.normcase(normalized)
+
+
+def _same_home(first: Path, second: Path) -> bool:
+    try:
+        return first.samefile(second)
+    except OSError:
+        return False  # A home may not exist until the first sign-in.
 
 
 class ClaudeAccounts:
@@ -55,6 +65,8 @@ class ClaudeAccounts:
         for entry in entries:
             home = Path(entry["folder"])
             if not home.is_absolute() or home.is_file() or _key(home) in seen:
+                continue
+            if _same_home(home, default_home) or any(_same_home(home, a.home) for a in kept):
                 continue
             seen.add(_key(home))
             kept.append(Account(entry["id"], entry["label"], home))

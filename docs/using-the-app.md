@@ -640,8 +640,8 @@ edit them.
 | Change any other setting | After your **Apply** |
 | Pause a routine | At once |
 | Edit only a routine's name, purpose or schedule | At once. Turning a manual routine into a scheduled one, or changing its start or end date, needs **Apply** |
-| Edit a routine's prompt or run options | At once for a routine the chat added that isn't paused or stopped and that it could still test; otherwise after your **Apply** |
-| Add, test and turn on a routine | At once for a routine the chat added (see below). Testing or turning on any other needs **Apply** |
+| Edit a routine's prompt or run options | At once for a routine the chat added that isn't paused or stopped and that it could still test, unless the routine is on and takes waiting cards; otherwise after your **Apply** |
+| Add, test and turn on a routine | At once for a routine the chat added (see below). Turning on one set to **Only when a card is waiting**, and testing or turning on any other, needs **Apply** |
 | Create a profile | At once, unless it has MCP servers, pins **Accept edits** or **Auto**, uses a model connection, or has a core team seat's name, such as Engineer |
 | Edit a profile | At once only if no Bot and no routine that isn't archived uses it, and it has none of those three before or after. A rename counts as an edit. A core team seat's profile, or a rename to a seat's name, needs **Apply** |
 | Create a Bot | At once only for a profile with none of those three, no routine, and text no chat wrote; otherwise after your **Apply** |
@@ -2135,8 +2135,8 @@ of the vault that works its owner seat, shows **Start**.
 
 **Vault cards.** A todo or working card with no `project/<slug>` tag, and a Bot of the vault that
 works its owner seat, shows **Start**. It opens that Bot's task chat in the vault, with no
-worktree. Vault cards start automatically in eligible vaults under the same rules. VIKI
-respects previous opt-outs. The task, check and fix chats run in auto mode.
+worktree. After your first **Start**, or a run from a routine you turned on, other runs on that
+card can start automatically unless the vault has opted out. The task, check and fix chats run in auto mode.
 
 When you enable **Bots work on their own** in project **Settings**, the task, check
 and repair chats run in auto mode unless the Bot's profile pins a mode. Claude Code's auto

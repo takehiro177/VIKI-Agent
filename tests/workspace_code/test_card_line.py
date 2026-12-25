@@ -11,6 +11,7 @@ import asyncio
 import dataclasses
 import json
 import logging
+import sqlite3
 import threading
 from collections.abc import AsyncIterator
 from pathlib import Path
@@ -40,6 +41,7 @@ from viki_agent.code.card_line import (
     MSG_CARD_CLEANING,
     MSG_CARD_WORKTREE_STUCK,
     CardLine,
+    keyed_session,
 )
 from viki_agent.code.code_files import CodeError
 from viki_agent.messaging import card_claims
@@ -180,6 +182,12 @@ class Line:
         self.copies.sql(
             "UPDATE card_runs SET state='ended',ended_at=? WHERE state='live'", now_iso()
         )
+
+    def approvals(self) -> list[tuple[str, str, str]]:
+        with self.copies.store._connection() as connection:
+            return connection.execute(
+                "SELECT workspace_id,card_key,approved_at FROM card_approvals"
+            ).fetchall()
 
     def links(self) -> list[tuple[str, str, str, str]]:
         with self.copies.store._connection() as connection:
@@ -644,11 +652,85 @@ async def test_auto_start_first_card(copies: Copies, line: Line) -> None:
     line.switch()
     session_id = ident()
     started = await line.start(session_id, auto=True)
+    assert line.approvals() == []  # the project switch applies only to the code card
     assert started["made"] is True and BOT_BRANCH.fullmatch(started["branch"])
     assert line.runs() == [(started["run_id"], session_id, "task", "live")]
     assert line.links() == [(started["worktree_id"], copies.wid, REF, line.key)]
     assert line.line.auto_cards() == frozenset({(copies.wid, line.key)})
     assert line.notified == [copies.wid]  # the watch took the claimed run
+
+
+async def test_a_vault_card_waits_for_the_owners_start_then_allows_a_keyed_retry(
+    copies: Copies, line: Line
+) -> None:
+    line.card(tags="owner/engineer")
+    assert await line.checked() is None
+    assert await line.checked(auto=True) == "auto_unapproved"
+    assert await line.refused(auto=True) == "auto_unapproved"
+    assert line.approvals() == line.runs() == line.notified == []
+    assert not line.line.auto_cards()
+
+    owner = ident()
+    await line.start(owner)
+    with copies.store._connection() as connection:
+        (started,) = connection.execute(
+            "SELECT started_at FROM card_runs WHERE session_id=?", (owner,)
+        ).fetchone()
+    assert line.approvals() == [(copies.wid, line.key, started)]
+    line.end_runs()
+    await line.start()
+    line.end_runs()
+    assert line.approvals() == [(copies.wid, line.key, started)]
+    assert await line.refused(auto=True) == "card_started"
+    copies.sql("UPDATE card_runs SET ended_at=?", "2020-01-01T00:00:00.000Z")
+    retry_key = "a" * 64
+    retry = keyed_session(copies.wid, REF, retry_key)
+    result = await line.line.start(
+        copies.wid, REF, copies.bot_id, retry, auto=True, start_key=retry_key, retry=True
+    )
+    assert (result["run_id"], retry, "task", "live") in line.runs()
+    assert line.approvals() == [(copies.wid, line.key, started)]
+
+
+async def test_a_reply_can_wake_an_approved_card_without_granting_approval(
+    copies: Copies, line: Line
+) -> None:
+    line.card(tags="owner/engineer")
+    with pytest.raises(CodeError) as refused:
+        await line.line.start(copies.wid, REF, copies.bot_id, ident(), wake=True)
+    assert refused.value.code == "auto_unapproved"
+    assert not line.runs() and not line.approvals()
+    await line.start(ident())
+    approvals = line.approvals()
+    line.end_runs()
+    session = ident()
+    result = await line.line.start(copies.wid, REF, copies.bot_id, session, wake=True)
+    assert (result["run_id"], session, "task", "live") in line.runs()
+    assert line.approvals() == approvals
+
+
+async def test_owner_claim_and_approval_commit_together(
+    copies: Copies, line: Line, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    line.card(tags="owner/engineer")
+    with copies.store._connection() as connection:
+        (main,) = connection.execute(
+            "SELECT chat_session_id FROM bots WHERE bot_id=?", (copies.bot_id,)
+        ).fetchone()
+    assert await line.refused(main) == "main_chat"
+    assert line.approvals() == []
+    claim = card_claims.claim_task
+
+    def fail_approval(connection: sqlite3.Connection, **kwargs: Any) -> tuple[str, bool]:
+        connection.execute(
+            "CREATE TEMP TRIGGER refuse_approval BEFORE INSERT ON card_approvals "
+            "BEGIN SELECT RAISE(ABORT, 'write failed'); END"
+        )
+        return claim(connection, **kwargs)
+
+    monkeypatch.setattr(card_claims, "claim_task", fail_approval)
+    assert await line.refused() == "unavailable"
+    assert line.runs() == line.approvals() == line.notified == []
 
 
 async def test_auto_start_checks_the_cards_own_project(copies: Copies, line: Line) -> None:

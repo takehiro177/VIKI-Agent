@@ -59,7 +59,8 @@ _LIMITS = {
     "verdict": 8,
 }
 _LABEL = re.compile(r"[EPRL][1-9][0-9]{0,2}")
-_BLOCK = re.compile(r"```" + FENCE + r"[ \t]*\n(.*?)\n```", re.DOTALL)
+_OPENER = re.compile(r"```" + FENCE + r"[ \t]*\n")
+_CLOSER = "\n```"
 
 
 def _data(text: str) -> str:
@@ -196,11 +197,19 @@ def _shaped(op: object, allowed: frozenset[str]) -> dict[str, Any] | None:
 def parse_reply(text: str, mode: Mode) -> tuple[list[dict[str, Any]], int] | None:
     """(ops of a known shape, how many were not), or None when the reply holds no block whose
     JSON is exactly {"ops": [...]}."""
-    blocks = _BLOCK.findall(text[:MAX_REPLY_CHARS])
-    if not blocks:
+    text = text[:MAX_REPLY_CHARS]
+    block = None
+    offset = 0
+    while opener := _OPENER.search(text, offset):
+        end = text.find(_CLOSER, opener.end())
+        if end < 0:
+            break  # No later opener can have a closer either.
+        block = text[opener.end() : end]
+        offset = end + len(_CLOSER)
+    if block is None:
         return None
     try:
-        value = json.loads(blocks[-1], object_pairs_hook=unique_object)
+        value = json.loads(block, object_pairs_hook=unique_object)
     except ValueError, RecursionError:
         return None
     if not isinstance(value, dict) or set(value) != {"ops"} or not isinstance(value["ops"], list):

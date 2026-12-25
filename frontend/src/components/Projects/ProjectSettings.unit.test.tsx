@@ -113,6 +113,9 @@ function setup(opts: Setup = {}) {
       return { ...settingsFixture(), command_id: "cmd", replayed: false } as SettingsPatchResult;
     }),
     afterMutation: vi.fn(async () => {}),
+    adoptSettings: vi.fn((view: SettingsView) => {
+      current = view;
+    }),
     refreshWorkspaces: vi.fn(async () => {}),
   } as unknown as ShellStore & {
     patch: ReturnType<typeof vi.fn>;
@@ -669,6 +672,39 @@ describe("ProjectSettings Bots work on their own", () => {
       expect(store.patch).toHaveBeenCalledWith({ [AUTO_KEY]: JSON.stringify(["row-z"]) }),
     );
   });
+
+  test.each(["before", "during"])(
+    "stopping trust keeps another project's change made %s its own write",
+    async (when) => {
+      const api = fakeShellApi({
+        inspection: inspectionFixture({
+          workspace_id: "row-a",
+          policy: "ordinary",
+          acknowledgements_required: [],
+        }),
+      });
+      const { store } = setup({
+        api,
+        settings: autoSettings(["row-a", "row-z"]),
+        refreshed: listingFixture([{ ...codeRow(), policy: "existing_readonly" }]),
+      });
+      // Meanwhile row-z is switched off and row-b on.
+      const newer = autoSettings(["row-a", "row-b"]);
+      if (when === "before")
+        store.refreshWorkspaces.mockImplementation(async () => store.adoptSettings(newer));
+      else
+        store.patch.mockRejectedValueOnce(
+          new ShellApiError(409, "stale_revision", { current: newer }),
+        );
+      fireEvent.click(await screen.findByRole("button", { name: "Stop trusting" }));
+      fireEvent.click(screen.getByRole("button", { name: "Apply" }));
+      await waitFor(() =>
+        expect(store.patch).toHaveBeenLastCalledWith({ [AUTO_KEY]: JSON.stringify(["row-b"]) }),
+      );
+      expect(store.patch).toHaveBeenCalledTimes(when === "before" ? 1 : 2);
+      expect(screen.queryByRole("alert")).toBeNull();
+    },
+  );
 
   test("Remove prunes this project's id from the key", async () => {
     const { store } = setup({

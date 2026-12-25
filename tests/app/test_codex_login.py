@@ -12,6 +12,7 @@ import httpx
 import pytest
 from starlette.applications import Starlette
 
+from tests.test_codex_driver import _setup, _spawn
 from viki_agent import protection
 from viki_agent.app import codex_login
 from viki_agent.app.codex_login import CodexLogin, codex_login_routes
@@ -166,6 +167,43 @@ async def client(
     ) as window:
         try:
             yield script, service, window
+        finally:
+            await service.close()
+
+
+async def test_codex_status_reports_notify_until_the_setting_is_cleared(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    data = tmp_path / "data"
+    monkeypatch.setattr(codex_login, "find_cli", lambda: tmp_path / "codex.exe")
+    spawner = _spawn(monkeypatch, _setup(tmp_path), tmp_path)
+    config = data / "codex" / "config.toml"
+    protection.create_private_directory(config.parent)
+    config.write_text('notify = ["example", "--done"]\n', encoding="utf-8")
+    service = CodexLogin(data)
+    routes = codex_login_routes(service, authorized=lambda _: True, origins=frozenset())
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=Starlette(routes=routes)), base_url=BASE
+    ) as window:
+        try:
+            response = await window.get(STATUS)
+            assert response.status_code == 200
+            assert response.headers["cache-control"] == "no-store"
+            assert not spawner.children
+            assert response.json() == {
+                "state": "unavailable",
+                "models": [],
+                "version": None,
+                "login_pending": False,
+                "login_failed": False,
+                "reason": "notify",
+                "config_path": str(config),
+            }
+            config.write_text("notify = []\n", encoding="utf-8")
+            ready = (await window.get(STATUS)).json()
+            assert ready["state"] == "ready"
+            assert "reason" not in ready and "config_path" not in ready
+            assert len(spawner.children) == 1
         finally:
             await service.close()
 

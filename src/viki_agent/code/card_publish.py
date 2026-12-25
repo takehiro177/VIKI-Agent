@@ -20,7 +20,8 @@ tracks another repository is refused before its push); the branch's pull request
 since a push would move it; a failed read refuses with its own code. Then
 `CodeIntegration.push` sends exactly that commit to exactly that branch of the remote the
 branch pushes to (never forced, hooks off for a Bot copy's branch) and `PullActions.create_card`
-opens the draft with the title shown, after its own checks. A push whose outcome is unknown opens
+opens the draft with the title shown, after its own checks and a final check for a live card run
+(`card_busy`). A push whose outcome is unknown opens
 nothing (`push_unknown`). A retry pushes again, which changes nothing once the remote has the
 commit, and creates. The push moves the remote-tracking branch through the remote's fetch
 refspec, so the not-pushed check needs no fetch; a refspec that leaves the branch out makes
@@ -35,7 +36,8 @@ folder (`auto_off` when unwired, else its own `auto_off` or `auto_held`). Then t
 for the card (`note_check`, in memory: an app restart remembers none) must be of this worktree
 and branch and have run a turn whose `turn.done` status is `success` (`observe`), and the card's
 newest run by row order, a clock-free
-order, must be that check, ended, with no live run of the card (`auto_unchecked`); a check whose
+order, must be that check, ended, with no live run of the card. The card must have changed at or
+after the check started and its Check section must end in a PASS (`auto_unchecked`). A check whose
 work was published before, by either kind, is `auto_done`; a commit other than the one noted at
 the check's claim is `auto_moved`. After `stale_review`: the paths `git diff --name-only -z
 --no-renames --no-ext-diff --no-textconv <base>...<head>` names, so a file renamed out of
@@ -66,7 +68,9 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
+from viki_agent.automation.card_body import parse_card_body
 from viki_agent.automation.kanban import CodeCard, card_key, code_card
+from viki_agent.automation.routines import parse_stamp
 from viki_agent.code.code_checkout import admit, checkout
 from viki_agent.code.code_files import CodeError, is_private
 from viki_agent.code.code_git import CodeGit
@@ -77,7 +81,7 @@ from viki_agent.code.pr_actions import PullActions, exact_title
 from viki_agent.code.workflow_triggers import safe_triggers
 from viki_agent.code.worktrees import valid_branch
 from viki_agent.storage import SessionStore, StateError, WorktreeRow
-from viki_agent.vaults.vault import VaultService
+from viki_agent.vaults.vault import VaultError, VaultService
 from viki_agent.vaults.workspace_mutation import WorkspaceMutationResolver
 
 _LOGGER = logging.getLogger(__name__)
@@ -92,7 +96,8 @@ _WORKFLOW_SUFFIXES = (".yml", ".yaml")
 # so one snapshot.
 _NEWEST_RUN = (
     "SELECT run_id, kind, state, EXISTS(SELECT 1 FROM card_runs WHERE workspace_id=?1 AND "
-    "card_key=?2 AND state='live') FROM card_runs WHERE workspace_id=?1 AND card_key=?2 "
+    "card_key=?2 AND state='live'), ref, started_at FROM card_runs "
+    "WHERE workspace_id=?1 AND card_key=?2 "
     "ORDER BY rowid DESC LIMIT 1"
 )
 
@@ -265,7 +270,13 @@ class CardPublish:
             if pushed.outcome != "pushed" or pushed.remote_oid != head_oid:
                 raise CodeError("push_unknown")
             created = await self._actions.create_card(
-                worktree_id, policy_revision, root_physical_id, head_oid, title, base
+                worktree_id,
+                policy_revision,
+                root_physical_id,
+                head_oid,
+                title,
+                base,
+                before_create=lambda: self._require_idle(card),
             )
             self._mark_published(card, auto=auto)
         finally:
@@ -289,12 +300,25 @@ class CardPublish:
             raise CodeError("auto_unchecked")
         with self._store._connection() as connection:
             newest = connection.execute(_NEWEST_RUN, card).fetchone()
-        if newest is None or tuple(newest) != (noted.run_id, "check", "ended", 0):
+        if newest is None or newest[:4] != (noted.run_id, "check", "ended", 0):
             raise CodeError("auto_unchecked")
         if noted.published:
             raise CodeError("auto_done")
         if noted.head_oid != head_oid:
             raise CodeError("auto_moved")
+        vault_id, key = card
+        ref, started_at = newest[4:]
+        if card_key(vault_id, ref) != key:
+            raise CodeError("auto_unchecked")
+        try:
+            started_ms = round(parse_stamp(started_at).timestamp() * 1000)
+            # Read both values from the same file handle, even if the card is being replaced.
+            note, modified = self._reader._read_stamped(self._reader._root(vault_id), ref)
+        except ValueError, VaultError:
+            raise CodeError("auto_unchecked") from None
+        # Match countedVerdict in cardChecks.ts, including its allowance for whole seconds.
+        if modified * 1000 < started_ms - 999 or parse_card_body(note.source).verdict != "PASS":
+            raise CodeError("auto_unchecked")
         return noted
 
     def _still_noted(self, card: tuple[str, str], noted: CheckStart) -> None:
@@ -348,14 +372,17 @@ class CardPublish:
             or projects[found.slug] != row["workspace_id"]
         ):
             raise CodeError("card_changed")
+        self._require_idle((vault_id, key))
+        return row, self._store.card_sessions(vault_id, key)
+
+    def _require_idle(self, card: tuple[str, str]) -> None:
         with self._store._connection() as connection:
             running = connection.execute(
                 "SELECT 1 FROM card_runs WHERE workspace_id=? AND card_key=? AND state='live'",
-                (vault_id, key),
+                card,
             ).fetchone()
         if running is not None:
             raise CodeError("card_busy")
-        return row, self._store.card_sessions(vault_id, key)
 
     def _tree(
         self,

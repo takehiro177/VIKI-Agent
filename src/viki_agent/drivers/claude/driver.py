@@ -1945,6 +1945,8 @@ class ClaudeDriver:
     def _decide(
         self, card: QuestionAsked | PermissionRequested, tool_input: dict[str, Any], answer: Answer
     ) -> PermissionResult:
+        if isinstance(answer, PermissionAnswer) and not answer.allow and answer.message:
+            return PermissionResultDeny(message=answer.message)
         if isinstance(card, QuestionAsked):
             if isinstance(answer, QuestionAnswer) and answer.answers:
                 return PermissionResultAllow(

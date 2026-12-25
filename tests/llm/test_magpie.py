@@ -1003,6 +1003,7 @@ async def test_a_dashboard_that_cannot_be_shown_is_logged_by_type_only(
 async def test_readiness_requires_authenticated_dashboard(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    monkeypatch.setattr(magpie, "_listeners_owned", lambda child, port: True)
     service = magpie.Magpie(tmp_path)
     seen: list[httpx2.Request] = []
 

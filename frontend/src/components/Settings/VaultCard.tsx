@@ -186,12 +186,15 @@ export function VaultCard({ api, store, snapshot, onCommand }: VaultCardProps): 
           </button>
         </div>
 
-        {select.outcome?.kind === "pending" ||
-        (select.outcome?.kind === "done" && select.outcome.restartRequired) ? (
+        {select.outcome?.kind === "pending" ? (
           <p role="status">{t("onboarding.select.selecting")}</p>
         ) : null}
-        {select.outcome?.kind === "done" && !select.outcome.restartRequired ? (
-          <p role="status">{t("workspaces.select.already_active")}</p>
+        {select.outcome?.kind === "done" ? (
+          <p role="status">
+            {select.outcome.restartRequired
+              ? t("common.workspace.restart_required")
+              : t("workspaces.select.already_active")}
+          </p>
         ) : null}
         {select.outcome?.kind === "failed" ? (
           <p className="settings-error" role="alert">

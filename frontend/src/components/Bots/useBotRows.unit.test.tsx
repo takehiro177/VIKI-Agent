@@ -54,3 +54,39 @@ test("a new api drops the old result and reads again", async () => {
   rerender({ api: b.api });
   expect(result.current).toEqual({ state: "loading" });
 });
+
+test.each(["clear", "keep"] as const)(
+  "refresh policy %s controls whether the previous rows stay visible",
+  async (policy) => {
+    const bots = [{ bot_id: "b" } as BotRow];
+    const { api, list } = client(new Promise(() => {}));
+    list.mockResolvedValueOnce({ bots } as BotsList);
+    const { result, rerender } = renderHook(({ key }) => useBotRows(api, key, policy), {
+      initialProps: { key: "a" },
+    });
+    await waitFor(() => expect(result.current.state).toBe("ready"));
+    rerender({ key: "b" });
+    expect(result.current).toEqual(
+      policy === "keep" ? { state: "ready", bots } : { state: "loading" },
+    );
+    expect(list).toHaveBeenCalledTimes(2);
+  },
+);
+
+test("returning to the same client after a disconnect does not reuse its earlier roster", async () => {
+  const { api, list } = client(new Promise(() => {}));
+  list.mockResolvedValueOnce({
+    bots: [],
+    scheduler: { state: "running", attended: true, paused: false },
+  });
+  const { result, rerender } = renderHook(
+    ({ online }) => useBotRows(online ? api : null, "a", "clear"),
+    { initialProps: { online: true } },
+  );
+  await waitFor(() => expect(result.current.state).toBe("ready"));
+  rerender({ online: false });
+  expect(result.current.state).toBe("unavailable");
+  rerender({ online: true });
+  expect(result.current.state).toBe("loading");
+  expect(list).toHaveBeenCalledTimes(2);
+});

@@ -53,10 +53,10 @@ policy allows its work (`detectors.POLICY_WORK`), as the user's other starts rea
 
 Stop all (`stop_missions`) tells the engine first (`engine.note_stop_all`), so a cycle in flight
 starts nothing more, then, with an `ideas` port (`IdeaRunsPort`), stops the idea run in flight
-from memory (it keeps no idea), then stops the missions, the seat runs, the check runs and,
-with a `workers` port (`WorkerStops`), the worker chats, each even when one before it failed; the
-first failure is then its answer. The workers' stop comes after the engine's Stop-all count has
-moved, which a worker's send admitted before it rechecks. With a `cards` port (`CardStops`) it
+from memory (it keeps no idea), then starts the stops for missions, seats, checks and, with
+a `workers` port (`WorkerStops`), worker chats in that order before waiting for any of them.
+The first failure in that order is its answer. The workers' stop follows the engine's count,
+which a worker's send admitted before Stop all rechecks. With a `cards` port (`CardStops`) it
 stops, last and whatever failed before, the live runs of the cards that started by themselves;
 that stop is logged as one fixed line when it fails and is never the answer.
 
@@ -152,7 +152,7 @@ import asyncio
 import contextlib
 import json
 import logging
-from collections.abc import Awaitable, Callable, Collection, Mapping, Sequence
+from collections.abc import Callable, Collection, Coroutine, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from typing import Any, Protocol
@@ -553,7 +553,7 @@ class DecisionLoopService:
         self._engine.note_stop_all()
         if self._ideas is not None:  # from memory: the run in flight ends and keeps no idea
             self._ideas.stop()
-        stops: list[Callable[[], Awaitable[object]]] = [self._missions.stop_all]
+        stops: list[Callable[[], Coroutine[Any, Any, object]]] = [self._missions.stop_all]
         if self._seats is not None:
             stops.append(self._seats.stop_all)
         if self._checks is not None:
@@ -562,14 +562,13 @@ class DecisionLoopService:
             # After `note_stop_all`: a worker's send admitted before this Stop all rechecks the
             # engine's count before it sends, so the count must move before any worker ends.
             stops.append(self._workers.stop_all)
-        failure: Exception | None = None
-        for stop in stops:
-            # An unreadable store fails the missions' stop, yet a check run is cancelled from
-            # memory: one failure must not leave the others running.
-            try:
-                await stop()
-            except Exception as exc:
-                failure = failure or exc
+        # Start each stop through its first await now. A mission lookup must not let a seat
+        # send before its stop is marked. Keep the first failure in the original call order.
+        results = await asyncio.gather(
+            *(asyncio.create_task(stop(), eager_start=True) for stop in stops),
+            return_exceptions=True,
+        )
+        failure = next((result for result in results if isinstance(result, BaseException)), None)
         if self._cards is not None:  # last, and a courtesy: it fails the answer of no earlier stop
             try:
                 await self._cards.stop_auto()

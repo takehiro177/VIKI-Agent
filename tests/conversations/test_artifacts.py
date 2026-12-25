@@ -137,3 +137,28 @@ def test_oversized_result_is_typed_instead_of_partially_hashed() -> None:
     with pytest.raises(ArtifactError, match="result_too_large") as raised:
         observe_result(artifact, b"x" * (MAX_ARTIFACT_RESULT_BYTES + 1), is_error=False)
     assert raised.value.code == "result_too_large"
+
+
+@pytest.mark.parametrize(
+    ("tool", "fields"),
+    [
+        (
+            "MultiEdit",
+            {"file_path": "notes/a.md", "edits": [{"old_string": "a", "new_string": "b"}]},
+        ),
+        ("NotebookEdit", {"notebook_path": "notes/a.md", "new_source": "x"}),
+    ],
+)
+def test_structured_edits_share_the_edit_path(tool: str, fields: dict[str, object]) -> None:
+    root = ROOT if sys.platform == "win32" else "/vault"
+    item = classify_artifact("a", tool, fields, workspace=root)
+    assert item is not None and item.operation == "edit" and item.path == "notes/a.md"
+
+
+def test_incomplete_edits_do_not_claim_a_file() -> None:
+    for edits in ([], [None], [{"old_string": "a"}]):
+        assert (
+            classify_artifact("a", "MultiEdit", {"file_path": "x", "edits": edits}, workspace=ROOT)
+            is None
+        )
+    assert classify_artifact("b", "NotebookEdit", {"notebook_path": "x"}, workspace=ROOT) is None

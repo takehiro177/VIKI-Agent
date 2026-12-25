@@ -23,8 +23,8 @@ export type McpConfigurationV1 = { servers: McpServerV1[] };
 // args holds one argument per line. original is the record readServer parsed
 // this draft from: an untouched draft writes original back exactly as
 // stored (key order included), while an edited draft is rebuilt from its
-// typed fields, through the lossy string round trip (a blank args line, an
-// empty note versus a null one).
+// typed fields. Interior blank lines are empty arguments. Trailing newlines
+// in the editor end the list, and an empty note is written as null.
 export type McpServerDraft = {
   name: string;
   transport: Transport;
@@ -84,6 +84,12 @@ export function readConfiguration(value: unknown): McpServerDraft[] | null {
   return drafts;
 }
 
+function argumentLines(value: string): string[] {
+  const lines = value.split(/\r?\n/);
+  while (lines.at(-1) === "") lines.pop();
+  return lines;
+}
+
 // Back from the form to the document. An empty list means no configuration
 // in the document, so it is null. Text is copied as typed: no trimming.
 export function writeConfiguration(drafts: McpServerDraft[]): McpConfigurationV1 | null {
@@ -124,7 +130,7 @@ export function writeConfiguration(drafts: McpServerDraft[]): McpConfigurationV1
       name: draft.name,
       transport: "stdio",
       command: draft.command,
-      args: draft.args.split(/\r?\n/).filter((line) => line !== ""),
+      args: argumentLines(draft.args),
       url: null,
       note,
     };

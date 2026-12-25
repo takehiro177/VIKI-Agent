@@ -258,8 +258,8 @@ describe("dictationNotice", () => {
     expect(dictationNotice("setup_needed")).not.toContain("voice_setup.py");
   });
 
-  it("names the check command for model_mismatch", () => {
-    expect(dictationNotice("model_mismatch")).toContain("--check");
+  it("advises reinstalling dictation for model_mismatch", () => {
+    expect(dictationNotice("model_mismatch")).toContain("install dictation again");
   });
 
   it("states the two-minute limit and the other window", () => {

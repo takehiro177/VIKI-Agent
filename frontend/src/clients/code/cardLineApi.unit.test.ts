@@ -83,6 +83,16 @@ test("start sends auto only when it is true, never auto: false", async () => {
   );
 });
 
+test("a busy wake is distinct from both an owner Start and an automatic start", async () => {
+  const fetchImpl = reply(started, 201);
+  const api = createCardLineApi("tok", fetchImpl);
+  await api.start(V, { ...start, wake: true });
+  expect(JSON.parse(String(call(fetchImpl)[1].body))).toEqual({ ...start, wake: true });
+  expect(await code(api.start(V, { ...start, wake: true, auto: true }))).toBe("invalid_body");
+  expect(await code(api.start(V, { ...start, wake: true, start_key: KEY }))).toBe("invalid_body");
+  expect(fetchImpl).toHaveBeenCalledTimes(1);
+});
+
 test("the auto refusal codes map as refusals", async () => {
   for (const refusal of ["auto_off", "auto_held", "auto_full", "card_started", "auto_vault_off"]) {
     expect(CARD_LINE_REFUSALS).toContain(refusal);
@@ -193,8 +203,8 @@ test("a bad ops is refused before any request", async () => {
   expect(fetchImpl).not.toHaveBeenCalled();
 });
 
-test("the seat and budget refusal codes map as refusals", async () => {
-  for (const refusal of ["card_seat", "auto_budget"]) {
+test("the seat, approval and budget refusal codes map as refusals", async () => {
+  for (const refusal of ["card_seat", "auto_budget", "auto_unapproved"]) {
     expect(CARD_LINE_REFUSALS).toContain(refusal);
     const api = createCardLineApi("tok", reply({ error: { code: refusal, message: "m" } }, 409));
     expect(await code(api.start(V, start))).toBe(refusal);

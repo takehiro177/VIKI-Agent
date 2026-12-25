@@ -353,6 +353,58 @@ test("finalizing ends after 30 s with connection_lost", async () => {
   expect(t.socket().close).toHaveBeenCalled();
 });
 
+test("a long decode keeps its last words while results keep arriving", async () => {
+  const t = setup();
+  await recording(t);
+  act(() => t.controls().toggle());
+  await settled();
+  await t.advance(24_000);
+  await t.send({ type: "partial", capture_id: t.id(), segment: 0, revision: 1, text: "lo" });
+  await t.advance(24_000);
+  await t.send({ type: "final", capture_id: t.id(), segment: 0, text: "long" });
+  await t.advance(24_000);
+  await t.send({ type: "heard", capture_id: t.id(), segment: 1 });
+  await t.advance(24_000);
+  expect(t.view().phase).toBe("finalizing");
+  await t.send({ type: "final", capture_id: t.id(), segment: 1, text: "sentence" });
+  await t.send({ type: "done", capture_id: t.id() });
+  expect(t.view().phase).toBe("idle");
+  expect(t.setText).toHaveBeenLastCalledWith(
+    expect.stringContaining("sentence"),
+    expect.any(Number),
+    expect.any(Number),
+  );
+  expect(t.view().notice).not.toBe(dictationNotice("connection_lost"));
+});
+
+test("progress cannot keep a broken socket waiting past four finish intervals", async () => {
+  const t = setup();
+  await recording(t);
+  act(() => t.controls().toggle());
+  await settled();
+  for (let revision = 1; revision <= 5; revision += 1) {
+    await t.advance(23_000);
+    await t.send({ type: "partial", capture_id: t.id(), segment: 0, revision, text: "still" });
+  }
+  await t.advance(4_999);
+  expect(t.view().phase).toBe("finalizing");
+  await t.advance(1);
+  expect(t.view().phase).toBe("idle");
+  expect(t.view().notice).toBe(dictationNotice("connection_lost"));
+});
+
+test("results from a different capture never extend the finish wait", async () => {
+  const t = setup();
+  await recording(t);
+  act(() => t.controls().toggle());
+  await settled();
+  await t.advance(20_000);
+  await t.send({ type: "partial", capture_id: "other", segment: 0, revision: 1, text: "old" });
+  await t.advance(10_000);
+  expect(t.view().phase).toBe("idle");
+  expect(t.view().notice).toBe(dictationNotice("connection_lost"));
+});
+
 test("a partial shows as provisional, a final lands at the caret", async () => {
   const t = setup();
   t.io.caret = 5;
@@ -734,5 +786,19 @@ test.each(["press", "toggle"] as const)(
     } finally {
       visibility.mockRestore();
     }
+  },
+);
+
+test.each(["cancel", "finish", "unmount"])(
+  "%s stops acquisition while the microphone is still starting",
+  async (action) => {
+    const t = setup();
+    t.api.startCapture.mockImplementationOnce(() => new Promise(() => {}));
+    await recording(t);
+    const request = t.api.startCapture.mock.calls[0]?.[0];
+    if (action === "unmount") t.hook.unmount();
+    else if (action === "cancel") act(() => t.controls().cancel());
+    else act(() => t.controls().toggle());
+    expect(request?.signal?.aborted).toBe(true);
   },
 );
