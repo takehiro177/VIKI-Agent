@@ -134,8 +134,8 @@ contribute notes and coordinate Bot runs.
 
 A new vault can start from either of these:
 
-- **Start with VIKI (recommended):** adds folders, note templates, empty memory, Kanban, agents
-  and skills.
+- **Start with VIKI (recommended):** adds folders, note templates, a place for
+  [decisions](using-the-app.md#keep-a-decision), empty memory, Kanban, agents and skills.
 - **Blank folder:** holds only a welcome note, and `.viki/vault.json` too if you tick
   **Write portable metadata**.
 

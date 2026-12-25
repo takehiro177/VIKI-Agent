@@ -1357,7 +1357,8 @@ VIKI also looks for ways to keep what you learned and to improve itself. It rais
 - a suggestion to run a retro once several items are marked Not useful;
 - better wording for one of Decision's own questions;
 - three kinds of vault upkeep: linking two notes, marking an older note as replaced by a newer one,
-  and archiving a project's ticked tasks.
+  and archiving a project's ticked tasks. A replaced decision note is left to
+  [`/decide`](using-the-app.md#keep-a-decision), which marks it once you accept the new one.
 
 ### Drafts and skill suggestions
 

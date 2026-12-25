@@ -1,6 +1,6 @@
 # Approvals and permissions
 
-Review requests and decide what the chat may do.
+Answer the requests from chats and Bots that need your judgment, and set what they may do.
 
 ## Why VIKI asks
 
