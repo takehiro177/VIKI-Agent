@@ -227,6 +227,7 @@ def test_type_words_name_the_look_items() -> None:
     assert [type_words(name) for name in contracts.LOOKS] == [
         "vault recovery that needs a look",
         "memory whose source note changed",
+        "recorded decision that needs you",
         "messaging bridge that stopped",
         "chat waiting for your answer",
         "message that may not have reached Claude Code",

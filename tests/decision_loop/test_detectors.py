@@ -365,6 +365,10 @@ _VAULT_LOOK = contracts.VaultLook(
     usage=(0, 0),
     drift=("memory-1",),
 )
+# One proposed decision that has waited two days.
+_DECISIONS = contracts.DecisionNotes(
+    (contracts.DecisionNote("decisions/a.md", "proposed", None, NOW - timedelta(days=2)),)
+)
 # One of each app Look type; `detect` never lists them (the cycle awaits the app reader).
 _APP_LOOK = contracts.AppLook(
     waiting=(contracts.WaitingChat("s-1", "tool-1", "permission", NOW - timedelta(minutes=9)),),
@@ -389,6 +393,7 @@ def observation_with_improve_hints() -> Observation:
         skills=_SKILLS,
         kanban=_KANBAN,
         look=_VAULT_LOOK,
+        decisions=_DECISIONS,
     )
 
 
@@ -734,6 +739,37 @@ def test_gather_leaves_the_vault_look_to_the_cycle(
     assert gather_with(owner, reader).read_look is None  # no reader bound
 
 
+def test_gather_leaves_the_decision_notes_to_the_cycle(tmp_path: Path) -> None:
+    """`gather` binds the decision reader to the vault, whatever its policy and also when the
+    shared scan failed, and calls none of it."""
+    vault = tmp_path / "vault"
+    write(vault / "decisions" / "a.md", "body\n")
+    calls: list[str] = []
+
+    def spy(scope: str) -> contracts.DecisionNotes:
+        calls.append(scope)
+        return _DECISIONS
+
+    owner = workspaces(vault)
+    stored: Any = owner.get(WID)
+    stored.policy = "protected"
+    decisions = cast(DecisionService, FakeDecisions())
+    obs = gather(owner, VaultService(owner), decisions, None, TODAY, decision_notes=spy)
+    assert (obs.decisions, calls) == (None, [])  # nothing ran inside gather
+    assert obs.read_decisions is not None and obs.read_decisions() is _DECISIONS
+    assert calls == [WID]
+
+    broken = cast(VaultService, BrokenReader())
+    failed = gather(owner, broken, decisions, None, TODAY, decision_notes=spy)
+    assert failed.read_decisions is not None and failed.read_decisions() is _DECISIONS
+    assert calls == [WID, WID]
+    assert gather(owner, VaultService(owner), decisions, None, TODAY).read_decisions is None
+
+    chat_only = workspaces(vault, kind="vault", chat_only=True)
+    outside = gather(chat_only, VaultService(chat_only), decisions, None, TODAY, decision_notes=spy)
+    assert (outside.decisions, outside.read_decisions, len(calls)) == (None, None, 2)
+
+
 @pytest.mark.parametrize("kind,chat_only", [("vault", True), ("code", False)])
 def test_gather_leaves_no_vault_look_outside_a_vault_workspace(
     tmp_path: Path, kind: str, chat_only: bool
@@ -939,8 +975,9 @@ def test_work_follows_the_vault_policy() -> None:
     kept."""
     ordinary = detect(observation_with_improve_hints(), settings(), (), NOW)
     assert ("prepare", "run") in {candidate.work_allowed for candidate in ordinary}
-    # The vault changes and the vault Look items come out only in an ordinary vault.
-    ordinary_only = _CHANGE_TYPES | set(contracts.VAULT_LOOKS)
+    # The vault changes and the vault's save and memory Look items come out only in an ordinary
+    # vault; the decision notes in every one.
+    ordinary_only = _CHANGE_TYPES | (set(contracts.VAULT_LOOKS) - {"decision_notes"})
     kept = [replace(c, work_allowed=()) for c in ordinary if c.type not in ordinary_only]
     expected = {
         "existing_readonly": (),
@@ -1851,6 +1888,16 @@ def test_vault_looks_need_vault_health() -> None:
     assert look_types(obs, **{"decision.watch.vault_health": False}) == []
     assert look_types(replace(obs, look=None)) == []  # the cycle did not read the Look
     assert look_types(replace(obs, policy="protected")) == []  # `looks` lists only ordinary vaults
+
+
+def test_decision_notes_need_their_switch_and_list_in_every_vault() -> None:
+    obs = rich_observation(look=_VAULT_LOOK, decisions=_DECISIONS)
+    assert look_types(obs) == list(contracts.VAULT_LOOKS)  # right after the vault's Look items
+    assert "decision_notes" not in look_types(obs, **{"decision.watch.decisions": False})
+    assert look_types(obs, **{"decision.watch.vault_health": False}) == ["decision_notes"]
+    for policy in ("protected", "existing_readonly", None):
+        assert look_types(replace(obs, policy=policy)) == ["decision_notes"], policy
+    assert "decision_notes" not in look_types(replace(obs, decisions=None))
 
 
 def code_types(obs: Observation, **overrides: Any) -> list[contracts.Candidate]:

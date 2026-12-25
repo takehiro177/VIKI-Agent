@@ -54,6 +54,8 @@ async function continueWith(page: Page, other: string, title: string): Promise<v
   const button = `Continue with ${other}`;
   const card = page.locator(".error-card");
   await card.filter({ hasText: title }).waitFor();
+  // The box empties once the send is settled. A reload before that holds it for Check send result.
+  await expect.poll(() => message(page).inputValue()).toBe("");
   await page.reload();
   await card.filter({ hasText: title }).waitFor();
   expect(await card.count()).toBe(1);

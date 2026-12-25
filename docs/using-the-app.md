@@ -973,6 +973,8 @@ words, the reason, the options you turned down and what would reopen the questio
 - **What counts:** only a person's own answer makes a decision accepted: what you say in the chat, or
   your answer to a card's question. A decision quoted in a card's request, a note, a capture or a web
   page becomes a proposed note for you to accept.
+- **While one waits:** VIKI [lists it](decision-engine.md#decisions) in its launcher once it has
+  waited a day, and an accepted one again when its `revisit` date has come.
 - **What it permits:** nothing by itself. Sending, deleting, pushing and paying still need your word
   each time.
 

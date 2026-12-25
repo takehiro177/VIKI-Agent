@@ -39,11 +39,13 @@ could be built from. While vault changes are not detected, no row is read and th
 after the notes changed lately, as at the cap. While Vault health (`decision.watch.vault_health`)
 is on, it then runs the vault Look read the gather left (`Observation.read_look`) in a worker
 thread and adds that read's failure words to the observation's; with Vault health off the read
-does not run. With a code host (`code`), in a vault cycle whose policy allows prepare
-(`detectors.POLICY_WORK`) while Look on my behalf (`decision.grant.look`) is not Off, it then
-reads the trusted code folders (`CodeHost.read` at the cycle's clock read) in a worker thread, as
-`Observation.code`, and adds that read's failure words to the observation's; otherwise no folder
-is read. When the gather read Kanban
+does not run. The decision notes the gather left (`Observation.read_decisions`) are read the same
+way next, while Decisions (`decision.watch.decisions`) is on, with when the user last closed their
+item (`DecisionAgenda.last_closed`). With a code host (`code`), in a vault
+cycle whose policy allows prepare (`detectors.POLICY_WORK`) while Look on my behalf
+(`decision.grant.look`) is not Off, it then reads the trusted code folders (`CodeHost.read` at the
+cycle's clock read) in a worker thread, as `Observation.code`, and adds that read's failure words to
+the observation's; otherwise no folder is read. When the gather read Kanban
 (`Observation.kanban`) while Kanban is on, the scope's open card items (`contracts.CARDS`)
 are read next, in a worker thread (`DecisionAgenda.open_items`; a failed read fails the cycle),
 as `Observation.open_cards`, so the card selection keeps their places and `cycle.run_cycle`
@@ -431,6 +433,7 @@ from viki_agent.decision_loop.contracts import (
     PAIRED,
     PROJECT_PLANS,
     RECHECK_S,
+    RULES_ONLY,
     SAVED_CHECKS,
     SECOND_LOOK_WINDOW,
     SECOND_LOOKS,
@@ -568,7 +571,8 @@ class IdeaInputs:
     """What a pass hands the idea host (`IdeaHost.consider`): its picture, the candidates the cycle
     ran (kept ideas included, after the overlap rule and the `MAX_OPEN_ITEMS` cut), so that a line
     one of them names for its flag is served (`overlap.serves`), and the type of each item it left
-    open; a saved action in shadow is in neither."""
+    open, but for a type only the rules decide (`contracts.RULES_ONLY`): a run's message names those
+    types and leaves this computer. A saved action in shadow is in neither."""
 
     picture: Picture
     served: tuple[Candidate, ...]
@@ -1205,6 +1209,16 @@ class DecisionLoopEngine:
             run.step = "vault_look"
             look = await _until_halted(run, asyncio.to_thread(obs.read_look))
             obs = replace(obs, look=look, read_look=None, failures=obs.failures + look.failures)
+        if settings.watch_decisions and obs.read_decisions is not None:
+            run.step = "decision_notes"
+            noted = await _until_halted(run, asyncio.to_thread(obs.read_decisions))
+            closed = await asyncio.to_thread(self._agenda.last_closed, scope, "decision_notes")
+            obs = replace(
+                obs,
+                decisions=replace(noted, closed=closed),
+                read_decisions=None,
+                failures=obs.failures + noted.failures,
+            )
         if self._code is not None and _reads_code(obs, settings):
             run.step = "code_read"
             code = await _until_halted(run, asyncio.to_thread(self._code.read, wall))
@@ -1414,7 +1428,9 @@ class DecisionLoopEngine:
             left = tuple(
                 done.candidate.type
                 for done in result.committed
-                if done.item.state == "open" and done.item.item_key not in silent
+                if done.item.state == "open"
+                and done.item.item_key not in silent
+                and done.candidate.type not in RULES_ONLY
             )
             unmuted = tuple(candidate for candidate in served if candidate.type not in prefs.muted)
             inputs = IdeaInputs(picture, unmuted, left)
@@ -1869,7 +1885,8 @@ class DecisionLoopEngine:
         (`DecisionLoopStats.owner_rows`) -- each row's item key resolved to a title through the
         agenda's current item: its body title and its first evidence label's ref, tags None
         (the agenda keeps no tags, so `state.py`'s own rule holds these back wherever a
-        never-send tag rule exists). A DecisionLoopError, from the rows or from resolving one
+        never-send tag rule exists); an item only the rules decide (`contracts.RULES_ONLY`) is left
+        out. A DecisionLoopError, from the rows or from resolving one
         of their keys, leaves `owner_for(obs)` as it is."""
         base = self._owner_for(obs)
         notes = () if obs.changes is None else obs.changes.changed
@@ -1880,7 +1897,7 @@ class DecisionLoopEngine:
 
         def title_of(item_key: str) -> Mention | None:
             found = self._agenda.item(scope, item_key)
-            if found is None:
+            if found is None or found.candidate in RULES_ONLY:
                 return None
             ref = found.body.evidence[0].ref if found.body.evidence else None
             return Mention(found.body.title, ref, None)
