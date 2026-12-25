@@ -917,7 +917,8 @@ Neither holds anything about your items, and together they ride along on top of 
 
 While **Decisions** is on in **What VIKI watches**, a request about a due task or a Kanban card also
 carries the titles of up to eight accepted decisions from the vault's `decisions/` folder, with two
-more questions about them. They ride along on top of the cap too.
+more questions about them. These ride along on top of the cap too, about 1.5 KB more besides the
+titles.
 
 - **What stays here:** a decision's reasons, its options, anyone's words in it and its path. A title
   is cut at 120 characters.
