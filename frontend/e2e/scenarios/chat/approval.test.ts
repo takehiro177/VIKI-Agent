@@ -28,6 +28,7 @@ import type { Browser, Page } from "playwright-core";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import {
   appUrl,
+  catchAnswer,
   controlResponses,
   launchEdge,
   recordControlResponses,
@@ -59,10 +60,7 @@ interface ApprovalReceiptBody {
 /** The POST's own response, which the service sends only after the attempt has finalized. Set up
  * before the click; awaiting it is what makes a later ledger read a read of a settled row. */
 function postedApproval(page: Page) {
-  return page.waitForResponse(
-    (response) =>
-      response.request().method() === "POST" && response.url().endsWith("/api/v2/approvals"),
-  );
+  return catchAnswer(page, "POST", "/api/v2/approvals");
 }
 
 /**
@@ -130,9 +128,9 @@ describe("a recorded allow (Bash)", () => {
     // The POST answers only after the attempt finalizes, while `request.answered` (which closes
     // the card) precedes that write — so the receipt, not the card, is what the ledger read waits
     // for. Without this the row can still read `delivering`.
-    const accepted = postedApproval(page);
+    const accepted = await postedApproval(page);
     await page.locator(".card .btn", { hasText: "Allow once" }).first().click();
-    const receipt = await (await accepted).json();
+    const { body: receipt } = await accepted();
     expect(receipt.state).toBe("delivered_locally");
     // The card still closes on the server's own request.answered.
     await waitForCount(page, ".card", 0);
@@ -204,9 +202,9 @@ describe("a recorded allow (Bash)", () => {
     expect(lookupUrl).toContain("request_id=");
     const recordedSessionId = /\/sessions\/([^/]+)\/approval/.exec(lookupUrl)?.[1];
 
-    const accepted = postedApproval(page1);
+    const accepted = await postedApproval(page1);
     await page1.locator(".card .btn", { hasText: "Allow once" }).first().click();
-    const receipt = await (await accepted).json();
+    const { body: receipt } = await accepted();
     await waitForCount(page1, ".card", 0);
 
     // The ledger outlives the previous test's session (one server per describe), so read this
@@ -257,9 +255,9 @@ describe("a recorded denial (WebFetch)", () => {
 
     await send(page, "go fetch that page for me");
     await waitForText(page, ".card .chip", "Waiting for approval");
-    const accepted = postedApproval(page);
+    const accepted = await postedApproval(page);
     await page.locator(".card .btn.alt", { hasText: "Deny" }).dblclick();
-    const receipt = await (await accepted).json();
+    const { body: receipt } = await accepted();
     await waitForCount(page, ".card", 0);
     await waitForText(page, ".tool-row--error", "Tried to fetch");
 
