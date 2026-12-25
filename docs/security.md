@@ -1055,6 +1055,7 @@ Every request also includes a summary of your activity. This part leaves out not
 
 - Titles of your active projects
 - Titles of notes changed since yesterday
+- The title of the note or chat you have open
 - Titles of items shown to you lately
 - Titles of the items you most recently marked mute or wrong
 - Your recent feedback
