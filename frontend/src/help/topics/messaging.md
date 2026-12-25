@@ -32,7 +32,7 @@ Slack and Discord only take plain new top-level text: no files, and no thread re
 
 ## Bots
 
-A Bot gives one agent profile its own reopenable conversation, separate from your regular chats.
+A Bot works your organization's cards in one vault, in the role its agent profile gives it. It also has its own reopenable conversation, separate from your regular chats.
 Bot chats are listed in the **Bots** section of the left sidebar, above the dated **Chats** list. Starting the app lists your Bots without preparing conversations.
 
 In **Settings › Bots**, under **Agent for new chats**, choose **Claude Code** or **Codex** for each Bot. Choose **New task thread** to start with that agent. If the first Bot in a shared thread uses Codex, remove images before sending. Existing chats keep their agent. Routines and automatic card runs use Claude Code. A Bot chat keeps its agent when it receives a card.
@@ -106,15 +106,19 @@ Expand **Checklist and check notes** to read what the card records. A verdict in
 alone does not establish that Verifier ran on this handoff. Even with a matching run, the
 findings are the Bot's report. VIKI Agent asks Verifier to verify each item and describe
 what it saw. If evidence is missing, **Request evidence…** prepares a note for the worker.
-Edit it and choose **Send back** to proceed. **Approve** remains for older manual reviews.
+Edit it and choose **Send back** to proceed. **Approve** closes a card yourself when no Verifier Bot is set up, after you merged a pull request you published, or when a merged card did not close by itself. It also remains for older manual reviews. It never counts as proof, and it never publishes or merges anything.
 
-The active vault's server starts eligible cards, checks dependencies and retries a stopped card once. The daily limit includes the author's turn to close a merged card. **Stop all** pauses starts and can interrupt that turn. A live card can keep the app running for a limited time after the last window closes.
+A To do or Working card whose owner seat has a Bot of the vault shows **Start**. A card with one `project/<slug>` tag naming a registered, trusted project gets one worktree, which the Engineer and the Verifier share. A card with no project tag is worked in the vault. A push guard refuses a Bot's pushes and GitHub changes in the spellings it recognises (a guard rail, so protect important branches on GitHub too). In a project with **Bots work on their own** on, the card's Engineer, Verifier and fix sessions run in auto mode (Claude Code's auto mode decides most of their commands instead of you, unless the Bot's profile pins a mode); a card whose chat still waits for you shows under **Needs you** with **Open chat**.
+
+The active vault's server starts eligible cards, checks dependencies and retries a stopped card once. The daily limit includes the author's turn to close a merged card. **Stop all** pauses starts and can interrupt that turn. Card work that is running when you close the last window keeps the app going for up to 12 hours.
 
 Verifier checks each Done when item in a fresh chat. The server ties proof to the original request and, for code, the commit. A typed verdict cannot finish a card by itself. Missing proof returns to the author for up to two repairs. Chief can then re-plan once. See **Decided for you** for recent assumptions, answers and merges on loaded cards.
 
 A proven vault card goes to Done. Code stays in review until it lands. VIKI Agent pushes and merges by itself only with **Bots work on their own** turned on and a command saved under **Prove and merge** in the trusted project's settings. A public repository makes the work public. Review any hold before using **Let it land**. A hold lasting 24 hours appears in **Needs you**.
 
-A vault card that a chat or a Bot wrote waits for your first **Start**. Starting a task lets the Verifier check it and send it back for up to two repairs. A run you stop waits for you.
+A vault card that a chat or a Bot wrote waits for your first **Start**. Replying to a blocked card never counts as that Start. A review card whose check waits for your approval says to change its status to To do and choose **Start**. Starting a task lets the Verifier check it and send it back for up to two repairs. A run you stop waits for you.
+
+A proven code card has one route at a time. With automatic work on and a saved proof command, VIKI Agent lands it and **Publish** is hidden. Otherwise choose **Publish**, merge the draft pull request on GitHub, then choose **Approve** to close the card.
 
 **Stop all** holds starts and merges for one check interval. To stop automatic merges in a project, choose **Remove proof command** or turn off **Bots work on their own**.
 
@@ -153,7 +157,7 @@ include it (up to 64) and a button that opens that Bot's own chat. **Connectors*
 a shared thread has none of its own: each Bot's turn runs in a chat of that Bot. A thread that
 needs you also shows under **Needs you**; select it to open the tab.
 Bots hand off concise task details, criteria, artifact references and evidence. The log shows
-their replies, tools, permissions and questions. Each Verifier review starts in a fresh chat;
+their replies, result summaries, questions and permission requests. Thinking and tool steps stay in each Bot's own chat. Each Verifier review starts in a fresh chat;
 completion requires PROVEN with criteria and evidence. Turning Verifier off leaves review pending.
 Finished turns release their live slots. Each handoff starts a fresh chat with the recipient's
 current agent. The task and results can reach another provider. Earlier source chats remain available.
@@ -167,7 +171,8 @@ files are in the box it is off, and the files go with your next message after th
 **Stop** in the message box, or Esc, stops the current Bot and further handoffs; a message still
 waiting then runs next in that Bot's chat. Turning a participant off also stops
 the handoff. A chain pauses after 24 turns, two handoffs without changed progress, a failed or
-uncertain send, or a connection or vault change.
+uncertain send, a connection or vault change, a reply with nothing to act on after one
+repair message, or Verifier's third NOT PROVEN.
 
 Threads are saved and reopen paused. A thread tab comes back after a reload and after a restart;
 its history loads when the tab is in front. If the thread was removed, or the vault is another one,

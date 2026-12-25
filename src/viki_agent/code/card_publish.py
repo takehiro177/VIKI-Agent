@@ -132,6 +132,7 @@ class CardPublish:
         self._auto_published: dict[tuple[str, str], None] = {}
         self._lock = threading.Lock()
         self._publishing: set[tuple[str, str]] = set()  # on the loop only
+        self.stopping = threading.Event()  # set once, when the app closes
         self._landing = CardLanding(self, landing_policy, now)
 
     def note_check(self, vault_id: str, ref: str, run_id: str, session_id: str) -> None:
@@ -201,6 +202,19 @@ class CardPublish:
     async def land(self, run_id: str) -> str:
         with self._git.original_objects():
             return await self._landing.land(run_id)
+
+    def stop(self) -> None:
+        """The app is closing: end a running proof command and admit no further step."""
+        self.stopping.set()
+
+    def merged(self, vault_id: str) -> list[str]:
+        return self._landing.merged(vault_id)
+
+    def closing(self, run_id: str) -> tuple[str, tuple[str, str, int] | None]:
+        return self._landing.closing(run_id)
+
+    def end_closing(self, run_id: str) -> None:
+        self._landing.end_closing(run_id)
 
     def merged_number(self, run_id: str) -> int | None:
         return self._landing.merged_number(run_id)

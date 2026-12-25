@@ -290,6 +290,7 @@ class CardLine:
         # Author main chats are shared with the owner. Hold a command id only
         # from admission inside the actor's send lock through this one turn.
         self._completions: dict[str, tuple[str, int, bool]] = {}
+        self._stopped_completions: dict[str, None] = {}  # commands whose turn was stopped
         self._auto_lock = threading.Lock()
         self._tasks: set[asyncio.Task[None]] = set()  # first turns being interrupted
 
@@ -331,6 +332,16 @@ class CardLine:
         with self._auto_lock:
             current = self._completions.get(session)
             return bool(current and (command is None or current[0] == command))
+
+    def finishing(self, command: str) -> bool:
+        """Whether this command's turn is queued or running."""
+        with self._auto_lock:
+            return any(current[0] == command for current in self._completions.values())
+
+    def completion_stopped(self, command: str) -> bool:
+        """Whether the owner or Stop all stopped this command's turn since launch."""
+        with self._auto_lock:
+            return command in self._stopped_completions
 
     def finishing_count(self) -> int:
         with self._auto_lock:
@@ -436,8 +447,14 @@ class CardLine:
         Later turns are left alone."""
         event = envelope.get("type")
         if event in ("turn.done", "session.closed"):
+            data = envelope.get("data") or {}
+            stopped = data.get("status") == "cancelled" or data.get("reason") == "requested"
             with self._auto_lock:
-                self._completions.pop(session_id, None)
+                ended = self._completions.pop(session_id, None)
+                if ended and stopped:
+                    if len(self._stopped_completions) >= MAX_AUTO_REMEMBERED:
+                        del self._stopped_completions[next(iter(self._stopped_completions))]
+                    self._stopped_completions[ended[0]] = None
             return
         if event != "turn.started":
             return

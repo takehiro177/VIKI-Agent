@@ -53,6 +53,14 @@ MAX_BODY_CHARS = 64 << 10
 BODY_CUT = "\n\n[VIKI Agent shows only the start of this issue's text.]"
 # `gh help exit-codes`: 4 means it needs a sign-in.
 GH_SIGNED_OUT = 4
+# What `gh` prints when GitHub, or `gh` before it sent anything, says no to a write. A lost reply, a
+# timeout or GitHub's own failure ("Something went wrong") is not one: the write may have run.
+_REFUSED = re.compile(
+    r"(?m)^(?:gh: )?(?:GraphQL: (?!Something went wrong)[^\n]*"
+    r"\((?:mergePullRequest|enablePullRequestAutoMerge|enqueuePullRequest)[^()\n]*\)\s*$"
+    r"|(?:\S+ )?Pull request \S+ is not mergeable\b"
+    r"|HTTP 4(?!08)[0-9]{2}\b)"
+)
 LIST_FIELDS = "number,title,labels,author,updatedAt,url"
 VIEW_FIELDS = "number,title,body,labels,author,updatedAt,url,state"
 
@@ -80,6 +88,8 @@ class _Done(Protocol):
     def returncode(self) -> int: ...
     @property
     def stdout(self) -> str: ...
+    @property
+    def stderr(self) -> str: ...
 
 
 @dataclass(frozen=True)
@@ -150,6 +160,10 @@ class GhTarget:
     branch: str
     head_oid: str
     git_dir: Path
+
+
+class GhRefused(CodeError):
+    """GitHub said no, so the request changed nothing."""
 
 
 class GhCli:
@@ -260,6 +274,8 @@ class GhCli:
         if done.returncode != 0:
             # The exit code alone: its error output may name the account or the repository.
             _LOGGER.warning("gh exited %d", done.returncode)
+            if _REFUSED.search(done.stderr or ""):
+                raise GhRefused("gh_failed")
             raise CodeError("gh_failed")
         if len(done.stdout) > limit:
             raise CodeError("gh_invalid_output")

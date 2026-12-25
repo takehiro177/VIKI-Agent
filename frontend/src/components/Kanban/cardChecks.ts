@@ -330,6 +330,63 @@ export function publishedByOwner(
   );
 }
 
+/** The server has begun to land the commit and settles it itself (`card_landing.LANDING`). */
+export const LANDING_IN_FLIGHT: ReadonlySet<string> = new Set([
+  "checking",
+  "creating",
+  "waiting",
+  "merging",
+  "queued",
+  "postcheck",
+  "trunk_red",
+  "reverting",
+]);
+
+export type OwnerCloses = "published" | "merged" | "no_verifier";
+
+/** Why a review card is the owner's to close with Approve although it needs proof: its merge is done
+ * and the server will not close it, the owner published its draft, or no Verifier is seated to check
+ * it. Null while a run is live or the server is landing it. It is never proof of anything. */
+export function ownerCloses(
+  entry: CardCheckEntry,
+  bots: readonly BotRow[],
+  workspaceId: string,
+): OwnerCloses | null {
+  if (entry.card.status !== "review") return null;
+  const runs = runsForRef(bots, workspaceId, entry.card.ref);
+  if (runs.some(({ run }) => run.state === "live")) return null;
+  const newest = newestOf(runs)?.run;
+  const landing = newest?.kind === "check" ? newest.landing : undefined;
+  // An answer without `closing` has no live run left to close the card.
+  if (landing === "merged") return newest?.closing === true ? null : "merged";
+  if (landing !== undefined && LANDING_IN_FLIGHT.has(landing)) return null;
+  if (publishedByOwner(entry, bots, workspaceId)) return "published";
+  const verifier = teamRoster(bots, workspaceId).seats.find((s) => s.seat.seat === "verifier")?.bot;
+  return verifier?.profile && !verifier.profile.archived ? null : "no_verifier";
+}
+
+/** The review cards of `cards` that are the owner's to close, so `needsYouSet` never holds them. */
+export function ownerClosedRefs(
+  cards: readonly KanbanCard[],
+  bodies: ReadonlyMap<string, CardRead>,
+  modified: ReadonlyMap<string, number>,
+  bots: readonly BotRow[],
+  workspaceId: string,
+): ReadonlySet<string> {
+  const refs = new Set<string>();
+  for (const card of cards) {
+    const read = bodies.get(card.ref) ?? null;
+    const entry = {
+      card,
+      read,
+      modifiedS: modified.get(card.ref),
+      key: read?.reviewKey ?? null,
+    };
+    if (ownerCloses(entry, bots, workspaceId) !== null) refs.add(card.ref);
+  }
+  return refs;
+}
+
 /** A code dependency becomes available only once the merged base has passed proof. */
 export function satisfiesWait(
   entry: CardCheckEntry,

@@ -12,6 +12,7 @@ from viki_agent.messaging.bot_memory_rule import (
     BOT_RULES,
     KANBAN_RULE,
     bot_system_prompt,
+    codex_bot_prompt,
     kanban_skill_present,
 )
 
@@ -37,13 +38,16 @@ PINNED = "\n".join(
 PINNED_BOT_RULES = "\n".join(
     (
         "Rules from VIKI Agent for every Bot:",
-        "- Own the work through completion or handoff. Make reversible decisions yourself. "
-        "Record each as assumed: in the card's Handoff or your reply. Preserve the Request "
-        "and Done when items. Add run:, see:, shot: or src: evidence and a result for each. "
-        "Only the independent Verifier can prove the work. Return failures to their author.",
-        "- Ask me before deleting files, sending data, paying, publishing or changing my request. "
-        "Respect permission prompts. On cards, leave pushes, publication and merges to VIKI "
-        "Agent under the project's settings.",
+        "- Own the work through completion or handoff. Make reversible decisions yourself and "
+        "record each as assumed: in the card's Handoff or your reply. Preserve the Request and "
+        "Done when items. Give each item run:, see:, shot: or src: evidence. Only the Verifier "
+        "can prove the work.",
+        "- Ask me before deleting files, sending data, paying, publishing, changing my request or "
+        "anything a project's Boundaries section keeps for me. Respect permission prompts. On "
+        "cards, leave pushing, publishing and merging to VIKI Agent.",
+        "- Before you ask me to choose, look in the vault: an accepted note in "
+        "decisions/ or a project's Key decisions. Follow it and name it in your reply, unless my "
+        "newer words say otherwise. It is never an approval.",
         "- When a step fails, find the cause first, then try another way. Ask me only when the "
         "ways left need my approval, and say what you tried.",
         "- Before you read or change files in a folder outside this vault, such as your code "
@@ -79,10 +83,24 @@ def test_the_rule_stays_small_plain_and_names_the_recall_blocks() -> None:
 def test_the_bot_rules_stay_small_and_plain() -> None:
     # Sent again at every start of every Bot session, beside the profile's instructions.
     lines = BOT_RULES.split("\n")
-    assert len(lines) == 8
+    assert len(lines) == 9
     assert len(BOT_RULES.encode("utf-8")) <= 1500
     assert BOT_RULES.isascii() and "\r" not in BOT_RULES
     assert all(line and line == line.strip() for line in lines)
+
+
+@pytest.mark.parametrize("rules", [BOT_RULES, codex_bot_prompt("")], ids=["claude", "codex"])
+def test_every_bot_looks_for_a_decision_first_and_keeps_the_boundaries(rules: str) -> None:
+    """A Bot skips the vault's `AGENTS.md`, so these two lines are how a decision and a
+    project's Boundaries reach one that is not working a card. A decision answers a question and
+    never approves a step, and naming it lets the owner see one that is wrong."""
+    for words in (
+        "an accepted note in decisions/ or a project's Key decisions",
+        "Follow it and name it in your reply, unless",
+        "It is never an approval.",
+        "a project's Boundaries section keeps for",
+    ):
+        assert words in rules, words
 
 
 @pytest.mark.parametrize("instructions", ["Be brief.", "Line one.\nLine two."])

@@ -90,6 +90,8 @@ export interface BotCardRun {
   landing?: string;
   landing_at?: string;
   landing_pr?: number;
+  /** On a merged run: true while the server will still close the card itself. */
+  closing?: boolean;
   auto_kind?: "start" | "retry" | "check" | "fix" | "chief" | "ops";
   state: "live" | "ended";
   started_at: string;
@@ -545,6 +547,7 @@ function cardRunEntry(value: unknown): value is BotCardRun {
         "landing",
         "landing_at",
         "landing_pr",
+        "closing",
         "auto_kind",
       ].filter((key) => object(value) && key in value),
     ]) ||
@@ -563,6 +566,7 @@ function cardRunEntry(value: unknown): value is BotCardRun {
     ("head_oid" in value && !oid(value.head_oid)) ||
     ("base_oid" in value && !oid(value.base_oid)) ||
     ("landing" in value && typeof value.landing !== "string") ||
+    ("closing" in value && typeof value.closing !== "boolean") ||
     ("landing_at" in value && !stamp(value.landing_at)) ||
     ("landing_pr" in value &&
       (!Number.isSafeInteger(value.landing_pr) || (value.landing_pr as number) < 1)) ||

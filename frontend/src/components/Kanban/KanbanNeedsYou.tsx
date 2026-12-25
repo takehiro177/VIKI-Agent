@@ -10,7 +10,7 @@ import { t, tf } from "../../i18n/t";
 import { botName } from "../Bots/team";
 import { Icon, type IconName } from "../Icon/Icon";
 import "./Kanban.css";
-import type { reviewAssessment } from "./cardChecks";
+import type { OwnerCloses, reviewAssessment } from "./cardChecks";
 import type { CardAnswer, CardOption, CardRead } from "./kanbanBody";
 import type { KanbanCard, KanbanNotice } from "./kanbanCards";
 import { CARD_TEXT_CAP } from "./kanbanMessage";
@@ -21,8 +21,10 @@ export interface NeedsYouItem {
   /** Only a run for this exact handoff can supply a current verdict. */
   review?: ReturnType<typeof reviewAssessment>;
   proofRequired?: boolean;
-  /** `publishedByOwner`: Approve closes this proof card. */
-  published?: boolean;
+  /** `ownerCloses`: Approve closes this proof card on the owner's own judgement. */
+  closes?: OwnerCloses | null;
+  /** Opens the Bots page where a Verifier can be added. */
+  onAddVerifier?: () => void;
   reviewUnapproved?: boolean;
   /** The lane's Start control and refusal for a card waiting on its owner's first Start. */
   start?: ReactNode;
@@ -330,13 +332,14 @@ function NeedsYouArticle({
     extra,
   } = item;
   const isReview = card.status === "review";
-  const proofRequired =
-    !item.published &&
-    (item.proofRequired ||
-      item.review?.verdict === "PROVEN" ||
-      item.review?.verdict === "NOT PROVEN" ||
-      read?.body.verdict === "PROVEN" ||
-      read?.body.verdict === "NOT PROVEN");
+  const proofCard =
+    item.proofRequired ||
+    item.review?.verdict === "PROVEN" ||
+    item.review?.verdict === "NOT PROVEN" ||
+    read?.body.verdict === "PROVEN" ||
+    read?.body.verdict === "NOT PROVEN";
+  const closes = proofCard ? (item.closes ?? null) : null;
+  const proofRequired = proofCard && closes === null;
   const needs = read?.body.needs ?? null;
   const hasOptions = !isReview && !stopped && needs !== null && needs.options.length > 0;
   const replyShown = !hasOptions || replyOpen;
@@ -361,7 +364,14 @@ function NeedsYouArticle({
     : isReview
       ? reviewReason(item)
       : null;
-  const showRequest = reason !== null && ownerBotName !== null && !item.review?.eligible;
+  const closeNote =
+    closes === "merged"
+      ? t("kanban.card.merged_approve")
+      : closes === "no_verifier"
+        ? t("kanban.needs.no_verifier")
+        : null;
+  const showRequest =
+    closeNote === null && reason !== null && ownerBotName !== null && !item.review?.eligible;
   const what = read?.body.what;
   const now = read?.body.now;
   const stage: NeedsStage = isReview
@@ -415,7 +425,7 @@ function NeedsYouArticle({
             {proofRequired ? null : (
               <button
                 type="button"
-                className={reason ? "btn alt sm" : "btn go sm"}
+                className={reason && !closeNote ? "btn alt sm" : "btn go sm"}
                 disabled={disabled}
                 onClick={() => onAnswer(item, { kind: "approve" })}
               >
@@ -638,7 +648,14 @@ function NeedsYouArticle({
           <>
             {what && what !== card.title && what !== question ? <p>{what}</p> : null}
             {now && now !== what && now !== card.title && now !== question ? <p>{now}</p> : null}
-            {reason ? <p className="kanban-needs-reason">{reason}</p> : null}
+            {(closeNote ?? reason) ? (
+              <p className="kanban-needs-reason">{closeNote ?? reason}</p>
+            ) : null}
+            {closes === "no_verifier" && item.onAddVerifier ? (
+              <button type="button" className="btn txt sm" onClick={item.onAddVerifier}>
+                {t("kanban.start.open_bots")}
+              </button>
+            ) : null}
             {missingQuestion ? (
               <p className="kanban-needs-reason">{t("kanban.needs.no_question")}</p>
             ) : null}

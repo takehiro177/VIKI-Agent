@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef } from "react";
 import type { BotRow } from "../../clients/messaging/botsApi";
 import type { VaultApi } from "../../state/vaultApi";
+import { ownerClosedRefs } from "./cardChecks";
 import type { HealView } from "./cardHeals";
 import { cardRuns, cardsAwaitingStart, kanbanLanes, needsYouSet } from "./kanbanCards";
 import { type UseKanbanReadOptions, useKanbanRead, useLandingTime } from "./useKanbanRead";
@@ -83,6 +84,13 @@ export function KanbanNeedsCount({
       state.bodies,
       heal?.workspaceId === workspaceId ? heal : undefined,
       landingTime,
+      ownerClosedRefs(
+        lanes.flatMap((lane) => lane.cards),
+        state.bodies,
+        state.listing.modified,
+        bots,
+        workspaceId,
+      ),
     );
     const starts = cardsAwaitingStart(lanes, runs, awaitingStart, bots, workspaceId);
     return new Set([...set.cards, ...set.stopped, ...set.asking, ...starts].map((card) => card.ref))

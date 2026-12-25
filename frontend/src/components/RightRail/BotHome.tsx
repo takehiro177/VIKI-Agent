@@ -15,7 +15,8 @@ import { botName, teamRoster } from "../Bots/team";
 import {
   checkPassed,
   isProven,
-  publishedByOwner,
+  ownerClosedRefs,
+  ownerCloses,
   requiresProof,
   reviewAssessment,
   workerEntries,
@@ -113,6 +114,8 @@ export interface BotHomeProps {
   awaitingStart?: ReadonlySet<string> | undefined;
   onOpenNote(ref: string): void;
   onOpenKanban(): void;
+  /** The Bots page on an empty seat, as on Kanban. */
+  onOpenSeat?: KanbanViewProps["onOpenSeat"];
   onOpenSession(sessionId: string): void;
   nowMs?: number;
   /** Whether this Home is on screen; the usage, lessons, project and closed-card reads run only
@@ -244,6 +247,7 @@ function BotHomeRead({
   awaitingStart,
   onOpenNote,
   onOpenKanban,
+  onOpenSeat,
   onOpenSession,
   nowMs,
   shown = true,
@@ -312,7 +316,23 @@ function BotHomeRead({
       ? (workerRun(card, workerEntries(bots, workspaceId, card.ref), opsBotId) ?? undefined)
       : runs.get(card.ref);
   const set: NeedsYouSet = ready
-    ? needsYouSet(lanes, ready.listing, runs, ready.waitingSince, asking, ready.bodies, rule)
+    ? needsYouSet(
+        lanes,
+        ready.listing,
+        runs,
+        ready.waitingSince,
+        asking,
+        ready.bodies,
+        rule,
+        nowMs,
+        ownerClosedRefs(
+          lanes.flatMap((lane) => lane.cards),
+          ready.bodies,
+          ready.listing.modified,
+          bots,
+          workspaceId,
+        ),
+      )
     : { cards: [], held: [], stopped: [], asking: [] };
   const seat = botSeat(fresh, bots.length > 0 ? bots : [bot], workspaceId);
   const starts = onStartCard
@@ -430,8 +450,9 @@ function BotHomeRead({
         !isProven(entry, bots, workspaceId),
       ...(startRefs.has(card.ref) ? { start: startControl(card) } : {}),
       proofRequired: !knownRuns || requiresProof(card, bots, workspaceId),
-      published:
-        botsRead && !ready?.stale && !ready?.reading && publishedByOwner(entry, bots, workspaceId),
+      closes:
+        botsRead && !ready?.stale && !ready?.reading ? ownerCloses(entry, bots, workspaceId) : null,
+      ...(onOpenSeat ? { onAddVerifier: () => onOpenSeat("verifier") } : {}),
       review: reviewAssessment(
         entry,
         bots,

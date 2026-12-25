@@ -134,6 +134,8 @@ export const catalog = defineCatalog({
     "kanban.needs.check_eligible": "This handoff is eligible for a check. No run has started yet.",
     "kanban.needs.fix_eligible": "The worker can try a fix. No fix has started yet.",
     "kanban.needs.check_failed": "The check failed. Review the findings before closing.",
+    "kanban.needs.no_verifier":
+      "No Verifier Bot is set up in this vault, so nothing will check this card. Approve closes it on your own judgment.",
     "kanban.needs.no_check": "No Verifier result matches this handoff.",
     "kanban.needs.no_criteria": "The card has no completion checklist.",
     "kanban.needs.incomplete": "Some checklist items are still open.",

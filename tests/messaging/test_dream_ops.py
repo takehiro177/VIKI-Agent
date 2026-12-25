@@ -4,6 +4,7 @@ propose: quotes copied exactly, targets owned by the Bot, newer evidence, no rep
 from __future__ import annotations
 
 import json
+import re
 import time
 from datetime import UTC, datetime
 from pathlib import Path
@@ -11,6 +12,8 @@ from typing import Any
 
 import pytest
 
+from viki_agent.automation.card_dispatch import Action, message
+from viki_agent.messaging import card_prompts
 from viki_agent.messaging.bot_episodes import Episode
 from viki_agent.messaging.bot_excerpts import Excerpt, lines_for, read_excerpts
 from viki_agent.messaging.bot_recall import LessonStat
@@ -396,6 +399,15 @@ def test_excerpt_lines_leave_out_tool_results_and_other_turns() -> None:
         ("A Kanban card is ready for review. The next line names it as a JSON string.", {}),
         ("Kanban: Verifier failed a card you set to review. Load /kanban", {}),
         ("Kanban: a card is stuck, and VIKI Agent gives it to you as Ops. Trouble: idle", {}),
+        ("Kanban: Verifier returned your card, named on the next line as a JSON string.", {}),
+        ("Kanban: Chief, read the card named on the next line as a JSON string.", {}),
+        # Transcripts of older builds.
+        ("Kanban: Checker failed a card you set to review. Load /kanban", {}),
+        (card_prompts.merged("kanban/Fix login.md", 41), {}),
+        *(
+            (message(Action(kind, {}, "k", "other"), "kanban/Fix login.md"), {})
+            for kind in ("start", "retry", "check", "fix", "chief", "ops")
+        ),
     ],
 )
 def test_excerpt_owner_lines_are_only_what_the_owner_typed(text: object, extra: dict) -> None:
@@ -418,6 +430,21 @@ def test_excerpt_owner_lines_are_only_what_the_owner_typed(text: object, extra: 
         datetime(2026, 11, 22, 10, 0, tzinfo=UTC),
     )
     assert lines == ["Owner: Tidy the notes folder"]
+
+
+def test_every_card_message_of_the_window_is_the_apps_not_the_owners() -> None:
+    """The window builds them from these texts. A new one needs an opening in `card_prompts`."""
+    catalog = Path(__file__).parents[2] / "frontend/src/i18n/kanban.ts"
+    texts = dict(
+        re.findall(
+            r'"(kanban\.(?:wake|message)\.[a-z_]+)":\s*"((?:Kanban:|A Kanban card)[^"]*)',
+            catalog.read_text(encoding="utf-8"),
+        )
+    )
+    assert len(texts) >= 14
+    assert [key for key, text in texts.items() if not card_prompts.app_written(text)] == []
+    assert not card_prompts.app_written("Pull request #41 has merged, so tidy the notes.")
+    assert not card_prompts.app_written("Kanban: which cards wait for me?")
 
 
 def _read_turn(tmp_path: Path, episode: Episode, messages: list[str]) -> Excerpt:

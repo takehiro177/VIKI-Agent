@@ -27,7 +27,7 @@ from viki_agent.automation.card_runner import CardRunner
 from viki_agent.automation.kanban import card_key
 from viki_agent.automation.routines import stamp
 from viki_agent.conversations.commands import CommandInput, CommandRecord
-from viki_agent.events import ToolDone, ToolRow, ToolStarted, TurnDone, Usage
+from viki_agent.events import ToolDone, ToolRow, ToolStarted, TurnDone, TurnStatus, Usage
 from viki_agent.messaging import card_runs
 from viki_agent.messaging.bot_episodes import Episode, EpisodeStore
 from viki_agent.messaging.bot_team import SEATS
@@ -750,3 +750,149 @@ async def test_long_proof_does_not_block_recovery_or_dispatch(
         finally:
             release.set()
         await asyncio.wait_for(runner.changed.wait(), HANG_GUARD_S)
+
+
+@pytest.mark.parametrize(
+    "ending", ["closed", "failed", "unchanged", "stopped", "stalled", "author_gone", "drafting"]
+)
+async def test_a_merged_card_is_closed_by_its_author_or_handed_to_the_owner(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, ending: str
+) -> None:
+    """Only the project's landing policy is simulated: this vault has no code folder."""
+    stack = Stack(tmp_path, monkeypatch)
+    runners: list[CardRunner] = []
+    sent: asyncio.Queue[tuple[FakeDriver, str]] = asyncio.Queue()
+
+    class ManualClockRunner(CardRunner):
+        def start(self) -> None:
+            runners.append(self)
+
+    async def send(driver: FakeDriver, text: str) -> None:
+        driver.catalog.transcripts.add(driver.launch.session_id)
+        sent.put_nowait((driver, text))
+
+    monkeypatch.setattr(server, "CardRunner", ManualClockRunner)
+    monkeypatch.setattr(FakeDriver, "send", send)
+    vault, ref = stack.rig.workspace_id, "kanban/Release note.md"
+    with stack.store._connection(write=True) as db:
+        db.execute("UPDATE workspaces SET policy='protected' WHERE workspace_id=?", (vault,))
+    async with stack.serving():
+        [runner] = runners
+        writer = await stack.create(profile_id=stack.rig.profile_id)
+        verifier = await stack.create(verifier=True)
+        text = body("review", "- 2026-12-20 \u00b7 writer \u00b7 review \u00b7 note.md")
+        card = stack.rig.vault / ref
+        card.parent.mkdir(exist_ok=True)
+        card.write_text(text, encoding="utf8")
+        earlier = stamp(runner.now() - timedelta(minutes=5))
+        ended: dict[str, Any] = {
+            "workspace_id": vault,
+            "card_key": card_key(vault, ref),
+            "ref": ref,
+            "state": "ended",
+            "started_at": earlier,
+            "ended_at": earlier,
+            "proof_key": proof_key(text),
+        }
+        with stack.store._connection(write=True) as db:
+            _seed(db, **ended, bot_id=writer["bot_id"])
+            run = _seed(
+                db,
+                **ended,
+                bot_id=verifier["bot_id"],
+                kind="check",
+                review_key="c" * 64,
+                verdict="PROVEN",
+                landing="merged",
+                landing_pr=45,
+            )["run_id"]
+
+        def closing(run_id: str) -> tuple[str, tuple[str, str, int] | None]:
+            if "status: review" in card.read_text(encoding="utf8"):
+                return "ready", (run_id, ref, 45)
+            return "end", None
+
+        monkeypatch.setattr(runner.publisher, "closing", closing)
+        monkeypatch.setattr(runner.publisher, "can_finish", lambda *_, **__: True)
+        monkeypatch.setattr(runner, "plans", lambda *_: [])
+
+        async def shown() -> bool:
+            """What the window reads."""
+            answer = (await stack.client.get("/api/v2/bots", headers=AUTH)).json()
+            [entry] = [e for e in answer["kanban_runs"] if e["run"].get("landing") == "merged"]
+            return entry["run"]["closing"]
+
+        assert await shown()
+        started = runner.now()
+        chat = writer["chat_session_id"]
+        if ending == "drafting":
+            runner.drafts.save(chat, 0, TurnInput("Owner is typing"))
+            await runner.tick()
+            assert sent.empty() and await shown()
+            stack.held = True  # the wait has the same limit while Stop all holds work
+            monkeypatch.setattr(runner, "now", lambda: started + timedelta(minutes=11))
+            await runner.tick()
+            assert not await shown()
+            stack.held = False
+            runner.drafts.save(chat, 1, TurnInput(""))
+        elif ending == "author_gone":
+            with stack.store._connection(write=True) as db:
+                db.execute("UPDATE card_runs SET bot_id=? WHERE kind='task'", (ident(),))
+            await runner.tick()
+        else:
+            for attempt in (1, 2):
+                await runner.tick()
+                driver, message = await asyncio.wait_for(sent.get(), HANG_GUARD_S)
+                assert driver.launch.session_id == chat and "#45 has merged" in message
+                await runner.tick()
+                assert sent.empty() and await shown()  # its turn runs
+                if ending == "stalled":
+                    monkeypatch.setattr(runner, "now", lambda: started + timedelta(minutes=21))
+                    break
+                if ending == "closed":
+                    card.write_text(text.replace("status: review", "status: done"), "utf8")
+                statuses: dict[str, TurnStatus] = {"failed": "error", "stopped": "cancelled"}
+                status = statuses.get(ending, "success")
+                driver.emit(TurnDone(status=status, usage=Usage()))
+                if ending in ("closed", "stopped"):
+                    break
+                assert await shown() == (attempt == 1) or attempt == 2
+            await runner.tick()
+            with stack.store._connection() as db:
+                # Both turns count toward the day's limit.
+                asked = 2 if ending in ("failed", "unchanged") else 1
+                assert not runner._room(db, vault, runner.now(), asked)
+                assert runner._room(db, vault, runner.now(), asked + 1)
+        assert not await shown()
+        for _ in range(3):
+            await runner.tick()
+        assert sent.empty()  # handed over for good
+        with stack.store._connection() as db:
+            assert db.execute(
+                "SELECT landing,verdict FROM card_runs WHERE run_id=?", (run,)
+            ).fetchone() == ("merged", "PROVEN")
+
+
+@pytest.mark.parametrize("broken", ["reconcile", "start"])
+async def test_the_runner_starts_without_the_card_run_recovery(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, broken: str
+) -> None:
+    stack = Stack(tmp_path, monkeypatch)
+    started: list[CardRunner] = []
+
+    async def reconcile(_watch: object) -> None:
+        raise RuntimeError("no store")
+
+    class ManualClockRunner(CardRunner):
+        def start(self) -> None:
+            if broken == "start":
+                raise RuntimeError("no loop")
+            started.append(self)
+
+    if broken == "reconcile":
+        monkeypatch.setattr(server.CardRunWatch, "reconcile", reconcile)
+    monkeypatch.setattr(server, "CardRunner", ManualClockRunner)
+    async with stack.serving():
+        answer = (await stack.client.get("/api/v2/bots", headers=AUTH)).json()
+        # The window starts cards itself when no runner does.
+        assert answer.get("card_runner", False) == bool(started) == (broken == "reconcile")

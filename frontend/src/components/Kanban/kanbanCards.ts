@@ -378,6 +378,8 @@ export function needsYouSet(
   bodies?: ReadonlyMap<string, CardRead>,
   rule?: StopRule,
   nowMs = Date.now(),
+  /** `ownerClosedRefs`: never held, whatever their landing says. */
+  closes?: ReadonlySet<string>,
 ): NeedsYouSet {
   const waiting = kanbanNeedsYou(lanes, {
     ...listing,
@@ -426,7 +428,12 @@ export function needsYouSet(
           : ["creating", "merging", "queued", "waiting", "postcheck", "reverting"].includes(
               run.landing ?? "",
             )));
-    (checking || landing ? held : cards).push(card);
+    const closing =
+      card.status === "review" &&
+      run?.kind === "check" &&
+      run.landing === "merged" &&
+      run.closing === true;
+    (checking || closing || (landing && !closes?.has(card.ref)) ? held : cards).push(card);
   }
   return {
     cards,

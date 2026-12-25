@@ -27,6 +27,7 @@ FILES: tuple[str, ...] = (
     "_templates/area.md",
     "_templates/card.md",
     "_templates/daily.md",
+    "_templates/decision.md",
     "_templates/moc.md",
     "_templates/note.md",
     "_templates/person.md",
@@ -50,6 +51,7 @@ FILES: tuple[str, ...] = (
     ".claude/skills/daily/SKILL.md",
     ".claude/skills/weekly/SKILL.md",
     ".claude/skills/think/SKILL.md",
+    ".claude/skills/decide/SKILL.md",
     ".claude/skills/research/SKILL.md",
     ".claude/skills/learn/SKILL.md",
     ".claude/skills/connect/SKILL.md",
@@ -73,6 +75,7 @@ EMPTY_FOLDERS: tuple[str, ...] = (
     "_raw",
     "_attachments",
     "system/retro",
+    "decisions",
     "kanban",
 )
 

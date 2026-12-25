@@ -8,8 +8,8 @@ output, never retried, its error output never returned or logged, and at most `M
 at once across the readers that share one `GhCli`. This module only reads; the writes are in
 `pr_actions`. A read holds one slot for all of its runs. The runs are `gh pr list` (the branch's
 pull requests and their checks), and, only when asked, `gh pr view` (reviews and conversation
-comments) and a fixed GET of `gh api` (line comments). Nothing is stored; a read happens only
-when asked.
+comments) and a fixed GET of `gh api` (line comments). A landing also asks one fixed GraphQL query,
+never a mutation (`merge_queued`). Nothing is stored; a read happens only when asked.
 
 `PullReader.pull` reads one checkout's branch (and holds its own slot); `status_of` does the same
 for an admitted `GhTarget` and holds none, for a caller that holds a slot already. `project`
@@ -89,6 +89,11 @@ LIST_FIELDS = (
     "isCrossRepository,statusCheckRollup,mergeable,mergeStateStatus,baseRefName"
 )
 VIEW_FIELDS = "reviews,comments"
+# `gh pr view` cannot show a merge queue. This reads one pull request and changes nothing.
+_QUEUE_QUERY = (
+    "query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){"
+    "pullRequest(number:$number){state headRefOid isInMergeQueue autoMergeRequest{enabledAt}}}}"
+)
 # A folder's pull requests for all its worktrees: one page of a repository's newest, in any
 # state, for at most this many repositories (the rows of any other are `not_listed`).
 PROJECT_LIMIT = 100
@@ -285,6 +290,30 @@ class PullReader:
             head_matches=chosen is not None and chosen.head_ref_oid == target.head_oid,
             comments=read,
         )
+
+    def merge_queued(self, target: GhTarget, number: int, head: str) -> bool:
+        """Whether GitHub will still merge open pull request `number` at `head` by itself: it is in
+        a merge queue or has auto-merge on. Any other answer than a plain one is `pr_changed`.
+        Holds no slot, as `status_of`."""
+        owner, name = target.repo
+        args = ["api", "graphql", f"--raw-field=query={_QUEUE_QUERY}"]
+        args += [f"--raw-field=owner={owner}", f"--raw-field=name={name}"]
+        args += [f"--field=number={number}"]
+        answer = self._gh.read(target.root, args, MAX_OUTPUT_CHARS, git_dir=target.git_dir)
+        try:
+            pull = answer["data"]["repository"]["pullRequest"]
+            state, oid = pull["state"], pull["headRefOid"]
+            queued, auto = pull["isInMergeQueue"], pull["autoMergeRequest"]
+        except KeyError, TypeError:
+            raise CodeError("pr_changed") from None
+        if (
+            state != "OPEN"
+            or oid != head
+            or not isinstance(queued, bool)
+            or not (auto is None or isinstance(auto, dict))
+        ):
+            raise CodeError("pr_changed")
+        return queued or auto is not None
 
     def project(self, workspace_id: str, *, wait: float | None = None) -> tuple[ProjectRow, ...]:
         """The pull request of every ready worktree of a trusted code folder, its newest

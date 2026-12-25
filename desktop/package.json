@@ -3,7 +3,7 @@
   "productName": "VIKI Agent",
   "version": "0.2.0",
   "private": true,
-  "description": "A local chat for your notes vault that runs your own Claude Code.",
+  "description": "The Decision Engine for an autonomous software factory, run with your own Claude Code and Codex.",
   "author": "VIKI Agent",
   "homepage": "https://github.com/takehiro177/VIKI-Agent",
   "main": "main.mjs",
@@ -153,7 +153,7 @@
       "executableName": "viki-agent",
       "category": "Office",
       "maintainer": "VIKI Agent <50972410+takehiro177@users.noreply.github.com>",
-      "description": "A local chat for your notes vault that runs your own Claude Code."
+      "description": "The Decision Engine for an autonomous software factory, run with your own Claude Code and Codex."
     },
     "deb": {
       "artifactName": "viki-agent-linux-${arch}.${ext}",

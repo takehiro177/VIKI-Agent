@@ -40,7 +40,7 @@ def test_managed_is_files_minus_owner_files_in_files_order() -> None:
         tuple(target for target in starter.FILES if target not in starter.OWNER_FILES)
         == starter.MANAGED
     )
-    assert len(starter.MANAGED) == 32
+    assert len(starter.MANAGED) == 34
     assert set(starter.MANAGED) & starter.FILLED == {"AGENTS.md", "CLAUDE.md"}
     assert set(starter.MANAGED).isdisjoint(starter.OWNER_FILES)
 

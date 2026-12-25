@@ -11,6 +11,7 @@
 - **Chat skills.** Choose a skill with `/` before your first message. Claude Code, Codex and local LLM chats all use `/<name>` in your draft.
 - **Capabilities.** Search a running chat's skills and check its tools and plugins.
 - **Vault activity.** Expand the notice to see which other Claude Code sessions have the folder open.
+- **Decisions.** A vault made with **Start with VIKI** keeps each decision as a note, with the person's words, the reason and the options. Chats and Bots look there before they ask you. Vaults you already made get this as a starter update.
 - **Weekly review.** Run `/weekly` with the updated starter skill to check for starter changes before deciding what to update.
 - **Opening VIKI Agent.** White tiles move across the window while VIKI Agent loads. With reduced motion on, the logo stays still.
 - **Saved actions.** When you keep accepting the same kind of idea, VIKI offers in Approvals to save it as an action; it runs silently for a week, then you turn it on in Decision, where you can mute or retire it.
@@ -18,8 +19,8 @@
 - **Bot tasks.** See the task title and the pull request number for a linked worktree in the chat header and task list.
 - **Vault cards.** A Kanban card without a project tag waits for your first **Start** before Bots work on it by themselves. Routines you turned on, and Decision, still pick up waiting cards, and that run counts as the Start. Cards that already ran keep going.
 - **Verifier.** Checker is now Verifier. It checks each **Done when** item in a fresh chat, reports **PROVEN** or **NOT PROVEN** and sends gaps back for up to two repairs, then Chief can re-plan once. Choose **Settings › Bots › Update all** to rename your seat. Cards tagged `owner/checker` still work.
-- **Prove and merge.** Save a test command in a project with **Bots work on their own** on, and VIKI Agent pushes proven work, merges it and runs the command again on the base. Without a command, nothing is pushed. A failed check after a merge can be undone, and some changes wait for **Let it land**.
-- **Work with the window closed.** A card that is already running can finish its check and landing for a limited time after you close the last window. Quitting the app stops it.
+- **Prove and merge.** Save a test command in a project with **Bots work on their own** on, and VIKI Agent pushes proven work, merges it and runs the command again on the base. Without a command, nothing is pushed by itself: choose **Publish** on the proven card, merge the draft on GitHub, then **Approve**. A failed check after a merge can be undone, and some changes wait for **Let it land**.
+- **Work with the window closed.** A card that is already running can finish its check and landing for up to 12 hours after you close the last window. Quitting the app stops it.
 
 - **Choose a chat model.** Settings › Providers separates Claude Code sign-in, Magpie routing and direct connections to local servers or cloud APIs.
 - **Chat and settings.** Work in lines up with the message box. The app menu follows the sidebar, and changing settings pages brings the new page into view.

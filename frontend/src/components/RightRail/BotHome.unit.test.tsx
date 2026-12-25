@@ -487,6 +487,32 @@ describe("BotHome answers match Kanban", () => {
     },
   );
 
+  it("lets the owner close a proof card when no Verifier is seated", async () => {
+    const ref = "kanban/c.md";
+    const onOpenSeat = vi.fn();
+    const run = runOf({
+      ref,
+      proof_key: "b".repeat(64),
+      state: "ended",
+      ended_at: "2026-12-01T00:00:00Z",
+    });
+    setup(cardsApi({ [ref]: { status: "review", tags: OWN } }), {
+      write: writeOf(vi.fn<VaultApi["saveNote"]>()),
+      onOpenSeat,
+      botsApi: {
+        list: async () => ({
+          bots: [{ ...engineer, kanban_runs: [run] }],
+          scheduler,
+          card_runner: true,
+        }),
+      },
+    });
+    expect(await screen.findByText(t("kanban.needs.no_verifier"))).toBeTruthy();
+    expect(screen.getByRole("button", { name: t("kanban.needs.approve") })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: t("kanban.start.open_bots") }));
+    expect(onOpenSeat).toHaveBeenCalledWith("verifier");
+  });
+
   it("tells how to release a review card the server holds for the owner's Start", async () => {
     const ref = "kanban/c.md";
     setup(cardsApi({ [ref]: { status: "review", tags: OWN } }), {

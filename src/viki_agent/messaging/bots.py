@@ -23,7 +23,12 @@ from viki_agent.automation.routines import (
 from viki_agent.conversations.drafts import require_private_store
 from viki_agent.decision_loop.rules import ELIGIBLE, REASONS
 from viki_agent.events import BotRole
-from viki_agent.messaging.card_runs import LANDING_HOLDS_SQL, end_removed_bot, rows_for_bot
+from viki_agent.messaging.card_runs import (
+    LANDING_HOLDS_SQL,
+    REMOVED_PROOF,
+    end_removed_bot,
+    rows_for_bot,
+)
 from viki_agent.persistence.bot_schemas import LEARNING_TABLES
 from viki_agent.profiles.service import MAX_INTEGER, ProfileError, ProfileService
 from viki_agent.profiles.service import _id as profile_id
@@ -705,30 +710,34 @@ class BotService:
             # A code folder grant an older app recorded: nothing reads it, but its foreign key
             # to `bots` would refuse the Bot's deletion.
             connection.execute("DELETE FROM bot_code_folders WHERE bot_id=?", (row["bot_id"],))
-            # A removed Bot's verdict counts for nothing, and an older verdict its run had
-            # superseded must not become the card's current proof again.
+            # A removed Bot's verdict counts for nothing, and an older verdict its check had
+            # superseded must not become the card's current proof again. Its other runs still
+            # supersede: they stay.
             connection.execute(
                 "UPDATE card_runs AS old SET verdict=NULL,reasons=NULL "
                 "WHERE old.workspace_id=? AND old.verdict='PROVEN' AND EXISTS("
-                "SELECT 1 FROM card_runs newer WHERE newer.bot_id=? "
+                "SELECT 1 FROM card_runs newer WHERE newer.bot_id=? AND newer.kind='check' "
                 "AND newer.card_key=old.card_key AND newer.workspace_id=old.workspace_id "
                 "AND newer.rowid>old.rowid)",
                 (row["workspace_id"], row["bot_id"]),
             )
             connection.execute(
-                "UPDATE card_runs SET verdict=NULL,reasons=NULL WHERE bot_id=?", (row["bot_id"],)
+                "UPDATE card_runs SET verdict=NULL,"
+                "reasons=CASE WHEN verdict='PROVEN' THEN ? END WHERE bot_id=?",
+                (REMOVED_PROOF, row["bot_id"]),
             )
             end_removed_bot(connection, row["bot_id"], now)
             # The runs stay as history: they count toward a card's starts and hold a project
             # whose merge is not settled. Any other check with a proof leaves its review to
-            # a new Verifier, unless the owner stopped it.
+            # a new Verifier, unless the owner stopped it or its work has merged.
             connection.execute(
                 "UPDATE card_runs SET interrupted=1 WHERE bot_id=? AND kind='check' "
                 "AND proof_key IS NOT NULL AND owner_stopped IS NULL "
+                "AND coalesce(landing,'')<>'merged' "
                 f"AND coalesce(landing,'') NOT IN {LANDING_HOLDS_SQL} "
-                "AND NOT EXISTS(SELECT 1 FROM bot_episodes e "
-                "WHERE e.session_id=card_runs.session_id)",
-                (row["bot_id"],),
+                "AND (reasons=? OR NOT EXISTS(SELECT 1 FROM bot_episodes e "
+                "WHERE e.session_id=card_runs.session_id))",
+                (row["bot_id"], REMOVED_PROOF),
             )
             # What the Bot learned from and the proposals it left; approved records stay notes.
             for table in LEARNING_TABLES:

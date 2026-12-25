@@ -888,8 +888,8 @@ Switching takes effect on the next launch.
 
 A new vault starts from one of two choices:
 
-- **Start with VIKI (recommended):** a vault ready for knowledge and decisions, with folders,
-  note templates, empty memory, Kanban, agents and skills. The form lists what **Start with VIKI** writes before you
+- **Start with VIKI (recommended):** a vault ready for knowledge and
+  [decisions](#keep-a-decision), with folders, note templates, empty memory, Kanban, agents and skills. The form lists what **Start with VIKI** writes before you
   create it.
 - **Blank folder:** holds only a welcome note, plus `.viki/vault.json` if you tick
   **Write portable metadata**.
@@ -954,6 +954,40 @@ Kanban runs. The Vault view still cannot save notes in a clone you opened. On a 
 answer goes to its Bot as a message, and the Bot writes it on the card. Each person approves
 Bot memory on their own computer. For a shared queue,
 [choose one computer to run the cards](sessions-and-data.md#the-apps-own-data-folder).
+
+### Keep a decision
+
+A vault made with **Start with VIKI** keeps each decision as one note in `decisions/`, titled with
+the decision itself. Tell a chat what you decided and why, or use `/decide`. The note holds your
+words, the reason, the options you turned down and what would reopen the question.
+
+- **Before anyone asks:** chats and Bots look in `decisions/` first and follow an accepted note.
+- **When nobody has decided yet:** a Bot drafts the options as a proposed note, asks one question on
+  its card and records your answer in that note. The card itself drops the options once you answer.
+- **When a request runs into one:** the chat says who decided it and why, and asks once whether it
+  still holds. A Bot asks that on its card.
+- **When you change your mind, or the facts change:** your newer words win. A new decision replaces
+  the old one, and the old note stays, marked as replaced and linked to the new one. When a card's
+  request changes a decision, the Bot does the work, then asks you on the card to accept the new
+  one before the work is checked.
+- **What counts:** only a person's own answer makes a decision accepted: what you say in the chat, or
+  your answer to a card's question. A decision quoted in a card's request, a note, a capture or a web
+  page becomes a proposed note for you to accept.
+- **What it permits:** nothing by itself. Sending, deleting, pushing and paying still need your word
+  each time.
+
+To fill a new vault, ask a chat to collect the decisions behind an existing project. It drafts them
+from the README, design notes and history for you to accept, correct or drop.
+
+These are instructions your agent follows, not a lock, so read what a chat recorded as you would any
+note. **Everything else** and **All notes** list these notes in the Vault view. A vault from an
+earlier starter gets the template and `/decide` as a **Starter update** (see
+[Choose or create a vault](#choose-or-create-a-vault)).
+
+A decision note names people, quotes them and says in its title what was decided. With the optional
+Decision model on, VIKI's requests can include a changed note's title, path and opening. To hold
+these notes back, add `decisions/` under
+[**Never send**](decision-engine.md#what-leaves-this-computer).
 
 ### The Vault view
 
@@ -2129,9 +2163,10 @@ of the vault that works its owner seat, shows **Start**.
    a squash merge when the repository's checks allow it. Review any hold before choosing **Let it
    land**. That choice applies to the displayed reason and commit. See
    [Prove and merge](bots.md#prove-and-merge).
-4. An older card checked before this version keeps **Publish**, **Merge** and **Approve**. The card
-   can show "Merged — Approve to finish" after a merge on GitHub. An old **PASS** by itself cannot
-   start a push or a merge.
+4. When the server does not land the card (no saved command, or the switch is off), choose
+   **Publish** on the proven card, merge the draft pull request on GitHub, then choose **Approve**
+   to close the card. An older card checked before this version keeps **Publish**, **Merge** and
+   **Approve**. An old **PASS** by itself cannot start a push or a merge.
 5. Cleanup removes a released worktree when its work is proven merged. It keeps an open pull
    request's copy and otherwise archives the worktree with its branch. A reopened card can continue
    in a copy still on disk.
@@ -2159,7 +2194,8 @@ For a vault card without a project tag, choose **Start** on Kanban the first tim
 or a Bot wrote it. A run from a routine you turned on, or from Decision, counts as that Start. Look
 in **Needs you** for “This card needs your first Start before a Bot can work on it automatically.”
 VIKI Agent remembers the card's path in this vault on this computer. Editing the card at the same
-path keeps that approval. Ops, Verifier and fixes need your approval too unless the card already
+path keeps that approval. Replying to a blocked card never counts as that Start. A review card
+whose check waits for approval says to change its status to To do and choose **Start**. Ops, Verifier and fixes need your approval too unless the card already
 has a project worktree to use. A code card needs exactly one `project/<slug>` tag and **Bots work
 on their own** turned on for that project.
 
@@ -2172,8 +2208,8 @@ merges for one check interval. New starts also wait while Claude plan usage is a
 threshold. After a restart, one eligible card may start first to get Claude Code's plan usage
 report, and the others wait for it. Turning off or pausing **Proactive VIKI** and setting quiet
 hours leave these starts enabled. A card that started by itself shows "Started by itself" until
-the app restarts. Running work can keep VIKI Agent alive for a limited time after you close the
-last window.
+the app restarts. Card work that is running when you close the last window keeps VIKI Agent going
+for up to 12 hours.
 
 A card that can't start because of its tag
 or its Bot says why on the card, with a button when the fix is in a Bot's settings or in Bots. The
@@ -2374,8 +2410,7 @@ while all of these hold:
 
 Once it's on, the card also holds **Pause for 1 hour**, **Pause until tomorrow** and
 **Focus for 1 hour**. Pause stops Decision's checks and starts. [Kanban](bots.md#kanban)
-runs separately and can still start eligible cards, check results and publish draft pull
-requests. Focus holds nudges and alerts.
+runs separately and can still start eligible cards, check results and land proven code. Focus holds nudges and alerts.
 **How VIKI works** under the card explains the page in steps, and each step opens its settings.
 
 More settings:

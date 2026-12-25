@@ -24,9 +24,12 @@ from tests.persistence.test_storage import _workspace
 from tests.persistence.test_storage_bot_code import _insert
 from tests.profiles.test_profile_document import document
 from viki_agent.app.settings import MAX_CODEX_BOTS, McpOff, SettingsConflict, codex_bots
+from viki_agent.automation.card_body import handoff_key_text, proof_key
+from viki_agent.automation.card_dispatch import Card, choose, digest
 from viki_agent.automation.kanban import card_key
 from viki_agent.automation.routines import RoutineService, parse_stamp, stamp
 from viki_agent.automation.tasks import Attempt, TaskStore
+from viki_agent.code import card_landing
 from viki_agent.code.card_line import CardLine, keyed_session
 from viki_agent.code.code_files import CodeError
 from viki_agent.messaging import bots, bots_api, card_claims, card_runs
@@ -1738,3 +1741,79 @@ def test_only_an_unchecked_codex_chat_of_the_vaults_bots_counts(service: bots.Bo
     service.remove(bot["bot_id"], 1)
     with service.store._connection() as db:
         assert not bots.unchecked_codex(db, workspace)
+
+
+@pytest.mark.parametrize("landing", [None, "merged"], ids=["plain", "code"])
+@pytest.mark.parametrize("removed", ["writer", "verifier", "chatter"])
+def test_a_closed_card_stays_closed_whatever_bot_is_removed(
+    service: bots.BotService, landing: str | None, removed: str
+) -> None:
+    from tests.messaging.test_card_runs import _seed
+
+    workspace = None
+    made = {}
+    for name in ("writer", "verifier", "chatter", "ops", "fresh"):
+        made[name] = _bot(service, workspace_id=workspace) if workspace else _bot(service)
+        workspace = made[name]["workspace_id"]
+    ref = "kanban/release.md"
+    project = "project/demo, " if landing else ""
+    source = (
+        f"---\nstatus: STATUS\ntags: [{project}owner/writer]\n---\n## Request\nA note.\n"
+        "## Done when\n- [x] A note\n## Handoff\n- 2026-12-20 \u00b7 writer \u00b7 review\n"
+    )
+    text = source.replace("STATUS", "review")
+    key = digest(handoff_key_text(text) or "")
+    same = {
+        "workspace_id": workspace,
+        "card_key": card_key(workspace, ref),
+        "ref": ref,
+        "state": "ended",
+        "ended_at": _STAMP,
+    }
+    proof = proof_key(text)
+    with service.store._connection(write=True) as db:
+        _seed(db, **same, bot_id=made["writer"]["bot_id"], proof_key=proof)
+        check = _seed(
+            db,
+            **same,
+            bot_id=made["verifier"]["bot_id"],
+            kind="check",
+            review_key=key,
+            proof_key=proof,
+            verdict="PROVEN",
+            landing=landing,
+        )["run_id"]
+        # A later discussion that named the card.
+        _seed(db, **same, bot_id=made["chatter"]["bot_id"], kind="thread", thread_id=_id())
+    service.remove(made[removed]["bot_id"], 1)
+    team = {
+        "ops": made["ops"],
+        "writer": made["writer"],
+        "verifier": made["fresh" if removed == "verifier" else "verifier"],
+    }
+    if removed == "writer":
+        del team["writer"]
+
+    def next_step(status: str) -> str | None:
+        tags = ("project/demo",) * bool(landing) + ("owner/writer",)
+        with service.store._connection() as db:
+            db.row_factory = sqlite3.Row
+            history = [
+                dict(row) for row in db.execute("SELECT * FROM card_runs ORDER BY rowid DESC")
+            ]
+        note = source.replace("STATUS", status)
+        action = choose(
+            workspace, Card(ref, "Release", status, tags, datetime.now(UTC)), note, team, history
+        )
+        return action.kind if action else None
+
+    assert next_step("done") is None
+    # In review, only a lost proof asks for a new check. A merged card has nothing left to prove.
+    assert next_step("review") == ("check" if removed == "verifier" and not landing else None)
+    with service.store._connection() as db:
+        verdict = db.execute("SELECT verdict FROM card_runs WHERE run_id=?", (check,)).fetchone()
+        assert tuple(verdict) == (None if removed == "verifier" else "PROVEN",)
+        landable = db.execute(
+            f"SELECT 1 FROM card_runs r WHERE {card_landing._ELIGIBLE}"
+        ).fetchall()
+        assert not landable or removed != "verifier"

@@ -37,7 +37,7 @@ from tests.workspace_code.test_roots_api import (
 )
 from viki_agent.automation.card_body import check_context, proof_key
 from viki_agent.automation.kanban import card_key
-from viki_agent.code import card_publish, code_remote, issues, pr_actions
+from viki_agent.code import card_landing, card_publish, code_remote, issues, pr_actions
 from viki_agent.code.card_publish import CardPublish, Published
 from viki_agent.code.code_files import CodeError
 from viki_agent.code.code_health import Base
@@ -92,6 +92,7 @@ class Rig:
 
         monkeypatch.setattr(issues, "github_repo", github_repo)
         monkeypatch.setattr(pr_actions, "github_repo", github_repo)
+        monkeypatch.setattr(card_landing, "github_repo", github_repo)
         store = self.code.store
         self.vault = tmp_path / "vault"
         write(self.vault / REF, card())

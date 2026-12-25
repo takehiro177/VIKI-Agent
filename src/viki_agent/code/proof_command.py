@@ -2,12 +2,16 @@
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import getpass
 import os
 import re
 import tempfile
+import time
 from dataclasses import dataclass
 from pathlib import Path
+from threading import Event
 
 from viki_agent import winproc
 from viki_agent.code.code_checkout import hooks_off
@@ -15,15 +19,32 @@ from viki_agent.code.code_files import CodeError, is_private
 from viki_agent.code.code_git import CodeGit
 
 _OID = re.compile(r"[0-9a-f]{40}")
+_STOP_POLL_S = 0.2
+# Matched on the casefolded file name. A name here holds the landing for the owner, so a file
+# that only might declare a dependency belongs on the list.
 _DEPENDENCY = re.compile(
-    r"(?:package(?:-lock)?\.json|npm-shrinkwrap\.json|yarn\.lock|pnpm-lock\.yaml|"
-    r"bun\.lockb?|pyproject\.toml|setup\.(?:py|cfg)|requirements[^/]*\.txt|"
-    r"constraints[^/]*\.txt|pipfile(?:\.lock)?|poetry\.lock|uv\.lock|pdm\.lock|"
-    r"cargo\.(?:toml|lock)|go\.(?:mod|sum|work(?:\.sum)?)|gemfile(?:\.lock)?|composer\.(?:json|lock)|"
-    r".+\.(?:csproj|fsproj|vbproj)|packages\.lock\.json|pom\.xml|"
-    r"(?:settings|build)\.gradle(?:\.kts)?|gradle\.lockfile|package\.(?:swift|resolved)|"
-    r"podfile(?:\.lock)?|pubspec\.(?:yaml|lock)|deno\.(?:jsonc?|lock)|.+\.lock)"
+    r"(?:package(?:-lock)?\.json|npm-shrinkwrap\.json|yarn\.lock|pnpm-(?:lock|workspace)\.yaml|"
+    r"bun\.lockb?|\.npmrc|\.yarnrc(?:\.yml)?|\.pnpmfile\.c?js|"
+    r"pyproject\.toml|setup\.(?:py|cfg)|.*(?:requirements|constraints).*\.(?:txt|in)|"
+    r"pipfile(?:\.lock)?|pylock(?:\..+)?\.toml|uv\.toml|pip\.conf|"
+    r"(?:conda-)?environment[^/]*\.ya?ml|"
+    r"cargo\.toml|go\.(?:mod|sum|work(?:\.sum)?)|gemfile|.+\.gemspec|composer\.json|"
+    r".+\.(?:cs|fs|vb)proj|packages\.lock\.json|packages\.config|nuget\.config|"
+    r"directory\.(?:packages\.props|build\.(?:props|targets))|global\.json|"
+    r"pom\.xml|.+\.gradle(?:\.kts)?|gradle\.(?:lockfile|properties)|.+\.versions\.toml|"
+    r"gradle-wrapper\.(?:properties|jar)|maven-wrapper\.(?:properties|jar)|build\.sbt|"
+    r"package\.(?:swift|resolved)|podfile|cartfile(?:\..+)?|pubspec\.yaml|"
+    r"deno\.jsonc?|mix\.exs|flake\.nix|\.gitmodules|.+\.lock)"
 )
+# Split requirement files are named after their environment, such as requirements/base.txt.
+_DEPENDENCY_FOLDERS = frozenset({"requirements", "constraints"})
+
+
+def _is_dependency(parts: list[str]) -> bool:
+    *folders, name = (part.casefold() for part in parts)
+    return _DEPENDENCY.fullmatch(name) is not None or (
+        name.endswith((".txt", ".in")) and not _DEPENDENCY_FOLDERS.isdisjoint(folders)
+    )
 
 
 @dataclass(frozen=True)
@@ -60,7 +81,7 @@ def holds(
         parts = name.split("/")
         if parts[0].casefold() == ".github":
             held.add("github")
-        if _DEPENDENCY.fullmatch(parts[-1].casefold()):
+        if _is_dependency(parts):
             held.add("dependency")
         if is_private(parts):
             held.add("private_text")
@@ -111,8 +132,35 @@ def merged_tree(git: CodeGit, folder: Path, base: str, head: str) -> str:
     return tree.strip()
 
 
-def prove(git: CodeGit, folder: Path, base: str, head: str, policy: LandingPolicy) -> bool:
-    """Use the exact Git merge tree without creating a commit or modifying either branch."""
+async def _exit_code(
+    argv: tuple[str, ...], cwd: Path, env: dict[str, str], timeout_s: float, stopping: Event
+) -> int | None:
+    """The command's exit code, or None when it ran out of time or the app is closing. Its whole
+    process tree ends with it either way."""
+    child = await winproc.spawn(argv, cwd=cwd, env=env, pipes=False)
+    until = time.monotonic() + timeout_s
+    try:
+        while not stopping.is_set() and time.monotonic() < until:
+            with contextlib.suppress(TimeoutError):
+                return await asyncio.wait_for(child.process.wait(), _STOP_POLL_S)
+        child.kill_tree()
+        with contextlib.suppress(TimeoutError):  # its files are free once it is gone
+            await asyncio.wait_for(child.process.wait(), 2)
+        return None
+    finally:
+        child.release()
+
+
+def prove(
+    git: CodeGit,
+    folder: Path,
+    base: str,
+    head: str,
+    policy: LandingPolicy,
+    stopping: Event,
+) -> bool:
+    """Use the exact Git merge tree without creating a commit or modifying either branch. Once
+    `stopping` is set there is no answer (`auto_held`): the landing goes on at the next start."""
     if not policy.command or not policy.command[0] or policy.timeout_s <= 0:
         raise CodeError("no_proof_command")
     with (
@@ -170,9 +218,14 @@ def prove(git: CodeGit, folder: Path, base: str, head: str, policy: LandingPolic
                 GIT_CONFIG_VALUE_0=hooks[1].split("=", 1)[1],
             )
             try:
-                result = winproc.run(policy.command, cwd=copy, env=env, timeout=policy.timeout_s)
+                # In the landing's worker thread, so the loop is this command's own.
+                code = asyncio.run(
+                    _exit_code(policy.command, copy, env, policy.timeout_s, stopping)
+                )
             except Exception:  # Failure to run cannot authorize an automatic rollback.
                 raise CodeError("check_failed") from None
-            return result.returncode == 0
+            if code is None:
+                raise CodeError("auto_held" if stopping.is_set() else "check_failed")
+            return code == 0
         finally:
             git.output(folder, *hooks, "worktree", "remove", "--force", str(copy), timeout=60)

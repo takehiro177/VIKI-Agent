@@ -9,6 +9,8 @@ import {
   checkNote,
   checkPassed,
   isProven,
+  LANDING_IN_FLIGHT,
+  ownerCloses,
   reviewAssessment,
   reviewKey,
   runsForRef,
@@ -681,5 +683,52 @@ describe("workerRun", () => {
     expect(workerRun(card(), runsForRef([opsWith()], WORKSPACE, REF), null)?.bot.bot_id).toBe(
       "ops-bot",
     );
+  });
+});
+
+describe("ownerCloses", () => {
+  const bot = (profile: string, runs: Partial<BotCardRun>[], archived = false): BotRow =>
+    ({
+      bot_id: profile,
+      profile_id: profile,
+      workspace_id: WORKSPACE,
+      profile: { revision: 1, archived, identity: { name: "Bot" } },
+      card_runs: runs.map((over) => ({
+        ref: REF,
+        kind: "task",
+        review_key: null,
+        fixes: 0,
+        state: "ended",
+        started_at: AT,
+        ended_at: AT,
+        proof_key: "b".repeat(64),
+        ...over,
+      })),
+    }) as BotRow;
+  const entry: CardCheckEntry = { card: card(), read: read(), modifiedS: 0, key: "k" };
+  const of = (bots: BotRow[], over: Partial<CardCheckEntry> = {}) =>
+    ownerCloses({ ...entry, ...over }, bots, WORKSPACE);
+
+  it("answers no_verifier only without a usable Verifier, on a review card nobody works on", () => {
+    const worker = bot(ENGINEER_PROFILE, [{}]);
+    expect(of([worker])).toBe("no_verifier");
+    expect(of([worker, bot(VERIFIER_PROFILE, [], true)])).toBe("no_verifier");
+    expect(of([worker, bot(VERIFIER_PROFILE, [])])).toBeNull();
+    expect(of([bot(ENGINEER_PROFILE, [{ state: "live", ended_at: null }])])).toBeNull();
+    expect(of([worker], { card: card({ status: "blocked" }) })).toBeNull();
+  });
+
+  it.each([...LANDING_IN_FLIGHT])("leaves a card the server is landing alone (%s)", (landing) => {
+    expect(of([bot(ENGINEER_PROFILE, [{ kind: "check", landing }])])).toBeNull();
+  });
+
+  it("answers merged once the server will not close it and no run is live", () => {
+    const merged = { kind: "check", landing: "merged" } as const;
+    const verifier = (over: Partial<BotCardRun>) => bot(VERIFIER_PROFILE, [{ ...merged, ...over }]);
+    expect(of([verifier({ closing: true })])).toBeNull();
+    expect(of([verifier({ closing: false })])).toBe("merged");
+    expect(of([verifier({})])).toBe("merged");
+    const author = bot(ENGINEER_PROFILE, [{ state: "live", ended_at: null }]);
+    expect(of([verifier({}), author])).toBeNull();
   });
 });

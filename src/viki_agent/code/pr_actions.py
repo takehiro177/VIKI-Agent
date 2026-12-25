@@ -48,6 +48,7 @@ from viki_agent.code.issues import (
     MAX_OUTPUT_CHARS,
     MAX_TITLE_CHARS,
     GhCli,
+    GhRefused,
     GhTarget,
     _plain,
     valid_number,
@@ -136,8 +137,13 @@ class KnownMerge:
         return PrAnswer(merged=self.number)
 
 
+class WriteRefused(CodeError):
+    """GitHub answered a write with a refusal, so it changed nothing."""
+
+
 class MergeNotSubmitted(CodeError):
-    """The merge invocation itself could not start or required a sign-in."""
+    """No merge is under way: `gh` could not start or needs a sign-in, or GitHub refused the merge
+    (`merge_refused`)."""
 
 
 @dataclass(frozen=True)
@@ -472,7 +478,9 @@ class PullActions:
     def recover_landing(
         self, workspace_id: str, base: str, number: int, head: str
     ) -> tuple[str, str, str | None]:
-        """Inspect the exact PR from the admitted project, even after the Bot copy is gone."""
+        """Inspect the exact PR from the admitted project, even after the Bot copy is gone. One
+        that GitHub shows at another commit or base is `pr_moved`: a merge pinned to `head` can no
+        longer happen there. An answer that cannot be read is `pr_changed`."""
         _require_oid(head)
         _require_number(number)
         with self._gh.slot(wait=GH_TIMEOUT_S):
@@ -495,18 +503,28 @@ class PullActions:
         if (
             not isinstance(item, dict)
             or item.get("isCrossRepository") is not False
-            or item.get("headRefOid") != head
-            or item.get("baseRefName") != base
+            or not isinstance(item.get("headRefOid"), str)
+            or _OID.fullmatch(item["headRefOid"]) is None
+            or not isinstance(item.get("baseRefName"), str)
             or item.get("state") not in ("OPEN", "MERGED", "CLOSED")
             or not isinstance(item.get("headRefName"), str)
             or not valid_branch(item["headRefName"])
         ):
             raise CodeError("pr_changed")
+        if item["headRefOid"] != head or item["baseRefName"] != base:
+            raise CodeError("pr_moved")
         merge = item.get("mergeCommit")
         oid = merge.get("oid") if isinstance(merge, dict) else None
         if item["state"] == "MERGED":
             _require_oid(oid)
         return item["state"], item["headRefName"], oid
+
+    def merge_queued(self, workspace_id: str, number: int, head: str) -> bool:
+        """Whether GitHub will still merge open pull request `number` at `head` by itself."""
+        _require_oid(head)
+        _require_number(number)
+        with self._gh.slot(wait=GH_TIMEOUT_S):
+            return self._reader.merge_queued(self._gh.target(workspace_id, None), number, head)
 
     async def _admitted(
         self, worktree_id: str, policy_revision: int, root_physical_id: str, *, card: bool = False
@@ -568,7 +586,7 @@ class PullActions:
             if exc.code != "gh_failed":
                 raise
             _LOGGER.warning("pull request write refused: %s", refused)
-            raise CodeError(refused) from None
+            raise (WriteRefused if isinstance(exc, GhRefused) else CodeError)(refused) from None
 
     def _create(
         self,
@@ -712,7 +730,9 @@ class PullActions:
             except CodeError as error:
                 # A read after this write can lose authentication too. Only the
                 # write itself can say definitively it did not submit a merge.
-                if landing is not None and error.code in ("gh_missing", "gh_signed_out"):
+                if landing is not None and (
+                    isinstance(error, WriteRefused) or error.code in ("gh_missing", "gh_signed_out")
+                ):
                     raise MergeNotSubmitted(error.code) from None
                 raise
             try:

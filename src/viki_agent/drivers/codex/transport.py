@@ -182,6 +182,7 @@ class CodexRPC:
         on_request: Request | None = None,
         on_exit: Callable[[], None] | None = None,
         rules_for: _RuleSubject | None = None,
+        frame_limit: int | None = None,
     ) -> None:
         self._exe = exe
         self._cwd = cwd
@@ -191,6 +192,8 @@ class CodexRPC:
         self._on_request = on_request
         self._on_exit = on_exit
         self._rules_for: _RuleSubject | None = rules_for
+        # Only what Codex sends. Frames written to it stay under MAX_FRAME.
+        self._frame_limit = MAX_FRAME if frame_limit is None else frame_limit
         self._child: winproc.Child | None = None
         self._reader: asyncio.Task[None] | None = None
         self._reaper: asyncio.Task[None] | None = None
@@ -311,7 +314,7 @@ class CodexRPC:
                 self._child.process.stdin.close()
 
     async def _dispatch(self, line: bytes) -> None:
-        if len(line) > MAX_FRAME:
+        if len(line) > self._frame_limit:
             raise CodexRPCError("protocol")
         if not line.strip():
             return
@@ -386,7 +389,7 @@ class CodexRPC:
                         partial.clear()
                     await self._dispatch(line)
                 partial.extend(lines[-1])
-                if len(partial) > MAX_FRAME:
+                if len(partial) > self._frame_limit:
                     raise CodexRPCError("protocol")
                 await asyncio.sleep(0)  # Let Stop and window events run between buffered chunks.
         except CodexRPCError as exc:

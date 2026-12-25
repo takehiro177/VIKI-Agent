@@ -7,7 +7,7 @@ import hashlib
 import json
 import logging
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -23,11 +23,18 @@ from viki_agent.code.card_revert import revert_squash
 from viki_agent.code.code_checkout import admit
 from viki_agent.code.code_files import CodeError
 from viki_agent.code.code_health import sync_base
-from viki_agent.code.code_remote import remote_oid, select_remote
+from viki_agent.code.code_remote import github_repo, remote_oid, select_remote
 from viki_agent.code.pr_actions import KnownMerge, LandingGate, MergeNotSubmitted, exact_title
 from viki_agent.code.proof_command import LandingPolicy, fetch_base, holds, merged_tree, prove
 from viki_agent.code.pulls import FAILED_CONCLUSIONS, Pull
-from viki_agent.messaging.card_runs import LANDING_HOLDS_SQL, LATEST_WORK_SQL
+from viki_agent.messaging.card_runs import (
+    BASE_UNPROVEN,
+    CLOSING_ENDED,
+    LANDING_HOLDS_SQL,
+    LATEST_WORK_SQL,
+    REMOVED_PROOF,
+    REPLACED,
+)
 from viki_agent.vaults.note_metadata import extract_display
 from viki_agent.vaults.vault import VaultError
 
@@ -36,10 +43,20 @@ if TYPE_CHECKING:
 
 _LOGGER = logging.getLogger(__name__)
 _RELEASABLE = ("github", "dependency", "private_text")
+# More words of `landing_releases`, one per event. Each merge GitHub did not run counts a try, and
+# the owner's release of `merge_refused` starts the count again.
+_MERGE_TRY = "merge_try"
+_UNDO_TRY = "undo_try"
+_OWNER_MERGED = "owner_merged"  # somebody merged the pull request on GitHub: never undone here
+MAX_MERGE_TRIES = 3
+# `gh` ends within its own time limit, so a merge it started has run or never will by now.
+SETTLE_S = 120
+_SWITCHED_OFF = ("auto_off", "no_proof_command")
+_ENDED = "('closing_ended','base_unproven')"
 _FIELDS = (
     "run_id,workspace_id,card_key,ref,check_worktree_id,head_oid,proof_key,"
     "landing,coalesce(landing_releases,''),landing_pr,landing_project,base_oid,landing_context,check_context,"
-    "started_at"
+    "started_at,landing_at"
 )
 # Landing has begun to publish this check, or its merge is being settled. A crash leaves the
 # state behind, and the next landing pass resolves it.
@@ -84,12 +101,19 @@ class ProvenCheck:
     context: str | None
     review: str | None
     started_at: str
+    since: str | None
+
+    def tries(self, word: str) -> int:
+        words = self.releases.split(",")
+        if "merge_refused" in words:
+            words = words[len(words) - words[::-1].index("merge_refused") :]
+        return words.count(word)
 
 
 @dataclass(frozen=True)
 class Target:
     check: ProvenCheck
-    policy: LandingPolicy
+    policy: LandingPolicy | None  # None: automatic work is off, so only the result is recorded
     project: str
     revision: int
     physical: str
@@ -159,7 +183,7 @@ class CardLanding:
 
     def release_hold(self, vault_id: str, run_id: str, head: str, reason: str) -> None:
         """Release only the displayed hold for this run. A timer rechecks every other pin."""
-        if reason not in _RELEASABLE:
+        if reason not in (*_RELEASABLE, "merge_refused"):
             raise CodeError("invalid_body")
         with self._store._connection(write=True) as db:
             updated = db.execute(
@@ -190,7 +214,7 @@ class CardLanding:
                 "(SELECT slug FROM projects WHERE workspace_id=r.landing_project) "
                 "FROM card_runs r WHERE workspace_id=? AND landing='merged' "
                 "AND landing_pr IS NOT NULL AND (completion_at IS NULL OR ?) "
-                "AND (? IS NULL OR run_id=?) "
+                f"AND coalesce(landing_detail,'') NOT IN {_ENDED} AND (? IS NULL OR run_id=?) "
                 f"AND {_ELIGIBLE}",
                 (vault_id, accepted and only is not None, only, only),
             ).fetchall()
@@ -220,21 +244,101 @@ class CardLanding:
                 found.append((run_id, ref, number))
         return found
 
+    def merged(self, vault_id: str) -> list[str]:
+        """The merged checks whose card the server may still close."""
+        with self._store._connection() as db:
+            return [
+                row[0]
+                for row in db.execute(
+                    "SELECT run_id FROM card_runs WHERE workspace_id=? AND landing='merged' "
+                    f"AND coalesce(landing_detail,'') NOT IN {_ENDED} ORDER BY rowid",
+                    (vault_id,),
+                )
+            ]
+
+    def closing(self, run_id: str) -> tuple[str, tuple[str, str, int] | None]:
+        """Whether the server may ask the author to close this merged card: `ready` with the
+        run, its card and its pull request, `wait` for what can pass by itself (Stop all, a
+        switched-off project, a live run, an unread note), or `end` for what will not: the card
+        is closed or changed, its proof is gone, or its project has no proof command."""
+        with self._store._connection() as db:
+            row = db.execute(
+                "SELECT workspace_id,ref,landing_pr,landing_project,"
+                "EXISTS(SELECT 1 FROM card_runs l WHERE l.workspace_id=r.workspace_id "
+                "AND l.card_key=r.card_key AND l.state='live') "
+                "FROM card_runs r WHERE run_id=? AND landing='merged'",
+                (run_id,),
+            ).fetchone()
+        if row is None or not row[2] or not row[3] or self._policy is None:
+            return "end", None
+        vault_id, ref, number, project, live = row
+        if live:
+            return "wait", None
+        try:
+            note = self._publish._reader.read(vault_id, ref)
+        except VaultError:
+            return "wait", None
+        display = note.display_metadata
+        if display is None or display.frontmatter_state != "ready":
+            return "wait", None
+        if display.status != "review":
+            return "end", None
+        try:
+            if not self._policy(vault_id, project).command:
+                return "end", None
+        except CodeError:
+            return "wait", None
+        if (run_id, ref, number) in self.to_finish(vault_id, only=run_id, accepted=True):
+            return "ready", (run_id, ref, number)
+        return "end", None
+
+    def end_closing(self, run_id: str) -> None:
+        with self._store._connection(write=True) as db:
+            db.execute(
+                "UPDATE card_runs SET landing_detail=? WHERE run_id=? AND landing='merged'",
+                (CLOSING_ENDED, run_id),
+            )
+
     def _state(self, run_id: str, status: str, project: str, number: int | None = None) -> str:
         with self._store._connection(write=True) as db:
             db.execute(
                 "UPDATE card_runs SET landing_at=CASE WHEN landing IS ? THEN landing_at ELSE ? END,"
-                "landing=?,landing_project=?,"
+                "landing=?,landing_project=?,landing_detail=NULL,"
                 "landing_pr=coalesce(?,landing_pr) "
                 f"WHERE run_id=? AND (verdict='PROVEN' OR landing IN {LANDING_HOLDS_SQL})",
                 (status, self._now(), status, project, number, run_id),
             )
         return status
 
+    def _let_go(self, run_id: str, status: str, word: str = "") -> str:
+        """End the project's hold: nothing of this card merged and nothing still will. A check
+        whose Verifier was removed meanwhile steps aside for a new one."""
+        with self._store._connection(write=True) as db:
+            db.execute(
+                "UPDATE card_runs SET landing=?,landing_at=?,landing_detail=NULL,"
+                "landing_releases=coalesce(landing_releases,'')||?,"
+                "interrupted=CASE WHEN reasons=? THEN 1 ELSE interrupted END "
+                f"WHERE run_id=? AND landing IN {LANDING_HOLDS_SQL}",
+                (status, self._now(), f"{word}," if word else "", REMOVED_PROOF, run_id),
+            )
+        return status
+
+    def _settling(self, check: ProvenCheck) -> bool:
+        """Whether the last merge request may still be on its way to GitHub."""
+        if not check.since:
+            return False
+        return (parse_stamp(self._now()) - parse_stamp(check.since)).total_seconds() < SETTLE_S
+
     def _failed(self, run_id: str, project: str, code: str, detail: str | None = None) -> str:
         active = self._in_flight(run_id)
         if active is not None:
             # A timeout or unreadable reply after gh started is not evidence of failure.
+            with self._store._connection(write=True) as db:
+                db.execute(
+                    "UPDATE card_runs SET landing_detail=? "
+                    f"WHERE run_id=? AND landing IN {LANDING_HOLDS_SQL}",
+                    (code, run_id),
+                )
             return active.landing or "merging"
         if code in _SEND_BACK:
             from viki_agent.messaging.card_proof import send_back
@@ -252,6 +356,8 @@ class CardLanding:
     def _allowed(self, check: ProvenCheck, project: str) -> LandingPolicy:
         if self._policy is None:
             raise CodeError("auto_off")
+        if self._publish.stopping.is_set():
+            raise CodeError("auto_held")
         policy = self._policy(check.vault_id, project)
         if not policy.command:
             raise CodeError("no_proof_command")
@@ -293,6 +399,14 @@ class CardLanding:
             ):
                 return source, "changed"
         return source, "proven"
+
+    def _in_review(self, check: ProvenCheck) -> bool:
+        try:
+            note = self._publish._reader.read(check.vault_id, check.ref)
+        except VaultError:
+            return False
+        shown = note.display_metadata
+        return bool(shown and shown.frontmatter_state == "ready" and shown.status == "review")
 
     def _prepare(self, check: ProvenCheck, project: str) -> Target:
         p = self._publish
@@ -387,25 +501,19 @@ class CardLanding:
         if self._allowed(target.check, target.project) != target.policy:
             raise CodeError("auto_held")
 
-    def _context(self, target: Target) -> str:
-        remote, state = select_remote(self._git, target.folder, target.base)
-        if remote is None or state != "ready" or remote.name != target.remote:
+    def _context(self, folder: Path, base: str) -> str:
+        """What a landing stays bound to: the GitHub repository and the base branch. Settings and
+        the spelling of the remote's address may change under it."""
+        remote, state = select_remote(self._git, folder, base)
+        repo = github_repo(remote.url) if remote is not None and state == "ready" else None
+        if repo is None:
             raise CodeError("no_base")
-        values = (
-            target.physical,
-            remote.url,
-            target.remote,
-            target.branch,
-            target.base,
-            target.policy.command,
-            target.policy.timeout_s,
-            target.policy.workflows,
-        )
+        values = (repo[0].lower(), repo[1].lower(), base)
         return hashlib.sha256(json.dumps(values, separators=(",", ":")).encode()).hexdigest()
 
     def _creating(self, target: Target) -> None:
         """Only this intent permits recovery of a draft whose number was never recorded."""
-        context = self._context(target)
+        context = self._context(target.folder, target.base)
         with self._store._connection(write=True) as db:
             if not db.execute(
                 "UPDATE card_runs AS r SET landing='creating',landing_at=?,"
@@ -426,10 +534,10 @@ class CardLanding:
 
     def _reserve(self, target: Target, number: int) -> None:
         """Take the project hold in the final checked write before gh can merge."""
-        context = self._context(target)
+        context = self._context(target.folder, target.base)
         with self._store._connection(write=True) as db:
             if not db.execute(
-                "UPDATE card_runs AS r SET landing='merging',landing_at=?,"
+                "UPDATE card_runs AS r SET landing='merging',landing_at=?,landing_detail=NULL,"
                 "landing_project=?,landing_pr=?,"
                 "base_oid=?,landing_context=? WHERE run_id=? AND head_oid=? "
                 f"AND {_ELIGIBLE} AND NOT EXISTS (SELECT 1 FROM card_runs "
@@ -467,7 +575,12 @@ class CardLanding:
         project, number = check.project, check.number
         if not project or not number or not check.context:
             raise CodeError("pr_changed")
-        policy = self._allowed(check, project)
+        policy: LandingPolicy | None = None
+        try:
+            policy = self._allowed(check, project)
+        except CodeError as exc:
+            if exc.code not in _SWITCHED_OFF:
+                raise
         workspace = self._store.get_workspace(project)
         if workspace is None:
             raise CodeError("unknown_workspace")
@@ -477,6 +590,8 @@ class CardLanding:
         base = sync_base(self._git, folder)
         if base is None or base.remote is None:
             raise CodeError("no_base")
+        if self._context(folder, base.branch) != check.context:
+            raise CodeError("remote_changed")
         state, branch, merge = self._publish._actions.recover_landing(
             project, base.branch, number, check.head
         )
@@ -497,9 +612,164 @@ class CardLanding:
                 self._publish._workflows_safe(folder, oid) for oid in (check.base_oid, check.head)
             ),
         )
-        if self._context(target) != check.context:
-            raise CodeError("pr_changed")
         return state, target, merge
+
+    async def _resume(self, active: ProvenCheck, project: str) -> str | None:
+        """Settle what a submitted merge became. None: it never ran, so every check before a merge
+        runs again."""
+        run_id = active.run_id
+        try:
+            state, target, oid = await asyncio.to_thread(self._recover, active)
+        except CodeError as exc:
+            if exc.code == "pr_moved" and active.landing in ("merging", "queued"):
+                return await asyncio.to_thread(self._let_go, run_id, "forge")
+            raise
+        assert active.number is not None
+        if state == "MERGED":
+            assert oid is not None
+            if target.policy is None:
+                return await self._unproven(target, active.number, oid)
+            return await self._after_merge(target, active.number, merge_oid=oid)
+        if active.landing not in ("merging", "queued"):
+            raise CodeError("pr_changed")
+        if state == "CLOSED":
+            return await asyncio.to_thread(self._let_go, run_id, "forge")
+        if await asyncio.to_thread(
+            self._publish._actions.merge_queued, project, active.number, active.head
+        ):
+            return await asyncio.to_thread(self._state, run_id, "queued", project)
+        if active.landing == "merging" and self._settling(active):
+            return "merging"
+        await asyncio.to_thread(self._let_go, run_id, "waiting", _MERGE_TRY)
+        return None
+
+    async def _unproven(self, target: Target, number: int, merge_oid: str) -> str:
+        """Automatic work is off, so nobody proves the merged base. End the hold on what GitHub and
+        the files say, and leave the card to the owner."""
+        check, project = target.check, target.project
+        if check.landing == "reverting" and not await self._undo_settled(target):
+            return "reverting"
+        if check.landing in ("merging", "queued"):
+            await asyncio.to_thread(self._state, check.run_id, "postcheck", project)
+        oid = await asyncio.to_thread(self._merged_tip, target, merge_oid)
+        standing = await asyncio.to_thread(self._standing, target, oid)
+        if standing != "kept":
+            return await asyncio.to_thread(self._reverted, check.run_id, oid, standing)
+
+        def record() -> str:
+            self._state(check.run_id, "merged", project, number)
+            with self._store._connection(write=True) as db:
+                db.execute(
+                    "UPDATE card_runs SET landing_detail=? WHERE run_id=? AND landing='merged'",
+                    (BASE_UNPROVEN, check.run_id),
+                )
+            return "merged"
+
+        return await asyncio.to_thread(record)
+
+    def _merged_tip(self, target: Target, merge_oid: str) -> str:
+        """The base's tip after the merge. It may lag behind GitHub's answer for a moment
+        (`base_moved`). Later than that, somebody rewound it, and its present files decide."""
+        oid = fetch_base(self._git, target.folder, target.remote, target.base)
+        if (
+            oid == target.base_oid
+            or self._git.answer(target.folder, "merge-base", "--is-ancestor", merge_oid, oid)
+            is None
+        ):
+            active = self._in_flight(target.check.run_id)
+            if active is None or self._settling(active):
+                raise CodeError("base_moved")
+        return oid
+
+    async def _undo_settled(self, target: Target) -> bool:
+        """Whether the pull request that undoes the merge can no longer merge by itself or already
+        has. The project then waits in `trunk_red` for its base to pass."""
+        check, actions = target.check, self._publish._actions
+
+        def saved() -> tuple[int | None, str | None]:
+            with self._store._connection() as db:
+                return db.execute(
+                    "SELECT revert_pr,revert_head FROM card_runs WHERE run_id=?", (check.run_id,)
+                ).fetchone()
+
+        number, head = await asyncio.to_thread(saved)
+        word = _UNDO_TRY
+        if number is not None and head is not None:
+            try:
+                state, _, _ = await asyncio.to_thread(
+                    actions.recover_landing, target.project, target.base, number, head
+                )
+            except CodeError as exc:
+                if exc.code != "pr_moved":
+                    raise
+                state = "CLOSED"
+            if state == "OPEN":
+                if self._settling(check) or await asyncio.to_thread(
+                    actions.merge_queued, target.project, number, head
+                ):
+                    return False
+            else:
+                word = ""
+
+        def settle() -> None:
+            with self._store._connection(write=True) as db:
+                db.execute(
+                    "UPDATE card_runs SET landing='trunk_red',landing_at=?,landing_detail=NULL,"
+                    "landing_releases=coalesce(landing_releases,'')||? "
+                    "WHERE run_id=? AND landing='reverting'",
+                    (self._now(), f"{word}," if word else "", check.run_id),
+                )
+
+        await asyncio.to_thread(settle)
+        return True
+
+    async def _merged_outside(self, run_id: str) -> str:
+        """The proven commit reached the base through its pull request, but not by this server: the
+        owner merged it on GitHub. The base gets the same proof, and no automatic undo."""
+        check = await asyncio.to_thread(self._run, run_id)
+        project = check.project
+        if not check.number or not project:
+            raise CodeError("nothing_to_publish")
+
+        def adopt(target: Target, oid: str) -> None:
+            before = self._git.output(target.folder, "rev-parse", f"{oid}^1").strip()
+            with self._store._connection(write=True) as db:
+                if not db.execute(
+                    "UPDATE card_runs AS r SET landing='postcheck',landing_at=?,landing_context=?,"
+                    "landing_detail=NULL,base_oid=?,"
+                    "landing_releases=coalesce(landing_releases,'')||? "
+                    f"WHERE run_id=? AND head_oid=? AND {_ELIGIBLE} AND NOT EXISTS "
+                    "(SELECT 1 FROM card_runs WHERE landing_project=? "
+                    f"AND landing IN {LANDING_HOLDS_SQL})",
+                    (
+                        self._now(),
+                        self._context(target.folder, target.base),
+                        before,
+                        f"{_OWNER_MERGED},",
+                        run_id,
+                        check.head,
+                        project,
+                    ),
+                ).rowcount:
+                    raise CodeError("project_held")
+
+        if not check.context:
+            check = replace(check, context=await asyncio.to_thread(self._bound, project))
+        state, target, oid = await asyncio.to_thread(self._recover, check)
+        if state != "MERGED" or oid is None:
+            raise CodeError("nothing_to_publish")
+        await asyncio.to_thread(fetch_base, self._git, target.folder, target.remote, target.base)
+        await asyncio.to_thread(adopt, target, oid)
+        active = await asyncio.to_thread(self._in_flight, run_id)
+        assert active is not None
+        return await self._resume(active, project) or "postcheck"
+
+    def _bound(self, project: str) -> str:
+        folder = self._git.repository(project)
+        base = sync_base(self._git, folder)
+        if base is None:
+            raise CodeError("no_base")
+        return self._context(folder, base.branch)
 
     async def land(self, run_id: str) -> str:
         try:
@@ -515,6 +785,10 @@ class CardLanding:
                     return check.landing
                 row = await asyncio.to_thread(self._store.get_worktree, check.worktree_id)
                 if row is None:
+                    if await asyncio.to_thread(self._in_review, check):
+                        return await asyncio.to_thread(
+                            self._failed, run_id, check.project or "", "head_changed"
+                        )
                     return "not_card_worktree"
                 project = row["workspace_id"]
         except CodeError as exc:
@@ -527,15 +801,12 @@ class CardLanding:
         self.cards.add(card)
         try:
             if active is not None:
-                state, target, oid = await asyncio.to_thread(self._recover, active)
-                if state != "MERGED" and active.landing in ("postcheck", "trunk_red", "reverting"):
-                    raise CodeError("pr_changed")
-                if state == "CLOSED":
-                    return await asyncio.to_thread(self._state, run_id, "forge", project)
-                if state == "OPEN":
-                    return await asyncio.to_thread(self._state, run_id, "queued", project)
-                assert active.number is not None and oid is not None
-                return await self._after_merge(target, active.number, merge_oid=oid)
+                settled = await self._resume(active, project)
+                if settled is not None:
+                    return settled
+                row = await asyncio.to_thread(self._store.get_worktree, check.worktree_id)
+                if row is None or row["workspace_id"] != project:
+                    raise CodeError("head_changed")  # its copy is gone: the card needs a new check
             generation = (await asyncio.to_thread(self._allowed, check, project)).generation
             for _ in range(3):
                 try:
@@ -546,15 +817,21 @@ class CardLanding:
                     if any(self._publish._live(s) for s in sessions):
                         raise CodeError("card_busy")
                     target = await asyncio.to_thread(self._prepare, check, project)
+                    assert target.policy is not None
                     if target.policy.generation != generation:
                         raise CodeError("auto_held")
                     return await self._advance(target)
                 except CodeError as exc:
+                    if exc.code == "nothing_to_publish":
+                        return await self._merged_outside(run_id)
                     if exc.code != "base_moved":
                         raise
             raise CodeError("base_changed")
         except CodeError as exc:
             code = "head_changed" if exc.code == "stale_review" else exc.code
+            # A copy that is gone while its card waits in review never comes back.
+            if code == "not_card_worktree" and await asyncio.to_thread(self._in_review, check):
+                code = "head_changed"
             detail = exc.name if isinstance(exc, FailedCheck) else None
             return await asyncio.to_thread(self._failed, run_id, project, code, detail)
         except Exception as exc:
@@ -594,6 +871,7 @@ class CardLanding:
 
     async def _advance(self, target: Target) -> str:
         check, project = target.check, target.project
+        assert target.policy is not None
         actions = self._publish._actions
         local = (check.worktree_id, target.revision, target.physical)
         head = check.head
@@ -618,10 +896,23 @@ class CardLanding:
             lambda number: self._reserve(target, number),
             lambda: self._creating(target),
         )
+        if check.context and check.context != await asyncio.to_thread(
+            self._context, target.folder, target.base
+        ):
+            raise CodeError("remote_changed")
         pull = await read()
         previous = await asyncio.to_thread(self._previous_pull, target)
         number = check.number or (previous[0] if previous else None)
         old = None
+        if (
+            pull is not None
+            and pull.state == "MERGED"
+            and pull.head_ref_oid == head
+            and pull.base_ref_name == target.base
+            and number in (None, pull.number)
+        ):
+            await state("forge", pull.number)
+            raise CodeError("nothing_to_publish")
         if pull is not None:
             if number is None and check.context:
                 if (
@@ -630,7 +921,6 @@ class CardLanding:
                     or pull.base_ref_name != target.base
                     or pull.head_ref_oid != head
                     or check.project != project
-                    or await asyncio.to_thread(self._context, target) != check.context
                 ):
                     raise CodeError("forge")
                 await asyncio.to_thread(
@@ -652,12 +942,20 @@ class CardLanding:
         elif number is not None:
             raise CodeError("forge")
 
+        if check.tries(_MERGE_TRY) >= MAX_MERGE_TRIES:
+            raise CodeError("merge_refused")
         await state("checking")
         await asyncio.to_thread(guard)
         check_name = f"project proof ({Path(target.policy.command[0]).name})"
         try:
             passed = await asyncio.to_thread(
-                prove, self._git, target.folder, target.base_oid, head, target.policy
+                prove,
+                self._git,
+                target.folder,
+                target.base_oid,
+                head,
+                target.policy,
+                self._publish.stopping,
             )
         except CodeError as error:
             if error.code == "check_failed":
@@ -704,12 +1002,14 @@ class CardLanding:
         self._ready(pull, target.checks)
         try:
             merged = await actions.merge(*local, number, head, target.base, landing=gate)
-        except MergeNotSubmitted:
+        except MergeNotSubmitted as refused:
             # A network failure or an unreadable reply after submission leaves
             # the durable reservation in place until the PR can be reconciled.
-            return await state("forge", number)
+            if refused.code != "merge_refused":
+                return await asyncio.to_thread(self._let_go, check.run_id, "forge")
+            return await asyncio.to_thread(self._let_go, check.run_id, "merge_refused", _MERGE_TRY)
         if merged.outcome != "merged":
-            return await state("queued")
+            return "merging"  # the next pass asks GitHub whether it is queued
         return await self._after_merge(target, pull.number)
 
     @staticmethod
@@ -718,25 +1018,19 @@ class CardLanding:
         for check in pull.checks:
             if check.conclusion in FAILED_CONCLUSIONS:
                 raise FailedCheck(check.name)
-        if pull.mergeable == "CONFLICTING" or pull.merge_state == "DIRTY":
+        if pull.mergeable == "CONFLICTING" or pull.merge_state in {"DIRTY", "BEHIND"}:
             raise CodeError("base_changed")
-        if (
-            pull.review_decision in {"REVIEW_REQUIRED", "CHANGES_REQUESTED"}
-            or pull.merge_state == "BLOCKED"
-        ):
+        if pull.review_decision in {"REVIEW_REQUIRED", "CHANGES_REQUESTED"}:
             raise CodeError("forge")
-        if (
-            pull.is_draft
-            or pull.mergeable != "MERGEABLE"
-            or pull.merge_state != "CLEAN"
-            or checks
-            and not pull.checks
-            or any(
-                c.conclusion not in {"SUCCESS", "SKIPPED", "NEUTRAL"}
-                or c.status not in (None, "COMPLETED")
-                for c in pull.checks
-            )
-        ):
+        # GitHub also reports BLOCKED while a required check has yet to end.
+        pending = (checks and not pull.checks) or any(
+            c.conclusion not in {"SUCCESS", "SKIPPED", "NEUTRAL"}
+            or c.status not in (None, "COMPLETED")
+            for c in pull.checks
+        )
+        if not pending and pull.merge_state in {"BLOCKED", "HAS_HOOKS"}:
+            raise CodeError("forge")
+        if pending or pull.is_draft or pull.mergeable != "MERGEABLE" or pull.merge_state != "CLEAN":
             raise CodeError("waiting")
 
     async def _after_merge(
@@ -753,27 +1047,25 @@ class CardLanding:
             )
             if state != "MERGED" or branch != target.branch or merge_oid is None:
                 raise CodeError("pr_changed")
+        assert target.policy is not None
         # While reversing a proven regression, green may mean the change was removed.
         # Never finish the original card on the strength of that green result.
         reversing = target.check.landing == "reverting"
         if not reversing and target.check.landing != "trunk_red":
             await asyncio.to_thread(self._state, run_id, "postcheck", project)
         try:
-            oid = await asyncio.to_thread(
-                fetch_base, self._git, target.folder, target.remote, target.base
-            )
-            if oid == target.base_oid or (
-                await asyncio.to_thread(
-                    self._git.answer, target.folder, "merge-base", "--is-ancestor", merge_oid, oid
-                )
-                is None
-            ):
-                raise CodeError("base_moved")
+            oid = await asyncio.to_thread(self._merged_tip, target, merge_oid)
             await asyncio.to_thread(self._permitted, target)
             green = await asyncio.to_thread(
-                prove, self._git, target.folder, oid, oid, target.policy
+                prove,
+                self._git,
+                target.folder,
+                oid,
+                oid,
+                target.policy,
+                self._publish.stopping,
             )
-            restored_tree = green and await asyncio.to_thread(self._restored, target, oid)
+            standing = await asyncio.to_thread(self._standing, target, oid) if green else ""
             # A green result says nothing about a tip that moved while the
             # command ran. Reconcile the new tip on a later sweep.
             if (
@@ -786,17 +1078,17 @@ class CardLanding:
                     await asyncio.to_thread(self._in_flight, run_id) or target.check
                 ).landing or "postcheck"
             await asyncio.to_thread(self._permitted, target)
+            if green and standing == "restored":
+                return await asyncio.to_thread(self._reverted, run_id, oid, standing)
+            if reversing:
+                return "trunk_red" if await self._undo_settled(target) else "reverting"
             if green:
-                if restored_tree:
-                    return await asyncio.to_thread(self._reverted, run_id, oid)
-                if reversing:
-                    return "reverting"
+                if standing != "kept":
+                    return await asyncio.to_thread(self._reverted, run_id, oid, standing)
                 await asyncio.to_thread(self._state, run_id, "merged", project)
                 known = KnownMerge(target.branch, target.check.head, number, target.base)
                 await self._publish._actions.finish_known(target.check.worktree_id, known)
                 return "merged"
-            if reversing:
-                return "reverting"
             await asyncio.to_thread(self._state, run_id, "trunk_red", project)
             if oid != merge_oid:
                 return "trunk_red"
@@ -820,6 +1112,14 @@ class CardLanding:
                 except Exception:
                     self._state(run_id, "trunk_red", project)
                     raise
+
+            words = target.check.releases.split(",")
+            if (
+                _OWNER_MERGED in words
+                or any(word in words for word in _RELEASABLE)
+                or words.count(_UNDO_TRY) >= MAX_MERGE_TRIES
+            ):
+                return "trunk_red"
 
             restored = await revert_squash(
                 self._publish,
@@ -846,6 +1146,16 @@ class CardLanding:
         if active is not None and active.landing == "reverting":
             return "reverting"
         return await asyncio.to_thread(self._state, run_id, "trunk_red", project)
+
+    def _standing(self, target: Target, oid: str) -> str:
+        """What the base at `oid` holds of the merged change: all of it (`kept`), none of it
+        (`restored`), or other work in its place (`replaced`)."""
+        try:
+            return "restored" if self._restored(target, oid) else "kept"
+        except CodeError as exc:
+            if exc.code != "base_changed":
+                raise
+            return REPLACED
 
     def _restored(self, target: Target, oid: str) -> bool:
         def tree(commit: str) -> str:
@@ -886,20 +1196,23 @@ class CardLanding:
             raise CodeError("base_changed")
         return False
 
-    def _reverted(self, run_id: str, restored: str) -> str:
+    def _reverted(self, run_id: str, restored: str, standing: str = "restored") -> str:
+        """The base no longer holds the card's change as it was proven, so the project goes on and
+        the card goes back for repair on a new copy."""
         from viki_agent.messaging.card_proof import send_back
 
         with self._store._connection(write=True) as db:
-            sent_back = send_back(db, run_id, "trunk_red", self._now())
+            reason = "base_changed" if standing == REPLACED else "trunk_red"
+            sent_back = send_back(db, run_id, reason, self._now())
             if not sent_back:
                 # The Verifier can be removed or superseded while a rollback is queued.
                 db.execute(
                     "UPDATE card_runs SET verdict=NULL,reasons=NULL WHERE run_id=?", (run_id,)
                 )
             db.execute(
-                "UPDATE card_runs SET landing='reverted',landing_at=?,restored_oid=? "
-                "WHERE run_id=?",
-                (self._now(), restored, run_id),
+                "UPDATE card_runs SET landing='reverted',landing_at=?,restored_oid=?,"
+                "landing_detail=? WHERE run_id=?",
+                (self._now(), restored, REPLACED if standing == REPLACED else None, run_id),
             )
             if sent_back:
                 self._store.retire_reverted_copy(db, run_id, live=self._publish._live)

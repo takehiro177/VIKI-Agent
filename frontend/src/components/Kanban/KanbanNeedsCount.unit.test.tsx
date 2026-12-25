@@ -4,9 +4,11 @@ import type { BotCardRun, BotRow } from "../../clients/messaging/botsApi";
 import type { DisplayMetadata } from "../../state/noteMetadata";
 import type { VaultMetadataBatch, VaultMetadataItem } from "../../state/vaultApi";
 import { HANG_GUARD_MS } from "../../testing/hangGuard";
+import { withProofKeys } from "./cardChecks";
 import type { HealView } from "./cardHeals";
 import { KanbanNeedsCount } from "./KanbanNeedsCount";
 import { KanbanView } from "./KanbanView";
+import { type CardRead, readCard } from "./kanbanBody";
 
 afterEach(cleanup);
 
@@ -97,6 +99,50 @@ function fixtureApi() {
 }
 
 describe("KanbanNeedsCount", () => {
+  it.each([
+    [{ closing: false }, 1],
+    [{}, 1],
+    [{ closing: true }, 0],
+  ])(
+    "counts a merged proof card only once the server will not close it (%j)",
+    async (over, count) => {
+      const ref = "kanban/review.md";
+      const source =
+        "---\ntype: card\n---\n## Request\nDo it\n## Done when\n- [x] Done\n## Handoff\n- 2026-10-31 · engineer · review · this card · ready · none\n";
+      const read = await withProofKeys(readCard(rawNote(source)) as CardRead);
+      const api = fixtureApi();
+      api.entries.mockResolvedValue({
+        entries: [{ ref, modified: MODIFIED_S }],
+        partial: false,
+        partial_reasons: [],
+      });
+      api.note.mockResolvedValue(rawNote(source));
+      const merged = run(ref, {
+        kind: "check",
+        review_key: read.reviewKey ?? null,
+        verdict: "PROVEN",
+        proof_key: read.proofKey ?? "",
+        check_context: read.checkContext ?? "",
+        head_oid: "a".repeat(40),
+        landing: "merged",
+        ...over,
+      });
+      const onCount = vi.fn();
+      render(
+        <KanbanNeedsCount
+          api={api}
+          workspaceId={WS}
+          bots={[{ ...(bots[0] as BotRow), card_runs: [merged] }]}
+          changes={0}
+          online
+          onCount={onCount}
+        />,
+      );
+      await waitFor(() => expect(api.note).toHaveBeenCalled());
+      await waitFor(() => expect(onCount).toHaveBeenLastCalledWith(count));
+    },
+  );
+
   it("keeps the badge and Kanban view in agreement when a working card ages by a day", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     try {

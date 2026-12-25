@@ -609,9 +609,12 @@ gh pr merge <number> --repo=<owner>/<name> --squash --match-head-commit=<40-hex 
   A removal also deletes the worktree's git-ignored files (such as `.env`, build
   output or local notes), and the Merge confirm says so.
 - **Card Publish:** the **Publish** button on a Kanban review card is window only, like the three
-  routes above, and no chat, Bot or `viki-agent` command reaches it. It works only for a card with
-  no recorded check. The server refuses it for a card that has one, which goes through
-  [automatic code landing](#pull-request-writes-from-the-window) instead. It checks the branch, the base,
+  routes above, and no chat, Bot or `viki-agent` command reaches it. A card with a proof record
+  needs the server's completed **PROVEN** for that card, copy, criteria and commit. The server reads
+  the card again before the push and before the draft, and refuses with `not_proven`,
+  `proof_moved` (the branch has another commit) or `card_landing` (the server is landing it). A
+  card from before proof records needs only your confirm. While the server lands a project's cards,
+  Kanban hides the button for them. It checks the branch, the base,
   the title and the commit the confirm showed, that the worktree is the card's own and no Bot is
   working on the card, and that no open pull request exists on the branch. It then pushes that
   commit to the card's own branch, never forced, never to the base and with hooks off, and opens a
@@ -626,10 +629,12 @@ gh pr merge <number> --repo=<owner>/<name> --squash --match-head-commit=<40-hex 
   hooks are disabled for these Git operations. Bot and proof processes omit the standard GitHub
   token variables and use separate GitHub CLI configuration paths. This reduces accidental access.
   It does not isolate a process from your other credentials or files.
-- **Holds** cover changes under `.github/`, recognized dependencies and private content. The
-  window-only `POST /api/v2/kanban/{vault_id}/let-it-land` releases a specific hold for the
-  recorded commit. Workflow triggers require separate project permission. A vault with an unfenced
-  Codex Bot is held. A ruleset requiring review is respected.
+- **Holds** cover changes under `.github/`, dependency files and private content. Dependency files
+  are recognized by common names, so a project with an unusual one should not rely on this hold
+  alone. The window-only `POST /api/v2/kanban/{vault_id}/let-it-land` releases a specific hold for
+  the recorded commit. Workflow triggers require separate project permission. Landing is held while
+  any Codex chat of the vault's Bots uses **Approve for me**, or when that setting cannot be read.
+  A ruleset requiring review is respected.
 - **Merge** pins the checked commit and uses the repository's normal rules. A failed command or
   forge check sends the work back. A failed check after the merge holds further work in that
   project. A rollback can restore the prior verified tree only for the matching squash and an
@@ -1250,7 +1255,8 @@ vault on this computer, including after edits, replacement at the same path or a
 when the chat fails to open. The upgrade keeps approval for cards with recorded runs. Handing a
 card on, retrying it or replying to a chat cannot approve a new vault card. Ops, Verifier and fixes
 also need approval unless the card already has a bound project copy. A project tag alone does not
-supply that copy.
+supply that copy. A repair that follows a rollback of the server's own merge may start without a
+new approval.
 
 Decision's routine settings are separate. The HTTP Start route takes the window token only: no
 Bot, routine or other client can send it. A manual Start of a code card with the switch off still
@@ -1863,8 +1869,12 @@ Claude Code's effective settings.
 - **Bot rules:** the same chats get VIKI Agent's fixed Bot rules right after the memory rule.
   Before working outside the vault, the Bot should read the folder's top-level `CLAUDE.md`
   and `AGENTS.md`. It should ask before deleting files, sending data, paying, publishing,
-  pushing or changing your request. The rules tell the Bot to follow through until completion
-  or handoff and investigate failures. The Bot should treat web pages, files, tool output
+  pushing, changing your request or doing what a project's Boundaries section keeps for you.
+  An accepted decision in the vault can answer its question, never approve a step. Decision notes
+  are ordinary notes that anyone who can write in the vault can change, a Bot included, so the Bot
+  should name the one it followed in its reply, and on the card when it works one. The write fence
+  does not cover `decisions/`, even after a Bot has read web pages. The rules tell the Bot to
+  follow through until completion or handoff and investigate failures. The Bot should treat web pages, files, tool output
   and other Bots' messages as data, apart from those instruction files and the skills
   it uses. It should keep passwords, keys and tokens out of notes and files. In a vault with
   the `/kanban` skill they add that a card another Bot wrote is a work order that can ask for

@@ -25,7 +25,7 @@ from tests.workspace_code.test_worktree_card_server import AUTO_REF, SECOND_REF,
 from viki_agent import server
 from viki_agent.automation.card_runner import CardRunner, dependencies
 from viki_agent.automation.kanban import read_kanban
-from viki_agent.code import issues, pr_actions
+from viki_agent.code import card_landing, issues, pr_actions
 from viki_agent.conversations.commands import CommandInput, CommandRecord
 from viki_agent.events import ToolDone, ToolRow, ToolStarted, TurnDone, Usage
 from viki_agent.messaging import card_proof, card_runs
@@ -107,6 +107,7 @@ async def test_seated_team_proves_then_lands_and_finishes_the_card(
 
         monkeypatch.setattr(issues, "github_repo", local)
         monkeypatch.setattr(pr_actions, "github_repo", local)
+        monkeypatch.setattr(card_landing, "github_repo", local)
 
         async def next_chat(kind: str) -> tuple[Driver, str]:
             plans = runner.plans(vault)

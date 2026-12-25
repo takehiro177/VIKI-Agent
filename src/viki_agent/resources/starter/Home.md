@@ -12,18 +12,21 @@ author: human
 # Home
 
 ## Summary
-Entry hub for this vault: you and {{viki.assistant_name}} both start retrieval here.
+Entry hub for this vault: you and {{viki.assistant_name}} both start here to find what is known, what was decided and what is under way.
 
-## Maps of Content
-- [[Second Brain MOC]]
+## Decisions
+- [decisions/](decisions/): what was decided and why, one note each. /decide adds one or finds one.
 
 ## Active projects
 - none yet
+
+## Maps of Content
+- [[Second Brain MOC]]
 
 ## Areas
 - none yet
 
 ## System
-- [system/log.md](system/log.md) — the operation log.
-- [system/metrics.md](system/metrics.md) — vault health, written by /lint.
-- [system/memory/](system/memory/) — learned memory.
+- [system/log.md](system/log.md): the operation log.
+- [system/metrics.md](system/metrics.md): vault health, written by /lint.
+- [system/memory/](system/memory/): learned memory.

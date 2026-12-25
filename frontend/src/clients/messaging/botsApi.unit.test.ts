@@ -793,6 +793,7 @@ describe("Bots API", () => {
       expect(await list(response())).toEqual(response());
       for (const fields of [
         { verdict: "PASS" },
+        { closing: "yes" },
         { proof_key: "a" },
         { check_context: "no" },
         { reasons: [1] },
@@ -800,6 +801,9 @@ describe("Bots API", () => {
         await expect(list(response(fields))).rejects.toThrow();
       }
       await expect(list({ ...response(), card_runner: "true" })).rejects.toThrow();
+      expect((await list(response({ closing: false }))).bots[0]?.card_runs?.[0]?.closing).toBe(
+        false,
+      );
       const held = { workspace_id: bot.workspace_id, ref: "kanban/held.md" };
       const waiting = { ...response(), kanban_waiting: [held] };
       expect(await list(waiting)).toEqual(waiting);

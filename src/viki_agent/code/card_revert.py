@@ -12,7 +12,7 @@ from viki_agent.code.code_checkout import admit, held, hooks_off
 from viki_agent.code.code_files import CodeError
 from viki_agent.code.code_remote import remote_oid
 from viki_agent.code.issues import GH_TIMEOUT_S, GhTarget
-from viki_agent.code.pr_actions import _created, _merge_ready
+from viki_agent.code.pr_actions import WriteRefused, _created, _merge_ready
 from viki_agent.code.proof_command import fetch_base, holds, prove
 
 if TYPE_CHECKING:
@@ -30,8 +30,10 @@ async def revert_squash(
     permitted: Callable[[], None],
 ) -> str | None:
     """Return only the restored, proven tip. Hold the project on any doubt."""
-    if target.check.releases or target.checks:
+    if target.checks:
         return None
+    assert target.policy is not None
+    policy = target.policy
     actions, git = publisher._actions, publisher._git
     gh, folder = actions._gh, target.folder
     branch = f"viki/revert-{red}"
@@ -114,7 +116,7 @@ async def revert_squash(
         ):
             return None
         permitted()
-        if not prove(git, folder, red, oid, target.policy):
+        if not prove(git, folder, red, oid, policy, publisher.stopping):
             return None
         return replace(current, branch=branch, head_oid=oid)
 
@@ -225,12 +227,14 @@ async def revert_squash(
                     "merge_refused",
                 )
             except CodeError as error:
-                if error.code in ("gh_missing", "gh_signed_out"):
+                refused = isinstance(error, WriteRefused)
+                if refused or error.code in ("gh_missing", "gh_signed_out"):
                     with publisher._store._connection(write=True) as db:
                         db.execute(
-                            "UPDATE card_runs SET landing='trunk_red' WHERE run_id=? "
+                            "UPDATE card_runs SET landing='trunk_red',"
+                            "landing_releases=coalesce(landing_releases,'')||? WHERE run_id=? "
                             "AND landing='reverting' AND revert_pr=?",
-                            (run, pr),
+                            ("undo_try," if refused else "", run, pr),
                         )
                 raise
             after = actions._reader.status_of(repair, landing=True).pull
@@ -259,7 +263,7 @@ async def revert_squash(
         if git.output(folder, "rev-parse", f"{tip}^{{tree}}").strip() != original:
             return None
         permitted()
-        if not prove(git, folder, tip, tip, target.policy):
+        if not prove(git, folder, tip, tip, policy, publisher.stopping):
             return None
         if remote_oid(git, folder, target.remote, target.base) != tip:
             return None

@@ -2788,7 +2788,11 @@ describe("KanbanView card line: Start, Publish and release (C3)", () => {
       "offers Approve on a proven card only once its draft is published (%s)",
       async (landing) => {
         const saveNote = vi.fn<VaultApi["saveNote"]>().mockResolvedValue(saveOutcome());
-        const { api, botsApi } = await provenCard(landing === undefined ? {} : { landing });
+        const { api, botsApi } = await provenCard(
+          landing === undefined
+            ? {}
+            : { landing, ...(landing === "merged" ? { closing: true } : {}) },
+        );
         const cardCopy = () => ({ openPr: false, merged: true });
         setup(api, { botsApi, ...handlers().props, cardCopy, write: writeOf(saveNote) });
         await waitFor(() => expect(tileOf().getByText(/^Proven/)).toBeTruthy());
@@ -2808,6 +2812,63 @@ describe("KanbanView card line: Start, Publish and release (C3)", () => {
         );
       },
     );
+
+    it.each([
+      ["merged", { closing: false }, true],
+      ["merged", {}, true],
+      ["merged", { closing: true }, false],
+    ] as const)(
+      "a proven card the server %s with %j is the owner's to finish: %s",
+      async (landing, over, owner) => {
+        const { api, botsApi } = await provenCard({
+          landing,
+          landing_at: new Date().toISOString(),
+          ...over,
+        });
+        const saveNote = vi.fn<VaultApi["saveNote"]>().mockResolvedValue(saveOutcome());
+        setup(api, { botsApi, write: writeOf(saveNote) });
+        await waitFor(() => expect(tileOf().getByText(/^Proven · Merged/)).toBeTruthy());
+        const words = t("kanban.card.merged_approve");
+        const approve = { name: t("kanban.needs.approve") };
+        if (!owner) {
+          expect(screen.queryByRole("button", approve)).toBeNull();
+          expect(screen.queryByText(words)).toBeNull();
+          return;
+        }
+        expect(tileOf().getByText(words)).toBeTruthy();
+        const needs = within(screen.getByRole("region", { name: /Needs you/ }));
+        expect(needs.getByText(words)).toBeTruthy();
+        fireEvent.click(needs.getByRole("button", approve));
+        await waitFor(() => expect(saveNote).toHaveBeenCalledTimes(1));
+      },
+    );
+
+    it("lets the owner close a proof card with no Verifier seated", async () => {
+      const { api, botsApi } = await provenCard();
+      const [verifierRow] = (await botsApi.list()).bots;
+      const gone = {
+        ...(verifierRow as BotRow),
+        ...botNamed("Engineer", seatProfileId("engineer")),
+      };
+      const onOpenSeat = vi.fn();
+      const saveNote = vi.fn<VaultApi["saveNote"]>().mockResolvedValue(saveOutcome());
+      const h = handlers();
+      setup(api, {
+        botsApi: botsOf([{ ...gone, card_runs: verifierRow?.card_runs ?? [] }]),
+        ...h.props,
+        write: writeOf(saveNote),
+        onOpenSeat,
+      });
+      const words = t("kanban.needs.no_verifier");
+      const needs = within(await screen.findByRole("region", { name: /Needs you · 1/ }));
+      await waitFor(() => expect(needs.getByText(words)).toBeTruthy());
+      fireEvent.click(needs.getByRole("button", { name: t("kanban.start.open_bots") }));
+      expect(onOpenSeat).toHaveBeenCalledWith("verifier");
+      expect(screen.queryByText(/^Proven/)).toBeNull();
+      fireEvent.click(needs.getByRole("button", { name: t("kanban.needs.approve") }));
+      await waitFor(() => expect(saveNote).toHaveBeenCalledTimes(1));
+      expect(h.onPublishCard).not.toHaveBeenCalled();
+    });
 
     it("says why a clicked Publish was refused and what to do next", async () => {
       const codes = [

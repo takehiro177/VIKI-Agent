@@ -654,6 +654,9 @@ def test_publish_takes_auto_only_as_exactly_true(
         def __init__(self, *_args: Any, **_kwargs: Any) -> None:
             pass
 
+        def stop(self) -> None:
+            pass
+
         def published_cards(self) -> frozenset[tuple[str, str]]:
             return frozenset()
 
@@ -958,6 +961,9 @@ def test_shutdown_waits_for_a_publish_that_is_still_running(
 
     class Blocking:
         def __init__(self, *_args: Any, **_kwargs: Any) -> None:
+            pass
+
+        def stop(self) -> None:
             pass
 
         def published_cards(self) -> frozenset[tuple[str, str]]:

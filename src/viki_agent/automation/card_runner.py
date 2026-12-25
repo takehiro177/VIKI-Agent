@@ -38,7 +38,13 @@ from viki_agent.conversations.commands import CommandError, CommandInput
 from viki_agent.conversations.drafts import DraftConflict, DraftError, DraftService
 from viki_agent.messaging import card_proof, card_runs
 from viki_agent.messaging.bot_team import roster
-from viki_agent.messaging.card_runs import CardRunError, completion_id, kanban_runs
+from viki_agent.messaging.card_run_watch import STALL_S
+from viki_agent.messaging.card_runs import (
+    MAX_CLOSINGS,
+    CardRunError,
+    completion_id,
+    kanban_runs,
+)
 from viki_agent.profiles.service import ProfileError, _decode
 from viki_agent.session import CommandDispatchRejected
 from viki_agent.storage import SessionStore
@@ -49,7 +55,13 @@ log = logging.getLogger(__name__)
 # Only the server consumer may try a first card while a new process awaits
 # its first plan reading. The request handlers run in independent contexts.
 FIRST_CARD = ContextVar("first_card", default=False)
+CLOSE_WAIT_S = 10 * 60  # how long a merged card waits for its closing message, then the owner
+SHUTDOWN_S = 4  # what `close` gives a tick or a landing to end by itself
 type Claim = Callable[[str, dict[str, Any]], Awaitable[dict[str, Any]]]
+
+
+class AuthorGone(Exception):
+    """The Bot that did a merged card's work was removed, so nobody can be asked to close it."""
 
 
 @dataclass(frozen=True)
@@ -171,6 +183,9 @@ class CardRunner:
         self.resuming = False
         self.working = False
         self.monitor: set[str] = set()
+        # Each merged card still to close: what its clock counts (an attempt's wait, or its turn)
+        # and since when.
+        self._closes: dict[str, tuple[str, datetime]] = {}
         self._waiting: tuple[tuple[str, str], ...] = ()  # vault and ref, from the last pass
 
     def retaining(self) -> bool:
@@ -193,22 +208,33 @@ class CardRunner:
         self.job = asyncio.create_task(self.run())
 
     async def close(self) -> None:
+        """Stop without waiting for a proof command, whose process tree ends now. A landing that
+        had submitted nothing goes on at the next start; one that had is reconciled there from
+        its saved hold, as after a crash."""
         self.closing = True
+        self.publisher.stop()
         self.wake()
-        if self.job:
-            await self.job
-        if self.landing:
-            await self.landing
+        tasks = {task for task in (self.job, self.landing) if task}
+        if not tasks:
+            return
+        _ended, left = await asyncio.wait(tasks, timeout=SHUTDOWN_S)
+        for task in left:
+            task.cancel()
+        if left:
+            log.warning("Card work left for the next start: %d", len(left))
+            await asyncio.wait(left, timeout=1)
 
     async def settle_landing(self, run_id: str) -> None:
         """One project proof at a time, independent of the dispatch and stall timer."""
 
-        def status() -> tuple[str, str | None, str | None] | None:
+        def status() -> tuple[str, str | None, str | None, str | None] | None:
             with self.store._connection() as db:
                 row = db.execute(
-                    "SELECT workspace_id,landing,verdict FROM card_runs WHERE run_id=?", (run_id,)
+                    "SELECT workspace_id,landing,verdict,landing_detail FROM card_runs "
+                    "WHERE run_id=?",
+                    (run_id,),
                 ).fetchone()
-            return (row[0], row[1], row[2]) if row else None
+            return (row[0], row[1], row[2], row[3]) if row else None
 
         try:
             before = await asyncio.to_thread(status)
@@ -277,18 +303,74 @@ class CardRunner:
         # A crash can separate command acceptance from the usage stamp. Count
         # every such acceptance before choosing a card, in any order, even if
         # its author has already closed it. No transcript is read.
-        for (run_id,) in db.execute(
-            "SELECT run_id FROM card_runs WHERE workspace_id=? AND landing='merged' "
-            "AND completion_at IS NULL",
-            (vault,),
-        ):
-            if db.execute(
-                "SELECT 1 FROM commands WHERE scope=? AND command_id=? "
-                "AND substr(created_at,1,10)=?",
-                (self.commands.service._scope, completion_id(run_id), today),
-            ).fetchone():
-                finished += 1
+        # A card asked twice today spent two turns, of which the stamp counts one.
+        for run_id, stamped in db.execute(
+            "SELECT run_id,completion_at IS NOT NULL FROM card_runs WHERE workspace_id=? "
+            "AND landing='merged' AND (completion_at IS NULL OR substr(completion_at,1,10)=?)",
+            (vault, today),
+        ).fetchall():
+            finished += max(0, self._asked(db, run_id, today) - stamped)
         return started + finished < limit and running + self.line.finishing_count() < MAX_AUTO_CARDS
+
+    def _asked(self, db: sqlite3.Connection, run_id: str, day: str = "") -> int:
+        """How many closing messages of this merge were accepted, on `day` when given."""
+        ids = [completion_id(run_id, attempt + 1) for attempt in range(MAX_CLOSINGS)]
+        return db.execute(
+            f"SELECT count(*) FROM commands WHERE scope=? AND command_id IN "
+            f"({','.join('?' * len(ids))}) AND substr(created_at,1,length(?))=?",
+            (self.commands.service._scope, *ids, day, day),
+        ).fetchone()[0]
+
+    def _close_step(self, run_id: str) -> tuple[str, str, tuple[str, str, int] | None]:
+        """What to do about a merged card still in review: `send`, `wait` or `end`, and what its
+        clock counts. A stopped turn ends it: that was the owner's choice. A turn that failed or
+        left the card open is asked once more. After `MAX_CLOSINGS` the owner closes the card."""
+        ids = [completion_id(run_id, attempt + 1) for attempt in range(MAX_CLOSINGS)]
+        running = any(self.line.finishing(command) for command in ids)
+        state, target = self.publisher.closing(run_id)
+        with self.store._connection() as db:
+            stamped = db.execute(
+                "SELECT completion_at IS NOT NULL FROM card_runs WHERE run_id=?", (run_id,)
+            ).fetchone()
+            # An old command can be dropped to make room. Its stamp stays.
+            sent = self._asked(db, run_id)
+            unstamped = sent > 0 and not (stamped and stamped[0])
+            asked = max(sent, stamped[0] if stamped else 0)
+        if running or unstamped:
+            # Sending again only restores a stamp that a crash lost.
+            return ("send" if unstamped and target else "wait"), "turn", target
+        if (
+            state == "end"
+            or asked >= MAX_CLOSINGS
+            or any(self.line.completion_stopped(command) for command in ids)
+        ):
+            return "end", "", None
+        return ("send" if state == "ready" else "wait"), f"attempt {asked}", target
+
+    async def closings(self, vault: str) -> list[tuple[str, str, int]]:
+        """The merged cards to close now. One the server cannot close within `CLOSE_WAIT_S`, or
+        whose turn never ends, goes to the owner, also while Stop all or the plan holds work."""
+        ready = []
+        runs = await asyncio.to_thread(self.publisher.merged, vault)
+        for run_id in runs:
+            step, counts, target = await asyncio.to_thread(self._close_step, run_id)
+            now = self.now()
+            if self._closes.get(run_id, ("",))[0] != counts:
+                self._closes[run_id] = counts, now
+            limit = STALL_S if counts == "turn" else CLOSE_WAIT_S
+            waited = (now - self._closes[run_id][1]).total_seconds()
+            if step == "end" or waited >= limit:
+                await self._end_closing(vault, run_id)
+            elif step == "send" and target:
+                ready.append(target)
+        for run_id in self._closes.keys() - set(runs):
+            del self._closes[run_id]
+        return ready
+
+    async def _end_closing(self, vault: str, run_id: str) -> None:
+        await asyncio.to_thread(self.publisher.end_closing, run_id)
+        self._closes.pop(run_id, None)
+        self.notify(vault)
 
     def _may_work(self, vault: str) -> bool:
         if self.held():
@@ -438,21 +520,24 @@ class CardRunner:
                 self.cursor += 1
                 self.monitor.discard(run_id)
                 self.landing = asyncio.create_task(self.settle_landing(run_id))
-        if self.closing or self.stops() != before:
+        if self.closing:
+            return
+        closings = await self.closings(vault)
+        if self.stops() != before:
             return
         if self.unread() and not self.probed:
             # Only a successful claim consumes the probe. A live hold on an
             # observed plan or Stop all has precedence even inside this scope.
             with FIRST_CARD.set(True):
-                await self.work(vault, before)
+                await self.work(vault, before, closings)
             return
-        await self.work(vault, before)
+        await self.work(vault, before, closings)
 
-    async def work(self, vault: str, before: int) -> None:
+    async def work(self, vault: str, before: int, closings: list[tuple[str, str, int]]) -> None:
         if await asyncio.to_thread(self.held):
             self._show_waiting(vault, ())
             return
-        for run, ref, number in await asyncio.to_thread(self.publisher.to_finish, vault):
+        for run, ref, number in closings:
             if (
                 self.closing
                 or not await asyncio.to_thread(self._may_work, vault)
@@ -465,6 +550,8 @@ class CardRunner:
                     self.probed = True
                     self.wake()
                     return
+            except AuthorGone:
+                await self._end_closing(vault, run)
             except Exception as error:
                 log.warning("Card completion deferred: %s", type(error).__name__)
         await self.start_one(vault, before)

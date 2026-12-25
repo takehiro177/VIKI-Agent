@@ -2,7 +2,12 @@
 
 from __future__ import annotations
 
+import asyncio
 import sys
+import threading
+import time
+from collections.abc import Callable
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -22,11 +27,12 @@ from tests.workspace_code.test_code_git import _commit, _git, needs_git
 from tests.workspace_code.test_issues import Done
 from tests.workspace_code.test_pulls import _out, _pr
 from tests.workspace_code.test_roots_api import _empty_git_environment  # noqa: F401
-from viki_agent.code import card_landing, card_revert
+from viki_agent.automation.card_runner import CardRunner
+from viki_agent.code import card_landing, card_revert, issues, proof_command
 from viki_agent.code.card_publish import CardPublish
 from viki_agent.code.code_files import CodeError
 from viki_agent.code.proof_command import LandingPolicy, holds
-from viki_agent.messaging import card_proof
+from viki_agent.messaging import card_proof, card_runs
 
 pytestmark = needs_git
 
@@ -463,10 +469,12 @@ async def test_crash_after_merge_recovers_without_the_card_copy(
         "state": "MERGED",
         "mergeCommit": {"oid": project.head},
     }
-    project.answer(_out({**response, "headRefOid": "d" * 40}))
+    project.answer(_out({**response, "headRefOid": "unreadable"}))
     await restarted.land(run_id)
     assert restarted.pending(VAULT) == [run_id]
-    project.answer(_out({**response, "state": "OPEN", "mergeCommit": None}))
+    project.answer(
+        _out({**response, "state": "OPEN", "mergeCommit": None}), _queue(project.head, True)
+    )
     assert await restarted.land(run_id) == "queued"
 
     def interrupt_proof(*_args):
@@ -585,7 +593,7 @@ async def test_recheck_permission_and_tip_before_finishing_a_recovered_merge(
 
 @pytest.mark.parametrize(
     ("content", "expected"),
-    [("prior", "reverted"), ("untouched", "merged"), ("replaced", "trunk_red")],
+    [("prior", "reverted"), ("untouched", "merged"), ("replaced", "reverted")],
 )
 async def test_merge_recovery_compares_changed_paths_after_other_work(
     project: Rig, content: str, expected: str
@@ -630,9 +638,17 @@ async def test_merge_recovery_compares_changed_paths_after_other_work(
     with project.code.store._connection() as db:
         assert card_proof.proven(db, VAULT, REF, card()) == (content == "untouched")
         if expected == "reverted":
+            # Work that took the change's place frees the project, and the card is not credited.
+            replaced = content == "replaced"
             assert db.execute(
-                "SELECT verdict,restored_oid FROM card_runs WHERE run_id=?", (run,)
-            ).fetchone() == ("NOT PROVEN", tip)
+                "SELECT verdict,restored_oid,reasons,landing_detail FROM card_runs WHERE run_id=?",
+                (run,),
+            ).fetchone() == (
+                "NOT PROVEN",
+                tip,
+                "base_changed" if replaced else "trunk_red",
+                "replaced" if replaced else None,
+            )
 
 
 async def test_stop_all_during_final_remote_check_prevents_push(
@@ -669,6 +685,13 @@ def test_dependency_lock_and_escaped_vault_paths_are_held(project: Rig) -> None:
         "dependency",
         "private_text",
     }
+
+
+def test_a_nested_requirement_file_is_held(project: Rig) -> None:
+    base = project.head
+    head = project.commit("example==1.0", "requirements/base.txt")
+    held = holds(project.code.git, project.path, base, head, BRANCH, "", [])
+    assert held == {"dependency"}
 
 
 async def test_lost_create_result_resumes_only_the_authenticated_matching_draft(
@@ -1023,3 +1046,632 @@ async def test_a_proof_lost_during_the_publish_stops_the_next_write(
     assert await project.refused() == "not_proven"
     assert all(argv[:2] != ["pr", "create"] for argv in project.argvs())
     assert bool(project.pushes) == (when == "draft")
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "package.json",
+        "web/package-lock.json",
+        ".npmrc",
+        "requirements.txt",
+        "Requirements-Dev.txt",
+        "dev-requirements.txt",
+        "requirements.in",
+        "requirements/base.txt",
+        "deploy/requirements/linux/prod.in",
+        "constraints/ci.txt",
+        "environment.yml",
+        "poetry.lock",
+        "gradle/libs.versions.toml",
+        "gradle/wrapper/gradle-wrapper.properties",
+        "gradle/wrapper/gradle-wrapper.jar",
+        "app/deps.gradle.kts",
+        "Directory.Packages.props",
+        "src/packages.config",
+        "tool.gemspec",
+        ".gitmodules",
+    ],
+)
+def test_a_file_that_declares_dependencies_is_held(path: str) -> None:
+    assert proof_command._is_dependency(path.split("/"))
+
+
+@pytest.mark.parametrize(
+    "path",
+    ["src/app.py", "docs/requirements.md", "requirements/README.md", "notes/base.txt", "a.json"],
+)
+def test_an_ordinary_file_is_not_a_dependency(path: str) -> None:
+    assert not proof_command._is_dependency(path.split("/"))
+
+
+BEATS = """import pathlib, subprocess, sys, time
+beat, runs, slow_run = {beat!r}, pathlib.Path({runs!r}), {slow_run}
+with runs.open("a") as note:
+    note.write("x")
+if runs.stat().st_size != slow_run:
+    raise SystemExit(0)
+child = "import sys, time; f = open(sys.argv[1], 'a', buffering=1)"
+child += chr(10) + "while True: f.write('x' + chr(10)); time.sleep(0.05)"
+subprocess.Popen([sys.executable, "-c", child, beat])
+time.sleep(600)
+"""
+
+
+def _runner(publisher: CardPublish) -> CardRunner:
+    """Only what settling a landing and closing use."""
+    unused: Any = None
+    return CardRunner(
+        store=publisher._store,
+        reader=publisher._reader,
+        settings=unused,
+        line=unused,
+        publisher=publisher,
+        active=lambda: VAULT,
+        held=lambda: False,
+        unread=lambda: False,
+        stops=lambda: 0,
+        now=lambda: datetime.now(UTC),
+        claim=unused,
+        prepare=unused,
+        drafts=unused,
+        commands=unused,
+        recover=unused,
+        finish=unused,
+    )
+
+
+async def _until(ready: Callable[[], bool]) -> None:
+    async with asyncio.timeout(240):
+        while not ready():
+            await asyncio.sleep(0.05)
+
+
+def _landing(project: Rig) -> str:
+    with project.code.store._connection() as db:
+        return db.execute("SELECT landing FROM card_runs WHERE kind='check'").fetchone()[0]
+
+
+@pytest.mark.parametrize("submitted", [False, True], ids=["before-push", "after-merge"])
+async def test_closing_the_app_ends_a_proof_command_and_its_children(
+    project: Rig, tmp_path: Path, submitted: bool
+) -> None:
+    beat = tmp_path / "beat"
+    # After the merge, the first run (before it) passes and the second one hangs.
+    script = BEATS.format(
+        beat=str(beat), runs=str(tmp_path / "runs"), slow_run=2 if submitted else 1
+    )
+    publisher = wire(project, script)
+    run_id = project.check()
+    if submitted:
+        merged = _merge_answers(project)
+    else:
+        merged = _out([])
+        project.answer(merged)
+    runner = _runner(publisher)
+    runner.landing = task = asyncio.create_task(runner.settle_landing(run_id))
+    await _until(lambda: beat.exists() or task.done())
+    assert beat.exists()
+    started = time.monotonic()
+    await runner.close()
+    assert time.monotonic() - started < 10  # 5 s, with room for a busy computer
+    assert task.done()
+    size = beat.stat().st_size
+    await asyncio.sleep(0.5)
+    assert beat.stat().st_size == size  # the grandchild is gone too
+    with project.code.store._connection() as db:
+        assert db.execute("SELECT verdict FROM card_runs WHERE kind='check'").fetchone() == (
+            "PROVEN",
+        )
+        assert db.execute("SELECT count(*) FROM card_send_backs").fetchone() == (0,)
+    assert bool(project.pushes) == submitted
+    # The next start goes on from the saved state.
+    restarted = wire(project, script)
+    assert restarted.pending(VAULT) == [run_id]
+    if submitted:
+        assert _landing(project) == "postcheck"
+        project.answer(merged)
+    else:
+        _merge_answers(project)
+    assert await restarted.land(run_id) == "merged"
+    assert len([a for a in project.argvs() if a[:2] == ["pr", "merge"]]) == 1
+
+
+def _queue(head: str, queued: bool, auto: bool = False) -> Done:
+    pull = {
+        "state": "OPEN",
+        "headRefOid": head,
+        "isInMergeQueue": queued,
+        "autoMergeRequest": {"enabledAt": "2026-12-05T00:00:00Z"} if auto else None,
+    }
+    return _out({"data": {"repository": {"pullRequest": pull}}})
+
+
+def _merge_answers(project: Rig) -> Done:
+    """GitHub's answers from the first read to the merge; the last one is the merged view."""
+    draft = _pr(41, headRefName=BRANCH, headRefOid=project.head, reviewDecision="")
+    ready = _out([draft])
+    initial = _out([{**draft, "isDraft": True}])
+    view = _out(
+        {
+            "baseRefName": "main",
+            "headRefName": BRANCH,
+            "headRefOid": project.head,
+            "isCrossRepository": False,
+            "state": "MERGED",
+            "mergeCommit": {"oid": project.head},
+        }
+    )
+    project.answer(
+        _out([]),
+        _out([]),
+        _out([]),
+        Done(stdout=f"{PULL}/41\n"),
+        initial,
+        initial,
+        Done(),
+        ready,
+        ready,
+        Done(),
+        _out([{**draft, "state": "MERGED"}]),
+        view,
+    )
+
+    def merge_on_bare(argv: list[str]) -> None:
+        if argv[1:3] == ["pr", "merge"]:
+            _git(project.bare, "update-ref", "refs/heads/main", project.head)
+
+    project.run.during = merge_on_bare
+    return view
+
+
+async def test_closing_during_a_submitted_merge_keeps_its_hold_for_the_next_start(
+    project: Rig,
+) -> None:
+    publisher = wire(project)
+    run_id = project.check()
+    view = _merge_answers(project)
+    submit, entered, release = project.run.during, threading.Event(), threading.Event()
+
+    def slow(argv: list[str]) -> None:
+        assert submit is not None
+        submit(argv)
+        if argv[1:3] == ["pr", "merge"]:
+            entered.set()
+            assert release.wait(240)
+
+    project.run.during = slow
+    runner = _runner(publisher)
+    runner.landing = task = asyncio.create_task(runner.settle_landing(run_id))
+    try:
+        await _until(lambda: entered.is_set() or task.done())
+        assert entered.is_set()
+        started = time.monotonic()
+        await runner.close()
+        assert time.monotonic() - started < 10  # 5 s, with room for a busy computer
+        assert _landing(project) == "merging"
+    finally:
+        release.set()
+    await _until(lambda: not project.run.answers or len(project.run.answers) == 1)
+    project.run.answers.clear()
+    project.run.during = None
+    project.answer(view)
+    restarted = wire(project)
+    assert restarted.pending(VAULT) == [run_id]
+    assert await restarted.land(run_id) == "merged"
+    assert len([a for a in project.argvs() if a[:2] == ["pr", "merge"]]) == 1
+
+
+@pytest.mark.parametrize(
+    "change,step",
+    [
+        ("", "ready"),
+        ("policy_held", "wait"),
+        ("no_command", "end"),
+        ("live", "wait"),
+        ("unread", "wait"),
+        ("done", "end"),
+        ("handoff", "end"),
+        ("verifier_removed", "end"),
+        ("ended", "end"),
+    ],
+)
+async def test_the_server_closes_a_merged_card_only_while_it_can(
+    project: Rig, change: str, step: str
+) -> None:
+    publisher = wire(project)
+    run_id = project.check()
+    with project.code.store._connection(write=True) as db:
+        db.execute(
+            "UPDATE card_runs SET landing='merged',landing_pr=41,landing_project=?",
+            (project.code.workspace_id,),
+        )
+    note = project.vault / REF
+    text = note.read_text(encoding="utf-8")
+    if change == "policy_held":
+        project.gate_code = "auto_held"
+    elif change == "no_command":
+        _no_command(project)
+        publisher = project.publisher
+    elif change == "live":
+        project.run_row("fix", NEXT, state="live")
+    elif change == "unread":
+        note.unlink()
+    elif change == "done":
+        write(note, text.replace("status: review", "status: done"))
+    elif change == "handoff":
+        write(note, text + "## Handoff\n- 2026-12-05 \u00b7 engineer \u00b7 done\n")
+    elif change == "verifier_removed":
+        with project.code.store._connection(write=True) as db:
+            db.execute("UPDATE card_runs SET bot_id=?", ("7" * 8 + NEXT[8:],))
+    elif change == "ended":
+        publisher.end_closing(run_id)
+        assert not publisher.can_finish(VAULT, run_id, REF, 41, accepted=True)
+    assert publisher.closing(run_id) == (step, (run_id, REF, 41) if step == "ready" else None)
+    assert publisher.merged(VAULT) == ([] if change == "ended" else [run_id])
+
+
+REFUSAL = "GraphQL: Squash merges are not allowed on this repository. (mergePullRequest)"
+RED = (
+    "import pathlib; p=pathlib.Path('a.txt'); "
+    "assert not p.exists() or p.read_text().strip() != 'card work'"
+)
+
+
+class ComputerStopped(BaseException):
+    pass
+
+
+class Forge:
+    """GitHub as the landing sees it: its pull requests, by number, and what it does to a merge."""
+
+    def __init__(self, project: Rig) -> None:
+        self.project = project
+        self.pulls: dict[int, dict[str, Any]] = {41: self.pull(BRANCH, project.head)}
+        self.queued = self.auto = False
+        self.queue_answer: Done | None = None
+        self.refusal = ""
+        self.lost = False  # the computer stops as the merge is sent
+        project.run.during = self
+
+    @staticmethod
+    def pull(branch: str, head: str) -> dict[str, Any]:
+        return {"state": "OPEN", "branch": branch, "head": head, "draft": False, "shown": {}}
+
+    def __call__(self, argv: list[str]) -> None:
+        self.project.answer(self.reply(argv[1:]))
+
+    def reply(self, argv: list[str]) -> Done:
+        project, command = self.project, argv[1]
+        if command == "graphql":
+            number = int(argv[-1].removeprefix("--field=number="))
+            return self.queue_answer or _queue(self.pulls[number]["head"], self.queued, self.auto)
+        if command == "list":
+            branch = argv[argv.index("--head") + 1]
+            return _out(
+                [
+                    _pr(
+                        number,
+                        headRefName=branch,
+                        headRefOid=pull["head"],
+                        state=pull["state"],
+                        isDraft=pull["draft"],
+                        reviewDecision="",
+                        **pull["shown"],
+                    )
+                    for number, pull in self.pulls.items()
+                    if pull["branch"] == branch
+                ]
+            )
+        if command == "create":
+            [branch] = [a.removeprefix("--head=") for a in argv if a.startswith("--head=")]
+            head = _git(project.bare, "rev-parse", f"refs/heads/{branch}").strip()
+            self.pulls[42] = self.pull(branch, head) | {"draft": True}
+            return Done(stdout=f"{PULL}/42\n")
+        pull = self.pulls[int(argv[2])]
+        if command == "ready":
+            pull["draft"] = False
+        elif command == "merge":
+            if self.lost:
+                self.lost = False
+                raise ComputerStopped
+            if self.refusal:
+                return Done(returncode=1, stderr=self.refusal)
+            self.merge(int(argv[2]))
+        elif command == "view":
+            merged = pull["state"] == "MERGED"
+            return _out(
+                {
+                    "state": pull["state"],
+                    "baseRefName": "main",
+                    "headRefName": pull["branch"],
+                    "headRefOid": pull["head"],
+                    "isCrossRepository": False,
+                    "mergeCommit": {"oid": pull["head"]} if merged else None,
+                }
+            )
+        return Done()
+
+    def merge(self, number: int) -> None:
+        self.pulls[number]["state"] = "MERGED"
+        _git(self.project.bare, "update-ref", "refs/heads/main", self.pulls[number]["head"])
+
+    def merges(self) -> list[list[str]]:
+        return [a for a in self.project.argvs() if a[:2] == ["pr", "merge"]]
+
+
+def _opened(project: Rig, script: str = GREEN) -> tuple[CardPublish, str, Forge]:
+    """A proven card whose pull request 41 is open and ready."""
+    publisher = wire(project, script)
+    run_id = project.check()
+    _git(project.path, "push", "origin", BRANCH)
+    with project.code.store._connection(write=True) as db:
+        db.execute(
+            "UPDATE card_runs SET landing='waiting',landing_pr=41,landing_project=?",
+            (project.code.workspace_id,),
+        )
+    return publisher, run_id, Forge(project)
+
+
+def _submitted(project: Rig, script: str = GREEN) -> tuple[CardPublish, str, Forge]:
+    """The same card with its merge reserved, as a crash around `gh pr merge` leaves it."""
+    publisher, run_id, forge = _opened(project, script)
+    landing = publisher._landing
+    with project.code.git.original_objects():
+        target = landing._prepare(landing._run(run_id), project.code.workspace_id)
+        landing._reserve(target, 41)
+    return publisher, run_id, forge
+
+
+def _later(project: Rig) -> None:
+    """The time a merge on its way to GitHub may take is over."""
+    with project.code.store._connection(write=True) as db:
+        db.execute("UPDATE card_runs SET landing_at='2020-01-01T00:00:00.000Z'")
+
+
+def _row(project: Rig, columns: str) -> tuple[Any, ...]:
+    with project.code.store._connection() as db:
+        return tuple(db.execute(f"SELECT {columns} FROM card_runs WHERE kind='check'").fetchone())
+
+
+async def test_a_refused_merge_frees_the_project_and_is_tried_three_times(project: Rig) -> None:
+    publisher, run_id, forge = _opened(project)
+    forge.refusal = REFUSAL
+    for tries in (1, 2, 3, 3, 3):
+        assert await publisher.land(run_id) == "merge_refused"
+        assert len(forge.merges()) == tries
+        assert publisher._landing._in_flight(run_id) is None  # other cards of the project go on
+    assert _row(project, "verdict,landing") == ("PROVEN", "merge_refused")
+    # The owner allows squash merges and lets it land.
+    forge.refusal = ""
+    publisher.release_hold(VAULT, run_id, project.head, "merge_refused")
+    assert await publisher.land(run_id) == "merged"
+    assert len(forge.merges()) == 4
+
+
+async def test_a_merge_that_never_ran_goes_through_every_check_again(project: Rig) -> None:
+    _, run_id, forge = _submitted(project)
+    restarted = wire(project, "pass")  # the owner also changed the proof command meanwhile
+    assert await restarted.land(run_id) == "merging"
+    assert not forge.merges()  # it may still be on its way
+    _later(project)
+    assert await restarted.land(run_id) == "merged"
+    [merge] = forge.merges()
+    assert f"--match-head-commit={project.head}" in merge
+
+
+async def test_a_merge_that_never_runs_ends_with_the_owner(project: Rig) -> None:
+    publisher, run_id, forge = _submitted(project)
+    forge.refusal = "lost connection"  # nobody can tell what became of it
+    results = []
+    for _ in range(6):
+        _later(project)
+        results.append(await publisher.land(run_id))
+    assert results[-1] == "merge_refused" and len(forge.merges()) == 2
+    assert publisher._landing._in_flight(run_id) is None
+
+
+@pytest.mark.parametrize("auto", [False, True], ids=["merge-queue", "auto-merge"])
+async def test_queued_is_what_github_shows(project: Rig, auto: bool) -> None:
+    publisher, run_id, forge = _submitted(project)
+    _later(project)
+    forge.queued, forge.auto = not auto, auto
+    assert await publisher.land(run_id) == "queued"
+    assert not forge.merges()
+    forge.queued = forge.auto = False  # GitHub dropped it from the queue
+    assert await publisher.land(run_id) == "merged"
+    assert len(forge.merges()) == 1
+
+
+async def test_an_unknown_queue_answer_never_submits_again(project: Rig) -> None:
+    publisher, run_id, forge = _submitted(project)
+    _later(project)
+    for answer in (Done(returncode=1), _out({"data": {"repository": None}}), _out([])):
+        forge.queue_answer = answer
+        assert await publisher.land(run_id) == "merging"
+        assert not forge.merges() and publisher.pending(VAULT) == [run_id]
+        assert _row(project, "landing_detail")[0] in ("gh_failed", "pr_changed")
+    forge.queue_answer = None
+    assert await publisher.land(run_id) == "merged"
+
+
+@pytest.mark.parametrize("change", ["closed", "pushed"])
+async def test_a_pull_request_that_cannot_merge_any_more_frees_the_project(
+    project: Rig, change: str
+) -> None:
+    publisher, run_id, forge = _submitted(project)
+    forge.pulls[41].update({"state": "CLOSED"} if change == "closed" else {"head": "d" * 40})
+    assert await publisher.land(run_id) == "forge"
+    assert publisher._landing._in_flight(run_id) is None and not forge.merges()
+
+
+async def test_the_owners_repair_of_a_red_base_frees_the_project(project: Rig) -> None:
+    publisher, run_id, forge = _submitted(project, RED)
+    forge.merge(41)
+    (project.path / "a.txt").write_text("card work, repaired", encoding="utf8")
+    _commit(project.path, "Owner repairs the base")
+    _git(project.path, "push", "origin", "HEAD:refs/heads/main")
+    assert await publisher.land(run_id) == "reverted"
+    assert publisher.pending(VAULT) == [] and not publisher.to_finish(VAULT)
+    assert _row(project, "verdict,reasons,landing_detail") == (
+        "NOT PROVEN",
+        "base_changed",
+        "replaced",
+    )
+    assert not project.pushes and 42 not in forge.pulls
+
+
+async def test_a_red_base_is_proved_again_with_the_owners_present_command(project: Rig) -> None:
+    publisher, run_id, forge = _submitted(project, "raise SystemExit(1)")
+    forge.merge(41)
+    assert await publisher.land(run_id) == "trunk_red"
+    assert await wire(project).land(run_id) == "merged"
+
+
+async def test_a_hold_follows_the_repository_not_the_spelling_of_its_remote(
+    project: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    publisher, run_id, forge = _submitted(project)
+    forge.merge(41)
+    calls = len(project.argvs())
+    with monkeypatch.context() as patch:
+        patch.setattr(card_landing, "github_repo", lambda _url: ("octo", "another"))
+        assert await publisher.land(run_id) == "merging"
+        assert _row(project, "landing_detail") == ("remote_changed",)
+        assert len(project.argvs()) == calls  # nothing asked about the other repository
+    real = card_landing.github_repo
+
+    def respelled(url: str) -> tuple[str, str] | None:
+        found = real(url)
+        return (found[0].upper(), found[1].title()) if found else None
+
+    monkeypatch.setattr(card_landing, "github_repo", respelled)
+    assert await publisher.land(run_id) == "merged"
+
+
+@pytest.mark.parametrize("off", ["auto_off", "no_proof_command"])
+@pytest.mark.parametrize("became", ["merged", "open", "queued", "undone"])
+async def test_a_hold_ends_when_automatic_work_is_off(project: Rig, off: str, became: str) -> None:
+    publisher, run_id, forge = _submitted(project)
+    base = _git(project.bare, "rev-parse", "refs/heads/main").strip()
+    _later(project)
+    project.gate_code = off
+    forge.queued = became == "queued"
+    if became in ("merged", "undone"):
+        forge.merge(41)
+    if became == "undone":
+        restored = _git(
+            project.path,
+            *("-c", "user.name=Test", "-c", "user.email=test@example.com"),
+            *("commit-tree", f"{base}^{{tree}}", "-p", project.head, "-m", "restore"),
+        ).strip()
+        _git(project.path, "push", "origin", f"{restored}:refs/heads/main")
+    expected = {"merged": "merged", "open": off, "queued": "queued", "undone": "reverted"}[became]
+    assert await publisher.land(run_id) == expected
+    assert not project.pushes and not forge.merges() and 42 not in forge.pulls
+    assert (publisher._landing._in_flight(run_id) is not None) == (became == "queued")
+    if became == "merged":
+        with project.code.store._connection() as db:
+            [entry] = card_runs.kanban_runs(db, VAULT, (REF,))
+            assert not card_proof.proven(db, VAULT, REF, card())
+        run = entry["run"]
+        assert (run["landing"], run["landing_reason"], run["closing"]) == (
+            "merged",
+            "base_unproven",
+            False,
+        )
+        assert publisher.pending(VAULT) == publisher.merged(VAULT) == []
+
+
+async def test_a_crash_as_the_undo_is_sent_submits_it_again(project: Rig) -> None:
+    publisher, run_id, forge = _submitted(project, RED)
+    forge.merge(41)
+    forge.lost = True
+    with pytest.raises(ComputerStopped):
+        await publisher.land(run_id)
+    assert _row(project, "landing,revert_pr") == ("reverting", 42)
+    restarted = wire(project, RED)
+    assert await restarted.land(run_id) == "reverting"  # it may still be on its way
+    _later(project)
+    assert await restarted.land(run_id) == "trunk_red"
+    assert await restarted.land(run_id) == "reverted"
+    assert [a[2] for a in forge.merges()] == ["42", "42"]
+    assert len([a for a in project.argvs() if a[:2] == ["pr", "create"]]) == 1
+
+
+async def test_an_undo_github_refuses_stops_after_three_tries(project: Rig) -> None:
+    publisher, run_id, forge = _submitted(project, RED)
+    forge.merge(41)
+    forge.refusal = REFUSAL
+    for _ in range(5):
+        assert await publisher.land(run_id) == "trunk_red"
+    assert len(forge.merges()) == 3
+
+
+@pytest.mark.parametrize("green", [True, False])
+async def test_the_owners_own_merge_is_proved_and_never_undone(project: Rig, green: bool) -> None:
+    publisher, run_id, forge = _opened(project)
+    forge.merge(41)
+    if not green:
+        publisher = wire(project, RED)  # the base without the change would pass
+    for _ in range(2):
+        assert await publisher.land(run_id) == ("merged" if green else "trunk_red")
+    assert 42 not in forge.pulls and not project.pushes and not forge.merges()
+
+
+async def test_a_proven_card_whose_copy_is_gone_goes_back(project: Rig) -> None:
+    publisher, run_id, _forge = _submitted(project)
+    _later(project)
+    with project.code.store._connection(write=True) as db:
+        db.execute("UPDATE bot_code_copies SET state='released'")
+    assert await publisher.land(run_id) == "sent_back"
+    assert _row(project, "reasons") == ("head_changed",)
+
+
+async def test_a_nested_requirement_file_holds_the_landing(project: Rig) -> None:
+    project.head = project.commit("example==1.0", "requirements/prod.txt")
+    publisher = wire(project)
+    assert await publisher.land(project.check()) == "dependency"
+    project.nothing_left()
+
+
+CHECK_RUN = {"__typename": "CheckRun", "name": "ci"}
+RUNNING = {**CHECK_RUN, "status": "IN_PROGRESS", "conclusion": ""}
+PASSED = {**CHECK_RUN, "status": "COMPLETED", "conclusion": "SUCCESS"}
+
+
+@pytest.mark.parametrize(
+    "state,checks,expected",
+    [
+        ("BLOCKED", [RUNNING], "waiting"),
+        ("BLOCKED", [PASSED], "forge"),
+        ("BEHIND", [PASSED], "sent_back"),
+    ],
+)
+async def test_a_blocked_pull_request_waits_for_its_running_checks(
+    project: Rig, state: str, checks: list[dict[str, str]], expected: str
+) -> None:
+    publisher, run_id, forge = _opened(project)
+    forge.pulls[41]["shown"] = {"mergeStateStatus": state, "statusCheckRollup": checks}
+    runner = _runner(publisher)
+    await runner.settle_landing(run_id)
+    assert _landing(project) == expected
+    assert (run_id in runner.monitor) == (expected == "waiting")
+    assert not forge.merges()
+
+
+@pytest.mark.parametrize(
+    "stderr,refused",
+    [
+        (REFUSAL, True),
+        ("GraphQL: Head branch was modified. Review and try again. (mergePullRequest)", True),
+        ("X Pull request octo/repo#41 is not mergeable: the base branch policy says no.", True),
+        ("HTTP 403: Resource not accessible (https://api.github.com/graphql)", True),
+        ("GraphQL: Something went wrong while executing your query. (mergePullRequest)", False),
+        ("HTTP 502: Bad gateway", False),
+        ("Post https://api.github.com/graphql: EOF", False),
+        ("", False),
+    ],
+)
+def test_only_a_plain_no_from_github_is_a_refusal(stderr: str, refused: bool) -> None:
+    assert bool(issues._REFUSED.search(stderr)) == refused

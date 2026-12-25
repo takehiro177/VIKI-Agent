@@ -13095,6 +13095,9 @@ export function App({
                         ),
                       }
                     : {})}
+                  onOpenSeat={(seat) => {
+                    if (showBot(null)) setSeatRequest(seat);
+                  }}
                   onShowBot={(section, origin) => {
                     if (showBot(botHere.botId, origin) && section === "usage")
                       setBotsSection("usage");

@@ -23,7 +23,10 @@ import {
   checkPassed,
   currentCheck,
   isProven,
-  publishedByOwner,
+  LANDING_IN_FLIGHT,
+  type OwnerCloses,
+  ownerClosedRefs,
+  ownerCloses,
   requiresProof,
   reviewAssessment,
   workerEntries,
@@ -452,6 +455,13 @@ export function KanbanView({
         ready.bodies,
         rule,
         nowMs ?? landingTime,
+        ownerClosedRefs(
+          lanes.flatMap((lane) => lane.cards),
+          ready.bodies,
+          ready.listing.modified,
+          bots,
+          workspaceId,
+        ),
       )
     : { cards: [], held: [], stopped: [], asking: [] };
   const startTexts = new Set<string>();
@@ -576,10 +586,10 @@ export function KanbanView({
   }
 
   /** Only a settled read says so: Approve stays away while the runs or the card are read again. */
-  function published(entry: CardCheckEntry): boolean {
-    return (
-      botsRead && !ready?.stale && !ready?.reading && publishedByOwner(entry, bots, workspaceId)
-    );
+  function closes(entry: CardCheckEntry): OwnerCloses | null {
+    return botsRead && !ready?.stale && !ready?.reading
+      ? ownerCloses(entry, bots, workspaceId)
+      : null;
   }
 
   /** A review card whose check or fix the server refused until the owner's Start. A verdict that
@@ -605,7 +615,8 @@ export function KanbanView({
       read: entry.read,
       ownerTags: ownerTags(card, bots, workspaceId),
       proofRequired: !knownRuns || requiresProof(card, bots, workspaceId),
-      published: published(entry),
+      closes: closes(entry),
+      onAddVerifier: () => onOpenSeat("verifier"),
       review: reviewAssessment(
         entry,
         bots,
@@ -1396,8 +1407,10 @@ export function KanbanView({
                               <p className="kanban-card-note">{t("kanban.card.started_itself")}</p>
                             ) : null}
                             {lane.id === "review" &&
-                            (!proofNeeded || (entry && published(entry))) &&
-                            cardCopy?.(card.ref)?.merged === true ? (
+                            entry &&
+                            (closes(entry) === "merged" ||
+                              ((!proofNeeded || closes(entry) !== null) &&
+                                cardCopy?.(card.ref)?.merged === true)) ? (
                               <p className="kanban-card-note">{t("kanban.card.merged_approve")}</p>
                             ) : null}
                             {lane.id === "done" &&
@@ -1460,16 +1473,9 @@ const LANDING: ReadonlyMap<string, Key> = new Map([
 
 /** The states in which the server has begun or finished with a proven commit. */
 const LANDING_TAKEN: ReadonlySet<string> = new Set([
-  "checking",
-  "creating",
-  "waiting",
-  "merging",
-  "queued",
-  "postcheck",
+  ...LANDING_IN_FLIGHT,
   "merged",
-  "reverting",
   "reverted",
-  "trunk_red",
   "sent_back",
   "published",
 ]);

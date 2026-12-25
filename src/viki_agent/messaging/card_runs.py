@@ -58,9 +58,24 @@ _REGISTERED_SQL = "EXISTS(SELECT 1 FROM projects p WHERE p.workspace_id=landing_
 GUARDED_KINDS = ("task", "check", "fix", "routine")
 
 
-def completion_id(run_id: str) -> str:
-    """The one command allowed to close this merge, including after a restart."""
-    return str(uuid.uuid5(uuid.UUID(run_id), "card-merged"))
+MAX_CLOSINGS = 2  # messages that ask a merged card's author to close it, at most
+# `landing_detail` of a merged check the server will not close any more: the owner does.
+CLOSING_ENDED = "closing_ended"
+# `landing_detail` of a merged check whose base nobody proved after the merge: automatic work was
+# turned off, or the proof command removed, before the result was known. The owner closes it.
+BASE_UNPROVEN = "base_unproven"
+# `landing_detail` of a `reverted` check whose change other work replaced on the base. Nothing was
+# rolled back, but the card is not credited with a base that no longer holds its change.
+REPLACED = "replaced"
+# `reasons` of a removed Bot's check that was PROVEN. It proves nothing now, but a card it closed
+# stays closed (`card_dispatch.choose`).
+REMOVED_PROOF = "removed_bot"
+
+
+def completion_id(run_id: str, attempt: int = 1) -> str:
+    """The command of one attempt to close this merge, the same after a restart."""
+    name = "card-merged" if attempt == 1 else f"card-merged-{attempt}"
+    return str(uuid.uuid5(uuid.UUID(run_id), name))
 
 
 class CardRunError(Exception):
@@ -728,6 +743,19 @@ def kanban_runs(
             view["auto_kind"] = row["auto_kind"]
         if row["landing_at"] is not None:
             view["landing_at"] = row["landing_at"]
+        if row["landing"] == "merged":
+            # False once the server will not close the card, so the owner can.
+            view["closing"] = row["verdict"] == "PROVEN" and row["landing_detail"] not in (
+                CLOSING_ENDED,
+                BASE_UNPROVEN,
+            )
+        # Why a landing that holds its project cannot go on, or what a finished one left open.
+        if row["landing_detail"] and (
+            row["landing_detail"] == BASE_UNPROVEN
+            or row["landing"] == "reverted"
+            or f"'{row['landing']}'" in LANDING_HOLDS_SQL
+        ):
+            view["landing_reason"] = row["landing_detail"]
         if not view.get("verdict"):
             grouped.setdefault(bot, []).append(view)
         return {"bot_id": bot, "run": view}

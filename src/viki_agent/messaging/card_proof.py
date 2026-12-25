@@ -19,7 +19,12 @@ from viki_agent.automation.card_body import (
 from viki_agent.automation.kanban import card_key
 from viki_agent.automation.routines import parse_stamp
 from viki_agent.messaging.bot_team import SEATS
-from viki_agent.messaging.card_runs import AUTHOR_SQL, LATEST_WORK_SQL, PROOF_WORK_SQL
+from viki_agent.messaging.card_runs import (
+    AUTHOR_SQL,
+    BASE_UNPROVEN,
+    LATEST_WORK_SQL,
+    PROOF_WORK_SQL,
+)
 from viki_agent.storage import SessionStore
 from viki_agent.vaults.vault import VaultService
 
@@ -172,7 +177,7 @@ def verdict_for(
     row = connection.execute(
         "SELECT r.verdict,r.proof_key,r.head_oid,r.landing,r.state,"
         "EXISTS(SELECT 1 FROM bots b WHERE b.bot_id=r.bot_id AND b.workspace_id=r.workspace_id),"
-        "r.check_context,r.landing_pr,"
+        "r.check_context,r.landing_pr,r.landing_detail,"
         "(SELECT slug FROM projects WHERE workspace_id=r.landing_project) "
         "FROM card_runs r WHERE workspace_id=? AND card_key=? "
         f"AND r.interrupted IS NULL AND {PROOF_WORK_SQL} AND {LATEST_WORK_SQL} LIMIT 1",
@@ -180,7 +185,7 @@ def verdict_for(
     ).fetchone()
     if not row:
         return None
-    verdict, key, head, landing, state, exists, context, number, slug = row
+    verdict, key, head, landing, state, exists, context, number, detail, slug = row
     if not exists or state != "ended" or not key or key != proof_key(source):
         return None
     if verdict != "PROVEN":
@@ -190,7 +195,7 @@ def verdict_for(
     if head:
         if not slug or project_tags(source) != ("project/" + slug,):
             return None
-        if require_merge and landing != "merged":
+        if require_merge and (landing != "merged" or detail == BASE_UNPROVEN):
             return None
         if check_context(source) != context and not (
             landing == "merged" and number and check_context(source, merged=number) == context

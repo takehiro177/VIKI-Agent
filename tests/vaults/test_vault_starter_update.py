@@ -34,8 +34,8 @@ FROM_VERSION = 5
 EDITED_SKILL = ".claude/skills/kanban/SKILL.md"
 # A template whose shipped text never changed: deleting it must read as "the owner removed it".
 DELETED_TEMPLATE = "_templates/area.md"
-# Shipped only from the current version on: absent from a v5 vault by construction, so the
-# plan must offer to "add" it.
+# Shipped only after v5: absent from a v5 vault by construction, so the plan must offer to
+# "add" it.
 NEW_SKILL = ".claude/skills/viki-agent/SKILL.md"
 WEEKLY = ".claude/skills/weekly/SKILL.md"
 OWNER_NOTE = "\n<!-- the owner's own note: not part of any shipped version -->\n"
@@ -67,11 +67,18 @@ def _write(path: Path, text: str) -> None:
     path.write_bytes(text.encode("utf-8"))
 
 
+def _drop_later_files(destination: Path, version: int) -> None:
+    """`create` writes the current starter, so take out what ships only after `version`."""
+    for target in starter.MANAGED:
+        if target not in HISTORY.versions[version]:
+            destination.joinpath(*target.split("/")).unlink()
+
+
 def _build_v5_vault(tmp_path: Path) -> tuple[VaultBootstrap, str, Path, str]:
     """A "viki" vault whose every `MANAGED` file is its own v5 text (AGENTS.md and CLAUDE.md
     filled), with a manifest naming version 5 and those files' own hashes, `EDITED_SKILL`
-    overwritten with the owner's own text, `DELETED_TEMPLATE` removed, and `NEW_SKILL` never
-    written at all (it ships only from a later version)."""
+    overwritten with the owner's own text, `DELETED_TEMPLATE` removed, and `NEW_SKILL` and the
+    other files that ship only later never written at all."""
     bootstrap = bootstrap_at(tmp_path)
     workspace, _created, _files = bootstrap.create(
         COMMAND, "V5 Vault", None, None, "en", True, template="viki"
@@ -87,14 +94,13 @@ def _build_v5_vault(tmp_path: Path) -> tuple[VaultBootstrap, str, Path, str]:
         date="2026-01-01",
     ).values()
 
-    (destination / ".claude/agents/verifier.md").unlink()  # not yet shipped in this fixture
     manifest_files: dict[str, str] = {}
     for target in HISTORY.versions[FROM_VERSION]:
         text = _text_at(FROM_VERSION, target, vault_id, persona_values)
         _write(destination.joinpath(*target.split("/")), text)
         manifest_files[target] = starter.text_sha(text)
 
-    destination.joinpath(*NEW_SKILL.split("/")).unlink()
+    _drop_later_files(destination, FROM_VERSION)
     edited_path = destination.joinpath(*EDITED_SKILL.split("/"))
     _write(edited_path, edited_path.read_text(encoding="utf-8") + OWNER_NOTE)
     destination.joinpath(*DELETED_TEMPLATE.split("/")).unlink()
@@ -118,7 +124,8 @@ assert len(HISTORY.versions[7][NEW_SKILL]) == 2
 # changed after v7, AGENTS.md aside (only its version-number line changed, and its rules compare
 # version-insensitively). v9 added the viki-agent skill's dictation commands; v10 changed
 # /kanban's step 2; v23 added the card template's `## Request` section. V25 adds the
-# weekly starter check.
+# weekly starter check. V30 keeps decisions as notes: the skills, agents and templates below
+# look for them, draft them or link them.
 CHANGED_SINCE_V7 = frozenset(
     target
     for target in starter.MANAGED
@@ -126,7 +133,36 @@ CHANGED_SINCE_V7 = frozenset(
     and target in HISTORY.versions[7]
     and HISTORY.text_at(7, target) != HISTORY.text_at(starter.STARTER_VERSION, target)
 )
-assert {EDITED_SKILL, NEW_SKILL, WEEKLY, "_templates/card.md"} == CHANGED_SINCE_V7
+assert {
+    EDITED_SKILL,
+    NEW_SKILL,
+    WEEKLY,
+    "_templates/card.md",
+    ".claude/agents/curator.md",
+    ".claude/agents/librarian.md",
+    ".claude/skills/connect/SKILL.md",
+    ".claude/skills/daily/SKILL.md",
+    ".claude/skills/inbox/SKILL.md",
+    ".claude/skills/lint/SKILL.md",
+    ".claude/skills/research/SKILL.md",
+    ".claude/skills/retro/SKILL.md",
+    ".claude/skills/think/SKILL.md",
+    "_templates/person.md",
+    "_templates/project.md",
+    "_templates/weekly.md",
+} == CHANGED_SINCE_V7
+
+# Files that ship only after v7, which the plan offers to add: V30's skill and template, and
+# V31's verifier agent. It takes the place of the checker agent, whose untouched file goes.
+ADDED_SINCE_V7 = frozenset(
+    target for target in starter.MANAGED if target not in HISTORY.versions[7]
+)
+assert {
+    ".claude/agents/verifier.md",
+    ".claude/skills/decide/SKILL.md",
+    "_templates/decision.md",
+} == ADDED_SINCE_V7
+RETIRED_AGENT = ".claude/agents/checker.md"
 
 
 def _build_historical_vault(
@@ -149,7 +185,6 @@ def _build_historical_vault(
         date="2026-01-01",
     ).values()
 
-    (destination / ".claude/agents/verifier.md").unlink()  # not yet shipped in this fixture
     manifest_files: dict[str, str] = {}
     for target in HISTORY.versions[version]:
         if target == NEW_SKILL and skill_text is not None:
@@ -158,6 +193,7 @@ def _build_historical_vault(
             text = _text_at(version, target, vault_id, persona_values)
         _write(destination.joinpath(*target.split("/")), text)
         manifest_files[target] = starter.text_sha(text)
+    _drop_later_files(destination, version)
 
     manifest_path = destination / MANIFEST
     document = json.loads(manifest_path.read_text(encoding="utf-8"))
@@ -219,11 +255,8 @@ def test_v5_vault_plans_replace_merge_add_editor_then_settles_current(tmp_path: 
         for target in HISTORY.versions[FROM_VERSION]
         if HISTORY.text_at(FROM_VERSION, target) != HISTORY.text_at(starter.STARTER_VERSION, target)
     }
-    retired = ".claude/agents/checker.md"
-    assert by_path[retired]["action"] == "remove"
-    added = ".claude/agents/verifier.md"
-    assert by_path[added]["action"] == "add"
-    replaced = changed - {EDITED_SKILL, "AGENTS.md", retired}
+    assert by_path[RETIRED_AGENT]["action"] == "remove"
+    replaced = changed - {EDITED_SKILL, "AGENTS.md", RETIRED_AGENT}
     assert replaced  # at least the untouched changed skills and the changed agent file
 
     for target in replaced:
@@ -232,13 +265,14 @@ def test_v5_vault_plans_replace_merge_add_editor_then_settles_current(tmp_path: 
 
     assert by_path[EDITED_SKILL]["action"] == "merge"
     assert by_path["AGENTS.md"]["action"] == "editor"
-    current_new_skill = starter_update._current_text(RESOURCES, NEW_SKILL, vault_id)
-    assert by_path[NEW_SKILL] == {
-        "path": NEW_SKILL,
-        "action": "add",
-        "diff": None,
-        "text": current_new_skill,
-    }
+    added = ADDED_SINCE_V7 | {NEW_SKILL}
+    for target in added:
+        assert by_path[target] == {
+            "path": target,
+            "action": "add",
+            "diff": None,
+            "text": starter_update._current_text(RESOURCES, target, vault_id),
+        }
     assert DELETED_TEMPLATE not in by_path  # the owner deleted it; leave it gone
 
     unchanged = set(HISTORY.versions[FROM_VERSION]) - changed - {DELETED_TEMPLATE}
@@ -249,7 +283,7 @@ def test_v5_vault_plans_replace_merge_add_editor_then_settles_current(tmp_path: 
     # here rather than a "manual" item; this assertion fails loudly if that ever stops holding.
     assert ".claude/settings.json" in unchanged
 
-    assert set(by_path) == replaced | {EDITED_SKILL, "AGENTS.md", NEW_SKILL, retired, added}
+    assert set(by_path) == replaced | added | {EDITED_SKILL, "AGENTS.md", RETIRED_AGENT}
     owner_files = {"Welcome.md", "Home.md", "50-maps/Second Brain MOC.md", "system/log.md"}
     assert not (owner_files & set(by_path))
 
@@ -264,8 +298,8 @@ def test_v5_vault_plans_replace_merge_add_editor_then_settles_current(tmp_path: 
 
     # --- apply the plan: write the current text for every replace/add target, accept the
     # AGENTS.md proposal, and record that the owner has reviewed up to the current version ---
-    (destination / retired).unlink()
-    for target in replaced | {NEW_SKILL, added}:
+    (destination / RETIRED_AGENT).unlink()
+    for target in replaced | added:
         current_text = starter_update._current_text(RESOURCES, target, vault_id)
         _write(destination.joinpath(*target.split("/")), current_text)
     _write(destination / "AGENTS.md", agents["proposal"])
@@ -290,7 +324,8 @@ def test_v5_vault_plans_replace_merge_add_editor_then_settles_current(tmp_path: 
 
 def test_v7_vault_with_last_v7_texts_is_offered_only_what_changed_since(tmp_path: Path) -> None:
     """FX5 point 7(a): a vault whose every file is v7's own last text, reviewed at v7, is offered
-    exactly `CHANGED_SINCE_V7` for replacement, plus a review of the changed AGENTS.md rules."""
+    exactly `CHANGED_SINCE_V7` for replacement and `ADDED_SINCE_V7` as new files, plus a review of
+    the changed AGENTS.md rules."""
     bootstrap, workspace_id, destination, _vault_id = _build_historical_vault(tmp_path)
     before = snapshot(destination)
     result = bootstrap.starter_plan(workspace_id)
@@ -309,9 +344,9 @@ def test_v7_vault_with_last_v7_texts_is_offered_only_what_changed_since(tmp_path
     items = result["items"]
     assert isinstance(items, list)
     assert {item["path"]: item["action"] for item in items} == {
-        ".claude/agents/checker.md": "remove",
-        ".claude/agents/verifier.md": "add",
+        RETIRED_AGENT: "remove",
         **dict.fromkeys(CHANGED_SINCE_V7, "replace"),
+        **dict.fromkeys(ADDED_SINCE_V7, "add"),
         "AGENTS.md": "editor",
     }
 
@@ -336,9 +371,9 @@ def test_v7_vault_with_owner_edited_agents_rules_still_gets_no_merge_for_the_bum
     items = result["items"]
     assert isinstance(items, list)
     assert {item["path"]: item["action"] for item in items} == {
-        ".claude/agents/checker.md": "remove",
-        ".claude/agents/verifier.md": "add",
+        RETIRED_AGENT: "remove",
         **dict.fromkeys(CHANGED_SINCE_V7, "replace"),
+        **dict.fromkeys(ADDED_SINCE_V7, "add"),
         "AGENTS.md": "merge",
     }
 
@@ -362,11 +397,42 @@ def test_v7_vault_with_the_first_v7_skill_text_offers_that_replace_too(tmp_path:
     items = result["items"]
     assert isinstance(items, list)
     assert {item["path"]: item["action"] for item in items} == {
-        ".claude/agents/checker.md": "remove",
-        ".claude/agents/verifier.md": "add",
+        RETIRED_AGENT: "remove",
         **dict.fromkeys(CHANGED_SINCE_V7 | {NEW_SKILL}, "replace"),
+        **dict.fromkeys(ADDED_SINCE_V7, "add"),
         "AGENTS.md": "editor",
     }
+
+
+@pytest.mark.parametrize("edited", [False, True])
+@pytest.mark.parametrize("version", [26, 27, 28, 29, 30])
+def test_a_recent_vault_updates_and_keeps_a_checker_the_owner_edited(
+    tmp_path: Path, version: int, edited: bool
+) -> None:
+    bootstrap, workspace_id, root, vault_id = _build_historical_vault(tmp_path, version=version)
+    checker = root / RETIRED_AGENT
+    if edited:
+        _write(checker, checker.read_text(encoding="utf-8") + OWNER_NOTE)
+    plan = bootstrap.starter_plan(workspace_id)
+    assert (plan["state"], plan["from_version"]) == ("available", version)
+    items, agents = plan["items"], plan["agents"]
+    assert isinstance(items, list) and isinstance(agents, dict)
+    actions = {item["path"]: item["action"] for item in items}
+    assert actions.pop("AGENTS.md") == "editor"
+    assert actions.pop(RETIRED_AGENT, None) == (None if edited else "remove")
+    assert actions[".claude/agents/verifier.md"] == "add"
+    assert set(actions.values()) == {"add", "replace"}
+
+    for target in actions:
+        _write(root / target, starter_update._current_text(RESOURCES, target, vault_id))
+    if not edited:
+        checker.unlink()
+    _write(root / "AGENTS.md", agents["proposal"])
+    record = f"---\nstarter_version: {starter.STARTER_VERSION}\n---\n\nReviewed.\n"
+    _write(root / starter.RECORD_FILE, record)
+    settled = bootstrap.starter_plan(workspace_id)
+    assert (settled["state"], settled["items"]) == ("current", [])
+    assert checker.exists() is edited
 
 
 def test_a_starter_vault_registered_through_open_still_plans(tmp_path: Path) -> None:
