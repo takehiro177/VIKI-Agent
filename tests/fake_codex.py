@@ -14,10 +14,33 @@ THREAD = "018d1234-7777-7999-8aaa-123456789012"
 ROOT = Path.cwd().parent
 HISTORY = Path("synthetic-turns.jsonl")
 PROJECT_CWD = Path("synthetic-project-cwd.txt")
+# A thread from before item pages: thread/items/list is refused while this file exists.
+NO_ITEM_PAGES = Path("synthetic-no-item-pages")
 
 
 def send(**frame: object) -> None:
     print(json.dumps(frame), flush=True)
+
+
+def saved_turns() -> list[Frame]:
+    rows = HISTORY.read_text(encoding="utf-8").splitlines() if HISTORY.exists() else []
+    return [json.loads(row) for row in rows]
+
+
+def page_of(rows: list[Any], params: Frame) -> Frame:
+    start = int(params.get("cursor") or 0)
+    end = start + params["limit"]
+    return {"data": rows[start:end], "nextCursor": str(end) if end < len(rows) else None}
+
+
+def view_of(turn: Frame, view: str) -> Frame:
+    items = turn["items"]
+    if view == "notLoaded":
+        items = []
+    elif view == "summary":
+        replies = [item for item in items if item["type"] == "agentMessage"]
+        items = [item for item in items if item["type"] == "userMessage"][:1] + replies[-1:]
+    return {**turn, "items": items, "itemsView": view}
 
 
 def open_thread(params: Frame) -> Frame:
@@ -220,8 +243,13 @@ def main() -> None:
                 )
             case "thread/turns/list":
                 assert params["threadId"] == THREAD
-                turns = HISTORY.read_text(encoding="utf-8").splitlines() if HISTORY.exists() else []
-                result = {"data": [json.loads(row) for row in reversed(turns)]}
+                result = page_of(saved_turns()[::-1], params)
+                result["data"] = [view_of(row, params["itemsView"]) for row in result["data"]]
+            case "thread/items/list" if not NO_ITEM_PAGES.exists():
+                assert params["threadId"] == THREAD
+                (found,) = [row for row in saved_turns() if row["id"] == params["turnId"]]
+                items = found["items"][:: -1 if params["sortDirection"] == "desc" else 1]
+                result = page_of([{"turnId": found["id"], "item": item} for item in items], params)
             case "turn/start":
                 turn(request, params, launched)
                 continue
