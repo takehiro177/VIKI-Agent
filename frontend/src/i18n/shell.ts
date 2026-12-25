@@ -80,6 +80,8 @@ export const catalog = defineCatalog({
     "shell.agent_changes.fact_routines": "Routines: {value}.",
     "shell.agent_changes.fact_mode": "Mode: {value}.",
     "shell.agent_changes.fact_model": "Model: {value}.",
+    "shell.agent_changes.fact_cards":
+      "Starts waiting cards for {value}. A run counts as the card's first Start.",
     "shell.agent_changes.field_current": "{field}: current",
     "shell.agent_changes.field_new": "{field}: new",
     "shell.agent_changes.field_name": "Name",

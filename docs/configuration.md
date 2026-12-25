@@ -136,6 +136,7 @@ This also lets VIKI Agent push a checked commit and open a draft pull request un
 [automatic publication rules](security.md#pull-request-writes-from-the-window). You merge it.
 
 Cards without a project tag need your first **Start** before VIKI Agent starts runs on its own.
+A run from a routine you turned on, or from Decision, counts as that Start.
 `bots.manual_vaults` lists vault IDs that opted out. [Decision](decision-engine.md#start-bots-work)
 has its own settings for starting routines.
 

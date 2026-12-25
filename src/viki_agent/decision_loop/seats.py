@@ -217,8 +217,7 @@ def plan(
     - two enabled routines claim it: held `two_routines`, under the lowest routine id;
     - its routine has an open run: nothing;
     - neither a start (a counted `todo` card, counted being every `todo` card with handoffs on
-      and the user's otherwise, filtered under Allowed to cards already started by the owner,
-      and progress over the routine's current runs and the counted
+      and the user's otherwise, and progress over the routine's current runs and the counted
       cards; under Allowed, once the user stopped one of those runs, a counted card changed
       since the last of them finished) nor a handoff offer (handoffs off, no user's card,
       progress over every `todo` card): nothing;

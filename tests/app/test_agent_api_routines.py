@@ -624,6 +624,11 @@ def test_a_routine_that_takes_waiting_cards_needs_apply_to_turn_on_and_to_change
     plain = _tested_here(rig, _document(rig, name="Plain"))
     assert _enable(rig, plain).status_code == 200
     assert edit(plain, {"run_only_if": cards}) == 202
+    # Both edits' cards name the seat too: approving them grants the same first Starts.
+    for hold in rig.held():
+        facts = {fact["label"]: fact["value"] for fact in hold["summary"]["facts"]}
+        assert facts["cards"] == "research"
+    assert len(rig.held()) == 2
 
 
 def test_dismissing_a_routine_notice_still_lets_the_chat_test_and_enable_it(rig: Rig) -> None:

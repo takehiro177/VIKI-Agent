@@ -1013,14 +1013,20 @@ def agent_routes(
         }
 
     def routine_summary(
-        action: str, routine: dict[str, Any], state: str, rows: list[dict[str, Any]]
+        action: str,
+        routine: dict[str, Any],
+        state: str,
+        rows: list[dict[str, Any]],
+        seat: str | None = None,
     ) -> dict[str, Any]:
-        """The card or notice of a change to `routine`, `state` being the one it is in."""
+        """The card or notice of a change to `routine`, `state` being the one it is in, and
+        `seat` the one whose waiting cards it takes once changed."""
         document = routine["document"]
         facts = [
             ("profile", profile_name(document["profile_id"])),
             ("vault", vault_name(document["workspace_id"])),
             ("state", state),
+            ("cards", seat or ""),
         ]
         return _reviewable(
             agent_manage.summary(action, document["name"], facts, rows, routine["routine_id"])
@@ -1354,7 +1360,7 @@ def agent_routes(
             rows = agent_manage.routine_rows(before, after)
             if not rows:
                 raise _unchanged()
-            summary = routine_summary("routine_edit", routine, state, rows)
+            summary = routine_summary("routine_edit", routine, state, rows, cards_seat(after))
             # The chat could add, test and enable the same words by itself.
             own = (
                 changes.made(grant.session_id, "routines.add", routine_id)

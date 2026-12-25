@@ -1120,6 +1120,7 @@ test("a manage card shows facts and each value whole, hidden characters as codes
       facts: [
         { label: "bots", value: "Scout\u200b, Editor" },
         { label: "mode", value: "auto" },
+        { label: "cards", value: "research" },
       ],
       changes: [
         { field: "instructions", from: "old <b>x</b>", to: instructions },
@@ -1133,6 +1134,9 @@ test("a manage card shows facts and each value whole, hidden characters as codes
   ).toBeTruthy();
   expect(screen.getByText("Bots: Scout<U+200B>, Editor.")).toBeTruthy();
   expect(screen.getByText("Mode: auto.")).toBeTruthy();
+  expect(
+    screen.getByText("Starts waiting cards for research. A run counts as the card's first Start."),
+  ).toBeTruthy();
   const box = (name: string) => screen.getByRole("group", { name }).textContent;
   expect(box("Instructions: current")).toBe("old <b>x</b>");
   expect(box("Instructions: new")).toBe(instructions.replace("\u202e", "<U+202E>"));

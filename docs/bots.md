@@ -1661,7 +1661,8 @@ A card that can't start because of its tag or its Bot tells you what's missing.
 If no Bot holds the card's seat, choose **Open Bots** to open the Bots page.
 A code card needs the project switch, its one `project/<slug>` tag of a registered,
 trusted project, and a Bot of the vault that works its owner seat; a vault card needs your
-first **Start**, that Bot and a vault outside `bots.manual_vaults`.
+first **Start** (or a run from a routine you turned on), that Bot and a vault outside
+`bots.manual_vaults`.
 
 A card that already ran can start by itself again when the team passes it on. A card a Bot hands
 to another seat (its owner tag changed and a new Handoff line, in To do) starts that seat's Bot

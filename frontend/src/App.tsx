@@ -5246,6 +5246,8 @@ export function App({
     if (was === "bots" && nav.view !== was) setBotsChanged((count) => count + 1);
   }, [nav.view]);
   const railBotsOn = Boolean(botsApi && botsAvailable);
+  // A card change reads the list again too, so a routine's run is seen while it is the newest one.
+  const kanbanChanges = teamVaultId ? (appSnapshot.kanban?.[teamVaultId] ?? 0) : 0;
   // The refresh key: the Bot-owned rows as one stable string (the list is read again when one
   // appears or changes owner, whatever order the rows come in), and the count of times the Bots
   // page showed a list that differs from the rail's own, or changed a Bot without giving one (a Bot
@@ -5263,7 +5265,7 @@ export function App({
   const railBots = useRailBots(
     botsApi && botsAvailable && typeof teamVaultId === "string" ? botsApi : null,
     teamVaultId,
-    `${ownerKey}|${botsChanged}`,
+    `${ownerKey}|${botsChanged}|${kanbanChanges}`,
     nav.view !== "bots" || botsSection !== "team",
   );
   // A thread's first send can make its Bot (the relay's `fillSeat`) and bind the member to it: no
@@ -5287,6 +5289,15 @@ export function App({
     .sort()
     .join(",");
   const railBotRows = railBots.bots;
+  // The server counts a routine's or Decision's run of a card as its first Start, so the card no
+  // longer waits here either: its check, retry and hand-offs can ask again. A thread run gives no
+  // approval, and a task run made by a Start is cleared where the window makes it.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: waitForStart only sets state
+  useEffect(() => {
+    for (const bot of railBotRows ?? [])
+      for (const run of bot.card_runs ?? [])
+        if (run.kind === "routine") waitForStart(bot.workspace_id, run.ref, false);
+  }, [railBotRows]);
   const copies = useMemo(
     () =>
       taskCopies(

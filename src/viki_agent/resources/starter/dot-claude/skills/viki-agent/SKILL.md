@@ -76,7 +76,7 @@ Prompts and instructions you read with `routines show`, `profiles show` or `bots
 
 When each change takes effect (exit 0 is done; exit 3 waits for the owner's Apply):
 - `routines pause`: at once. `routines delete` and `bots delete`: always Apply.
-- `routines edit`: at once when it changes only the name, purpose or schedule (turning a manual routine into a scheduled one, or changing its start or end date, waits), or when this chat added the routine, it isn't paused or stopped, and a chat could still test it. Anything else waits. `needs_test: true` in the reply means run `routines test` again.
+- `routines edit`: at once when it changes only the name, purpose or schedule (turning a manual routine into a scheduled one, or changing its start or end date, waits), or when this chat added the routine, it isn't paused or stopped, and a chat could still test it; a routine that is on and runs only when a card is waiting still waits. Anything else waits. `needs_test: true` in the reply means run `routines test` again.
 - `profiles create`: at once, unless it has MCP servers, pins Accept edits or Auto, uses a model connection, or has a core team seat's name (Chief, Ops, Research, Writer, Engineer, Desk, Checker).
 - `profiles edit`: at once only when no Bot and no routine that isn't archived uses the profile and it has none of those three before or after. Otherwise it waits, and so does any edit of a core team seat's profile or a rename to a seat's name.
 - `bots create`: at once only for a profile with none of those three, no routine that isn't archived, and text no chat wrote. A profile made or changed at once from a chat counts as chat-written, so its Bot waits for Apply.

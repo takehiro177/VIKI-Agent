@@ -274,8 +274,8 @@ trusted project's open GitHub issues and its branch's pull request, checks and r
   its whole prompt included, and pauses it at once. An edit of only its name, purpose or schedule
   acts at once, except turning a manual routine into a scheduled one or changing its start or end
   date, which could start an expired routine again. Any other edit waits for
-  **Apply**, unless the chat added the routine, it isn't paused or stopped, and the chat could
-  still test it. A chat can't move a routine to another profile or vault. Deleting a routine or a
+  **Apply**, unless the chat added the routine, it isn't paused or stopped, the chat could
+  still test it, and it isn't a routine that is on and takes waiting cards. A chat can't move a routine to another profile or vault. Deleting a routine or a
   Bot always waits for **Apply**. A chat creates a Bot at once only for a profile that runs no
   routine, has no MCP servers, pins no permission mode that skips asking, uses no model
   connection and was not written by a chat; any other waits for **Apply**, with the instructions

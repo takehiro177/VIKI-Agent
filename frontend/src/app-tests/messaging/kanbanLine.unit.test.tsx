@@ -16,7 +16,7 @@ import { GENERATION } from "../../accept/m3b/fakes";
 import { type CardLineApi, CardLineApiError } from "../../clients/code/cardLineApi";
 import { PullsApiError } from "../../clients/code/pullsApi";
 import type { ReviewApi } from "../../clients/code/reviewApi";
-import { type BotRow, BotsApiError } from "../../clients/messaging/botsApi";
+import { type BotCardRun, type BotRow, BotsApiError } from "../../clients/messaging/botsApi";
 import { keyedSession } from "../../components/Kanban/cardStarts";
 import { handoffThreadMessage, waitOverThreadMessage } from "../../components/Kanban/kanbanMessage";
 import { UNDO_MS } from "../../components/Kanban/useCardAnswer";
@@ -705,6 +705,64 @@ test("a plain card's Start claims the run, then opens the thread under that id",
   expect(line.start.mock.invocationCallOrder[0]).toBeLessThan(
     launch.prepare.mock.invocationCallOrder[0] ?? 0,
   );
+});
+
+test("a routine's run of a card counts as its first Start, so its check follows by itself", async () => {
+  const { vault, bots, socket, launch } = mount({
+    tags: PLAIN,
+    bots: [engineer, checker([])],
+    check: "",
+    manualVaults: [FAKE_WORKSPACE_ID],
+  });
+  const status = changeStatus(vault, REVIEW_REF, "review");
+  const refresh = async (seq: number, run: Partial<BotCardRun>) => {
+    const card_runs: BotCardRun[] = [
+      {
+        ref: REVIEW_REF,
+        kind: "routine",
+        review_key: null,
+        fixes: 0,
+        state: "live",
+        started_at: "2026-12-05T09:00:00.000Z",
+        ended_at: null,
+        ...run,
+      },
+    ];
+    vi.mocked(bots.list).mockResolvedValue({
+      bots: [{ ...engineer, card_runs }, checker([])],
+      scheduler: { state: "running", attended: true, paused: false },
+      projects: [],
+    });
+    await act(async () =>
+      socket.receive({
+        v: 2,
+        type: "kanban.changed",
+        session_id: "",
+        generation: GENERATION,
+        request_id: "",
+        seq,
+        data: { workspace_id: FAKE_WORKSPACE_ID },
+      }),
+    );
+    await settled();
+  };
+  const waits = t("kanban.needs.review_unapproved");
+  const ended = { state: "ended" as const, ended_at: "2026-12-05T09:30:00.000Z" };
+  bots.cardRun.mockRejectedValueOnce(new BotsApiError(409, "auto_unapproved"));
+  await openKanban();
+  await waitFor(() => expect(bots.cardRun).toHaveBeenCalledTimes(1));
+  // A mention in a Bot thread is no Start: the card still waits.
+  await refresh(1, { kind: "thread", ...ended });
+  expect(tileOf(REVIEW_REF).getAllByText(waits).length).toBeGreaterThan(0);
+  expect(bots.cardRun).toHaveBeenCalledTimes(1);
+  status("working");
+  await refresh(2, {});
+  status("review");
+  await refresh(3, ended);
+  await waitFor(() => expect(bots.cardRun).toHaveBeenCalledTimes(2));
+  expect(bots.cardRun.mock.calls[1]?.[1]).toMatchObject({ ref: REVIEW_REF, kind: "check" });
+  expect(tileOf(REVIEW_REF).queryByText(waits)).toBeNull();
+  expect(launch.prepare).toHaveBeenCalled();
 });
 
 test("a vault with no manual list starts its plain todo card by itself, and no project switch is needed", async () => {

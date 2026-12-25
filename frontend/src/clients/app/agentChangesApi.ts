@@ -82,7 +82,16 @@ const MANAGE_ACTIONS = [
   "profile_edit",
 ] as const;
 export type ManageAction = (typeof MANAGE_ACTIONS)[number];
-const FACT_LABELS = ["profile", "vault", "state", "bots", "routines", "mode", "model"] as const;
+const FACT_LABELS = [
+  "profile",
+  "vault",
+  "state",
+  "bots",
+  "routines",
+  "mode",
+  "model",
+  "cards",
+] as const;
 export interface ManageFact {
   label: (typeof FACT_LABELS)[number];
   value: string;
