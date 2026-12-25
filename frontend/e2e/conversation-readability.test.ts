@@ -22,8 +22,8 @@ const turn: Turn = {
       id: "tools",
       rows: [false, true].map((isError, index) => ({
         id: `tool-${index}`,
-        tool: "Read",
-        row: { head: "Read", rest: "example.md", tail: "" },
+        tool: "Bash",
+        row: { head: "cat", rest: "example.md", tail: "" },
         done: true,
         isError,
         summary: "Synthetic result",
@@ -94,6 +94,7 @@ test.each([
           ".reply-name",
           ".thought-label",
           ".tool-head",
+          ".tool-verb",
           ".tool-error-label",
           ".notice-row",
           ".md > p",

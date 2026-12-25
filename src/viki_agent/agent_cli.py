@@ -25,6 +25,8 @@ EXIT_UNREACHABLE = 4
 EXIT_NO_KEY = 5
 
 MAX_REPLY_BYTES = 1024 * 1024
+# What --instructions-file and --mcp-file may hold, and --instructions too.
+MAX_FILE_BYTES = 64 * 1024
 
 # The connect phase stays short: a refused or unroutable address should fail fast, and nothing
 # has been sent yet. Once connected, the request is on its way, so the reply gets more room
@@ -61,26 +63,26 @@ _FIX_BY_CODE = {
     "secret_key": "Change it in Settings.",
     "read_only": "Open Settings.",
     "too_many_pending": "Ask the owner to decide the waiting changes.",
-    "not_added_here": (
-        "Only a routine this chat added can be tested from a chat. "
-        "Ask the owner to run it from Routines."
-    ),
     "profile_not_allowed": (
         "A chat can add a routine only for a profile with no MCP servers and no permission "
         "mode that skips asking (Accept edits or Auto), or for one whose Bot works in the "
         "routine's vault. Ask the owner to add it in Routines."
     ),
     "routine_paused": (
-        "The owner paused this routine. Leave it off until they turn it back on, and don't "
+        "This routine is paused. Leave it off until the owner turns it back on, and don't "
         "run it again."
     ),
-    "profile_has_routines": (
-        "That profile already runs routines. Ask the owner to create this Bot in Agents."
+    "invalid_document": (
+        "Change what the fields name. --accent blue, green, orange, purple, red or slate; "
+        "--shape circle, rounded or square; --effort low, medium, high, xhigh or max; "
+        "--permission-mode default, manual, acceptEdits, auto, plan or inherit; a name up to "
+        "128 bytes, a purpose up to 2048."
     ),
-    "bot_profile_not_allowed": (
-        "That profile has MCP servers or a permission mode that skips asking. "
-        "Ask the owner to create this Bot in Agents."
+    "needs_key": (
+        "A chat can give no keys: remove them from the MCP servers. Keys stay in Claude Code."
     ),
+    "profile_archived": "That profile is archived. Ask the owner to restore it in Agents.",
+    "profile_missing": "Check the ID with viki-agent profiles list.",
     "too_long_to_review": "Too long to review here; change it in Settings.",
     "unknown_workspace": (
         "Pass the ID of a vault (routines, Bots) or a project (issues, pull) as --workspace; "
@@ -227,6 +229,49 @@ def _leaf(sub: Any, name: str, *, help: str | None = None) -> argparse.ArgumentP
     return leaf
 
 
+# The flags `routines edit` and `profiles create|edit` can change; an edit needs one of them.
+_ROUTINE_EDIT_FLAGS = (
+    "name",
+    "purpose",
+    "prompt",
+    "prompt_file",
+    "daily",
+    "weekly",
+    "at",
+    "timezone",
+    "deadline_minutes",
+    "on_confirmation",
+)
+_PROFILE_EDIT_FLAGS = (
+    "name",
+    "purpose",
+    "instructions",
+    "instructions_file",
+    "accent",
+    "shape",
+    "model",
+    "effort",
+    "permission_mode",
+    "mcp_file",
+    "no_mcp",
+)
+
+
+def _profile_flags(leaf: argparse.ArgumentParser) -> None:
+    leaf.add_argument("--purpose")
+    text = leaf.add_mutually_exclusive_group()
+    text.add_argument("--instructions")
+    text.add_argument("--instructions-file", help="A UTF-8 file, 64 KiB at most.")
+    leaf.add_argument("--accent")
+    leaf.add_argument("--shape")
+    leaf.add_argument("--model", help="A model's name, or default.")
+    leaf.add_argument("--effort")
+    leaf.add_argument("--permission-mode", help="A permission mode, or inherit.")
+    mcp = leaf.add_mutually_exclusive_group()
+    mcp.add_argument("--mcp-file", help="MCP servers that replace the profile's whole list.")
+    mcp.add_argument("--no-mcp", action="store_true", default=None, help="Remove them all.")
+
+
 def parser() -> argparse.ArgumentParser:
     top = argparse.ArgumentParser(prog="viki-agent", epilog=_CODE_WORK)
     sub = top.add_subparsers(dest="command", required=True)
@@ -274,6 +319,44 @@ def parser() -> argparse.ArgumentParser:
     routines_enable.add_argument("id")
     routines_enable.set_defaults(handler=_cmd_routines_enable)
 
+    _leaf(routines_sub, "list", help="List the routines.").set_defaults(handler=_cmd_routines_list)
+
+    routines_show = _leaf(routines_sub, "show", help="Show one routine, its prompt included.")
+    routines_show.add_argument("id")
+    routines_show.set_defaults(handler=_cmd_routines_show)
+
+    routines_edit = _leaf(routines_sub, "edit", help="Change the fields you name.")
+    routines_edit.add_argument("id")
+    routines_edit.add_argument("--name")
+    routines_edit.add_argument("--purpose")
+    edit_prompt = routines_edit.add_mutually_exclusive_group()
+    edit_prompt.add_argument("--prompt")
+    edit_prompt.add_argument("--prompt-file")
+    edit_schedule = routines_edit.add_mutually_exclusive_group()
+    edit_schedule.add_argument("--daily", help="HH:MM[,...]")
+    edit_schedule.add_argument("--weekly", help="Days 1-7, Monday=1; needs --at.")
+    routines_edit.add_argument("--at", help="HH:MM[,...], with --weekly.")
+    routines_edit.add_argument("--timezone")
+    routines_edit.add_argument("--deadline-minutes", type=int)
+    confirmation = routines_edit.add_mutually_exclusive_group()
+    confirmation.add_argument(
+        "--stop-at-confirmation", dest="on_confirmation", action="store_const", const="stop"
+    )
+    confirmation.add_argument(
+        "--wait-at-confirmation", dest="on_confirmation", action="store_const", const="wait"
+    )
+    routines_edit.set_defaults(handler=_cmd_routines_edit)
+
+    routines_pause = _leaf(routines_sub, "pause", help="Turn a routine off.")
+    routines_pause.add_argument("id")
+    routines_pause.set_defaults(handler=_cmd_routines_pause)
+
+    routines_delete = _leaf(
+        routines_sub, "delete", help="Delete a routine (waits for the owner's Apply)."
+    )
+    routines_delete.add_argument("id")
+    routines_delete.set_defaults(handler=_cmd_routines_delete)
+
     bots_parser = sub.add_parser("bots")
     bots_sub = bots_parser.add_subparsers(dest="bots_command", required=True)
 
@@ -293,6 +376,34 @@ def parser() -> argparse.ArgumentParser:
     bots_files = _leaf(bots_sub, "files")
     bots_files.add_argument("id")
     bots_files.set_defaults(handler=_cmd_bots_files)
+
+    bots_show = _leaf(bots_sub, "show", help="Show one Bot and the profile it runs.")
+    bots_show.add_argument("id")
+    bots_show.set_defaults(handler=_cmd_bots_show)
+
+    bots_delete = _leaf(bots_sub, "delete", help="Delete a Bot (waits for the owner's Apply).")
+    bots_delete.add_argument("id")
+    bots_delete.set_defaults(handler=_cmd_bots_delete)
+
+    profiles_parser = sub.add_parser("profiles", help="Read, make and change Bot profiles.")
+    profiles_sub = profiles_parser.add_subparsers(dest="profiles_command", required=True)
+
+    _leaf(profiles_sub, "list", help="List the profiles.").set_defaults(handler=_cmd_profiles_list)
+
+    profiles_show = _leaf(profiles_sub, "show", help="Show one profile, its instructions included.")
+    profiles_show.add_argument("id")
+    profiles_show.set_defaults(handler=_cmd_profiles_show)
+
+    profiles_create = _leaf(profiles_sub, "create", help="Make a profile.")
+    profiles_create.add_argument("--name", required=True)
+    _profile_flags(profiles_create)
+    profiles_create.set_defaults(handler=_cmd_profiles_create)
+
+    profiles_edit = _leaf(profiles_sub, "edit", help="Change the fields you name.")
+    profiles_edit.add_argument("id")
+    profiles_edit.add_argument("--name")
+    _profile_flags(profiles_edit)
+    profiles_edit.set_defaults(handler=_cmd_profiles_edit)
 
     dictation_parser = sub.add_parser(
         "dictation", help="Show, start or cancel the in-app dictation install."
@@ -527,6 +638,12 @@ def main(
             args.purpose is None and not args.pin and not args.unpin
         ):
             top.error("worktree set needs --purpose, --pin or --unpin.")
+        for handler, name, flags in (
+            (_cmd_routines_edit, "routines edit", _ROUTINE_EDIT_FLAGS),
+            (_cmd_profiles_edit, "profiles edit", _PROFILE_EDIT_FLAGS),
+        ):
+            if args.handler is handler and all(getattr(args, flag) is None for flag in flags):
+                top.error(f"{name} needs at least one field to change.")
     except SystemExit as exit_signal:
         code = exit_signal.code
         return code if isinstance(code, int) else EXIT_USAGE
@@ -866,19 +983,28 @@ def _cmd_settings_set(
     return _respond(result, status, as_json, out, err, fix_for=fix_for)
 
 
+def _read_text(path: str, code: str, limit: int | None = None) -> str:
+    """A UTF-8 file's text, a byte-order mark dropped; over `limit` bytes it is refused."""
+    try:
+        with open(path, "rb") as handle:
+            data = handle.read(-1 if limit is None else limit + 1)
+    except OSError as error:
+        raise _CliError(code, f"Can't read {path}.", "Check the file path.") from error
+    if limit is not None and len(data) > limit:
+        raise _CliError(code, f"{path} is over 64 KiB.", "Make it shorter.")
+    try:
+        text = data.decode("utf-8-sig")
+    except UnicodeDecodeError as error:
+        raise _CliError(code, f"{path} is not UTF-8 text.", "Save it as UTF-8.") from error
+    return text.replace("\r\n", "\n")
+
+
 def _cmd_routines_add(
     args: argparse.Namespace, call: _Call, as_json: bool, out: TextIO, err: TextIO
 ) -> int:
-    if args.prompt is not None:
-        prompt = args.prompt
-    else:
-        try:
-            with open(args.prompt_file, encoding="utf-8") as handle:
-                prompt = handle.read()
-        except OSError as error:
-            raise _CliError(
-                "prompt_file", f"Can't read {args.prompt_file}.", "Check the file path."
-            ) from error
+    prompt = args.prompt
+    if prompt is None:
+        prompt = _read_text(args.prompt_file, "prompt_file")
 
     if args.at is not None and args.weekly is None:
         raise _CliError(
@@ -1016,6 +1142,274 @@ def _cmd_bots_create(
         )
 
     return _respond(body, status, as_json, out, err, fix_for=fix_for)
+
+
+def _refusal_fix(**overrides: str) -> Callable[[str], str | None]:
+    return overrides.get
+
+
+_ROUTINE_FIX = _refusal_fix(
+    not_found="Check the ID with viki-agent routines list.",
+    too_long_to_review="Too long to review on the card; ask the owner to change it in Routines.",
+)
+_BOT_FIX = _refusal_fix(not_found="Check the ID with viki-agent status --json")
+_PROFILE_FIX = _refusal_fix(
+    not_found="Check the ID with viki-agent profiles list.",
+    too_long_to_review="Too long to review on the card; ask the owner to change it in Agents.",
+)
+
+
+def _read(call: _Call, op: str, key: str, fix_for: Callable[[str], str | None]) -> dict[str, Any]:
+    """The `key` object of a preparatory GET; a refusal is rendered with `fix_for`'s fix."""
+    status, body = call("GET", op)
+    found = body.get(key)
+    if 200 <= status < 300 and isinstance(found, dict):
+        return found
+    if 200 <= status < 300:
+        raise _CliError("unavailable", f"VIKI Agent did not return this {key}.", _DEFAULT_FIX)
+    error = body.get("error")
+    error = error if isinstance(error, dict) else {}
+    code = str(error.get("code", "error"))
+    fix = fix_for(code)
+    if status == 401 or fix is None:
+        raise _HttpFailure(status, body)
+    message = str(error.get("message", "VIKI Agent refused the request."))
+    raise _CliError(code, message, fix)
+
+
+def _cmd_routines_list(
+    args: argparse.Namespace, call: _Call, as_json: bool, out: TextIO, err: TextIO
+) -> int:
+    status, body = call("GET", "routines")
+    return _respond(body, status, as_json, out, err)
+
+
+def _cmd_routines_show(
+    args: argparse.Namespace, call: _Call, as_json: bool, out: TextIO, err: TextIO
+) -> int:
+    status, body = call("GET", f"routines/{_seg(args.id)}")
+    return _respond(body, status, as_json, out, err, fix_for=_ROUTINE_FIX)
+
+
+def _edited_schedule(args: argparse.Namespace, stored: dict[str, Any]) -> dict[str, Any] | None:
+    """The stored schedule with the given flags applied, or None when no flag touches it. The
+    start and end dates stay, and so does the timezone unless --timezone names another."""
+    if args.at is not None and args.weekly is None:
+        raise _CliError(
+            "unexpected_at",
+            "--at only applies with --weekly.",
+            "Add --weekly D[,...], or drop --at.",
+        )
+    if args.daily is None and args.weekly is None and args.timezone is None:
+        return None
+    schedule = dict(stored)
+    if args.daily is not None:
+        schedule.update(kind="daily", times=_parse_times(args.daily), days=[])
+    elif args.weekly is not None:
+        if args.at is None:
+            raise _CliError(
+                "missing_at",
+                "--weekly needs --at HH:MM[,...].",
+                "Add --at, for example --at 09:00.",
+            )
+        schedule.update(kind="weekly", times=_parse_times(args.at), days=_parse_days(args.weekly))
+    elif schedule.get("kind") == "manual":
+        raise _CliError(
+            "manual_timezone",
+            "A manual routine has no timezone.",
+            "Add --daily or --weekly with it, or drop --timezone.",
+        )
+    if args.timezone is not None:
+        schedule["timezone"] = args.timezone
+    if schedule.get("timezone") is None:
+        raise _CliError(
+            "missing_timezone",
+            "Daily and weekly routines need a timezone.",
+            "Add --timezone, for example --timezone Asia/Tokyo",
+        )
+    return schedule
+
+
+def _cmd_routines_edit(
+    args: argparse.Namespace, call: _Call, as_json: bool, out: TextIO, err: TextIO
+) -> int:
+    prompt = args.prompt
+    if args.prompt_file is not None:
+        prompt = _read_text(args.prompt_file, "prompt_file")
+    operation = f"routines/{_seg(args.id)}"
+    routine = _read(call, operation, "routine", _ROUTINE_FIX)
+    document = routine.get("document")
+    if not isinstance(document, dict) or not isinstance(document.get("schedule"), dict):
+        raise _CliError("unavailable", "VIKI Agent did not return this routine.", _DEFAULT_FIX)
+    wanted = {
+        "name": args.name,
+        "purpose": args.purpose,
+        "prompt": prompt,
+        "schedule": _edited_schedule(args, document["schedule"]),
+        "deadline_minutes": args.deadline_minutes,
+        "on_confirmation": args.on_confirmation,
+    }
+    # A document that waits at a confirmation leaves the key out.
+    stored = {"on_confirmation": "wait", **document}
+    changes = {
+        key: value
+        for key, value in wanted.items()
+        if value is not None and value != stored.get(key)
+    }
+    if not changes:
+        _print_body({"routine": routine}, as_json, out)
+        return EXIT_OK
+    status, body = call(
+        "PATCH",
+        operation,
+        {
+            "command_id": str(uuid.uuid4()),
+            "expected_revision": routine.get("current_revision"),
+            "changes": changes,
+        },
+    )
+    return _respond(body, status, as_json, out, err, fix_for=_ROUTINE_FIX)
+
+
+def _routine_state_change(
+    args: argparse.Namespace,
+    call: _Call,
+    as_json: bool,
+    out: TextIO,
+    err: TextIO,
+    action: str,
+    fix_for: Callable[[str], str | None],
+) -> int:
+    operation = f"routines/{_seg(args.id)}"
+    routine = _read(call, operation, "routine", _ROUTINE_FIX)
+    status, body = call(
+        "POST",
+        f"{operation}/{action}",
+        {
+            "command_id": str(uuid.uuid4()),
+            "expected_state_revision": routine.get("state_revision"),
+        },
+    )
+    return _respond(body, status, as_json, out, err, fix_for=fix_for)
+
+
+def _cmd_routines_pause(
+    args: argparse.Namespace, call: _Call, as_json: bool, out: TextIO, err: TextIO
+) -> int:
+    def fix_for(code: str) -> str | None:
+        if code == "invalid_transition":
+            return "It isn't on, so there is nothing to pause."
+        return _ROUTINE_FIX(code)
+
+    return _routine_state_change(args, call, as_json, out, err, "pause", fix_for)
+
+
+def _cmd_routines_delete(
+    args: argparse.Namespace, call: _Call, as_json: bool, out: TextIO, err: TextIO
+) -> int:
+    return _routine_state_change(args, call, as_json, out, err, "archive", _ROUTINE_FIX)
+
+
+def _cmd_bots_show(
+    args: argparse.Namespace, call: _Call, as_json: bool, out: TextIO, err: TextIO
+) -> int:
+    status, body = call("GET", f"bots/{_seg(args.id)}")
+    return _respond(body, status, as_json, out, err, fix_for=_BOT_FIX)
+
+
+def _cmd_bots_delete(
+    args: argparse.Namespace, call: _Call, as_json: bool, out: TextIO, err: TextIO
+) -> int:
+    operation = f"bots/{_seg(args.id)}"
+    bot = _read(call, operation, "bot", _BOT_FIX)
+    status, body = call(
+        "POST", f"{operation}/delete", {"expected_state_revision": bot.get("state_revision")}
+    )
+    return _respond(body, status, as_json, out, err, fix_for=_BOT_FIX)
+
+
+def _cmd_profiles_list(
+    args: argparse.Namespace, call: _Call, as_json: bool, out: TextIO, err: TextIO
+) -> int:
+    status, body = call("GET", "profiles")
+    return _respond(body, status, as_json, out, err)
+
+
+def _cmd_profiles_show(
+    args: argparse.Namespace, call: _Call, as_json: bool, out: TextIO, err: TextIO
+) -> int:
+    status, body = call("GET", f"profiles/{_seg(args.id)}")
+    return _respond(body, status, as_json, out, err, fix_for=_PROFILE_FIX)
+
+
+def _profile_changes(args: argparse.Namespace) -> dict[str, Any]:
+    """The `changes` the given flags name: the server checks the values."""
+    changes: dict[str, Any] = {
+        key: getattr(args, key)
+        for key in ("name", "purpose", "instructions", "accent", "shape", "effort")
+        if getattr(args, key) is not None
+    }
+    if args.instructions_file is not None:
+        changes["instructions"] = _read_text(
+            args.instructions_file, "instructions_file", MAX_FILE_BYTES
+        )
+    instructions = changes.get("instructions", "")
+    if len(instructions.encode("utf-8", "replace")) > MAX_FILE_BYTES:
+        raise _CliError("instructions_too_long", "Instructions are over 64 KiB.", "Shorten them.")
+    if args.model is not None:
+        changes["model"] = None if args.model == "default" else args.model
+    if args.permission_mode is not None:
+        mode = args.permission_mode
+        changes["permission_mode"] = None if mode == "inherit" else mode
+    if args.mcp_file is not None:
+        changes["mcp"] = _read_text(args.mcp_file, "mcp_file", MAX_FILE_BYTES)
+    elif args.no_mcp:
+        changes["mcp"] = None
+    return changes
+
+
+def _profile_fix(body: dict[str, Any]) -> Callable[[str], str | None]:
+    """An MCP server that holds a key is refused as a bad document; name the real fix."""
+    error = body.get("error")
+    fields = error.get("fields") if isinstance(error, dict) else None
+    needs_key = isinstance(fields, dict) and "needs_key" in fields.values()
+
+    def fix_for(code: str) -> str | None:
+        if needs_key and code == "invalid_document":
+            return _FIX_BY_CODE["needs_key"]
+        return _PROFILE_FIX(code)
+
+    return fix_for
+
+
+def _cmd_profiles_create(
+    args: argparse.Namespace, call: _Call, as_json: bool, out: TextIO, err: TextIO
+) -> int:
+    changes = _profile_changes(args)
+    status, body = call("POST", "profiles", {"command_id": str(uuid.uuid4()), "changes": changes})
+    return _respond(body, status, as_json, out, err, fix_for=_profile_fix(body))
+
+
+def _cmd_profiles_edit(
+    args: argparse.Namespace, call: _Call, as_json: bool, out: TextIO, err: TextIO
+) -> int:
+    changes = _profile_changes(args)
+    operation = f"profiles/{_seg(args.id)}"
+    profile = _read(call, operation, "profile", _PROFILE_FIX)
+    if profile.get("archived"):
+        raise _CliError(
+            "profile_archived", "That profile is archived.", _FIX_BY_CODE["profile_archived"]
+        )
+    status, body = call(
+        "PATCH",
+        operation,
+        {
+            "command_id": str(uuid.uuid4()),
+            "expected_revision": profile.get("current_revision"),
+            "changes": changes,
+        },
+    )
+    return _respond(body, status, as_json, out, err, fix_for=_profile_fix(body))
 
 
 def _cmd_bots_usage(

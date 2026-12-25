@@ -469,8 +469,9 @@ See [Bots](bots.md#kanban) for the card format.
 ### Decisions
 
 While **Decisions** is on in **What VIKI watches** (on by default), VIKI looks for decisions that
-need you. It reads the notes directly in your vault's `decisions/` folder whose front matter says
-`type: decision`, whatever the vault's policy. One **Question** covers them all:
+need you. It reads the notes directly in your vault's
+[`decisions/` folder](using-the-app.md#keep-a-decision) whose front matter says `type: decision`,
+whatever the vault's policy. One **Question** covers them all:
 
 - **Waiting for your answer:** a note with `status: proposed` that has not changed for a day.
 - **Due a second look:** a note with `status: accepted` whose `revisit` date, such as `2027-03-01`,
@@ -1382,7 +1383,8 @@ VIKI also looks for ways to keep what you learned and to improve itself. It rais
 - a suggestion to run a retro once several items are marked Not useful;
 - better wording for one of Decision's own questions;
 - three kinds of vault upkeep: linking two notes, marking an older note as replaced by a newer one,
-  and archiving a project's ticked tasks.
+  and archiving a project's ticked tasks. A replaced decision note is left to
+  [`/decide`](using-the-app.md#keep-a-decision), which marks it once you accept the new one.
 
 ### Drafts and skill suggestions
 

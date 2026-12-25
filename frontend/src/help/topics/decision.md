@@ -1,6 +1,8 @@
 # Decision
 
-When you turn on Proactive VIKI, the Decision Engine can suggest a next step in the launcher or start work within your permissions and daily limits.
+The Decision Engine recognizes when action is needed, works out what should happen next and tells you why.
+
+With **Proactive VIKI** on, it suggests that step in the launcher or starts the work you allow, within daily limits. A call that needs your judgment comes back to you. The optional Decision model also weighs each item against your goals and feedback.
 
 ## Turning it on
 
@@ -82,7 +84,7 @@ The row **What VIKI sees** shows counts and only the lines that need you, each w
 - Failed checks and overdue tasks
 - Worktrees with a conflict, changes left uncommitted for 2 hours or 10 or more commits behind
 
-With **Pull requests** on, the row also lists failed checks and changes requested, and a worktree whose pull request is merged. **Chats and runs** also turns off the terminals and the git reads of worktrees; a worktree whose pull request is merged still shows while **Pull requests** is on. Card and pull request text shows as text only. It says when VIKI last looked ("As of" a time), and keeps the last picture while Proactive VIKI is paused. A part Decision does not read counts 0 and lists nothing. VIKI's read-only runs, Decision's own chats and VIKI's chat in the launcher are left out; Bot chats are listed like yours. The picture stays on this computer and is not part of what is sent to the Decision model.
+With **Pull requests** on, the row also lists failed checks and changes requested, and a worktree whose pull request is merged. **Chats and runs** also turns off the terminals and the git reads of worktrees; a worktree whose pull request is merged still shows while **Pull requests** is on. Card and pull request text shows as text only. It says when VIKI last looked ("As of" a time), and keeps the last picture while Proactive VIKI is paused. A part Decision does not read counts 0 and lists nothing. VIKI's read-only runs, Decision's own chats and VIKI's chat in the launcher are left out; Bot chats are listed like yours. The picture is not sent to the Decision model. An Ideas run sends Claude a short digest of it.
 
 ### What else VIKI lists
 

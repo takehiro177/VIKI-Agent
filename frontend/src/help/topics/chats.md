@@ -8,7 +8,7 @@ Select **New session** at the top of the left sidebar, or press `Alt`+`N` (also 
 
 Before sending your first message, choose **Claude Code** or **Codex** beside the message box. Open the model menu to choose a model and effort level. With more than one Claude account, use **Claude account for this chat** to pick one for a Claude Code chat.
 
-Use either agent in a vault, a trusted project or worktree, or without a folder. Both agents can use the folders you shared with the chat. For Bot chats, choose an agent in **Settings › Bots**. Routines and automatic card runs use Claude Code. A Bot chat keeps its agent when it receives a card.
+Use either agent in a vault, a trusted project or worktree, or without a folder. A vault chat can read the decisions already made and save new ones as notes. Both agents can use the folders you shared with the chat. For Bot chats, choose an agent in **Settings › Bots**. Routines and automatic card runs use Claude Code. A Bot chat keeps its agent when it receives a card.
 
 If you have a trusted project, **Work in** lets you choose where the chat starts. Pick a project to create a new worktree on your first **Send**. From a chat in a single project, **New session** selects that project by default. Choose your vault instead to stay in the vault without creating a worktree.
 
@@ -18,7 +18,7 @@ VIKI Agent runs up to 30 sessions at once by default, including chats from eithe
 
 ## Resume a chat or change agents
 
-Select a conversation in the sidebar to resume it with its agent and history. To use the other agent for a follow-up, open the agent menu and choose **Continue with Codex** or **Continue with Claude Code**. Your draft stays as you typed it. On your next **Send**, VIKI shares up to six recent completed exchanges with the selected agent in the same tab. Each message is limited to 1,600 characters. VIKI leaves out attached vault excerpts and the automatic spoken-answer request on voice messages. It drops the oldest exchanges first if space runs short. Use plain text for the first message. Choose **New chat** to start without earlier messages.
+Select a conversation in the sidebar to resume it with its agent and history. To use the other agent for a follow-up, open the agent menu and choose **Continue with Codex** or **Continue with Claude Code**. Your draft stays as you typed it. On your next **Send**, VIKI shares up to six recent exchanges with the selected agent in the same tab, including failed and stopped replies, labelled as such. Each message is limited to 1,600 characters. VIKI leaves out attached vault excerpts and the automatic spoken-answer request on voice messages. It drops the oldest exchanges first if space runs short. Use plain text for the first message. Choose **New chat** to start without earlier messages.
 
 Choose the new agent's model and effort before sending the follow-up. A continuation keeps the same trusted folders and permission mode. If a folder has changed, VIKI checks the new selection before sending.
 
@@ -96,7 +96,7 @@ Reopen a Claude Code or Codex chat from the sidebar. To search Claude Code trans
 
 ## Live now
 
-**Live now** sits at the top of the left list, under the row of icons. It shows only while it has rows. It holds your chats, Bots' chats (also listed under their Bot in the **Bots** section), task threads, Bot-thread turns, routine runs and open terminals that need you, are working (background agents included), have failed, or finished since you last opened them. A chat another program holds is left out. Its header counts the rows that need you or failed. A chat's row leads with VIKI's mark, or with its saved connection's letter, and a terminal's row with its agent's icon; Bot and routine rows keep their own icons.
+**Live now** sits at the top of the left list, under the row of icons. It shows only while it has rows. It holds your chats, Bots' chats (also listed under their Bot in the **Bots** section), task threads, Bot-thread turns, routine runs and open terminals that need you, are working (background agents included), have failed, or finished since you last opened them. A chat another program holds is left out. Its header counts the rows that need you or failed. A chat's row leads with its agent's logo, or with its saved connection's letter, and a terminal's row with its agent's icon; Bot and routine rows keep their own icons.
 
 While a chat is in **Live now**, it is not in the list below. It goes back to its place there, with its pin, date group and color label, once it has settled and you have seen it. The chat on screen keeps its place until you open another chat or leave Chat.
 

@@ -380,8 +380,9 @@ could not read keeps its item as it was.</div></li>
 <p>See <a href="bots.html#kanban">Bots</a> for the card format.</p>
 <h3 id="decisions">Decisions</h3>
 <p>While <strong>Decisions</strong> is on in <strong>What VIKI watches</strong> (on by default), VIKI looks for decisions that
-need you. It reads the notes directly in your vault&#x27;s <code>decisions/</code> folder whose front matter says
-<code>type: decision</code>, whatever the vault&#x27;s policy. One <strong>Question</strong> covers them all:</p>
+need you. It reads the notes directly in your vault&#x27;s
+<a href="using-the-app.html#keep-a-decision"><code>decisions/</code> folder</a> whose front matter says <code>type: decision</code>,
+whatever the vault&#x27;s policy. One <strong>Question</strong> covers them all:</p>
 <ul class="label-list">
 <li><strong class="label-term">Waiting for your answer</strong><div class="label-body">a note with <code>status: proposed</code> that has not changed for a day.</div></li>
 <li><strong class="label-term">Due a second look</strong><div class="label-body">a note with <code>status: accepted</code> whose <code>revisit</code> date, such as <code>2027-03-01</code>,
@@ -1220,7 +1221,8 @@ up.</p>
 <li>a suggestion to run a retro once several items are marked Not useful;</li>
 <li>better wording for one of Decision&#x27;s own questions;</li>
 <li>three kinds of vault upkeep: linking two notes, marking an older note as replaced by a newer one,
-and archiving a project&#x27;s ticked tasks.</li>
+and archiving a project&#x27;s ticked tasks. A replaced decision note is left to
+<a href="using-the-app.html#keep-a-decision"><code>/decide</code></a>, which marks it once you accept the new one.</li>
 </ul>
 <h3 id="drafts-and-skill-suggestions">Drafts and skill suggestions</h3>
 <p>The first five only prepare a draft in a chat, and nothing is sent until you press Send yourself.</p>
