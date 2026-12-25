@@ -254,7 +254,7 @@ async def test_a_legacy_turn_over_the_larger_limit_says_what_is_left_out(
 
     older, question, note, *rest = _texts(page)
     assert [older, question, *rest] == ["Older", "Question", "Answer", "Newer"]
-    assert "too large" in note and "messages in between are left out" in note
+    assert "could not be read" in note and "messages in between are left out" in note
     # How many steps or messages are missing is unknown, so no count is claimed.
     assert page.omitted_steps == 0 and page.next_before_uuid is None
 
@@ -512,7 +512,7 @@ async def test_a_slow_thread_reaches_the_summary_before_the_deadline(
 
     assert page.status == "complete" and page.failure == ""
     question, note, answer = _texts(page)
-    assert (question, answer) == ("Question", "Answer") and "too large" in note
+    assert (question, answer) == ("Question", "Answer") and "could not be read" in note
 
 
 async def test_a_turn_started_while_a_page_is_cut_is_not_repeated(
