@@ -44,14 +44,18 @@ the agent reports it. In a Claude Code chat, select the ring and choose **Open C
 for the full report.
 
 ### Decision
-Where you set what VIKI's Decision Engine watches and what it can do. It can suggest a
-next step or take an action you allow, such as starting a plan for an overdue task. Its
-optional model assesses the work. Local rules, your permissions and daily limits determine
-what can start.
+The page for VIKI's Decision Engine, which weighs what changed against your goals and
+feedback. It suggests what to do next, with the reason, and starts work you allow, such as
+a plan for an overdue task. Its optional model assesses the work. Local rules, your
+permissions and daily limits determine what can start.
 
 ### Decision model
 TypeSafe's optional assessment model used by Decision. It returns probabilities, scores and
 choices; Claude Code runs the resulting chats under its own permissions.
+
+### Decision note
+What was decided and why, as one note in `decisions/`. A vault made with **Start with VIKI**
+has the template and `/decide`, which records a decision or finds the one already made.
 
 ### Export
 **Export Markdown**, or a JSON archive with attachments, from a chat's own tools; an imported archive is read-only.
@@ -111,9 +115,9 @@ An agent a chat calls for one task, such as the checker in your vault's `.claude
 A shell or coding agent that runs on this computer in a tab beside your chats. Start one from the terminal button beside **New session**; **End terminal** stops it.
 
 ### Vault
-A folder of Markdown notes where you can keep what people have learned, the decisions
-they made and the sources they used. You can save notes directly in an **Ordinary** vault
-that VIKI Agent created and finished setting up.
+A folder of Markdown notes that holds what your organization knows: what people learned,
+what they decided and why, and the sources. People can share it through Git. You can save
+notes directly in an **Ordinary** vault that VIKI Agent created and finished setting up.
 In a **Protected** vault, the editor lets you propose changes. Approving a proposal
 creates a chat draft asking VIKI to apply it. Switch vaults from the **App menu**.
 

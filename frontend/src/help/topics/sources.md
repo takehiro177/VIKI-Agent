@@ -1,6 +1,6 @@
 # What VIKI read
 
-Every finished reply in a vault chat shows where VIKI's answer came from.
+Under a finished reply in a vault chat, VIKI lists the notes, searches and pages it read, so you can check a decision at its source.
 
 ## The chips
 A chip is a vault note VIKI read, a folder it searched, or a page it fetched, shown under the

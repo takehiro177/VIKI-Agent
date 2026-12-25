@@ -61,7 +61,8 @@ Chief's profile and `/kanban` guide this choice. Chief writes the card in the va
 
 If you [share a vault through Git](using-the-app.md#share-a-vault-through-git), agree on
 one computer to run the cards. Each copy has its own run history. Include the note's path
-in the request so the specialist knows where to find the decision. See
+in the request so the specialist knows where to find the decision. With the `/kanban` skill from
+starter 30, a seat also looks in `decisions/` itself. See
 [What a Bot reads](#what-a-bot-reads).
 
 ### From a card to automatic work
@@ -1116,7 +1117,10 @@ stand in for the vault's instructions, which a Bot skips (see
   undone, and write each one where the next reader looks: the card's Handoff line, or its reply;
 - to ask you before deleting files, sending anything off this computer, publishing, pushing or
   paying, and before changing what your request means; nothing else needs your approval, apart
-  from what Claude Code itself asks;
+  from what a project's Boundaries section keeps for you and what Claude Code itself asks;
+- before it asks you to choose, to look for the answer in the vault: an accepted note in
+  `decisions/` or a project's Key decisions; it follows that and names it in its reply, unless your
+  newer words say otherwise, and never takes it as an approval;
 - when a step fails, to find the cause first and try another way, and to ask you only when the
   ways left need your approval, saying what it tried;
 - before it reads or changes files in a folder outside the vault, such as its
@@ -1763,6 +1767,8 @@ Vaults created with **Start with VIKI** include:
 - an empty `kanban/` folder and `_templates/card.md`;
 - an `AGENTS.md` whose Team section gives your own chats an overview of the team, and which lists
   `card` among the note types;
+- an empty `decisions/` folder, `_templates/decision.md` and the `/decide` skill, which [keep a
+  decision](using-the-app.md#keep-a-decision) for the next seat;
 - a `checker` agent with the tools Read, Glob and Grep;
 - the `/kanban` skill, which holds the card format and the rules every seat follows, and the
   `/standup` skill.
@@ -1786,6 +1792,8 @@ What the skills do:
 
 - **`/kanban`:** creates a card, picks up one card, asks the checker, hands off, passes a card to
   another seat, asks a seat for a part, or blocks with one question.
+- **`/decide`:** finds the decision already made, drafts a proposed one before a seat asks you, and
+  records your answer with its reason.
 - **`/standup`:** appends Needs you, Stuck and Done since yesterday to today's daily note, and
   changes no card.
 
@@ -1794,9 +1802,10 @@ Bot asks for the check the way `/kanban` says for that case, except an answer se
 a vault whose Kanban doesn't save to VIKI Agent. A
 send-back after a FAIL tells the Bot that a failed item it already met gets proof under the item
 and one question to you, not a change. The `/kanban` skill and the card template (`## Request`
-and the new Handoff field) come with starter 23, and passing a card on and asking a seat for a
-part come with starter 24; both reach an older vault through starter
-updates, as **Starter updates** in [Using the app](using-the-app.md) describes.
+and the new Handoff field) come with starter 23, passing a card on and asking a seat for a
+part come with starter 24, and looking up and recording decisions come with starter 30. All
+three reach an older vault through starter updates, as **Starter updates** in
+[Using the app](using-the-app.md) describes.
 
 Two ways let the team pass work on without you, both through the card:
 

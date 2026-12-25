@@ -1,6 +1,10 @@
 # Vault
 
-Browse, search and edit your notes. Record what you learned and why you made a decision. Bring that context into your next chat.
+The vault holds what your organization knows, what it decided and why. Browse, search and edit its notes here for the next person, chat or Bot.
+
+## Keep a decision
+
+A vault made with **Start with VIKI** keeps each decision as a note in `decisions/`, with the person's words, the reason and the options that were turned down. Tell a chat what you decided, or use `/decide`. Chats and Bots look there before they ask you. **Everything else** and **All notes** list these notes.
 
 ## Share a vault through Git
 

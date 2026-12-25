@@ -455,6 +455,14 @@ def _superseded_candidate(
     return best
 
 
+def _is_decision(note: Note) -> bool:
+    """Whether `note` is a `type: decision` note. Only a person's answer replaces a decision, and
+    the starter's /decide then marks the old note itself, status and all, so a proposal that adds
+    only `superseded_by` would repeat it or leave a replaced decision `accepted`."""
+    display = note.display_metadata
+    return display is not None and display.type == "decision"
+
+
 def _find_superseded(
     reader: VaultService,
     scope: str,
@@ -467,9 +475,11 @@ def _find_superseded(
     pairs: list[SupersededPair] = []
     taken: set[str] = set()
     partial = False
-    for a_entry, _a_note in read_notes:
+    for a_entry, a_note in read_notes:
         if len(pairs) >= MAX_SUPERSEDED_PAIRS:
             break
+        if _is_decision(a_note):
+            continue
         a_stripped = _stripped_letters(a_entry.title)
         if a_stripped is None:
             continue
@@ -478,7 +488,8 @@ def _find_superseded(
             continue
         note, code = _read(reader, scope, older.ref, budget)
         if note is not None:
-            pairs.append(SupersededPair(_note_facts(note), facts_by_ref[a_entry.ref]))
+            if not _is_decision(note):
+                pairs.append(SupersededPair(_note_facts(note), facts_by_ref[a_entry.ref]))
             taken.add(older.ref)
         else:
             partial = True
