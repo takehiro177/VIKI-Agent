@@ -1496,7 +1496,8 @@ _DECISION_NOTES_DRAFT = (
     "Go through the decisions in this vault that need me, one question at a time, your "
     "recommendation first: each note in decisions/ that is still proposed, then each accepted one "
     "whose revisit date has come. Use this vault's own decide skill if it has one. Change a note "
-    "only once I have answered."
+    "only once I have answered. If an accepted one still holds, set its revisit date to the day I "
+    "name, or clear it."
 )
 _HANDOFF_DRAFT = (
     "This chat's context is nearly full. Write a handoff I can take to a fresh chat: the "

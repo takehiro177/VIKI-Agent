@@ -571,7 +571,8 @@ class IdeaInputs:
     """What a pass hands the idea host (`IdeaHost.consider`): its picture, the candidates the cycle
     ran (kept ideas included, after the overlap rule and the `MAX_OPEN_ITEMS` cut), so that a line
     one of them names for its flag is served (`overlap.serves`), and the type of each item it left
-    open; a saved action in shadow is in neither."""
+    open, but for a type only the rules decide (`contracts.RULES_ONLY`): a run's message names those
+    types and leaves this computer. A saved action in shadow is in neither."""
 
     picture: Picture
     served: tuple[Candidate, ...]
@@ -1427,7 +1428,9 @@ class DecisionLoopEngine:
             left = tuple(
                 done.candidate.type
                 for done in result.committed
-                if done.item.state == "open" and done.item.item_key not in silent
+                if done.item.state == "open"
+                and done.item.item_key not in silent
+                and done.candidate.type not in RULES_ONLY
             )
             unmuted = tuple(candidate for candidate in served if candidate.type not in prefs.muted)
             inputs = IdeaInputs(picture, unmuted, left)
