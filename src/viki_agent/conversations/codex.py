@@ -48,7 +48,7 @@ _LARGE_FRAME = 64 * 1024 * 1024
 # one more try is made only with time for this many of its slowest read: the try and the summary.
 _RESERVE_READS = 2.5
 _SHORTENED = (
-    "Note from VIKI Agent: this reply is too large to read from Codex in full. Only your first "
+    "Note from VIKI Agent: this reply could not be read from Codex in full. Only your first "
     "message and the last answer are shown here. The steps and any messages in between are "
     "left out."
 )
