@@ -467,16 +467,18 @@ async def test_bot_thread_members_run_together_without_a_copy(stack: Stack) -> N
                     "session_id": seat,
                     "enabled": True,
                 }
-                for key, bot, seat in zip(("chief", "checker"), (first, second), seats, strict=True)
+                for key, bot, seat in zip(
+                    ("chief", "verifier"), (first, second), seats, strict=True
+                )
             ],
             "messages": [],
         },
     )
     ok, chief = await stack.send(seats[0])
     assert ok, errors(chief)
-    ok, checker = await stack.send(seats[1])
-    assert ok, errors(checker)
-    assert chief.live and checker.live
+    ok, verifier = await stack.send(seats[1])
+    assert ok, errors(verifier)
+    assert chief.live and verifier.live
     assert [driver.launch.code_worktree for driver in stack.drivers] == [None, None]
     assert await asyncio.to_thread(stack.bindings) == {} and await stack.worktrees() == {}
 

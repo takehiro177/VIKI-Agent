@@ -607,10 +607,8 @@ describe("ProjectSettings Bots work on their own", () => {
     setup();
     expect(auto().getAttribute("aria-checked")).toBe("false");
     expect(auto().getAttribute("aria-disabled")).toBe("false");
-    const words = screen.getByText(/^While a VIKI Agent window is open on this vault/).textContent;
-    expect(words).toContain(
-      "While a VIKI Agent window is open on this vault, a todo code card tagged with this project whose owner seat has a Bot starts by itself, at most 2 at once; a stopped card waits for your Start.",
-    );
+    const words = screen.getByText(/^Starts up to two cards/).textContent;
+    expect(words).toContain("proof command is also required");
     expect(words).toContain("Claude Code's auto mode decides most commands");
     expect(words).not.toContain("Starts from the next card session");
   });
@@ -719,5 +717,49 @@ describe("ProjectSettings Bots work on their own", () => {
     await waitFor(() =>
       expect(store.patch).toHaveBeenCalledWith({ [AUTO_KEY]: JSON.stringify(["row-z"]) }),
     );
+  });
+});
+
+test("removing a project drops its auto id and proof command in one write", async () => {
+  const policy = { command: ["check"], timeout_s: 60, workflows: false };
+  const settings = settingsFixture();
+  const { store } = setup({
+    folder: { root_available: false },
+    settings: {
+      ...settings,
+      effective: {
+        ...settings.effective,
+        "bots.auto_projects": JSON.stringify(["row-a", "row-z"]),
+        "bots.proof_commands": JSON.stringify({ "row-a": policy, "row-z": policy }),
+      },
+    },
+    props: { onRemoved: vi.fn() },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Remove from list" }));
+  fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Remove" }));
+  await waitFor(() =>
+    expect(store.patch).toHaveBeenCalledWith({
+      "bots.auto_projects": JSON.stringify(["row-z"]),
+      "bots.proof_commands": JSON.stringify({ "row-z": policy }),
+    }),
+  );
+  expect(store.patch).toHaveBeenCalledTimes(1);
+});
+
+test("saves the proof command as literal arguments only on the owner's click", () => {
+  const settings = settingsFixture();
+  const { store } = setup({
+    settings: { ...settings, effective: { ...settings.effective, "bots.proof_commands": "{}" } },
+  });
+  fireEvent.change(screen.getByLabelText("Proof command"), {
+    target: { value: "python\ncheck files.py" },
+  });
+  fireEvent.click(screen.getByLabelText(/Allow proven commits/));
+  expect(store.patch).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Save proof command" }));
+  expect(store.patch).toHaveBeenCalledWith({
+    "bots.proof_commands": JSON.stringify({
+      "row-a": { command: ["python", "check files.py"], timeout_s: 600, workflows: true },
+    }),
   });
 });

@@ -566,10 +566,10 @@ def test_pruning_keeps_the_fix_limit_across_different_reviews(store: SessionStor
     with store._connection(write=True) as connection:
         bot = _bot(connection)
         workspace = bot["workspace_id"]
-        checker = _bot(connection, workspace_id=workspace)
+        verifier = _bot(connection, workspace_id=workspace)
         for index, letter in enumerate("ab"):
             key = letter * 64
-            _ended_check(connection, checker, key, now=_at(index * 3))
+            _ended_check(connection, verifier, key, now=_at(index * 3))
             run, replay = card_claims.claim_run(
                 connection,
                 bot_id=bot["bot_id"],
@@ -581,13 +581,13 @@ def test_pruning_keeps_the_fix_limit_across_different_reviews(store: SessionStor
             )
             assert not replay
             assert card_runs.set_live(connection, run, False, _at(index * 3 + 2))
-        _ended_check(connection, checker, "c" * 64, now=_at(6))
+        _ended_check(connection, verifier, "c" * 64, now=_at(6))
         for index in range(card_runs.MAX_CARD_RUNS):
             run = card_runs.bind_routine(
                 connection,
                 session_id=_id(),
                 workspace_id=workspace,
-                profile_id=checker["profile_id"],
+                profile_id=verifier["profile_id"],
                 ref=f"kanban/Other {index}.md",
                 now=_at(10 + index),
             )
@@ -657,7 +657,8 @@ def test_claim_run_caps_fixes_even_once_the_first_two_have_ended(store: SessionS
 def test_claim_run_allows_exactly_max_fixes(store: SessionStore) -> None:
     with store._connection(write=True) as connection:
         bot = _bot(connection)
-        _ended_check(connection, bot, "a" * 64, now=_at(0))
+        verifier = _bot(connection, workspace_id=bot["workspace_id"])
+        _ended_check(connection, verifier, "a" * 64, now=_at(0))
         run_id1, _ = card_claims.claim_run(
             connection,
             bot_id=bot["bot_id"],
@@ -668,7 +669,7 @@ def test_claim_run_allows_exactly_max_fixes(store: SessionStore) -> None:
             now=_at(1),
         )
         assert card_runs.set_live(connection, run_id1, False, _at(2))
-        _ended_check(connection, bot, "b" * 64, now=_at(3))
+        _ended_check(connection, verifier, "b" * 64, now=_at(3))
         _run_id2, replayed = card_claims.claim_run(
             connection,
             bot_id=bot["bot_id"],
@@ -1118,6 +1119,28 @@ def test_claim_task_claims_a_fresh_task(store: SessionStore) -> None:
         "state": "live",
         "started_at": _STAMP,
         "ended_at": None,
+        "proof_key": None,
+        "verdict": None,
+        "head_oid": None,
+        "base_oid": None,
+        "check_worktree_id": None,
+        "check_context": None,
+        "reasons": None,
+        "landing": None,
+        "landing_pr": None,
+        "landing_releases": None,
+        "landing_project": None,
+        "landing_context": None,
+        "landing_at": None,
+        "completion_at": None,
+        "landing_detail": None,
+        "revert_head": None,
+        "restored_oid": None,
+        "revert_creating": None,
+        "revert_pr": None,
+        "interrupted": None,
+        "owner_stopped": None,
+        "auto_kind": None,
     }
 
 
@@ -1194,6 +1217,7 @@ def test_claim_task_refuses_a_session_replaying_onto_another_card_or_kind(
             _task(connection, bot, session_id, ref="kanban/other.md")
         assert error.value.code == "invalid_input"
         checked = _id()
+        bot = _bot(connection, workspace_id=bot["workspace_id"])
         _ended_check(connection, bot, "c" * 64)
         card_claims.claim_run(
             connection,
@@ -1313,11 +1337,11 @@ def test_claim_run_refuses_a_fix_on_a_card_copy_of_an_untrusted_folder(
     store: SessionStore, how: str
 ) -> None:
     with store._connection(write=True) as connection:
-        checker = _bot(connection)
-        _ended_check(connection, checker, "b" * 64)
-        _card_copy(connection, checker)
+        verifier = _bot(connection)
+        _ended_check(connection, verifier, "b" * 64)
+        _card_copy(connection, verifier)
         _project(connection, how=how)
-        fixer = _bot(connection, workspace_id=checker["workspace_id"])
+        fixer = _bot(connection, workspace_id=verifier["workspace_id"])
         with pytest.raises(card_claims.CardRunError) as error:
             _check(connection, fixer, kind="fix", review_key="b" * 64)
     assert error.value.code == "ungranted"
@@ -1341,13 +1365,13 @@ def test_claim_run_claims_a_check_on_a_card_copy_of_a_trusted_folder_with_no_gra
 def test_claim_run_claims_a_fix_by_any_bot_of_the_vault_with_no_grant(
     store: SessionStore,
 ) -> None:
-    """The Bot that made the copy, the checker and the fixer are three Bots; none is granted."""
+    """The Bot that made the copy, the verifier and the fixer are three Bots; none is granted."""
     with store._connection(write=True) as connection:
-        checker = _bot(connection)
+        verifier = _bot(connection)
         _project(connection)
-        _ended_check(connection, checker, "b" * 64)
-        _card_copy(connection, checker)
-        fixer = _bot(connection, workspace_id=checker["workspace_id"])
+        _ended_check(connection, verifier, "b" * 64)
+        _card_copy(connection, verifier)
+        fixer = _bot(connection, workspace_id=verifier["workspace_id"])
         run_id, replayed = _check(connection, fixer, kind="fix", review_key="b" * 64)
         row = _row(connection, run_id)
     assert replayed is False

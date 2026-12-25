@@ -28,6 +28,7 @@ import type {
 } from "./clients/app/shellApi";
 import { openRuns, type RoutineItem, type RoutinesApi } from "./clients/automation/routinesApi";
 import {
+  type CardCheckItem,
   type CardLineApi,
   CardLineApiError,
   type CardPublishJson,
@@ -214,7 +215,11 @@ import { CardStartRunner, type StartLaunchResult } from "./components/Kanban/Car
 import type { CheckAction } from "./components/Kanban/cardChecks";
 import type { HealView, OpsAction, RetryAction } from "./components/Kanban/cardHeals";
 import type { CardCopyState, PublishAction } from "./components/Kanban/cardPublishes";
-import type { StartAction, StartMessage } from "./components/Kanban/cardStarts";
+import {
+  firstStartMissing,
+  type StartAction,
+  type StartMessage,
+} from "./components/Kanban/cardStarts";
 import { type CardTitles, KanbanNeedsCount } from "./components/Kanban/KanbanNeedsCount";
 import {
   type CardPublishValues,
@@ -276,6 +281,7 @@ import {
   type ProjectsSelection,
   ProjectsView,
 } from "./components/Projects/ProjectsView";
+import { PROOF_COMMANDS, proofPolicies } from "./components/Projects/ProofCommand";
 import { StageMark } from "./components/Projects/StageMark";
 import { StoragePanel, type StorageRowName } from "./components/Projects/StoragePanel";
 import { WorktreeChip } from "./components/Projects/WorktreeChip";
@@ -2354,23 +2360,25 @@ export function App({
       }),
     [botsClient, botLookQueue],
   );
-  // The vaults where a Bot holds the `checker` seat, as of the last Bots list any reader of
-  // `botsApi` got back (the wrapper below; App reads no list of its own for this). The Checker
+  // The vaults where a Bot holds the `verifier` seat, as of the last Bots list any reader of
+  // `botsApi` got back (the wrapper below; App reads no list of its own for this). The Verifier
   // launcher (`CardCheckRunner`) mounts only for one of these; its own reads keep this current.
-  const [checkerVaults, setCheckerVaults] = useState<ReadonlySet<string>>(() => new Set());
-  const noteCheckerVaults = useCallback((rows: readonly BotRow[]) => {
+  const [verifierVaults, setVerifierVaults] = useState<ReadonlySet<string>>(() => new Set());
+  const noteVerifierVaults = useCallback((rows: readonly BotRow[]) => {
     const seated = new Set(
       [...new Set(rows.map((row) => row.workspace_id))].filter((id) =>
-        teamRoster(rows, id).seats.some(({ seat, bot }) => seat.seat === "checker" && bot !== null),
+        teamRoster(rows, id).seats.some(
+          ({ seat, bot }) => seat.seat === "verifier" && bot !== null,
+        ),
       ),
     );
-    setCheckerVaults((prev) =>
+    setVerifierVaults((prev) =>
       prev.size === seated.size && [...seated].every((id) => prev.has(id)) ? prev : seated,
     );
   }, []);
   // The one wrapped client every caller reads `botsApi` as: hue-assigning on `create` (above),
-  // and here marking every listed Bot's own chat as its session and noting the Checker seats
-  // (`noteCheckerVaults`). This is `botSessions`' other writer — beside the explicit Bot binds
+  // and here marking every listed Bot's own chat as its session and noting the Verifier seats
+  // (`noteVerifierVaults`). This is `botSessions`' other writer — beside the explicit Bot binds
   // below — so a live Bot's main chat keeps its icon in Running work and other panes after this
   // window leaves it, and after a fresh mount, once `botsApi.list` has resolved once.
   const botsApi = useMemo(() => {
@@ -2393,7 +2401,7 @@ export function App({
         const answer = await hued.list(signal);
         if (signal?.aborted) return answer;
         for (const row of answer.bots) markBotSession(row.chat_session_id, row.profile_id);
-        noteCheckerVaults(answer.bots);
+        noteVerifierVaults(answer.bots);
         setBotNames((prev) => {
           const next = new Map(prev);
           for (const row of answer.bots)
@@ -2406,7 +2414,7 @@ export function App({
         return answer;
       },
     };
-  }, [botsClient, assignHue, markBotSession, noteCheckerVaults, shellStore]);
+  }, [botsClient, assignHue, markBotSession, noteVerifierVaults, shellStore]);
   const [selectedBot, setSelectedBot] = useState<string | null>(() =>
     botsApi ? storedBot() : null,
   );
@@ -2605,7 +2613,13 @@ export function App({
   const [awaitingStart, setAwaitingStart] = useState<ReadonlyMap<string, ReadonlySet<string>>>(
     new Map(),
   );
+  // How often each card's wait ended here, so a dry run asked before a Start can't bring it back.
+  const startClears = useRef(new Map<string, number>());
+  const clearsOf = (vaultId: string, ref: string) =>
+    startClears.current.get(JSON.stringify([vaultId, ref])) ?? 0;
   function waitForStart(vaultId: string, ref: string, waiting: boolean) {
+    if (!waiting)
+      startClears.current.set(JSON.stringify([vaultId, ref]), clearsOf(vaultId, ref) + 1);
     setAwaitingStart((previous) => {
       const refs = previous.get(vaultId);
       if ((refs?.has(ref) ?? false) === waiting) return previous;
@@ -4968,11 +4982,11 @@ export function App({
     sessions: appSnapshot.sessions,
     others: appSnapshot.others,
     routines: routinesStore ? routinesSnapshot : null,
-    checker: !rails
+    verifier: !rails
       ? "unknown"
-      : running.includes("checker")
+      : running.includes("verifier")
         ? "running"
-        : agents.some((agent) => agent.name === "checker")
+        : agents.some((agent) => agent.name === "verifier")
           ? "listed"
           : "absent",
     sessionRows: restSnapshot.sessions,
@@ -5349,7 +5363,7 @@ export function App({
   // biome-ignore lint/correctness/useExhaustiveDependencies: waitForStart only sets state
   useEffect(() => {
     for (const bot of railBotRows ?? [])
-      for (const run of bot.card_runs ?? [])
+      for (const run of [...(bot.card_runs ?? []), ...(bot.kanban_runs ?? [])])
         if (run.kind === "routine") waitForStart(bot.workspace_id, run.ref, false);
   }, [railBotRows]);
   const copies = useMemo(
@@ -5605,6 +5619,16 @@ export function App({
   const activeVault = shellSnapshot.workspaces?.workspaces.find(
     (item) => item.workspace_id === shellSnapshot.workspaces?.active_id,
   );
+  const autoSetting = shellSnapshot.settings?.effective["bots.auto_projects"];
+  // Stable while the setting is, so the runners' props do not change on every render.
+  const autoIds = useMemo(() => new Set(sharedIds(autoSetting)), [autoSetting]);
+  // The projects whose proven cards the server lands: switched on, with a proof command.
+  const proofSetting = shellSnapshot.settings?.effective[PROOF_COMMANDS];
+  const settingsReadOnly = shellSnapshot.settings?.read_only === true;
+  const landingIds = useMemo(() => {
+    const commands = settingsReadOnly ? null : proofPolicies(proofSetting);
+    return new Set([...autoIds].filter((id) => commands?.has(id)));
+  }, [autoIds, proofSetting, settingsReadOnly]);
   const botMemoryReader = activeVault?.policy === "ordinary" ? vaultApi : appMemoryApi;
   const botMemoryApi =
     botMemoryReader &&
@@ -9121,7 +9145,8 @@ export function App({
     threadText: string | null,
     ref: string,
   ): Promise<WakeResult> {
-    if (viki.store.getSnapshot().status !== "open" || bot.chat.archived || !botsApi)
+    const stillHere = () => bot.workspace_id === shellStore.getSnapshot().workspaces?.active_id;
+    if (!stillHere() || viki.store.getSnapshot().status !== "open" || bot.chat.archived || !botsApi)
       return "failed";
     const id = bot.chat_session_id;
     const idle = () => {
@@ -9143,20 +9168,22 @@ export function App({
       !preview.launchable ||
       preview.session_id !== bot.chat_session_id ||
       answer.bot_id !== bot.bot_id ||
+      !stillHere() ||
+      preview.workspace_id !== bot.workspace_id ||
       preview.workspace_id !== activeVault?.workspace_id
     )
       return "failed";
     handleProfileSession(id, preview.identity ?? null);
     markBotSession(id, bot.profile_id);
     if (!tracked) viki.actions.openExistingSession(id);
-    if ((await viki.actions.prepareTarget(id)) === null) return "failed";
+    if ((await viki.actions.prepareTarget(id)) === null || !stillHere()) return "failed";
     if (!idle()) return wakeBusy(bot, threadText, ref);
     if (await viki.actions.send(id, text)) return "sent";
     return idle() ? "failed" : "busy";
   }
 
-  /** True while the Checker runs in this vault: the card line runs in this vault and a Bot holds the seat. */
-  const checksHere = (id: string) => lineScope?.workspaceId === id && checkerVaults.has(id);
+  /** True while the Verifier runs in this vault: the card line runs in this vault and a Bot holds the seat. */
+  const checksHere = (id: string) => lineScope?.workspaceId === id && verifierVaults.has(id);
 
   /** A stopped card's Resume: a fresh task thread of the run's own Bot (never
    * necessarily the card's current wakeTarget — the caller, KanbanView's `resumeItem`, already
@@ -9201,7 +9228,7 @@ export function App({
     return result.started.length > 0 ? "thread" : "failed";
   }
 
-  /** The Checker launcher's one start (`CardCheckRunner`): claims a check or fix run
+  /** The Verifier launcher's one start (`CardCheckRunner`): claims a check or fix run
    * for `action.bot` under a fresh session id (`card-run`, no thread, the action's review key),
    * then starts that task thread with the check or fix message under the same id, so the
    * server's claim decides before anything starts. Answers `failed` for a Bot outside the active
@@ -9337,7 +9364,8 @@ export function App({
    * `auto.message` (`first`, `handoff` or `wait_over`). With `auto.retry` (the heal runner's one
    * retry of a stopped card) the claim adds `retry: true` and the message is the resume text
    * whatever the card's status (`resumePlainThreadMessage` for a plain card). A thread that does
-   * not start rejects with `no_thread`. */
+   * not start rejects with `no_thread`. `wake` marks the owner's answer rather than their Start:
+   * the server then refuses a card that never had its first Start, which waits for it here. */
   async function startCardLine(
     vaultId: string,
     card: KanbanCard,
@@ -9349,6 +9377,7 @@ export function App({
       message: StartMessage;
       retry?: true;
     },
+    wake?: true,
   ): Promise<void> {
     if (!cardLineApi || !botsApi || !profileLaunchApi) throw new CardLineApiError("unavailable");
     const { bot } = await botsApi.get(botId);
@@ -9375,18 +9404,25 @@ export function App({
       throw new CardLineApiError("unavailable");
     if (room === 0) throw new CardLineApiError("tasks_full");
     const sessionId = auto?.sessionId ?? crypto.randomUUID();
-    await cardLineApi.start(
-      vaultId,
-      {
-        ref: card.ref,
-        bot_id: botId,
-        session_id: sessionId,
-        ...(auto ? { auto: true } : {}),
-        ...(auto?.startKey ? { start_key: auto.startKey } : {}),
-        ...(auto?.retry ? { retry: true as const } : {}),
-      },
-      auto?.signal,
-    );
+    try {
+      await cardLineApi.start(
+        vaultId,
+        {
+          ref: card.ref,
+          bot_id: botId,
+          session_id: sessionId,
+          ...(wake ? { wake } : {}),
+          ...(auto ? { auto: true } : {}),
+          ...(auto?.startKey ? { start_key: auto.startKey } : {}),
+          ...(auto?.retry ? { retry: true as const } : {}),
+        },
+        auto?.signal,
+      );
+    } catch (error) {
+      if (wake && error instanceof CardLineApiError && error.code === "auto_unapproved")
+        waitForStart(vaultId, card.ref, true);
+      throw error;
+    }
     waitForStart(vaultId, card.ref, false);
     const result = await startTaskThreads(
       {
@@ -9413,6 +9449,20 @@ export function App({
       throw new CardLineApiError(
         auto ? "no_thread" : result.failed === "launch_blocked" ? "launch_blocked" : "unavailable",
       );
+    }
+  }
+
+  /** Asks the server's dry run which of these cards still wait for the owner's first Start. It
+   * writes nothing and starts nothing. */
+  async function checkFirstStarts(cards: CardCheckItem[]): Promise<void> {
+    const vaultId = lineScope?.workspaceId;
+    if (!cardLineApi || !vaultId) return;
+    const before = cards.map((card) => clearsOf(vaultId, card.ref));
+    const answer = await cardLineApi.check(vaultId, cards);
+    for (const [slot, { ref }] of cards.entries()) {
+      const missing = firstStartMissing(answer[slot]);
+      if (missing !== null && clearsOf(vaultId, ref) === before[slot])
+        waitForStart(vaultId, ref, missing);
     }
   }
 
@@ -9565,7 +9615,7 @@ export function App({
   }
 
   /** Sends the confirmed values as read, then reads Projects and Kanban again. With `auto` (the
-   * Checker launcher's automatic publish) the body carries `auto: true` under the runner's signal. */
+   * Verifier launcher's automatic publish) the body carries `auto: true` under the runner's signal. */
   async function publishCard(
     vaultId: string,
     card: KanbanCard,
@@ -9583,7 +9633,7 @@ export function App({
     return published;
   }
 
-  /** The Checker launcher's one publish (`CardCheckRunner`): the card copy's health read now
+  /** The Verifier launcher's one publish (`CardCheckRunner`): the card copy's health read now
    * (`readCardPublish`) after a fetch of the project's base (`offline` is `busy`), sent with
    * `auto: true`, then Projects and Kanban read again. Only the
    * active vault's cards. `held` for `auto_held`, which every card would get, so the runner stops
@@ -9700,10 +9750,11 @@ export function App({
       | "onPublishCard"
       | "onPublishRefresh"
       | "onReleaseCard"
+      | "onLetItLand"
     >
   > {
     return {
-      onStartCard: (card, botId) => startCardLine(vaultId, card, botId),
+      onStartCard: (card, botId, wake) => startCardLine(vaultId, card, botId, undefined, wake),
       // `async`, so a client without `check` rejects (KanbanView shows nothing) instead of throwing.
       onCheckStarts: async (cards) => api.check(vaultId, cards),
       autoIds,
@@ -9715,6 +9766,7 @@ export function App({
         return {
           openPr: pr?.read === "ok" && pr.pull?.state === "open",
           merged: pr?.read === "ok" && pr.pull?.state === "merged",
+          lands: landingIds.has(row.workspaceId),
         };
       },
       readPublish: (card) => readCardPublish(vaultId, card),
@@ -9729,6 +9781,11 @@ export function App({
         setKanbanBump((count) => count + 1);
       },
       onReleaseCard: (card) => releaseCard(vaultId, card),
+      onLetItLand: async (hold) => {
+        if (!api.letItLand) throw new CardLineApiError("unavailable");
+        await api.letItLand(vaultId, hold);
+        setKanbanBump((count) => count + 1);
+      },
     };
   }
 
@@ -11795,12 +11852,12 @@ export function App({
             : railBots.bots === null
               ? t(railBots.read === "failed" ? "bots.thread.loadError" : "bots.thread.loadingBots")
               : undefined;
-  /** A thread of the default members, Chief and Checker, opened as a tab (the Bots have no chat for
+  /** A thread of the default members, Chief and Verifier, opened as a tab (the Bots have no chat for
    * it yet: each is made when its first turn is sent). */
   function newThread(modalOrigin?: HTMLElement): void {
     if (typeof teamVaultId !== "string") return;
     const members = threadMembers(railBots.bots ?? [], teamVaultId).filter(
-      (member) => member.key === "chief" || member.key === "checker",
+      (member) => member.key === "chief" || member.key === "verifier",
     );
     const id = botThreads.create(members);
     if (id !== null) openThreadTab(id, modalOrigin);
@@ -12982,13 +13039,16 @@ export function App({
                   heal={homeVault ? healFor(homeVault.workspace_id) : null}
                   refreshKey={botRoutineRefreshKey}
                   write={writeScope && vaultApi ? { api: vaultApi, ...writeScope } : null}
+                  autoIds={autoIds}
+                  autoVault={vaultAutoOn(shellSnapshot, homeVault?.workspace_id)}
                   onWake={wakeBot}
                   onResume={resumeCard}
                   asking={askingSessions}
+                  awaitingStart={homeVault ? awaitingStart.get(homeVault.workspace_id) : undefined}
                   {...(cardLineApi && homeVault
                     ? {
-                        onStartCard: (card: KanbanCard, botId: string) =>
-                          startCardLine(homeVault.workspace_id, card, botId),
+                        onStartCard: (card: KanbanCard, botId: string, wake?: true) =>
+                          startCardLine(homeVault.workspace_id, card, botId, undefined, wake),
                         onReleaseCard: (card: KanbanCard) =>
                           releaseCard(homeVault.workspace_id, card),
                       }
@@ -13467,15 +13527,12 @@ export function App({
     </div>
   );
 
-  // The window-side Checker launcher, rendering nothing, in both returns below so a
+  // The window-side Verifier launcher, rendering nothing, in both returns below so a
   // view change keeps it: mounted only while the active vault is ordinary or protected
-  // (`lineScope`), the window is online and a Bot holds that vault's `checker` seat; Proactive
+  // (`lineScope`), the window is online and a Bot holds that vault's `verifier` seat; Proactive
   // VIKI's Off and Pause do not stop it (a second start path beside Start Bots' work, which
   // the Decision page states); reviews set while it is unmounted are checked by its first read
   // once it mounts again.
-  const autoSetting = shellSnapshot.settings?.effective["bots.auto_projects"];
-  // Stable while the setting is, so the runners' props do not change on every render.
-  const autoIds = useMemo(() => new Set(sharedIds(autoSetting)), [autoSetting]);
   // This vault's Bots work on their own: on unless `bots.manual_vaults` lists the vault, and off
   // while the vault, the settings or the list can't say (`vaultAutoOn`).
   const autoVault = vaultAutoOn(shellSnapshot, activeVault?.workspace_id);
@@ -13508,7 +13565,7 @@ export function App({
     botsAvailable &&
     profileLaunchApi &&
     online &&
-    checkerVaults.has(lineScope.workspaceId) ? (
+    verifierVaults.has(lineScope.workspaceId) ? (
       <CardCheckRunner
         key={`check-${lineScope.workspaceId}`}
         api={vaultApi}
@@ -13524,7 +13581,7 @@ export function App({
       />
     ) : null;
 
-  // The window-side card starter, mounted like the Checker launcher without the seat, and
+  // The window-side card starter, mounted like the Verifier launcher without the seat, and
   // only while some project, or this vault, is switched to Bots work on their own.
   const cardStartRunner =
     (autoIds.size > 0 || autoVault) &&
@@ -13547,6 +13604,8 @@ export function App({
         autoIds={autoIds}
         autoVault={autoVault}
         launch={launchCardStart}
+        // Kanban runs the same dry run while it is open, and the server answers one at a time.
+        onCheckStarts={view === "kanban" ? undefined : checkFirstStarts}
         awaitingStart={awaitingStart.get(lineScope.workspaceId)}
       />
     ) : null;

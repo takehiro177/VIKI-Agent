@@ -195,7 +195,7 @@ MSG_WORKER_AUTO_OFF = (
 
 Envelope = dict[str, Any]
 Subscriber = Callable[[Envelope], None]
-CloseReason = Literal["requested", "browser_gone"]
+CloseReason = Literal["requested", "browser_gone", "stalled"]
 DriverFactory = Callable[[Launch, Prefs, Callable[[Event], None]], AgentDriver]
 LaunchGuard = Callable[[str, Prefs], Awaitable[None]]
 StartedObserver = Callable[[SessionStarted], Awaitable[None]]
@@ -2261,6 +2261,7 @@ class SessionManager:
         self._active_vault_id = ""
         self._settling: Callable[[], None] = lambda: None
         self._retained: Callable[[str], bool] = lambda _session_id: False
+        self._between: Callable[[], bool] = lambda: False
         self._observer: Callable[[SessionActor, Envelope], None] | None = None
 
     @property
@@ -2366,11 +2367,14 @@ class SessionManager:
 
         self._settling = settling
 
-    def bind_retain(self, pred: Callable[[str], bool]) -> None:
+    def bind_retain(
+        self, pred: Callable[[str], bool], *, between: Callable[[], bool] = lambda: False
+    ) -> None:
         """Install the predicate, called with a session id at every check, that names the chats
         the last window leaves running: settle and close_unretained spare them, and hold waits
         while one is live. Until it is installed, no chat is retained."""
         self._retained = pred
+        self._between = between
 
     def bind_observer(self, observer: Callable[[SessionActor, Envelope], None]) -> None:
         """Install the observer every envelope of an actor made after this call is reported to,
@@ -2828,6 +2832,7 @@ class SessionManager:
         expected_turn_id: str | None = None,
         current: Callable[[], bool] | None = None,
         idle_only: bool = False,
+        reason: CloseReason = "requested",
     ) -> None:
         """Close a session and forget it: reopening it later reads its transcript afresh (the
         user may have continued it elsewhere in between). With `idle_only`, a session running a
@@ -2847,6 +2852,7 @@ class SessionManager:
         self._closing.add(actor)
         try:
             await actor.close(
+                reason,
                 expected_generation=expected_generation,
                 expected_turn_id=expected_turn_id,
                 current=current,
@@ -2881,8 +2887,8 @@ class SessionManager:
         )
 
     def retaining(self) -> bool:
-        """A live chat is retained (bind_retain): the last window's hold keeps the app for it."""
-        return any(self._retained(actor.session_id) for actor in self.live())
+        """Keep the bounded last-window hold through an authorized handoff between chats."""
+        return self._between() or any(self._retained(actor.session_id) for actor in self.live())
 
     def _unretained(self) -> list[SessionActor]:
         return [actor for actor in self.live() if not self._retained(actor.session_id)]

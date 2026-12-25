@@ -94,8 +94,8 @@ export const catalog = defineCatalog({
     "bots.thread.loadingSources": "Loading thread history…",
     "bots.thread.memberLimit":
       "This thread has 64 saved participants. Start a new thread to add another Bot; earlier chat references stay in this log.",
-    "bots.thread.checkerRequired":
-      "Work is ready for review. Select Checker and send a review request to finish the thread.",
+    "bots.thread.verifierRequired":
+      "Work is ready for review. Select Verifier and send a review request to finish the thread.",
     "bots.thread.noProgress":
       "Paused after two handoffs without new progress. Review the result and choose the next step.",
     "bots.thread.resetRequired":
@@ -138,12 +138,12 @@ export const catalog = defineCatalog({
     "bots.thread.working": "Working",
     "bots.thread.needsYou": "Needs your answer",
     "bots.thread.stopped": "Thread stopped. You can send another message when you are ready.",
-    "bots.thread.finished": "Checker reports PASS with criteria, artifact references and evidence.",
+    "bots.thread.finished": "Verifier reports PROVEN with evidence for each criterion.",
     "bots.thread.waiting": "Waiting for your message. The Bot did not request another handoff.",
     "bots.thread.noResult":
       "Paused: the Bot ended its turn twice without a result. Read its reply, then send a message to go on.",
-    "bots.thread.checkerFailed":
-      "Paused: Checker failed the work three times. Read its findings, then decide what happens next.",
+    "bots.thread.verifierFailed":
+      "Paused: Verifier failed the work three times. Read its findings, then decide what happens next.",
     "bots.thread.limit":
       "Paused after 24 Bot turns. Review the log and send a message to continue.",
     "bots.thread.failed":

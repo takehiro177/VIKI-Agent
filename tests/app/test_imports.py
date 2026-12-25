@@ -161,6 +161,32 @@ def test_portable_import_refuses_qualified_default_without_changing_local_settin
     assert settings.chat_defaults().model == "opus"
 
 
+def test_import_cannot_arm_a_code_project_or_install_its_proof_command() -> None:
+    service = ImportService(settings_specs=KEYS, current_settings=snapshot, patch=FakePatch())
+    project = "11111111-1111-4111-8111-111111111111"
+    result = service.preview(
+        "settings",
+        envelope(
+            {
+                "bots.proof_commands": json.dumps(
+                    {
+                        project: {
+                            "command": ["npm", "test"],
+                            "timeout_s": 120,
+                            "workflows": True,
+                        }
+                    }
+                ),
+                "bots.auto_projects": json.dumps([project]),
+            }
+        ),
+    )
+    assert result.executable_definitions == ({"key": "bots.proof_commands", "reason": "disabled"},)
+    assert [(row.key, row.action) for row in result.changes] == [
+        ("bots.auto_projects", "invalid_value")
+    ]
+
+
 def test_preview_flags_versions_duplicates_paths_and_executables() -> None:
     svc = service(current={"appearance.theme": "light"})  # non-default: differing means conflict
 

@@ -52,7 +52,7 @@ const FAILURE_COPY_ROWS: { codes: readonly string[]; text: string }[] = [
   },
   {
     codes: ["decoder_unavailable"],
-    text: "The image checker is not installed. Quit VIKI and run uv sync.",
+    text: "The image verifier is not installed. Quit VIKI and run uv sync.",
   },
   {
     codes: ["unavailable"],

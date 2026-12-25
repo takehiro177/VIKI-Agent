@@ -20,6 +20,9 @@ export interface NeedsYouItem {
   read: CardRead | null;
   /** Only a run for this exact handoff can supply a current verdict. */
   review?: ReturnType<typeof reviewAssessment>;
+  proofRequired?: boolean;
+  /** `publishedByOwner`: Approve closes this proof card. */
+  published?: boolean;
   reviewUnapproved?: boolean;
   /** The lane's Start control and refusal for a card waiting on its owner's first Start. */
   start?: ReactNode;
@@ -68,6 +71,8 @@ export interface KanbanNeedsYouProps {
   reading: boolean;
   canWrite: boolean;
   saving: boolean;
+  /** A Bot list refresh can block new actions while the last save remains reversible. */
+  awaitingRuns?: boolean;
   /** The one card ref mid its 10 s Undo window; that item's own controls stay disabled. */
   lockedRef: string | null;
   notice: KanbanNotice | null;
@@ -210,7 +215,8 @@ function readyToClose({ review, read, publishWaiting }: NeedsYouItem): boolean {
 function priority(item: NeedsYouItem): number {
   if (item.asking) return 0;
   if (item.card.status === "blocked") return 1;
-  if (item.stopped || item.review?.verdict === "FAIL" || item.review?.note) return 2;
+  const verdict = item.review?.verdict;
+  if (item.stopped || verdict === "FAIL" || verdict === "NOT PROVEN" || item.review?.note) return 2;
   return readyToClose(item) ? 4 : 3;
 }
 
@@ -219,7 +225,9 @@ function reviewReason({ review, read }: NeedsYouItem): string | null {
   if (review?.note === "missing") return t("kanban.needs.check_missing");
   if (review?.note === "no_worker") return t("kanban.needs.check_no_worker");
   if (review?.eligible === "fix") return t("kanban.needs.fix_eligible");
-  if (review?.verdict === "FAIL") return t("kanban.needs.check_failed");
+  if (review?.verdict === "PROVEN") return null;
+  if (review?.verdict === "FAIL" || review?.verdict === "NOT PROVEN")
+    return t("kanban.needs.check_failed");
   if (review?.eligible === "check") return t("kanban.needs.check_eligible");
   if (!review?.verdict) return t("kanban.needs.no_check");
   const body = read?.body;
@@ -237,7 +245,7 @@ export const SEND_ARM_MS = 600;
 /** The message-mode preview: text, Send (armed `SEND_ARM_MS` after mount, ignoring a double
  * click's second click) and Cancel (never delayed). The caller keys this by the draft's ref,
  * sha256 and text, so a new draft remounts it and re-arms. */
-function MessagePreview({
+export function MessagePreview({
   bot,
   text,
   disabled,
@@ -322,21 +330,31 @@ function NeedsYouArticle({
     extra,
   } = item;
   const isReview = card.status === "review";
+  const proofRequired =
+    !item.published &&
+    (item.proofRequired ||
+      item.review?.verdict === "PROVEN" ||
+      item.review?.verdict === "NOT PROVEN" ||
+      read?.body.verdict === "PROVEN" ||
+      read?.body.verdict === "NOT PROVEN");
   const needs = read?.body.needs ?? null;
   const hasOptions = !isReview && !stopped && needs !== null && needs.options.length > 0;
   const replyShown = !hasOptions || replyOpen;
   const question = stopped
     ? tf("kanban.needs.stopped_question", { bot: stopped.botName })
-    : needs?.question || (isReview ? t("kanban.needs.review_question") : "");
+    : needs?.question || (isReview && !proofRequired ? t("kanban.needs.review_question") : "");
   const missingQuestion =
     card.status === "blocked" && !stopped && !asking && !hasOptions && !question;
-  const hint = isReview
-    ? ownerBotName
-      ? tf("kanban.needs.review_hint", { bot: ownerBotName })
-      : t("kanban.needs.review_hint_plain")
-    : ownerBotName
-      ? tf("kanban.needs.reply_hint", { bot: ownerBotName })
-      : t("kanban.needs.reply_hint_plain");
+  const hint =
+    isReview && proofRequired
+      ? t("kanban.needs.proof_hint")
+      : isReview
+        ? ownerBotName
+          ? tf("kanban.needs.review_hint", { bot: ownerBotName })
+          : t("kanban.needs.review_hint_plain")
+        : ownerBotName
+          ? tf("kanban.needs.reply_hint", { bot: ownerBotName })
+          : t("kanban.needs.reply_hint_plain");
   const done = read?.body.done ?? null;
   const reason = item.reviewUnapproved
     ? t("kanban.needs.review_unapproved")
@@ -394,14 +412,16 @@ function NeedsYouArticle({
           </div>
         ) : (
           <>
-            <button
-              type="button"
-              className={reason ? "btn alt sm" : "btn go sm"}
-              disabled={disabled}
-              onClick={() => onAnswer(item, { kind: "approve" })}
-            >
-              {t("kanban.needs.approve")}
-            </button>
+            {proofRequired ? null : (
+              <button
+                type="button"
+                className={reason ? "btn alt sm" : "btn go sm"}
+                disabled={disabled}
+                onClick={() => onAnswer(item, { kind: "approve" })}
+              >
+                {t("kanban.needs.approve")}
+              </button>
+            )}
             {showRequest ? (
               <button
                 type="button"
@@ -594,8 +614,10 @@ function NeedsYouArticle({
         {done ? (
           <span>{tf("kanban.card.done_of", { done: done.done, total: done.total })}</span>
         ) : null}
-        {item.review?.verdict === "PASS" ? <span>{t("kanban.card.checker_pass")}</span> : null}
-        {item.review?.verdict === "FAIL" ? <span>{t("kanban.card.checker_fail")}</span> : null}
+        {item.review?.verdict === "PASS" ? <span>{t("kanban.card.verifier_pass")}</span> : null}
+        {item.review?.verdict === "FAIL" ? <span>{t("kanban.card.verifier_fail")}</span> : null}
+        {item.review?.verdict === "PROVEN" ? <span>{t("kanban.card.proven")}</span> : null}
+        {item.review?.verdict === "NOT PROVEN" ? <span>{t("kanban.card.unproven")}</span> : null}
         {publishWaiting ? <span>{t("kanban.card.publish_waiting")}</span> : null}
         <button type="button" className="btn txt sm" onClick={() => onOpenNote(card.ref)}>
           {t("kanban.needs.open")}
@@ -626,7 +648,7 @@ function NeedsYouArticle({
                 <summary>{t("kanban.needs.details")}</summary>
                 {read.body.criteria ? <p>{read.body.criteria}</p> : null}
                 {read.body.findings ? <p>{read.body.findings}</p> : null}
-                {read.body.verdict && !item.review?.verdict ? (
+                {read.body.verdict && read.body.verdict !== item.review?.verdict ? (
                   <p>{tf("kanban.needs.unlinked", { verdict: read.body.verdict })}</p>
                 ) : null}
               </details>
@@ -669,6 +691,7 @@ export function KanbanNeedsYou({
   reading,
   canWrite,
   saving,
+  awaitingRuns = false,
   lockedRef,
   notice,
   message,
@@ -705,7 +728,7 @@ export function KanbanNeedsYou({
       <NeedsYouArticle
         key={item.card.ref}
         item={item}
-        disabled={saving || item.card.ref === lockedRef}
+        disabled={saving || awaitingRuns || item.card.ref === lockedRef}
         canWrite={canWrite}
         reading={reading}
         message={message}

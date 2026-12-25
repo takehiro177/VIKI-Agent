@@ -45,7 +45,7 @@ _NON_OWNER_PREFIXES = (
     "Kanban: another seat handed you a card.",
     "Kanban: the cards your card waited for are ready.",
     "A Kanban card is ready for review.",
-    "Kanban: Checker failed a card you set to review.",
+    "Kanban: Verifier failed a card you set to review.",
     "Kanban: a card is stuck, and VIKI Agent gives it to you as Ops.",
 )
 

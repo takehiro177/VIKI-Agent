@@ -11,6 +11,7 @@ returns.
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
+from dataclasses import replace
 from datetime import datetime
 
 from viki_agent.automation.card_body import CardFacts, parse_card_body
@@ -23,11 +24,20 @@ CARD_READS = 4
 
 
 class CardReads:
-    def __init__(self, note_source: Callable[[str, str], str]) -> None:
+    def __init__(
+        self,
+        note_source: Callable[[str, str], str],
+        verdict: Callable[[str, str, str], str | None] | None = None,
+    ) -> None:
         """`note_source(scope, ref)` is the card's whole text; it may raise."""
         self._note_source = note_source
+        self._verdict = verdict
         self._scope: str | None = None
         self._memo: dict[str, tuple[datetime, CardFacts | None]] = {}
+
+    def invalidate(self) -> None:
+        """A claim can change the server's verdict without changing the file time."""
+        self._memo.clear()
 
     def due(self, scope: str, cards: Sequence[Card]) -> tuple[tuple[str, datetime], ...]:
         """The `(ref, changed)` of the waiting cards to read now: those whose memo stamp differs
@@ -56,7 +66,10 @@ class CardReads:
         found: dict[str, tuple[datetime, CardFacts | None]] = {}
         for ref, changed in due:
             try:
-                facts = parse_card_body(self._note_source(scope, ref))
+                source = self._note_source(scope, ref)
+                facts = parse_card_body(source)
+                if self._verdict is not None:
+                    facts = replace(facts, verdict=self._verdict(scope, ref, source))
             except Exception:  # whatever failed, the card is tried again when it changes
                 facts = None
             found[ref] = (changed, facts)

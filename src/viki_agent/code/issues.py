@@ -65,8 +65,9 @@ _ENV = {
     "NO_COLOR": "1",
     "GH_HOST": "github.com",
 }
-# The environment keys that name the repository `gh`'s own Git reads (`GhCli.output`).
-_GIT_PINS = frozenset({"GIT_DIR", "GIT_WORK_TREE"})
+# The environment keys that name the repository `gh`'s own Git reads (`GhCli.output`), and the
+# one that keeps replace refs out of what it reads.
+_GIT_PINS = frozenset({"GIT_DIR", "GIT_WORK_TREE", "GIT_NO_REPLACE_OBJECTS"})
 _UPDATED = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]{1,9})?Z")
 _STATE = re.compile(r"[A-Z_]{1,16}")
 _ISSUE_URL = re.compile(
@@ -246,6 +247,7 @@ class GhCli:
             env = {key: value for key, value in env.items() if key.upper() not in _GIT_PINS}
             env["GIT_DIR"] = str(git_dir)
             env["GIT_WORK_TREE"] = str(cwd)
+            env["GIT_NO_REPLACE_OBJECTS"] = "1"
         try:
             done = self._run([str(program), *args], cwd=cwd, timeout=GH_TIMEOUT_S, env=env)
         except OSError:

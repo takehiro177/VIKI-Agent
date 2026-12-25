@@ -14,7 +14,7 @@ the floating launcher shows why an item came up and what you can do next.
 Use [What VIKI may do](#what-viki-may-do) to decide which actions need your approval.
 
 [Kanban](bots.md#a-team-using-kanban) has separate controls. Turning off
-**Proactive VIKI** leaves automatic card starts, checks, repairs and draft pull requests
+**Proactive VIKI** leaves automatic card starts, checks, repairs and landing
 under their own settings.
 
 ## Turning it on
@@ -22,7 +22,7 @@ under their own settings.
 Select the **Decision** icon in the left sidebar. The page opens with the **Proactive VIKI** card:
 
 - **While it’s off**, Decision skips its checks and starts. Kanban can still start eligible
-  cards and run Checker. Choose **Turn proactive VIKI on** to start Decision.
+  cards and run Verifier. Choose **Turn proactive VIKI on** to start Decision.
   The launcher chat works either way.
 - **Once it's on:** the card shows its switch and the status line the launcher shows. It offers
   **Pause for 1 hour**, **Pause until tomorrow** (**Resume** once paused) and **Focus for 1 hour**
@@ -347,7 +347,7 @@ The other lines, in the order the row lists them:
   stays listed until you close it.
 - **Plan windows:** a Claude plan window at 80 % or more, with its reset time.
 - **Cards:** blocked and review cards. A blocked card shows the first line of its question ("Asks
-  you"); a card in review shows the checker's last verdict ("Checker: PASS" or "Checker: FAIL"),
+  you"); a card in review shows the verifier's last verdict ("Verifier: PROVEN" or "Verifier: NOT PROVEN"),
   or "Needs you" when it has none, even if the card still holds an answered question. Both show
   the card's Done when progress ("Done 4 of 6"). VIKI reads a card's text again only when the
   card changes, at most 4 cards at each check.
@@ -834,21 +834,19 @@ none of its own while one is open, so one stays free for yours.
   app window.
 
 Under Decision, VIKI starts a Bot only through its own tested routine, under **Start Bots'
-work**. Outside Decision, the [card starter](security.md#the-card-starter) can run two cards at
-once, and the [Checker launcher](security.md#the-checker-launcher) starts the Checker on a card
-set to review and the card's Bot after a FAIL. A vault card waits for your first **Start**,
-even if a chat or a Bot wrote it. A run from a routine you turned on, or from Decision, counts
-as that Start. Ops, checks and fixes need that approval too, unless the card already has a
-project worktree to use. In projects with **Bots work on their own** enabled, VIKI can also
-[push the checked commit and open a draft pull request](security.md#pull-request-writes-from-the-window).
-You decide when to merge.
+work**. Kanban runs separately on the server. It can run two cards at once, hands each finished
+result to the Verifier and returns failed proof to the author. See [The card
+starter](security.md#the-card-starter) and [The Verifier launcher](security.md#the-verifier-launcher).
+A vault card waits for your first **Start**, even if a chat or a Bot wrote it. A run from a
+routine you turned on, or from Decision, counts as that Start. In projects with **Bots work on
+their own** enabled and a proof command saved, VIKI can also
+[push, merge and check the proven commit](bots.md#prove-and-merge).
 
-**Stop all** interrupts cards that started automatically and holds new automatic card
-starts and publication for one check interval. Both also wait while Claude plan usage
-is at or above your threshold or you've reached your plan limit. After a restart,
-automatic card starts wait for Claude Code's first plan usage report and automatic
-publication needs a new check. Quiet hours leave automatic card starts enabled.
-The project switch controls code cards. Eligible vaults honor earlier opt-outs for vault cards.
+**Stop all** interrupts cards that started automatically and holds new card starts and landing for
+one check interval. Starts also wait while Claude plan usage is at or above your threshold or
+you've reached your plan limit. After a restart, one eligible card may start first to get Claude
+Code's first plan usage report. Quiet hours leave automatic card starts enabled. The project
+switch controls code cards. Eligible vaults honor earlier opt-outs for vault cards.
 
 Apart from the notice of a Bot whose delivery you turned on, VIKI does not message other chats or people or send
 to your phone.
@@ -1152,7 +1150,7 @@ already raised.
 ### Run my saved checks
 
 This setting controls checks that Decision can start when a project moves to a new commit.
-For a Kanban card, [Checker](security.md#the-checker-launcher) checks the requirements
+For a Kanban card, [Verifier](security.md#the-verifier-launcher) checks the requirements
 in a separate chat.
 
 **Run my saved checks** picks **Off**, **Ask first** (the default) or **Allowed**. When

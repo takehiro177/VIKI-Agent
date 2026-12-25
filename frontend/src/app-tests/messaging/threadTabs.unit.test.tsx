@@ -840,7 +840,7 @@ test("a thread row in the Bots section opens the thread's tab and shows its pane
   expectNoChatSink(sinks);
 });
 
-test("New shared thread creates a thread with Chief and Checker and opens its tab", async () => {
+test("New shared thread creates a thread with Chief and Verifier and opens its tab", async () => {
   const clients = threadClients("Plan the launch");
   const sinks = await mount(clients.props);
   const trigger = screen.getByRole("button", { name: "Add or manage Bots" });
@@ -856,7 +856,7 @@ test("New shared thread creates a thread with Chief and Checker and opens its ta
   expect(tabLabel(TAB)).toBe(`# ${t("bots.thread.untitled")}`);
   expect(threadBoxes()).toHaveLength(1);
   const saved = clients.bots.saveGroup.mock.calls.find((call) => call[1] === minted);
-  expect(saved?.[3].members.map((member) => member.key)).toEqual(["chief", "checker"]);
+  expect(saved?.[3].members.map((member) => member.key)).toEqual(["chief", "verifier"]);
   expectNoChatSink(sinks, { also: [minted] });
 });
 

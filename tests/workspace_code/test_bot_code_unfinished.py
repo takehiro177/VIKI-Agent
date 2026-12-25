@@ -34,9 +34,9 @@ def _owners(copies: Copies, target: str) -> tuple[list[str], _Make]:
     if target != "thread":
         session_id = copies.prepare(copies.chat if target == "main" else None)
         return [session_id], _Make(copies.bot_id, copies.folder, session_id, None)
-    main, checker = (copies.bot_id, copies.pid), copies.other_bot(copies.folder)
-    members = [copies.prepare(bot=main), copies.prepare(bot=checker)]
-    thread_id = copies.thread([(main, members[0]), (checker, members[1])])
+    main, verifier = (copies.bot_id, copies.pid), copies.other_bot(copies.folder)
+    members = [copies.prepare(bot=main), copies.prepare(bot=verifier)]
+    thread_id = copies.thread([(main, members[0]), (verifier, members[1])])
     return members, _Make(copies.bot_id, copies.folder, None, thread_id)
 
 

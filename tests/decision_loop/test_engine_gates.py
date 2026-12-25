@@ -676,6 +676,19 @@ async def test_starts_held_is_true_with_no_plan_reading_yet(rig: Rig, brake: str
     assert rig.engine.starts_held() is True
 
 
+async def test_first_card_probe_defers_to_stop_all_and_known_plan_limits(rig: Rig) -> None:
+    rig.reading = None
+    assert rig.engine.starts_held()
+    assert not rig.engine.starts_held(probe=True)
+    rig.reading = plan_reading(use=0.99, reset=at_wall(3600))
+    assert rig.engine.starts_held(probe=True)
+    assert not rig.engine.landing_held()
+    rig.reading = None
+    rig.engine.note_stop_all()
+    assert rig.engine.starts_held(probe=True)
+    assert rig.engine.landing_held()
+
+
 async def test_starts_held_is_true_when_the_settings_cannot_be_read(
     rig: Rig, monkeypatch: pytest.MonkeyPatch
 ) -> None:

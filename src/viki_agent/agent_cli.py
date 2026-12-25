@@ -78,6 +78,10 @@ _FIX_BY_CODE = {
         "--permission-mode default, manual, acceptEdits, auto, plan or inherit; a name up to "
         "128 bytes, a purpose up to 2048."
     ),
+    "bot_creation_in_window": (
+        "For read-only settings, the owner needs the recovery instructions in Settings first. "
+        "Ask the owner to choose New Bot on the Bots page."
+    ),
     "needs_key": (
         "A chat can give no keys: remove them from the MCP servers. Keys stay in Claude Code."
     ),

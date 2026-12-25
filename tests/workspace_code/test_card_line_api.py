@@ -73,6 +73,7 @@ def _bodies() -> dict[str, dict[str, Any]]:
             "head_oid": OID,
             "title": "Fix login",
         },
+        "let-it-land": {"run_id": str(uuid.uuid4()), "head_oid": OID, "reason": "github"},
         "release": {"ref": REF},
         "check": {"cards": [{"ref": REF, "bot_id": str(uuid.uuid4()), "auto": False}]},
         "unclaim": {"ref": REF, "session_id": str(uuid.uuid4())},
@@ -353,8 +354,16 @@ def test_the_ops_route_claims_with_201_and_refuses_with_fixed_words(
 
     class Recorded(CardLine):
         async def hand_to_ops(
-            self, vault_id: str, ref: str, bot_id: str, session_id: str, ops_key: str
+            self,
+            vault_id: str,
+            ref: str,
+            bot_id: str,
+            session_id: str,
+            ops_key: str,
+            *,
+            chief: bool = False,
         ) -> dict[str, str]:
+            assert not chief
             calls.append((vault_id, ref, bot_id, session_id, ops_key))
             if (code := refusals.get(ops_key[0])) is not None:
                 raise CodeError(code)
@@ -714,7 +723,7 @@ def _plain_card_app(tmp_path: Path) -> tuple[Built, str]:
 def test_a_chat_created_bots_first_vault_card_waits_for_the_owners_start(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(DecisionLoopEngine, "starts_held", lambda self: False)
+    monkeypatch.setattr(DecisionLoopEngine, "starts_held", lambda self, **_: False)
     monkeypatch.setattr(ProfileLaunchService, "launch_check", lambda *args, **kwargs: None)
     built, vault_id = _plain_card_app(tmp_path)
     profile_id = str(uuid.uuid4())

@@ -17,7 +17,7 @@ from viki_agent.workspaces import WorkspaceError, WorkspaceService
 
 MAX_THREADS = 20
 MAX_BODY = 65536
-SEATS = {"chief", "ops", "checker", "research", "writer", "desk"}
+SEATS = {"chief", "ops", "verifier", "research", "writer", "desk"}
 
 
 def _keys(value: object, keys: set[str]) -> dict[str, Any]:
@@ -53,6 +53,21 @@ def thread_state(value: object) -> dict[str, Any]:
         raise BotError("invalid_input")
     if not isinstance(messages, list) or len(messages) > 200:
         raise BotError("invalid_input")
+    # Older threads used the seat name as both a member key and a message reference.
+    # Normalize both before uniqueness and referential checks, without mutating the input.
+    members = [
+        {**item, "key": "verifier"}
+        if isinstance(item, dict) and item.get("key") == "checker"
+        else item
+        for item in members
+    ]
+    messages = [
+        {**item, "member_key": "verifier"}
+        if isinstance(item, dict) and item.get("member_key") == "checker"
+        else item
+        for item in messages
+    ]
+    raw = {**raw, "members": members, "messages": messages}
     known: set[str] = set()
     session_ids: set[str] = set()
     for value in members:

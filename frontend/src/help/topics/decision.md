@@ -6,7 +6,7 @@ When you turn on Proactive VIKI, the Decision Engine can suggest a next step in 
 
 The page opens with the **Proactive VIKI** card and **How VIKI works**, then groups its controls under **What VIKI notices**, **How VIKI decides**, **How VIKI tells you** and **Work VIKI can start**, with **History and learning** last. While settings can't change, one notice under the page title says so.
 
-Open **Decision** in the left sidebar and select **Turn proactive VIKI on**. Until then Decision does not check for work or start it. You can still chat with VIKI in the launcher. Once it's on, the card shows its switch and the launcher's status line. The card also has **Pause for 1 hour**, **Pause until tomorrow** (**Resume** once paused) and **Focus for 1 hour** (**End focus** once on). The launcher's own menu repeats them alongside **Open Decision**. Pause stops Decision's checks and starts. Focus holds nudges and alerts while Decision keeps watching. Kanban runs separately. Even with Decision off or paused, Kanban can start eligible cards, run Checker and send failed checks back to the worker.
+Open **Decision** in the left sidebar and select **Turn proactive VIKI on**. Until then Decision does not check for work or start it. You can still chat with VIKI in the launcher. Once it's on, the card shows its switch and the launcher's status line. The card also has **Pause for 1 hour**, **Pause until tomorrow** (**Resume** once paused) and **Focus for 1 hour** (**End focus** once on). The launcher's own menu repeats them alongside **Open Decision**. Pause stops Decision's checks and starts. Focus holds nudges and alerts while Decision keeps watching. Kanban runs separately. Even with Decision off or paused, Kanban can start eligible cards, run Verifier and send failed checks back to the worker.
 
 **How VIKI works** sits under the card. Its steps are **Notices**, **Decides**, **Tells you** and **Starts work, if you allow**, then Learns and Your data; each opens its settings.
 
@@ -77,7 +77,7 @@ The row **What VIKI sees** shows counts and only the lines that need you, each w
 - Chats that wait on you, failed, stalled, rerunning a failing command, finished unopened or are nearly full
 - Terminals that wait for input or failed
 - Plan windows at 80 % or more
-- Blocked or review cards (with the card's question and the checker's verdict)
+- Blocked or review cards (with the card's question and the verifier's verdict)
 - Failed checks and overdue tasks
 - Worktrees with a conflict, changes left uncommitted for 2 hours or 10 or more commits behind
 

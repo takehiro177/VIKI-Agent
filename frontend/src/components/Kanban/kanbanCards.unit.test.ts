@@ -542,11 +542,12 @@ describe("kanbanBodyRefs", () => {
       "kanban/w2.md",
       "kanban/t1.md",
       "kanban/t2.md",
+      "kanban/d.md",
     ]);
   });
 
   it(`caps at ${KANBAN_BODY_CAP}, keeping priority order`, () => {
-    const todoRefs = Array.from({ length: 50 }, (_, i) => `kanban/t${i}.md`);
+    const todoRefs = Array.from({ length: KANBAN_BODY_CAP + 2 }, (_, i) => `kanban/t${i}.md`);
     const entries = todoRefs.map((ref) => item(ref, {}, { status: "todo" }));
     const listing = listingOf(todoRefs);
     const lanes = kanbanLanes(listing, new Map(entries.map((e) => [e.ref, e])), NOW);
@@ -1010,10 +1011,10 @@ describe("kanbanStopped", () => {
 });
 
 describe("needsYouSet", () => {
-  const checker = bot("c", "pc", "Checker");
+  const verifier = bot("c", "pc", "Verifier");
   const live = (ref: string, kind: BotCardRun["kind"]): [string, CardRunView] => [
     ref,
-    { bot: checker, run: run(ref, { kind, state: "live", ended_at: null }) },
+    { bot: verifier, run: run(ref, { kind, state: "live", ended_at: null }) },
   ];
   const lanesOf = (statuses: Record<string, string>, over: Partial<KanbanListing> = {}) => {
     const entries = Object.entries(statuses).map(([ref, status]) => item(ref, {}, { status }));
@@ -1027,6 +1028,88 @@ describe("needsYouSet", () => {
     };
   };
   const refs = (cards: KanbanCard[]) => cards.map((c) => c.ref);
+
+  it("keeps the 49th review and done card eligible for a proof read", () => {
+    const cards = Object.fromEntries(
+      Array.from({ length: 50 }, (_, i) => [`kanban/review${i}.md`, "review"]),
+    );
+    cards["kanban/last.md"] = "done";
+    const { listing, lanes } = lanesOf(cards);
+    const refs = kanbanBodyRefs(lanes, listing);
+    expect(refs).toContain("kanban/last.md");
+    expect(refs).toHaveLength(51);
+  });
+
+  it("surfaces a held verdict at 24 hours and waits for a working Chief unless permission is pending", () => {
+    const ref = "kanban/check.md";
+    const blocked = "kanban/question.md";
+    const { listing, lanes } = lanesOf({ [ref]: "review", [blocked]: "blocked" });
+    const key = "a".repeat(64);
+    const chief: CardRunView = {
+      bot: bot("i", "pi", "Chief"),
+      run: run(blocked, {
+        state: "live",
+        ended_at: null,
+        session_id: "chief",
+        auto_kind: "chief",
+      }),
+    };
+    const held: CardRunView = {
+      bot: verifier,
+      run: run(ref, {
+        kind: "check",
+        verdict: "PROVEN",
+        review_key: key,
+        proof_key: key,
+        check_context: key,
+        head_oid: "d".repeat(40),
+        landing: "dependency",
+        landing_at: new Date(NOW).toISOString(),
+      }),
+    };
+    const bodies = new Map<string, CardRead>([
+      [
+        ref,
+        {
+          source: "test",
+          sha256: key,
+          proofKey: key,
+          checkContext: key,
+          reviewKey: key,
+          body: { what: null, now: null, needs: null, done: null, verdict: "PROVEN" },
+        },
+      ],
+    ]);
+    const runs = new Map([
+      [ref, held],
+      [blocked, chief],
+    ]);
+    const early = needsYouSet(
+      lanes,
+      listing,
+      runs,
+      undefined,
+      new Set(["chief"]),
+      bodies,
+      undefined,
+      NOW,
+    );
+    expect(early.cards).toEqual([]);
+    expect(refs(early.held)).toEqual([ref]);
+    expect(refs(early.asking)).toEqual([blocked]);
+    const due = needsYouSet(
+      lanes,
+      listing,
+      runs,
+      undefined,
+      undefined,
+      bodies,
+      undefined,
+      NOW + 86_400_000,
+    );
+    expect(refs(due.cards)).toEqual([ref]);
+    expect(refs(due.held)).toEqual([blocked]);
+  });
 
   it("holds a review card whose newest run is a live check or a live fix", () => {
     const { listing, lanes } = lanesOf({
@@ -1048,7 +1131,7 @@ describe("needsYouSet", () => {
       "kanban/none.md": "review",
     });
     const runs = new Map<string, CardRunView>([
-      ["kanban/ended.md", { bot: checker, run: run("kanban/ended.md", { kind: "check" }) }],
+      ["kanban/ended.md", { bot: verifier, run: run("kanban/ended.md", { kind: "check" }) }],
       live("kanban/task.md", "task"),
     ]);
     const set = needsYouSet(lanes, listing, runs);
@@ -1070,7 +1153,7 @@ describe("needsYouSet", () => {
       { modified: new Map([["kanban/s.md", (NOW - 2 * H) / 1000 - 60]]) },
     );
     const runs = new Map<string, CardRunView>([
-      ["kanban/s.md", { bot: checker, run: run("kanban/s.md", { ended_at: endedAt }) }],
+      ["kanban/s.md", { bot: verifier, run: run("kanban/s.md", { ended_at: endedAt }) }],
     ]);
     const set = needsYouSet(lanes, listing, runs);
     expect(refs(set.stopped)).toEqual(["kanban/s.md"]);
@@ -1092,7 +1175,7 @@ describe("needsYouSet", () => {
     const runs = new Map<string, CardRunView>(
       ["kanban/h.md", "kanban/t.md"].map((ref) => [
         ref,
-        { bot: checker, run: run(ref, { ended_at: endedAt }) },
+        { bot: verifier, run: run(ref, { ended_at: endedAt }) },
       ]),
     );
     const handed: CardRead = {
@@ -1116,7 +1199,7 @@ describe("needsYouSet", () => {
     ): [string, CardRunView] => [
       ref,
       {
-        bot: checker,
+        bot: verifier,
         run: run(ref, {
           kind,
           state: "live",
@@ -1168,7 +1251,7 @@ describe("needsYouSet", () => {
         [
           "kanban/e.md",
           {
-            bot: checker,
+            bot: verifier,
             run: run("kanban/e.md", { ended_at: endedAt, session_id: S1 }),
           },
         ],

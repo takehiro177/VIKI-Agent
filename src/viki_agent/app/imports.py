@@ -41,14 +41,21 @@ FORMAT_VERSION = 1
 # is that rule applied to the one read path that would otherwise bound only bytes.
 MAX_UNBOUNDED_ROWS = 50
 # Names a hostile/future payload might use to smuggle behaviour; never applied, only flagged.
-_EXECUTABLE_NAMES = {"routines", "profiles", "hooks"}
+_EXECUTABLE_NAMES = {"routines", "profiles", "hooks", "bots.proof_commands"}
 # A structure nested deeper than this is itself suspicious and is flagged rather than walked:
 # recursing to the caller's own depth would risk a RecursionError this far into a request.
 _MAX_EXECUTABLE_DEPTH = 50
 
 
 # Keys only this machine's own Settings pages set (`_normalised`).
-_LOCAL_ONLY = frozenset({"chat.other_sign_in", "chat.claude_accounts", "chat.claude_account_picks"})
+_LOCAL_ONLY = frozenset(
+    {
+        "bots.auto_projects",
+        "chat.other_sign_in",
+        "chat.claude_accounts",
+        "chat.claude_account_picks",
+    }
+)
 
 
 class ImportServiceError(RuntimeError):

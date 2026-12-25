@@ -5,9 +5,9 @@ import { NOT_STARTED, type TeamLive } from "./botStatus";
 import { DeskHead, SeatDesk } from "./SeatDesk";
 import { TEAM, type TeamSeat } from "./team";
 
-const live = { online: true, checker: "listed" } as unknown as TeamLive;
+const live = { online: true, verifier: "listed" } as unknown as TeamLive;
 const chief = TEAM[0] as TeamSeat;
-const checker = TEAM.find((row) => row.seat === "checker") as TeamSeat;
+const verifier = TEAM.find((row) => row.seat === "verifier") as TeamSeat;
 
 afterEach(cleanup);
 
@@ -90,12 +90,12 @@ describe("SeatDesk", () => {
     expect(screen.getByText("Read the job")).toBeTruthy();
     expect(document.querySelector("pre.bots-job")?.textContent).toBe(chief.starter?.instructions);
   });
-  it("checker texts", () => {
-    desk({ seat: checker });
-    expect(screen.getByText("Quality gate")).toBeTruthy();
+  it("verifier texts", () => {
+    desk({ seat: verifier });
+    expect(screen.getByText("Independent proof")).toBeTruthy();
 
     expect(document.querySelector("pre.bots-job")?.textContent).toContain(
-      "independent quality gate",
+      "Done when: every item has a verdict with its evidence or the exact gap.",
     );
     expect(screen.getByRole("button", { name: "Open conversation" })).toBeTruthy();
   });

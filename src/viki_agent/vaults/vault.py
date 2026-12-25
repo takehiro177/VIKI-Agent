@@ -745,6 +745,10 @@ class VaultService:
     def read(self, workspace_id: str, ref: str) -> Note:
         return self._read_root(self._root(workspace_id), ref)
 
+    def read_stamped(self, workspace_id: str, ref: str) -> tuple[Note, float]:
+        """Read the bytes and file time from the same admitted note handle."""
+        return self._read_stamped(self._root(workspace_id), ref)
+
     def _read_root(self, root: CanonicalRoot, ref: str) -> Note:
         return self._read_stamped(root, ref)[0]
 

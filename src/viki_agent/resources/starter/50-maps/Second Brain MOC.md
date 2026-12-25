@@ -41,7 +41,7 @@ How this vault is organized, and how its agents and skills keep it maintained.
 - curator — reconciles and refreshes the vault.
 - connector — discovers and adds links between notes.
 - researcher — fetches and ingests external sources.
-- checker — checks a card against its Done-when list; reads only.
+- verifier — checks a card against its Done-when list; reads only.
 
 ## Core notes
 - none yet

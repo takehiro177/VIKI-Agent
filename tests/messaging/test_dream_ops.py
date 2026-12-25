@@ -394,7 +394,7 @@ def test_excerpt_lines_leave_out_tool_results_and_other_turns() -> None:
         ("Kanban: another seat handed you a card. Load /kanban", {}),
         ("Kanban: the cards your card waited for are ready. Load /kanban", {}),
         ("A Kanban card is ready for review. The next line names it as a JSON string.", {}),
-        ("Kanban: Checker failed a card you set to review. Load /kanban", {}),
+        ("Kanban: Verifier failed a card you set to review. Load /kanban", {}),
         ("Kanban: a card is stuck, and VIKI Agent gives it to you as Ops. Trouble: idle", {}),
     ],
 )
@@ -453,7 +453,7 @@ def test_a_card_start_cannot_supply_evidence_for_an_owner_fact(tmp_path: Path) -
     quote = "The owner prefers tea"
     first = (
         "Kanban: you start a card. Load /kanban, then work the card named on the next line, a "
-        "JSON string. It has no project: work in this vault. No Checker Bot is seated here: ask "
+        "JSON string. It has no project: work in this vault. No Verifier Bot is seated here: ask "
         f'for the check as /kanban says when none is.\n"kanban/{quote}.md"'
     )
     excerpt = _read_turn(tmp_path, _episode(1, kind="task"), [first, "Continue the card."])

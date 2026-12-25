@@ -53,6 +53,7 @@ _STATUS = {
             "ungranted",
             "card_line",
             "auto_held",
+            "self_check",
             "auto_unapproved",
         ),
         409,
@@ -222,6 +223,9 @@ def bot_routes(
     chat_status: Callable[[dict[str, Any]], Awaitable[dict[str, Any]]],
     busy: Callable[[str], bool],
     scheduler_status: Callable[[], dict[str, Any]],
+    card_runner: Callable[[], bool] = lambda: False,
+    kanban_runs: Callable[[], list[dict[str, Any]]] = list,
+    kanban_waiting: Callable[[], list[dict[str, str]]] = list,  # memory only, never blocks
     delivery_status: Callable[[dict[str, Any]], dict[str, Any]],
     set_delivery: Callable[[str, int, bool], Awaitable[dict[str, Any]]],
     revoke: Callable[[str], None],
@@ -310,10 +314,15 @@ def bot_routes(
                 rows = await storage_call(service.list)
                 scheduler = await storage_call(scheduler_status)
                 projects = await storage_call(service.projects)
+                kanban = await storage_call(kanban_runs) if card_runner() else []
+                waiting = kanban_waiting() if card_runner() else []
                 return _response(
                     {
                         "bots": [decorate(row) for row in rows],
                         "scheduler": scheduler,
+                        **({"card_runner": True} if card_runner() else {}),
+                        **({"kanban_runs": kanban} if kanban else {}),
+                        **({"kanban_waiting": waiting} if waiting else {}),
                         "projects": projects,
                     },
                     budget=MAX_LIST_RESPONSE,

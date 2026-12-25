@@ -1,9 +1,14 @@
+import { CardLineApiError } from "../../clients/code/cardLineApi";
 import type { BotRow } from "../../clients/messaging/botsApi";
 import { en, type Key } from "../../i18n";
 import { t, tf } from "../../i18n/t";
 import { teamRoster } from "../Bots/team";
 import { visibleText } from "../Cards/visibleText";
+import type { KanbanViewProps } from "./KanbanView";
 import { type CardAnswer, ownerLineText } from "./kanbanBody";
+import { kanbanLanes } from "./kanbanCards";
+import type { UseCardAnswerOptions } from "./useCardAnswer";
+import type { UseKanbanReadResult } from "./useKanbanRead";
 
 /** Ref and decide-option-label cap, in code points (/kanban asks for ~60-character titles). */
 export const CARD_TEXT_CAP = 200;
@@ -35,13 +40,13 @@ export const CARD_TEXT_CAP = 200;
  * `handoffThreadMessage`, `waitOverThreadMessage`, `checkThreadMessage` and `fixThreadMessage` are
  * the other such places: the owner never reads one of them before it is sent. A busy Bot's new task thread, a stopped card's Resume and a code card's Start are sent
  * unread by the owner's own choice (2026-11-28); the
- * window-side Checker launcher's claimed check and fix starts (section 4) are sent unread the
+ * window-side Verifier launcher's claimed check and fix starts (section 4) are sent unread the
  * same way, bounded instead by its own per-key and per-card caps. Each keeps the same cap and
  * hidden-character refusals, and keeps the ref alone on its own line so it still never shares a
  * line with template text.
  *
  * The first line of the wake, resume and start texts ends with a fixed catalog sentence pointing to
- * /kanban for how to ask for the check (`seated`: a Bot holds the Checker seat, see `checkerSeated`), so it carries no
+ * /kanban for how to ask for the check (`seated`: a Bot holds the Verifier seat, see `verifierSeated`), so it carries no
  * Bot-written text either.
  */
 export function cardMessage(ref: string, answer: CardAnswer, date: string): string | null {
@@ -58,7 +63,7 @@ export function cardMessage(ref: string, answer: CardAnswer, date: string): stri
   return visibleText(text).hidden ? null : text;
 }
 
-/** The eight troubles a stopped or stalled card can have; each has a `kanban.ops.<trouble>`
+/** The troubles a stopped or stalled card can have; each has a `kanban.ops.<trouble>`
  * sentence that `opsThreadMessage` puts in the Ops Bot's instruction line. */
 export type Trouble =
   | "stalled"
@@ -67,6 +72,9 @@ export type Trouble =
   | "spent"
   | "seat_locked"
   | "check_capped"
+  | "question"
+  | "unproven"
+  | "no_predicate"
   | "check_missing"
   | "unread";
 
@@ -99,17 +107,17 @@ export function cardLineWords(error: unknown): string {
   return t("kanban.refusal.other");
 }
 
-/** True when a Bot of this workspace holds the Checker seat. */
-export function checkerSeated(bots: readonly BotRow[], workspaceId: string): boolean {
+/** True when a Bot of this workspace holds the Verifier seat. */
+export function verifierSeated(bots: readonly BotRow[], workspaceId: string): boolean {
   return teamRoster(bots, workspaceId).seats.some(
-    (s) => s.seat.seat === "checker" && s.bot !== null,
+    (s) => s.seat.seat === "verifier" && s.bot !== null,
   );
 }
 
 const checkText = (seated: boolean): string =>
   tf(seated ? "kanban.wake.check_seated" : "kanban.wake.check_unseated", {});
 
-/** The one-line wake text for a Bot's open chat; `seated` as in `checkerSeated`. */
+/** The one-line wake text for a Bot's open chat; `seated` as in `verifierSeated`. */
 export function wakeMessage(seated: boolean): string {
   return tf("kanban.wake.message", { check: checkText(seated) });
 }
@@ -145,9 +153,13 @@ export function resumePlainThreadMessage(ref: string, seated: boolean): string |
 /** The text Kanban sends, unread, to hand a troubled card to the Ops Bot: the trouble's
  * `kanban.ops.<trouble>` sentence on the instruction line, the ref alone on its own line. Same
  * cap and hidden-character refusals as `refThreadMessage` (F11). */
+export function forChief(trouble: Trouble): boolean {
+  return trouble === "question" || trouble === "unproven" || trouble === "no_predicate";
+}
+
 export function opsThreadMessage(ref: string, trouble: Trouble): string | null {
   if ([...ref].length > CARD_TEXT_CAP) return null;
-  const text = tf("kanban.wake.ops_thread", {
+  const text = tf(forChief(trouble) ? "kanban.wake.chief_thread" : "kanban.wake.ops_thread", {
     trouble: t(`kanban.ops.${trouble}`),
     card: JSON.stringify(ref),
   });
@@ -188,14 +200,66 @@ export function waitOverThreadMessage(ref: string, seated: boolean, plain: boole
   );
 }
 
-/** The text the window-side Checker launcher sends, unread, to start a claimed check task
+/** The text the window-side Verifier launcher sends, unread, to start a claimed check task
  * thread. Same F11 rule as `wakeThreadMessage`. */
 export function checkThreadMessage(ref: string): string | null {
   return refThreadMessage("kanban.wake.check_thread", ref);
 }
 
-/** The text the window-side Checker launcher sends, unread, to send a FAILed card back to its
+/** The text the window-side Verifier launcher sends, unread, to send a FAILed card back to its
  * worker's Bot for a fix. Same F11 rule as `wakeThreadMessage`. */
 export function fixThreadMessage(ref: string): string | null {
   return refThreadMessage("kanban.wake.fix_thread", ref);
+}
+
+/** Both views finish the same undo window. The server owns eligible auto
+ * cards. On manual cards the answer claims the correct workspace, but as a wake: it never
+ * grants the card's first Start.
+ * Only the older window-driven runner sends a wake to a main chat. */
+export function answerWake(
+  kanban: UseKanbanReadResult,
+  workspaceId: string,
+  {
+    onWake,
+    onStartCard,
+    autoVault,
+    autoIds,
+    nowMs,
+  }: {
+    onWake: KanbanViewProps["onWake"];
+    onStartCard: KanbanViewProps["onStartCard"];
+    autoVault: boolean | undefined;
+    autoIds: ReadonlySet<string> | undefined;
+    nowMs: number | undefined;
+  },
+): Pick<UseCardAnswerOptions, "wake"> {
+  if (!onWake) return {};
+  return {
+    wake: async (bot, ref) => {
+      const { serverRunner, bots, state, projects } = kanban;
+      if (bot.workspace_id !== workspaceId) return "failed";
+      if (!serverRunner) {
+        const seated = verifierSeated(bots, workspaceId);
+        return onWake(bot, wakeMessage(seated), wakeThreadMessage(ref, seated), ref);
+      }
+      if (state.phase !== "ready" || state.workspaceId !== workspaceId) return "failed";
+      const card = kanbanLanes(state.listing, state.items, nowMs ?? Date.now())
+        .flatMap((lane) => lane.cards)
+        .find((row) => row.ref === ref);
+      if (!card) return "failed";
+      const project = card.project === undefined ? undefined : projects.get(card.project);
+      if (card.project === undefined ? autoVault : project && autoIds?.has(project))
+        return "queued";
+      if (!onStartCard) return "failed";
+      try {
+        await onStartCard({ ...card, status: "todo" }, bot.bot_id, true);
+      } catch (error) {
+        // The answer is saved. The card now waits for the owner's Start.
+        if (error instanceof CardLineApiError && error.code === "auto_unapproved")
+          return "unapproved";
+        throw error;
+      }
+      return "thread";
+    },
+  };
 }

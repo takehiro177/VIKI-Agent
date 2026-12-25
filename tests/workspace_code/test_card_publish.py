@@ -11,7 +11,6 @@ pinned values. Every repository, account and link here is synthetic.
 from __future__ import annotations
 
 import asyncio
-import dataclasses
 import logging
 import os
 import re
@@ -36,6 +35,7 @@ from tests.workspace_code.test_pulls import FakeRuns, _out, _pr
 from tests.workspace_code.test_roots_api import (
     _empty_git_environment,  # noqa: F401 (autouse: no developer Git config)
 )
+from viki_agent.automation.card_body import check_context, proof_key
 from viki_agent.automation.kanban import card_key
 from viki_agent.code import card_publish, code_remote, issues, pr_actions
 from viki_agent.code.card_publish import CardPublish, Published
@@ -51,7 +51,7 @@ pytestmark = needs_git
 
 STAMP = "2026-12-05T00:00:00.000Z"
 VAULT, OTHER_VAULT, OTHER_CODE = _id(902), _id(903), _id(901)
-ENGINEER, CHECKER = _id(904), _id(905)
+ENGINEER, VERIFIER = _id(904), _id(905)
 START, CHECK = _id(1), _id(2)
 WORKTREE = _id(300)
 BRANCH = "viki/bot-20261205-a1b2c3"
@@ -63,8 +63,14 @@ PUSH_OPTIONS = ("push", "--porcelain", "--no-follow-tags", "--recurse-submodules
 REFSPEC = re.compile(rf"[0-9a-f]{{40}}:refs/heads/{re.escape(BRANCH)}")
 
 
+REPORT = "1. PROVEN · opened a.txt · the login works\nVerdict: PROVEN"
+
+
 def card(status: str = "review", project: str = "demo") -> str:
-    return f"---\nstatus: {status}\ntags: [owner/engineer, project/{project}]\n---\n\n# Fix login\n"
+    return (
+        f"---\nstatus: {status}\ntags: [owner/engineer, project/{project}]\n---\n\n# Fix login\n"
+        "## Request\nFix login.\n## Done when\n- [x] Login works.\n"
+    )
 
 
 class Rig:
@@ -96,7 +102,7 @@ class Rig:
                 (OTHER_CODE, "code"),
             ):
                 _insert(connection, "workspaces", _workspace(workspace_id, kind=kind))
-            for number, bot_id in enumerate((ENGINEER, CHECKER)):
+            for number, bot_id in enumerate((ENGINEER, VERIFIER)):
                 _insert(
                     connection,
                     "bots",
@@ -176,7 +182,7 @@ class Rig:
         self.gate_code: str | None = None
         self.publisher = self.build(self.area)
 
-    def build(self, area: Path, *, gated: bool = True) -> CardPublish:
+    def build(self, area: Path, *, gated: bool = True, **options: Any) -> CardPublish:
         return CardPublish(
             self.code.store,
             self.code.git,
@@ -187,6 +193,7 @@ class Rig:
             area=area,
             live=lambda session_id: session_id in self.live,
             auto_gate=self.gate if gated else None,
+            **options,
         )
 
     def gate(self, folder_id: str) -> None:
@@ -224,7 +231,7 @@ class Rig:
                 {
                     "run_id": run_id,
                     "workspace_id": VAULT,
-                    "bot_id": CHECKER,
+                    "bot_id": VERIFIER,
                     "session_id": session_id,
                     "thread_id": None,
                     "card_key": card_key(VAULT, REF),
@@ -244,17 +251,31 @@ class Rig:
         state: str = "ended",
         turn: bool = True,
         session_id: str = CHECK,
-        text: str = "Verdict: PASS",
+        text: str = REPORT,
         started_at: str = STAMP,
     ) -> str:
-        """A check of the card claimed (its head noted) and, with `turn`, a turn done: its id."""
-        run_id = self.run_row("check", session_id, state=state, started_at=started_at)
+        """A check of the card. A completed one leaves its report on the card at STAMP and,
+        with `turn`, the server's verdict."""
+        run_id = self.run_row("check", session_id, state="live", started_at=started_at)
         self.publisher.note_check(VAULT, REF, run_id, session_id)
-        if turn:
-            write(self.vault / REF, f"{card()}\n## Check\n{text}\n")
+        if state == "ended":
+            current = (self.vault / REF).read_text(encoding="utf-8").partition("## Check\n")[0]
+            write(self.vault / REF, f"{current}## Check\n{text}\n")
             modified = datetime.fromisoformat(STAMP).timestamp()
             os.utime(self.vault / REF, (modified, modified))
-            self.publisher.observe(session_id, _turn_done("success"))
+            with self.code.store._connection(write=True) as connection:
+                connection.execute(
+                    "UPDATE card_runs SET state='ended',ended_at=?,verdict=?,"
+                    "proof_key=?,check_context=? "
+                    "WHERE run_id=?",
+                    (
+                        STAMP,
+                        "PROVEN" if turn else None,
+                        proof_key(card()),
+                        check_context(card()),
+                        run_id,
+                    ),
+                )
         return run_id
 
     def row(self) -> dict[str, Any]:
@@ -303,11 +324,6 @@ class Rig:
         assert self.pushes == []
         assert self.run.calls == []
         assert self.remote_branch() == ""
-
-
-def _turn_done(status: str) -> dict[str, Any]:
-    """A `turn.done` envelope as the session observer passes it."""
-    return {"v": 2, "type": "turn.done", "seq": 2, "generation": "", "data": {"status": status}}
 
 
 def _push_problems(args: tuple[str, ...]) -> list[str]:
@@ -579,7 +595,7 @@ async def test_a_live_run_of_the_card_is_refused(rig: Rig) -> None:
             {
                 "run_id": str(uuid.uuid4()),
                 "workspace_id": VAULT,
-                "bot_id": CHECKER,
+                "bot_id": VERIFIER,
                 "session_id": CHECK,
                 "thread_id": None,
                 "card_key": card_key(VAULT, REF),
@@ -865,26 +881,29 @@ async def test_auto_publish(rig: Rig) -> None:
     "text",
     [
         "Verdict: FAIL",
+        "Verdict: PASS",
+        "Verdict: PROVEN",
         "No verdict written.",
-        "Verdict: PASS\nMore work needed.",
-        "Verdict: PASS\n## Round 2\nVerdict: FAIL",
-        "~~~\nVerdict: PASS\n~~~",
+        f"{REPORT}\nMore work needed.",
+        f"{REPORT}\n## Round 2\nVerdict: NOT PROVEN",
+        f"~~~\n{REPORT}\n~~~",
     ],
 )
-async def test_automatic_publish_requires_a_passing_check(rig: Rig, text: str) -> None:
+async def test_automatic_publish_requires_a_standing_proven_report(rig: Rig, text: str) -> None:
+    # The server recorded PROVEN. The card was edited afterwards.
     rig.check(text=text)
     _published(rig)
     assert await rig.refused(auto=True) == "auto_unchecked"
     rig.nothing_left()
 
 
-async def test_auto_publish_counts_a_pass_within_999_ms_of_the_start(rig: Rig) -> None:
+async def test_auto_publish_counts_a_report_within_999_ms_of_the_start(rig: Rig) -> None:
     rig.check(started_at="2026-12-05T00:00:00.999Z")
     _published(rig)
     assert (await rig.publish(auto=True)).number == 41
 
 
-async def test_auto_publish_refuses_a_pass_one_second_before_the_start(rig: Rig) -> None:
+async def test_auto_publish_refuses_a_report_one_second_before_the_start(rig: Rig) -> None:
     rig.check(started_at="2026-12-05T00:00:01.000Z")
     _published(rig)
     assert await rig.refused(auto=True) == "auto_unchecked"
@@ -912,8 +931,10 @@ async def test_auto_publish_checks_for_a_live_run_just_before_creating_the_draft
 
 
 @pytest.mark.parametrize("auto", [False, True], ids=["manual", "auto"])
-async def test_a_checkers_leftovers_neither_stop_nor_join_the_publish(rig: Rig, auto: bool) -> None:
-    # A Checker's test run leaves a changed tracked file and an untracked one in the worktree;
+async def test_a_verifiers_leftovers_neither_stop_nor_join_the_publish(
+    rig: Rig, auto: bool
+) -> None:
+    # A Verifier's test run leaves a changed tracked file and an untracked one in the worktree;
     # the publish reads Git objects only, so it pushes the commit as it was checked.
     committed = _git(rig.path, "show", f"{rig.head}:a.txt")
     if auto:
@@ -963,9 +984,11 @@ async def _no_record(rig: Rig, _monkeypatch: pytest.MonkeyPatch) -> None:
     pass
 
 
-async def _fresh_service(rig: Rig, _monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_restart_keeps_a_server_verdict_for_the_same_predicate_and_commit(rig: Rig) -> None:
     rig.check()
-    rig.publisher = rig.build(rig.area)  # an app restart remembers nothing
+    rig.publisher = rig.build(rig.area)
+    _published(rig)
+    assert (await rig.publish(auto=True)).number == 41
 
 
 async def _newer_run(rig: Rig, _monkeypatch: pytest.MonkeyPatch) -> None:
@@ -988,22 +1011,15 @@ async def _never_turned(rig: Rig, _monkeypatch: pytest.MonkeyPatch) -> None:
     rig.check(turn=False)
 
 
-async def _another_sessions_turn(rig: Rig, _monkeypatch: pytest.MonkeyPatch) -> None:
-    rig.check(turn=False)
-    rig.publisher.observe(NEXT, _turn_done("success"))
-    rig.publisher.observe(CHECK, {"type": "turn.started"})
+async def _changed_predicate(rig: Rig, _monkeypatch: pytest.MonkeyPatch) -> None:
+    rig.check()
+    write(rig.vault / REF, card().replace("Login works.", "Different claim."))
 
 
-async def _failed_turn(rig: Rig, _monkeypatch: pytest.MonkeyPatch) -> None:
-    # R3: the Checker's send failed (a CLI connection error, an expired login): no model turn.
-    rig.check(turn=False)
-    rig.publisher.observe(CHECK, _turn_done("error"))
-
-
-async def _cancelled_turn(rig: Rig, _monkeypatch: pytest.MonkeyPatch) -> None:
-    # R3: the owner stopped the Checker's chat at once.
-    rig.check(turn=False)
-    rig.publisher.observe(CHECK, _turn_done("cancelled"))
+async def _unproven(rig: Rig, _monkeypatch: pytest.MonkeyPatch) -> None:
+    rig.check()
+    with rig.code.store._connection(write=True) as db:
+        db.execute("UPDATE card_runs SET verdict='NOT PROVEN'")
 
 
 async def _replaced(rig: Rig, _monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1035,8 +1051,8 @@ async def _remote_unreachable(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None
 
 async def _other_worktree(rig: Rig, _monkeypatch: pytest.MonkeyPatch) -> None:
     rig.check()
-    record = rig.publisher._checks[KEY]
-    rig.publisher._checks[KEY] = dataclasses.replace(record, worktree_id=_id(301))
+    with rig.code.store._connection(write=True) as db:
+        db.execute("UPDATE card_runs SET check_worktree_id=?", (_id(301),))
 
 
 async def _noted_on_another_branch(rig: Rig, _monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1141,14 +1157,12 @@ Setup = Callable[[Rig, pytest.MonkeyPatch], Awaitable[None]]
     ("setup", "code"),
     [
         pytest.param(_no_record, "auto_unchecked", id="no-record"),
-        pytest.param(_fresh_service, "auto_unchecked", id="restart"),
         pytest.param(_newer_run, "auto_unchecked", id="newer-run"),
         pytest.param(_newer_run_stamped_earlier, "auto_unchecked", id="newer-run-stamped-earlier"),
         pytest.param(_reopened, "card_busy", id="reopened-check"),
         pytest.param(_never_turned, "auto_unchecked", id="never-turned"),
-        pytest.param(_another_sessions_turn, "auto_unchecked", id="another-sessions-turn"),
-        pytest.param(_failed_turn, "auto_unchecked", id="failed-turn"),
-        pytest.param(_cancelled_turn, "auto_unchecked", id="cancelled-turn"),
+        pytest.param(_changed_predicate, "auto_unchecked", id="predicate-changed"),
+        pytest.param(_unproven, "auto_unchecked", id="not-proven"),
         pytest.param(_other_worktree, "auto_unchecked", id="other-worktree"),
         pytest.param(_noted_on_another_branch, "auto_unchecked", id="other-branch"),
         pytest.param(_moved, "auto_moved", id="moved"),
@@ -1224,38 +1238,54 @@ async def test_publish_one_at_a_time(
         release.set()
     assert (await first).number == 41
     assert len(rig.pushes) == 1
-    # The slot is free again: the next one is refused by the open draft, not by the slot.
-    rig.answer(_out([_pr(41, headRefName=BRANCH, headRefOid=rig.head)]))
-    assert await rig.refused() == "pr_exists"
+    # The slot is free again: the next one is refused by the record, not by the slot.
+    assert await rig.refused() == "auto_done"
+
+
+@pytest.mark.parametrize("change", ["unstaged", "staged", "new", "hidden"])
+def test_only_the_committed_checkout_can_be_verified(rig: Rig, change: str) -> None:
+    if change == "hidden":
+        _git(rig.path, "update-index", "--assume-unchanged", "a.txt")
+    _write(rig.path, "extra.txt" if change == "new" else "a.txt", "uncommitted\n")
+    if change == "staged":
+        _git(rig.path, "add", "a.txt")
+    assert rig.publisher.check_head(VAULT, REF) is None
+    check = rig.check(state="live")
+    with rig.code.store._connection() as db:
+        assert db.execute("SELECT head_oid FROM card_runs WHERE run_id=?", (check,)).fetchone() == (
+            None,
+        )
 
 
 async def test_note_check_records_the_head_and_never_raises(
     rig: Rig, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     run_id = rig.check()
-    record = rig.publisher._checks[KEY]
-    assert (record.run_id, record.session_id, record.worktree_id) == (run_id, CHECK, WORKTREE)
-    assert (record.branch, record.head_oid, record.published, record.turned) == (
-        BRANCH,
-        rig.head,
-        False,
-        True,
-    )
+    with rig.code.store._connection() as db:
+        record = db.execute(
+            "SELECT run_id, session_id, check_worktree_id, head_oid, base_oid FROM card_runs"
+        ).fetchone()
+    assert tuple(record) == (run_id, CHECK, WORKTREE, rig.head, _head(rig.code.folder))
+    assert rig.publisher.check_head(VAULT, REF) == rig.head
+    assert rig.publisher.check_head(VAULT, "kanban/Other.md") is None
 
     def broken(*_args: Any) -> Any:
         raise RuntimeError("a path /private/x")
 
     monkeypatch.setattr(card_publish, "checkout", broken)
     with caplog.at_level(logging.WARNING, logger=card_publish.__name__):
-        rig.publisher.note_check(VAULT, REF, run_id, CHECK)
-    # The failure dropped the record; only the type is logged.
-    assert KEY not in rig.publisher._checks
+        rig.check(session_id=NEXT)
+    # A failed read cannot bind the new claim. Only the type is logged.
     assert "RuntimeError" in caplog.text and "private" not in caplog.text
     assert await rig.refused(auto=True) == "auto_unchecked"
     # A card with no copy: no record, nothing raised.
     rig.publisher.note_check(VAULT, "kanban/Other.md", run_id, CHECK)
     rig.publisher.note_check(VAULT, REF, run_id, CHECK)  # still broken
-    assert rig.publisher._checks == {}
+    with rig.code.store._connection() as db:
+        assert (
+            db.execute("SELECT head_oid FROM card_runs WHERE session_id=?", (NEXT,)).fetchone()[0]
+            is None
+        )
 
 
 async def test_a_new_check_drops_the_published_by_itself_mark(rig: Rig) -> None:
@@ -1265,4 +1295,11 @@ async def test_a_new_check_drops_the_published_by_itself_mark(rig: Rig) -> None:
     assert rig.publisher.published_cards() == frozenset({KEY})
     rig.check(session_id=NEXT)
     assert rig.publisher.published_cards() == frozenset()
-    assert rig.publisher._checks[KEY].published is False
+
+
+async def test_successful_turn_without_server_verdict_cannot_publish(rig: Rig) -> None:
+    rig.check(turn=False)
+    write(rig.vault / REF, card() + "## Check\nVerdict: PROVEN\n")
+    _published(rig)
+    assert await rig.refused(auto=True) == "auto_unchecked"
+    rig.nothing_left()

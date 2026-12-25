@@ -42,7 +42,7 @@ import { fakePullsApi } from "../projects/testProjects";
 export const CODE_ID = "55555555-5555-4555-8555-555555555555";
 export const WORKTREE_ID = "77777777-7777-4777-8777-777777777777";
 export const ENGINEER = "00000000-0000-4000-8000-0000000000e1";
-export const CHECKER = "00000000-0000-4000-8000-0000000000c1";
+export const VERIFIER = "00000000-0000-4000-8000-0000000000c1";
 export const RUN_ID = "00000000-0000-4000-8000-0000000000f1";
 export const AT = "2026-12-05T00:00:00Z";
 export const TODO_REF = "kanban/start-me.md";
@@ -86,9 +86,9 @@ export const engineer = seatBot(ENGINEER, "engineer", "Engineer", {
   card_runs: [],
 } as Partial<BotRow>);
 
-/** A Checker whose check of the review card's current Handoff passed (or none, for `[]`). */
-export function checker(runs?: BotCardRun[]): BotRow {
-  return seatBot(CHECKER, "checker", "Checker", {
+/** A Verifier whose check of the review card's current Handoff passed (or none, for `[]`). */
+export function verifier(runs?: BotCardRun[]): BotRow {
+  return seatBot(VERIFIER, "verifier", "Verifier", {
     card_runs: runs ?? [
       {
         ref: REVIEW_REF,
@@ -165,11 +165,11 @@ export function launchApi() {
 
 export const reviewSource = (check: string) =>
   "---\ntype: card\nstatus: review\nmodified: 2026-12-05\n---\n\n" +
-  "## Summary\nWhat: Fix the login.\n\n" +
+  "## Summary\nWhat: Fix the login.\n\n## Request\nDo it\n## Done when\n- [x] Login works\n\n" +
   `## Check\n${check}\n` +
   `## Handoff\n${LINE}\n`;
 export const todoSource =
-  "---\ntype: card\nstatus: todo\nmodified: 2026-12-05\n---\n\n## Summary\nWhat: Start me.\n";
+  "---\ntype: card\nstatus: todo\nmodified: 2026-12-05\n---\n\n## Summary\nWhat: Start me.\n## Request\nDo it\n## Done when\n- [ ] Login works\n";
 
 export const blockedSource =
   "---\ntype: card\nstatus: blocked\nmodified: 2026-12-05\n---\n\n## Summary\nWhat: Start me.\n\n" +
@@ -347,6 +347,7 @@ export function shellApi(
   manualVaults: readonly string[] | string = [],
   readOnly = false,
   maxTasks = 3,
+  proofCommands?: string,
 ) {
   // A string is the effective value as sent, such as the server's unreadable sentinel.
   const manual = typeof manualVaults === "string" ? manualVaults : JSON.stringify(manualVaults);
@@ -366,6 +367,7 @@ export function shellApi(
       effective: {
         ...fixture.effective,
         "bots.max_tasks": maxTasks,
+        ...(proofCommands === undefined ? {} : { "bots.proof_commands": proofCommands }),
         ...(auto.length > 0 ? { "bots.auto_projects": JSON.stringify(auto) } : {}),
         ...(manual !== "[]" ? { "bots.manual_vaults": manual } : {}),
       },
@@ -406,6 +408,8 @@ export function mount(
     readOnly?: boolean;
     /** `bots.max_tasks` (3 by default): 0 leaves no Bot room for a task thread. */
     maxTasks?: number;
+    /** `bots.proof_commands` as stored: the project's proof command makes the server land it. */
+    proofCommands?: string;
     tags?: readonly string[];
     moreTodo?: readonly string[];
     /** The todo card's body, instead of the plain one. */
@@ -415,7 +419,7 @@ export function mount(
   } = {},
 ) {
   const { viki, socket } = fakeViki();
-  const bots = botsApi(options.bots ?? [engineer, checker()]);
+  const bots = botsApi(options.bots ?? [engineer, verifier()]);
   const launch = launchApi();
   const vault = vaultApi(
     options.check,
@@ -438,6 +442,7 @@ export function mount(
         options.manualVaults,
         options.readOnly,
         options.maxTasks,
+        options.proofCommands,
       )}
       codeApi={codeApi}
       rootsApi={rootsApi}

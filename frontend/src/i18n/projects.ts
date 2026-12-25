@@ -131,7 +131,18 @@ export const catalog = defineCatalog({
       "Shared with vault chats: {n} of {max}. Applies to chats you start from now on; open chats keep theirs.",
     "projects.settings.auto": "Bots work on their own",
     "projects.settings.auto_desc":
-      "While a VIKI Agent window is open on this vault, a todo code card tagged with this project whose owner seat has a Bot starts by itself, at most 2 at once; a stopped card waits for your Start. Claude Code's auto mode decides most commands of this project's code cards instead of asking you; what it still asks shows in Needs you on Kanban. A guard refuses the Bots' pushes and GitHub changes (a guard rail: protect important branches on GitHub too). When the Checker passes any code card in this project, including ones you started, VIKI Agent pushes the checked commit and opens a draft pull request without asking you. On a public repository the work becomes public, and services connected to the repository, such as preview deploys, can run on it. If the repository has workflows that run on a push or pull request, or the change touches GitHub settings, the card waits for your Publish.",
+      "Starts up to two cards at once, even with the window closed. Claude Code's auto mode decides most commands. A proof command is also required for automatic publication and merge. Turning this off clears this project's command.",
+    "projects.settings.proof_title": "Prove and merge",
+    "projects.settings.proof_desc":
+      "With autonomous work on, saving a command allows VIKI Agent to run project code on your computer, push proven commits and merge pull requests automatically. A public repository makes the changes public. Enter the executable first, then one argument per line. Leave the command blank to stop automatic publication.",
+    "projects.settings.proof_command": "Proof command",
+    "projects.settings.proof_timeout": "Time limit in seconds (1 to 3600)",
+    "projects.settings.proof_workflows":
+      "Allow proven commits to start this repository's workflows",
+    "projects.settings.proof_save": "Save proof command",
+    "projects.settings.proof_clear": "Remove proof command",
+    "projects.settings.proof_error":
+      "Could not read or save the proof command. Check the arguments and reopen settings.",
     "projects.settings.account": "Claude account",
     "projects.settings.account_hint":
       "New chats in this project run on the account chosen here, unless the chat or its Bot chooses another.",

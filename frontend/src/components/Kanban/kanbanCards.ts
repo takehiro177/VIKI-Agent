@@ -3,12 +3,13 @@ import { folderListing } from "../../state/folderListing";
 import { metadataRef, type VaultMetadataItem } from "../../state/vaultApi";
 import { fallbackTitle } from "../../state/vaultOverviewStats";
 import { botName, teamRoster } from "../Bots/team";
-import { type CardRead, handOffSeat, waitsLine } from "./kanbanBody";
+import { type CardRead, handOffSeat, matchesProof, waitsLine } from "./kanbanBody";
 
 export const KANBAN_FOLDER = "kanban";
 export const KANBAN_BATCH = 32;
 export const KANBAN_READ_CAP = 128;
 export const KANBAN_BODY_CAP = 48;
+export const LANDING_WAIT_MS = 24 * 60 * 60 * 1000;
 
 export const STALE_WORKING_DAYS = 1; // contracts.CARD_STALE_WORKING (pinned by tests/test_kanban_names.py)
 export const STALE_TODO_DAYS = 3; // contracts.CARD_STALE_TODO
@@ -97,7 +98,9 @@ function localDay(ms: number): number {
 }
 
 function owners(tags: readonly string[]): string[] {
-  return tags.filter((tag) => tag.startsWith("owner/") && tag.length > 6).map((t) => t.slice(6));
+  return tags
+    .filter((tag) => tag.startsWith("owner/") && tag.length > 6)
+    .map((t) => (t === "owner/checker" ? "verifier" : t.slice(6)));
 }
 
 function projectOf(tags: readonly string[]): Pick<KanbanCard, "project" | "severalProjects"> {
@@ -192,11 +195,26 @@ export function kanbanNeedsYou(lanes: readonly KanbanLane[], listing: KanbanList
   });
 }
 
-/** Up to `KANBAN_BODY_CAP` refs to read a body for: needs-you first, then working, then todo. */
+/** Keep ordinary reads bounded. Always include reviews in Kanban and completed proofs,
+ * even beyond the activity budget, without exceeding the Kanban limit. */
 export function kanbanBodyRefs(lanes: readonly KanbanLane[], listing: KanbanListing): string[] {
   const laneCards = (id: KanbanLaneId) => lanes.find((lane) => lane.id === id)?.cards ?? [];
-  const cards = [...kanbanNeedsYou(lanes, listing), ...laneCards("working"), ...laneCards("todo")];
-  return cards.map((card) => card.ref).slice(0, KANBAN_BODY_CAP);
+  const cards = [
+    ...kanbanNeedsYou(lanes, listing),
+    ...laneCards("working"),
+    ...laneCards("todo"),
+    ...laneCards("done"),
+  ];
+  return cards
+    .filter(
+      (card, i) =>
+        i < KANBAN_BODY_CAP ||
+        card.status === "review" ||
+        card.status === "done" ||
+        card.status === "blocked",
+    )
+    .slice(0, KANBAN_READ_CAP)
+    .map((card) => card.ref);
 }
 
 export function kanbanAttention(
@@ -226,7 +244,7 @@ export function cardRuns(bots: readonly BotRow[], workspaceId: string): Map<stri
   const runs = new Map<string, CardRunView>();
   for (const bot of bots) {
     if (bot.workspace_id !== workspaceId) continue;
-    for (const run of bot.card_runs ?? []) {
+    for (const run of bot.kanban_runs ?? bot.card_runs ?? []) {
       const current = runs.get(run.ref);
       if (!current || Date.parse(run.started_at) > Date.parse(current.run.started_at)) {
         runs.set(run.ref, { bot, run });
@@ -347,7 +365,7 @@ export interface NeedsYouSet {
 
 /** `waitingSince` (the read's per-card first-seen-waiting time) replaces the listing's modified
  * times for ordering, so an edited card keeps its place. A review card whose newest run is a live
- * check or fix is the Checker's or its worker's to finish right now, not the owner's: it goes to
+ * check or fix is the Verifier's or its worker's to finish right now, not the owner's: it goes to
  * `held`, out of `cards`, until it needs the owner again (a kept PASS/FAIL verdict, or no run at
  * all, still counts as usual). `rule` (the heal view's `StopRule`) replaces `runStopped` for the
  * `stopped` list. */
@@ -359,6 +377,7 @@ export function needsYouSet(
   asking?: ReadonlySet<string>,
   bodies?: ReadonlyMap<string, CardRead>,
   rule?: StopRule,
+  nowMs = Date.now(),
 ): NeedsYouSet {
   const waiting = kanbanNeedsYou(lanes, {
     ...listing,
@@ -377,16 +396,37 @@ export function needsYouSet(
       askingCards.push(...lane.cards.filter(isAsking));
   }
   for (const card of waiting) {
-    if (card.status === "review" && isAsking(card)) {
+    if (
+      isAsking(card) &&
+      (card.status === "review" || runs.get(card.ref)?.run.auto_kind === "chief")
+    ) {
       askingCards.push(card);
       continue;
     }
     const view = runs.get(card.ref);
     const checking =
-      card.status === "review" &&
       view?.run.state === "live" &&
-      (view.run.kind === "check" || view.run.kind === "fix");
-    (checking ? held : cards).push(card);
+      (view.run.auto_kind === "chief" ||
+        (card.status === "review" && (view.run.kind === "check" || view.run.kind === "fix")));
+    const read = bodies?.get(card.ref);
+    const run = view?.run;
+    const landing =
+      card.status === "review" &&
+      run?.kind === "check" &&
+      run.state === "ended" &&
+      !run.stopped &&
+      run.verdict === "PROVEN" &&
+      read &&
+      matchesProof(read, run) &&
+      read.reviewKey === run.review_key &&
+      (run.landing === "merged" ||
+        run.landing === "checking" ||
+        (run.landing_at
+          ? Date.parse(run.landing_at) + LANDING_WAIT_MS > nowMs
+          : ["creating", "merging", "queued", "waiting", "postcheck", "reverting"].includes(
+              run.landing ?? "",
+            )));
+    (checking || landing ? held : cards).push(card);
   }
   return {
     cards,

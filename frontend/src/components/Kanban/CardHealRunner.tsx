@@ -154,7 +154,13 @@ export function CardHealRunner({
   ops,
   onHeal,
 }: CardHealRunnerProps): null {
-  const { state, bots, projects } = useKanbanRead({ api, workspaceId, botsApi, changes, online });
+  const { state, botsRead, serverRunner, bots, projects } = useKanbanRead({
+    api,
+    workspaceId,
+    botsApi,
+    changes,
+    online,
+  });
   // Bumped when a launch settles or the wake timer fires, so the next pass can run.
   const [, setSettled] = useState(0);
   const retryRef = useRef(retry);
@@ -252,7 +258,7 @@ export function CardHealRunner({
       lastSent.current = sent;
       onHealRef.current?.(view);
     }
-    if (!online || inFlight.current) return;
+    if (!online || !botsRead || serverRunner || inFlight.current) return;
 
     const retries = retryActions(input);
     const delivery = opsActions(input);

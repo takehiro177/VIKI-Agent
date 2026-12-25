@@ -17,6 +17,8 @@ import { PolicyPanel } from "../Settings/PolicyPanel";
 import { describedBy, ReasonHint, reasonTitle } from "../Settings/ReasonHint";
 import "../Settings/Settings.css";
 
+import { PROOF_COMMANDS, ProofCommand, proofPolicies } from "./ProofCommand";
+
 const SHARE_KEY = "chat.workspace_ids";
 const AUTO_KEY = "bots.auto_projects";
 // Each lost try means another change was saved in between.
@@ -105,6 +107,7 @@ export function ProjectSettings({
   const reasonId = `${ids}-share-reason`;
   const titleId = `${ids}-share-title`;
   const descId = `${ids}-share-desc`;
+  const proof = snapshot.settings?.effective[PROOF_COMMANDS];
   const autoStored = sharedIds(snapshot.settings?.effective[AUTO_KEY]);
   const autoChecked = shareable(folder) && autoStored.includes(id);
   const autoReason = shareable(folder)
@@ -170,22 +173,21 @@ export function ProjectSettings({
     }
   }
 
-  /** Drops ids from a list as it is stored now, not as this page last drew it: the user may have
+  /** Drops stored values as they are now, not as this page last drew them: the user may have
    * changed another project since, and this page may be closed. A change that got in first is
-   * read and the drop is tried on it. Writes only when something drops. */
-  async function dropIds(
-    key: typeof SHARE_KEY | typeof AUTO_KEY,
-    keep: (now: readonly string[]) => readonly string[],
+   * read and the drop is tried on it. `drop` answers null when nothing drops, and then nothing is
+   * written. */
+  async function dropStored(
+    setError: (error: ShellApiError | null) => void,
+    drop: (now: Readonly<Record<string, unknown>>) => Record<string, string> | null,
   ): Promise<void> {
-    const setError = key === SHARE_KEY ? setShareError : setAutoError;
     for (let left = DROP_TRIES; left > 0; left--) {
-      const now = sharedIds(store.getSnapshot().settings?.effective[key]);
-      const next = keep(now);
-      if (next.length === now.length) return;
+      const changes = drop(store.getSnapshot().settings?.effective ?? {});
+      if (changes === null) return;
       setWriting(true);
       setError(null);
       try {
-        await store.patch({ [key]: JSON.stringify(next) });
+        await store.patch(changes);
         return;
       } catch (error) {
         const failure =
@@ -204,9 +206,25 @@ export function ProjectSettings({
 
   /** Keeps the shared ids that are still trusted projects in `kept`. */
   const pruneShares = (kept: readonly WorkspaceJson[]): Promise<void> =>
-    dropIds(SHARE_KEY, (now) => pruned(now, kept));
+    dropStored(setShareError, (now) => {
+      const ids = sharedIds(now[SHARE_KEY]);
+      const next = pruned(ids, kept);
+      return next.length === ids.length ? null : { [SHARE_KEY]: JSON.stringify(next) };
+    });
+  /** Drops this project's auto id and its proof command in one write. */
   const dropAuto = (): Promise<void> =>
-    dropIds(AUTO_KEY, (now) => now.filter((other) => other !== id));
+    dropStored(setAutoError, (now) => {
+      const ids = sharedIds(now[AUTO_KEY]);
+      const policies = proofPolicies(now[PROOF_COMMANDS]);
+      const cleared = policies?.delete(id) === true;
+      if (!ids.includes(id) && !cleared) return null;
+      return {
+        [AUTO_KEY]: JSON.stringify(ids.filter((other) => other !== id)),
+        ...(cleared && policies
+          ? { [PROOF_COMMANDS]: JSON.stringify(Object.fromEntries(policies)) }
+          : {}),
+      };
+    });
 
   function toggleShare(): void {
     if (!shareState.enabled) return;
@@ -217,7 +235,14 @@ export function ProjectSettings({
     setWriting(true);
     setAutoError(null);
     try {
-      await store.patch({ [AUTO_KEY]: JSON.stringify(next) });
+      const policies = proofPolicies(proof);
+      const clear = !next.includes(id) && policies?.delete(id);
+      await store.patch({
+        [AUTO_KEY]: JSON.stringify(next),
+        ...(clear && policies
+          ? { [PROOF_COMMANDS]: JSON.stringify(Object.fromEntries(policies)) }
+          : {}),
+      });
     } catch (error) {
       setAutoError(error instanceof ShellApiError ? error : new ShellApiError(0, "unavailable"));
     } finally {
@@ -346,6 +371,15 @@ export function ProjectSettings({
         ) : null}
       </section>
 
+      {typeof proof === "string" ? (
+        <ProofCommand
+          key={JSON.stringify([id, proof])}
+          project={id}
+          raw={proof}
+          store={store}
+          disabled={!autoState.enabled}
+        />
+      ) : null}
       {picking !== null ? (
         <section className="settings-card">
           <div className="settings-card-head">

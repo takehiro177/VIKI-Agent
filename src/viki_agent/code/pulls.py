@@ -234,7 +234,9 @@ class PullReader:
             target = self._gh.target(workspace_id, worktree_id)
             return self.status_of(target, comments=comments)
 
-    def status_of(self, target: GhTarget, *, comments: bool = False) -> PullStatus:
+    def status_of(
+        self, target: GhTarget, *, comments: bool = False, landing: bool = False
+    ) -> PullStatus:
         """What `pull` answers for an admitted `target`. Holds no slot: the caller holds one for
         as long as it uses the answer and its own runs."""
         repo = "/".join(target.repo)
@@ -243,9 +245,28 @@ class PullReader:
         found = self._gh.read(target.root, args, MAX_OUTPUT_CHARS, git_dir=target.git_dir)
         if not isinstance(found, list):
             raise CodeError("gh_invalid_output")
+        if landing and found:
+            # Do not use a best-effort listing to authorize a write. A truncated,
+            # ambiguous, cross-repository or malformed answer holds the card.
+            if len(found) != 1 or not isinstance(found[0], dict):
+                raise CodeError("forge")
+            item = found[0]
+            parsed = _pull(item, target.repo)
+            checks = item.get("statusCheckRollup")
+            if (
+                parsed is None
+                or parsed[1]
+                or parsed[0].head_ref_name != target.branch
+                or item.get("reviewDecision") not in (None, "", *REVIEW_DECISIONS)
+                or not isinstance(checks, list)
+                or len(checks) != len(parsed[0].checks)
+            ):
+                raise CodeError("forge")
         pulls = (_pull(item, target.repo) for item in found[:MAX_PULLS])
         on_branch = [p for p in pulls if p is not None and p[0].head_ref_name == target.branch]
         chosen, others = _choose(on_branch, target.head_oid)
+        if landing and found and (chosen is None or chosen.state == "CLOSED"):
+            raise CodeError("forge")
         read: Comments | None = None
         if comments and chosen is not None:
             number = str(chosen.number)

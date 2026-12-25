@@ -443,10 +443,10 @@ test("a throwing load fails the check and warns only the fixed text", async (t) 
 
 // -- pre-release versions: a bounded suffix is trusted, anything else is refused ---------------
 
-/** A checker whose feed answers `updateInfo.version = version` for an app at `appVersion`. */
-function feedChecker(version, isUpdateAvailable, appVersion = "0.3.0-rc.1") {
+/** A verifier whose feed answers `updateInfo.version = version` for an app at `appVersion`. */
+function feedVerifier(version, isUpdateAvailable, appVersion = "0.3.0-rc.1") {
   const updater = fakeUpdater(async () => ({ isUpdateAvailable, updateInfo: { version } }));
-  return createUpdateChecker({
+  return createUpdateVerifier({
     ...baseArgs({ version: appVersion }),
     load: loadReturning(updater),
   });
@@ -454,19 +454,19 @@ function feedChecker(version, isUpdateAvailable, appVersion = "0.3.0-rc.1") {
 
 test("a pre-release build that is up to date is told it is up to date", async () => {
   const ask = recordingAsk(0);
-  assert.equal(await feedChecker("0.3.0-rc.1", false).check({ manual: true, ask }), "current");
+  assert.equal(await feedVerifier("0.3.0-rc.1", false).check({ manual: true, ask }), "current");
 });
 
 test("a newer pre-release is offered as ready", async () => {
   const ask = recordingAsk(1);
-  assert.equal(await feedChecker("0.3.0-rc.2", true).check({ manual: true, ask }), "ready");
+  assert.equal(await feedVerifier("0.3.0-rc.2", true).check({ manual: true, ask }), "ready");
   assert.equal(ask.calls[0].message, "VIKI Agent 0.3.0-rc.2 is ready");
 });
 
 for (const version of ["1.0.0-beta.1", "1.2.3-rc.1.4"]) {
   test(`the pre-release version ${version} is accepted`, async () => {
     const ask = recordingAsk(1);
-    assert.equal(await feedChecker(version, true).check({ manual: true, ask }), "ready");
+    assert.equal(await feedVerifier(version, true).check({ manual: true, ask }), "ready");
     assert.equal(ask.calls[0].message, `VIKI Agent ${version} is ready`);
   });
 }
@@ -487,7 +487,7 @@ for (const version of [
 ]) {
   test(`the version ${JSON.stringify(version)} never reaches a dialog`, async () => {
     assert.equal(
-      await feedChecker(version, true).check({ manual: false, ask: askMustNotRun() }),
+      await feedVerifier(version, true).check({ manual: false, ask: askMustNotRun() }),
       "failed",
     );
   });

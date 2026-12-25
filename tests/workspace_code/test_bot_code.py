@@ -188,7 +188,7 @@ class Rig:
                         "enabled": True,
                     }
                     for (bot, session_id), key in zip(
-                        members, ("chief", "checker", "ops"), strict=False
+                        members, ("chief", "verifier", "ops"), strict=False
                     )
                 ],
                 "messages": [],
@@ -472,14 +472,14 @@ async def test_a_session_whose_copy_was_released_never_runs_without_it(rig: Rig)
 
 
 async def test_a_bot_threads_copy_is_not_reached_and_its_turns_run_without_one(rig: Rig) -> None:
-    checker, writer = rig.other_bot("Checker"), rig.other_bot("Writer")
-    rig.grant(checker, rig.folder)
+    verifier, writer = rig.other_bot("Verifier"), rig.other_bot("Writer")
+    rig.grant(verifier, rig.folder)
     first, second, third = (
         rig.session(rig.bot),
-        rig.session(checker),
+        rig.session(verifier),
         rig.session(writer),
     )
-    thread_id = rig.thread([(rig.bot, first), (checker, second), (writer, third)])
+    thread_id = rig.thread([(rig.bot, first), (verifier, second), (writer, third)])
     worktree_id = rig.copy(thread=thread_id)
     for session_id in (first, second, third):
         assert await rig.resolve(session_id) is None
@@ -498,12 +498,14 @@ def _card_copy(rig: Rig) -> tuple[str, str, str]:
     worktree_id = rig.copy(
         session=rig.main, card=WorktreeCardRow(vault_id=rig.vault, card_ref=ref, card_key=key)
     )
-    checker = rig.other_bot("Checker")
-    check = rig.session(checker)
+    verifier = rig.other_bot("Verifier")
+    check = rig.session(verifier)
     stamp = now_iso()
     rig.sql(
-        "INSERT INTO card_runs VALUES (?,?,?,?,NULL,?,?,'check',?,'ended',?,?)",
-        _id(), rig.vault, checker["bot_id"], check, key, ref, "c" * 64, stamp, stamp,
+        "INSERT INTO card_runs(run_id,workspace_id,bot_id,session_id,thread_id,"
+        "card_key,ref,kind,review_key,state,started_at,ended_at) VALUES "
+        "(?,?,?,?,NULL,?,?,'check',?,'ended',?,?)",
+        _id(), rig.vault, verifier["bot_id"], check, key, ref, "c" * 64, stamp, stamp,
     )  # fmt: skip
     return worktree_id, rig.main, check
 
@@ -719,9 +721,9 @@ async def test_describe_names_each_copy_by_stored_names_in_one_batch(rig: Rig) -
     metadata = SessionMetadataService(rig.store, _scope(rig))
     metadata.patch(task, 0, {"title": "Fix the parser"})
     metadata.patch(rig.main, 0, {"title": ""})
-    checker = rig.other_bot("Checker")
-    second = rig.session(checker)
-    thread_id = rig.thread([(rig.bot, rig.session(rig.bot)), (checker, second)], title="Review")
+    verifier = rig.other_bot("Verifier")
+    second = rig.session(verifier)
+    thread_id = rig.thread([(rig.bot, rig.session(rig.bot)), (verifier, second)], title="Review")
     main_copy, task_copy = rig.copy(session=rig.main), rig.copy(session=task)
     thread_copy = rig.copy(thread=thread_id)
     rig.sql("UPDATE bot_code_copies SET state='released' WHERE worktree_id=?", task_copy)
@@ -751,9 +753,9 @@ async def test_describe_names_each_copy_by_stored_names_in_one_batch(rig: Rig) -
 
 
 async def test_describe_leaves_unknown_labels_empty_and_never_uses_ids(rig: Rig) -> None:
-    checker = rig.other_bot("Checker")
-    first, second = rig.session(rig.bot), rig.session(checker)
-    thread_id = rig.thread([(rig.bot, first), (checker, second)], title="")
+    verifier = rig.other_bot("Verifier")
+    first, second = rig.session(rig.bot), rig.session(verifier)
+    thread_id = rig.thread([(rig.bot, first), (verifier, second)], title="")
     session_copy, thread_copy = rig.copy(session=rig.main), rig.copy(thread=thread_id)
     gone_thread = rig.copy(thread=_id())
     rig.sql("UPDATE bot_code_copies SET state='released' WHERE worktree_id=?", session_copy)

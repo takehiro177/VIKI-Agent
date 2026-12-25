@@ -20,7 +20,6 @@ import { HANG_GUARD_MS, TEST_HANG_GUARD_MS } from "../../testing/hangGuard";
 import { FAKE_WORKSPACE_ID } from "../../testShell";
 import {
   CODE_ID,
-  checker,
   click,
   ENGINEER,
   mount,
@@ -30,6 +29,7 @@ import {
   sentText,
   settled,
   TODO_REF,
+  verifier,
 } from "./kanbanHarness";
 
 const OPS = "00000000-0000-4000-8000-0000000000a1";
@@ -92,7 +92,7 @@ test.each([
   "a stopped %s %s card's retry goes through Start with retry: true, under its keyed session, with the resume text",
   async (_kind, todoStatus, tags, auto, message) => {
     const mounted = mount({
-      bots: [stoppedEngineer(), checker()],
+      bots: [stoppedEngineer(), verifier()],
       todoStatus,
       tags,
       auto,
@@ -124,7 +124,7 @@ test.each([
 
 test("a retry awaiting owner approval stays in Needs you without a delivery to Ops", async () => {
   const mounted = mount({
-    bots: [stoppedEngineer(), checker(), opsBot],
+    bots: [stoppedEngineer(), verifier(), opsBot],
     todoStatus: "working",
     tags: PLAIN,
   });
@@ -154,7 +154,7 @@ test.each([
   "a retry the server answers %s sends the card to Ops as %s, over the Ops route and a task thread",
   async (code, trouble) => {
     const mounted = mount({
-      bots: [stoppedEngineer(), checker(), opsBot],
+      bots: [stoppedEngineer(), verifier(), opsBot],
       todoStatus: "working",
       tags: PLAIN,
     });
@@ -190,7 +190,7 @@ test(
   "an Ops delivery whose thread never opens gives the Ops claim back and is not asked again",
   async () => {
     const { line, launch } = mount({
-      bots: [stoppedEngineer(), checker(), opsBot],
+      bots: [stoppedEngineer(), verifier(), opsBot],
       todoStatus: "working",
       tags: PLAIN,
     });
@@ -223,7 +223,7 @@ test(
   "with no Ops seat a card whose retry is used is delivered to nobody",
   async () => {
     const { line, launch } = mount({
-      bots: [stoppedEngineer(), checker()],
+      bots: [stoppedEngineer(), verifier()],
       todoStatus: "working",
       tags: PLAIN,
     });
@@ -244,7 +244,7 @@ test(
   async () => {
     const timeouts = vi.spyOn(globalThis, "setTimeout");
     const mounted = mount({
-      bots: [stoppedEngineer(), checker(), opsBot],
+      bots: [stoppedEngineer(), verifier(), opsBot],
       todoStatus: "working",
       tags: PLAIN,
     });
@@ -283,7 +283,7 @@ test(
     const timeouts = vi.spyOn(globalThis, "setTimeout");
     // A todo card tagged for the Writer seat, which has no Bot: `no_bot`, straight to Ops.
     const { line, launch, bots } = mount({
-      bots: [checker(), opsBot],
+      bots: [verifier(), opsBot],
       todoStatus: "todo",
       tags: ["owner/writer"],
       maxTasks: 0,
@@ -307,7 +307,7 @@ test(
   "a retry the server answers owner_stopped is neither asked again nor delivered to Ops, and the card stays in Needs you",
   async () => {
     const { line } = mount({
-      bots: [stoppedEngineer(), checker(), opsBot],
+      bots: [stoppedEngineer(), verifier(), opsBot],
       todoStatus: "working",
       tags: PLAIN,
     });
@@ -331,7 +331,7 @@ test(
   "a stopped card whose run its owner stopped gets no retry and no Ops delivery, and stays in Needs you",
   async () => {
     const { line } = mount({
-      bots: [stoppedEngineer({ stopped: true }), checker(), opsBot],
+      bots: [stoppedEngineer({ stopped: true }), verifier(), opsBot],
       todoStatus: "working",
       tags: PLAIN,
     });

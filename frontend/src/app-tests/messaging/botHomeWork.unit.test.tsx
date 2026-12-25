@@ -209,7 +209,7 @@ function syncApi() {
 }
 
 /** The vault's cards, all tagged for the research Bot: one working, one done. The done card's body
- * carries the Checker's verdict. */
+ * carries the Verifier's verdict. */
 function cardVault() {
   const cards = [
     { ref: LIVE_REF, title: "Fix the login", status: "working" },
@@ -649,7 +649,7 @@ test("a Bot's Home shows a chip with facts, the usage line, a lesson with Apply 
   await click(home().getByRole("button", { name: new RegExp(`^${t("bots.home.group.closed")}`) }));
   expect(readOf(DONE_REF)).toBe(1);
   expect(home().getByText(t("kanban.card.reported_pass"))).toBeTruthy();
-  expect(home().queryByText(t("kanban.card.checker_pass"))).toBeNull();
+  expect(home().queryByText(t("kanban.card.verifier_pass"))).toBeNull();
 });
 
 test("the chip opens the worktree's page", async () => {

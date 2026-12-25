@@ -87,6 +87,7 @@ def _build_v5_vault(tmp_path: Path) -> tuple[VaultBootstrap, str, Path, str]:
         date="2026-01-01",
     ).values()
 
+    (destination / ".claude/agents/verifier.md").unlink()  # not yet shipped in this fixture
     manifest_files: dict[str, str] = {}
     for target in HISTORY.versions[FROM_VERSION]:
         text = _text_at(FROM_VERSION, target, vault_id, persona_values)
@@ -148,6 +149,7 @@ def _build_historical_vault(
         date="2026-01-01",
     ).values()
 
+    (destination / ".claude/agents/verifier.md").unlink()  # not yet shipped in this fixture
     manifest_files: dict[str, str] = {}
     for target in HISTORY.versions[version]:
         if target == NEW_SKILL and skill_text is not None:
@@ -217,7 +219,11 @@ def test_v5_vault_plans_replace_merge_add_editor_then_settles_current(tmp_path: 
         for target in HISTORY.versions[FROM_VERSION]
         if HISTORY.text_at(FROM_VERSION, target) != HISTORY.text_at(starter.STARTER_VERSION, target)
     }
-    replaced = changed - {EDITED_SKILL, "AGENTS.md"}
+    retired = ".claude/agents/checker.md"
+    assert by_path[retired]["action"] == "remove"
+    added = ".claude/agents/verifier.md"
+    assert by_path[added]["action"] == "add"
+    replaced = changed - {EDITED_SKILL, "AGENTS.md", retired}
     assert replaced  # at least the untouched changed skills and the changed agent file
 
     for target in replaced:
@@ -243,7 +249,7 @@ def test_v5_vault_plans_replace_merge_add_editor_then_settles_current(tmp_path: 
     # here rather than a "manual" item; this assertion fails loudly if that ever stops holding.
     assert ".claude/settings.json" in unchanged
 
-    assert set(by_path) == replaced | {EDITED_SKILL, "AGENTS.md", NEW_SKILL}
+    assert set(by_path) == replaced | {EDITED_SKILL, "AGENTS.md", NEW_SKILL, retired, added}
     owner_files = {"Welcome.md", "Home.md", "50-maps/Second Brain MOC.md", "system/log.md"}
     assert not (owner_files & set(by_path))
 
@@ -258,7 +264,8 @@ def test_v5_vault_plans_replace_merge_add_editor_then_settles_current(tmp_path: 
 
     # --- apply the plan: write the current text for every replace/add target, accept the
     # AGENTS.md proposal, and record that the owner has reviewed up to the current version ---
-    for target in replaced | {NEW_SKILL}:
+    (destination / retired).unlink()
+    for target in replaced | {NEW_SKILL, added}:
         current_text = starter_update._current_text(RESOURCES, target, vault_id)
         _write(destination.joinpath(*target.split("/")), current_text)
     _write(destination / "AGENTS.md", agents["proposal"])
@@ -302,6 +309,8 @@ def test_v7_vault_with_last_v7_texts_is_offered_only_what_changed_since(tmp_path
     items = result["items"]
     assert isinstance(items, list)
     assert {item["path"]: item["action"] for item in items} == {
+        ".claude/agents/checker.md": "remove",
+        ".claude/agents/verifier.md": "add",
         **dict.fromkeys(CHANGED_SINCE_V7, "replace"),
         "AGENTS.md": "editor",
     }
@@ -327,6 +336,8 @@ def test_v7_vault_with_owner_edited_agents_rules_still_gets_no_merge_for_the_bum
     items = result["items"]
     assert isinstance(items, list)
     assert {item["path"]: item["action"] for item in items} == {
+        ".claude/agents/checker.md": "remove",
+        ".claude/agents/verifier.md": "add",
         **dict.fromkeys(CHANGED_SINCE_V7, "replace"),
         "AGENTS.md": "merge",
     }
@@ -351,6 +362,8 @@ def test_v7_vault_with_the_first_v7_skill_text_offers_that_replace_too(tmp_path:
     items = result["items"]
     assert isinstance(items, list)
     assert {item["path"]: item["action"] for item in items} == {
+        ".claude/agents/checker.md": "remove",
+        ".claude/agents/verifier.md": "add",
         **dict.fromkeys(CHANGED_SINCE_V7 | {NEW_SKILL}, "replace"),
         "AGENTS.md": "editor",
     }

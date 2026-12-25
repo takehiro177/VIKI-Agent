@@ -1,5 +1,59 @@
 {
+  "proof": [
+    {
+      "name": "builder evidence",
+      "source": "---\r\nstatus: review\r\n---\r\n## Request\r\nExport orders\r\n## Done when\r\n- [x] Export CSV\r\n  without gaps\r\n  run: test --csv\r\n- [ ] Keep accents\r\n  see: café.md\r\n<!-- private comment -->\r\n## Handoff\r\n- 2026-12-10 · writer · review · export · test · none\r\n\r\n## Check\r\n",
+      "predicate": ["Export orders", "Export CSV\nwithout gaps", "Keep accents"],
+      "context": [
+        "- [x] Export CSV\n  without gaps\n  run: test --csv\n- [ ] Keep accents\n  see: café.md",
+        "- 2026-12-10 · writer · review · export · test · none"
+      ],
+      "completion": null
+    },
+    {
+      "name": "Verifier closes a plain card",
+      "source": "---\r\nstatus: done\r\n---\r\n## Request\r\nExport orders\r\n## Done when\r\n- [x] Export CSV\r\n  without gaps\r\n  run: test --csv\r\n- [ ] Keep accents\r\n  see: café.md\r\n<!-- private comment -->\r\n## Handoff\r\n- 2026-12-11 · verifier · done · this card · proven\r\n- 2026-12-10 · writer · review · export · test · none\r\n\r\n## Check\r\n",
+      "predicate": ["Export orders", "Export CSV\nwithout gaps", "Keep accents"],
+      "context": [
+        "- [x] Export CSV\n  without gaps\n  run: test --csv\n- [ ] Keep accents\n  see: café.md",
+        "- 2026-12-10 · writer · review · export · test · none"
+      ],
+      "completion": "verifier"
+    },
+    {
+      "name": "author closes merged PR",
+      "tags": ["project/demo", "owner/engineer"],
+      "source": "---\r\nstatus: done\r\ntags: [project/demo, owner/engineer]\r\n---\r\n## Request\r\nExport orders\r\n## Done when\r\n- [x] Export CSV\r\n  without gaps\r\n  run: test --csv\r\n- [ ] Keep accents\r\n  see: café.md\r\n<!-- private comment -->\r\n## Handoff\r\n- 2026-12-12 · engineer · done · this card · merged PR #41 · none\r\n- 2026-12-10 · writer · review · export · test · none\r\n\r\n## Check\r\n",
+      "predicate": ["Export orders", "Export CSV\nwithout gaps", "Keep accents"],
+      "context": [
+        "- [x] Export CSV\n  without gaps\n  run: test --csv\n- [ ] Keep accents\n  see: café.md",
+        "- 2026-12-10 · writer · review · export · test · none",
+        "project/demo"
+      ],
+      "completion": 41
+    },
+    {
+      "name": "same request but different evidence",
+      "source": "---\r\nstatus: review\r\n---\r\n## Request\r\nExport orders\r\n## Done when\r\n- [x] Export CSV\r\n  without gaps\r\n  run: test --csv\r\n- [ ] Keep accents\r\n  see: result.md\r\n<!-- private comment -->\r\n## Handoff\r\n- 2026-12-10 · writer · review · export · test · none\r\n\r\n## Check\r\n",
+      "predicate": ["Export orders", "Export CSV\nwithout gaps", "Keep accents"],
+      "context": [
+        "- [x] Export CSV\n  without gaps\n  run: test --csv\n- [ ] Keep accents\n  see: result.md",
+        "- 2026-12-10 · writer · review · export · test · none"
+      ],
+      "completion": null
+    }
+  ],
   "cases": [
+    {
+      "name": "proof line",
+      "source": "## Check\n1. PROVEN · see: report.md · found\nVerdict: PROVEN\n",
+      "expect": { "asks": false, "question": "", "done": null, "verdict": "PROVEN" }
+    },
+    {
+      "name": "negative proof line",
+      "source": "## Check\n1. NOT PROVEN (scope_miss) · report.md · no chart\nVerdict: NOT PROVEN\n",
+      "expect": { "asks": false, "question": "", "done": null, "verdict": "NOT PROVEN" }
+    },
     {
       "name": "plain question with options",
       "source": "---\nstatus: review\n---\n\n# Release card\n\n## Needs you\n\nShould we ship the release today?\n- A. Ship now: go today (recommended)\n- B. Wait: one more week\n\n## Done when\n- [ ] Notes written\n",

@@ -59,7 +59,7 @@ function live(over: Partial<TeamLive> = {}): TeamLive {
     sessions: {},
     others: [],
     routines: snap([]),
-    checker: "unknown",
+    verifier: "unknown",
     sessionRows: [],
     nowMs: NOW,
     ...over,

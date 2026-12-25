@@ -839,7 +839,7 @@ class ProfileLaunchService:
         `bots.manual_vaults` (its Bots work on their own; an unreadable list keeps every vault
         off). Its own: the session's card run (task,
         check or fix) is `bot_id`'s, and so is the copy when it is bound to this session. A
-        Checker's check run reaches the Engineer's copy, so the copy's Bot alone does not
+        Verifier's check run reaches the Engineer's copy, so the copy's Bot alone does not
         decide. A copy or
         run that cannot be read is not auto."""
         try:

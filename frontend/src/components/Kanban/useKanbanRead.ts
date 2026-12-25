@@ -6,7 +6,7 @@
  * A pass only reads a held, non-Needs-you body again when its listed modified time moved; a
  * Needs-you body is always read fresh. `bodies` and the runner-local `bodyAt` (each body's last
  * read-succeeded modified time) are trimmed at commit to exactly `kanbanBodyRefs`, so a card that
- * leaves the body set (e.g. to done) loses its cached body. `waitingSince` tracks, per Needs-you
+ * leaves the body set (e.g. to cancelled) loses its cached body. `waitingSince` tracks, per Needs-you
  * card, the first modified time Kanban saw it waiting at — kept through later edits, dropped once
  * the card stops waiting (or, if it is only transiently unread this pass — see `lastReadable`
  * below — kept through the unread lane too, so it does not lose its place before `kanbanLanes`
@@ -30,7 +30,7 @@
  * identity across renders, the same technique `useCardAnswer` uses for `answer`/`undo`. The Bots
  * list is requested at the top of the pass, same as everything else, but its own success/failure
  * handler is attached right there too — not deferred to a later await — so it applies `bots` the
- * moment it resolves (not only once the body loop, which can run up to 48 reads, finishes) and so
+ * moment it resolves (not only once the body loop, which can run up to 128 reads, finishes) and so
  * its rejection on an abort mid-flight is always handled, never left to surface as an unhandled
  * rejection just because the rest of the pass returned early.
  *
@@ -52,9 +52,11 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { BotRow, BotsApi } from "../../clients/messaging/botsApi";
 import { folderListing } from "../../state/folderListing";
 import { metadataRef, type VaultApi, type VaultMetadataItem } from "../../state/vaultApi";
+import { withProofKeys } from "./cardChecks";
 import { type CardRead, cardsByName, cardWaits, nameOf, readCard } from "./kanbanBody";
 import {
   KANBAN_BATCH,
+  KANBAN_BODY_CAP,
   type KanbanLane,
   type KanbanListing,
   kanbanBodyRefs,
@@ -62,6 +64,7 @@ import {
   kanbanListing,
   kanbanNeedsYou,
   kanbanReadRefs,
+  LANDING_WAIT_MS,
   type UnreadCode,
 } from "./kanbanCards";
 
@@ -73,6 +76,7 @@ export const ARCHIVE_FOLDER = "90-archive/kanban";
 export interface ArchivedCard {
   ref: string;
   status: string | null;
+  read?: CardRead;
 }
 
 export type KanbanReadState =
@@ -100,6 +104,7 @@ export interface UseKanbanReadOptions {
   changes: number;
   online: boolean;
   nowMs?: number;
+  readDone?: boolean;
 }
 
 export interface UseKanbanReadResult {
@@ -108,8 +113,11 @@ export interface UseKanbanReadResult {
   /** The registered projects of the same Bots list read, project slug to workspace id; empty when
    * the server sends none. */
   projects: ReadonlyMap<string, string>;
-  /** True once a Bots list read has resolved in this mount; a rejected read leaves it as it was. */
+  /** True only after the last Bots list read succeeded. */
   botsRead: boolean;
+  serverRunner: boolean;
+  /** This vault's cards the server holds for the owner's Start, from the same list read. */
+  waiting: ReadonlySet<string>;
   request: () => void;
 }
 
@@ -170,10 +178,14 @@ export function useKanbanRead({
   changes,
   online,
   nowMs,
+  readDone = true,
 }: UseKanbanReadOptions): UseKanbanReadResult {
   const [state, setState] = useState<KanbanReadState>({ phase: "loading" });
   const [bots, setBots] = useState<BotRow[]>([]);
-  const [botsRead, setBotsRead] = useState(false);
+  const [botsFor, setBotsFor] = useState<string | null>(null);
+  const botsRead = botsFor === workspaceId;
+  const [serverRunner, setServerRunner] = useState(false);
+  const [waiting, setWaiting] = useState<ReadonlySet<string>>(new Set());
   const [projects, setProjects] = useState<ReadonlyMap<string, string>>(new Map());
 
   const botsApiRef = useRef(botsApi);
@@ -243,9 +255,25 @@ export function useKanbanRead({
       }
     }
 
+    // Keep the visible card text through a transient read failure without retaining authority
+    // to land it or satisfy another card's waits with the previous read's proof.
+    function invalidateProof(): void {
+      for (const [ref, read] of bodies) {
+        if (read.proofKey)
+          bodies.set(ref, { source: read.source, sha256: read.sha256, body: read.body });
+      }
+      for (const [name, { ref, status }] of archive) archive.set(name, { ref, status });
+      setState((now) =>
+        now.phase === "ready"
+          ? { ...now, bodies: new Map(bodies), archive: new Map(archive) }
+          : now,
+      );
+    }
+
     async function attemptPass(): Promise<void> {
       const firstLoad = !hasLanes;
       let threw = false;
+      let botsFailed = false;
       let stoppedEarly = false;
 
       // The handlers are attached here, at pass start, not deferred to a later await — so the
@@ -253,16 +281,27 @@ export function useKanbanRead({
       // on an abort mid-flight is always handled, even if the rest of this pass returns early and
       // never reaches the `await botsPending` below.
       const botsClient = botsApiRef.current;
+      setBotsFor(null);
       const botsPending = botsClient
         ? botsClient.list(signal).then(
             (list) => {
               if (signal.aborted) return;
+              setServerRunner(list.card_runner === true);
               setBots(list.bots);
+              setWaiting(
+                new Set(
+                  (list.kanban_waiting ?? [])
+                    .filter((item) => item.workspace_id === workspaceId)
+                    .map((item) => item.ref),
+                ),
+              );
               setProjects(new Map((list.projects ?? []).map((p) => [p.slug, p.workspace_id])));
-              setBotsRead(true);
+              setBotsFor(workspaceId);
             },
             () => {
-              // keep the last list
+              // Preserve fresh metadata, but retry until run ownership is known again.
+              botsFailed = true;
+              if (!signal.aborted) setBotsFor(null);
             },
           )
         : null;
@@ -304,6 +343,7 @@ export function useKanbanRead({
       // commits only on a clean listing+metadata fetch — a throw there is a hard failure instead.
       if (!(listing && (firstLoad || !threw))) {
         if (firstLoad) setState({ phase: "error" });
+        else invalidateProof();
         await botsPending;
         if (signal.aborted) return;
         finishPass(false, !firstLoad);
@@ -333,17 +373,23 @@ export function useKanbanRead({
 
       const lanes = kanbanLanes(listing, items, nowMsRef.current ?? Date.now());
 
-      const bodyRefs = kanbanBodyRefs(lanes, listing);
+      const bodyRefs = kanbanBodyRefs(
+        readDone ? lanes : lanes.filter((lane) => lane.id !== "done"),
+        listing,
+      );
       const bodyRefSet = new Set(bodyRefs);
       // Drop a held body (and its remembered time) once its card leaves the body set entirely —
-      // moved to done/cancelled/other, or past the listing/body caps.
+      // moved to cancelled/other, or past the listing/body caps.
       for (const ref of [...bodies.keys()]) if (!bodyRefSet.has(ref)) bodies.delete(ref);
       for (const ref of [...bodyAt.keys()]) if (!bodyRefSet.has(ref)) bodyAt.delete(ref);
 
       const needsYouCards = kanbanNeedsYou(lanes, listing);
       const needsYouRefs = new Set(needsYouCards.map((card) => card.ref));
+      const doneRefs = new Set(
+        lanes.find((lane) => lane.id === "done")?.cards.map((card) => card.ref),
+      );
       const toRead = bodyRefs.filter((ref) => {
-        if (needsYouRefs.has(ref) || !bodies.has(ref)) return true;
+        if (needsYouRefs.has(ref) || doneRefs.has(ref) || !bodies.has(ref)) return true;
         const modifiedAt = listing.modified.get(ref);
         // ponytail: a todo/working card whose text changes with an unchanged file time keeps
         // its old text until the next visit — the listed modified time is the only "did it
@@ -395,12 +441,16 @@ export function useKanbanRead({
             stoppedEarly = true;
             break;
           }
-          const read = readCard(raw);
+          let read = readCard(raw);
           if (read === null) {
             stoppedEarly = true;
             break;
           }
           if (signal.aborted) return;
+          if (needsYouRefs.has(ref) || doneRefs.has(ref)) {
+            read = await withProofKeys(read);
+            if (signal.aborted) return;
+          }
           bodies.set(ref, read);
           const modifiedAt = listing.modified.get(ref);
           if (typeof modifiedAt === "number") bodyAt.set(ref, modifiedAt);
@@ -409,6 +459,8 @@ export function useKanbanRead({
         }
       }
       if (signal.aborted) return;
+
+      if (stoppedEarly || keptStaleItem || threw) invalidateProof();
 
       // A card waiting on an archived card is read by its archived status: one metadata call for
       // the waited names found only in the archive. `reading` stays true until it settles; a
@@ -430,15 +482,24 @@ export function useKanbanRead({
             signal,
           );
           const read = new Map<string, ArchivedCard>();
+          let remaining = KANBAN_BODY_CAP - toRead.length;
           for (const entry of batch.items) {
+            if (signal.aborted) return;
             const name = waitedRefs.get(entry.ref);
             if (name === undefined) continue;
             const status = isReadableItem(entry) ? (entry.display_metadata?.status ?? null) : null;
-            read.set(name, { ref: entry.ref, status });
+            const archived: ArchivedCard = { ref: entry.ref, status };
+            if (status === "done" && api.note && remaining > 0) {
+              remaining--;
+              const note = readCard(await api.note(workspaceId, entry.ref, signal));
+              if (note) archived.read = await withProofKeys(note);
+            }
+            read.set(name, archived);
           }
           archive = read;
         } catch {
-          // keep the previous map, and retry like a failed body read
+          // Keep the previous statuses, never a stale proof or an owner closing line.
+          for (const [name, { ref, status }] of archive) archive.set(name, { ref, status });
           threw = true;
         }
         if (signal.aborted) return;
@@ -452,7 +513,10 @@ export function useKanbanRead({
 
       await botsPending;
       if (signal.aborted) return;
-      finishPass(!threw && !stoppedEarly && !keptStaleItem && !hasRetryCard(lanes), false);
+      finishPass(
+        !threw && !botsFailed && !stoppedEarly && !keptStaleItem && !hasRetryCard(lanes),
+        false,
+      );
     }
 
     async function runPass(): Promise<void> {
@@ -482,7 +546,7 @@ export function useKanbanRead({
       clearTimer();
       requestImplRef.current = () => {};
     };
-  }, [api, workspaceId]);
+  }, [api, workspaceId, readDone]);
 
   // `changes` differs from the last value seen (updated below on every difference, not pinned to
   // the mount value) → one more pass.
@@ -511,5 +575,25 @@ export function useKanbanRead({
     lastOnlineRef.current = online;
   }, [online, request]);
 
-  return { state, bots, projects, botsRead, request };
+  return { state, bots, projects, botsRead, serverRunner, waiting, request };
+}
+
+/** Refresh Kanban and the badge when the next held card crosses 24 hours. */
+export function useLandingTime(bots: readonly BotRow[], workspaceId: string): number {
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    const current = Math.max(now, Date.now());
+    const alarms = bots
+      .filter((bot) => bot.workspace_id === workspaceId)
+      .flatMap((bot) => bot.kanban_runs ?? bot.card_runs ?? [])
+      .flatMap((run) => (run.landing_at ? [Date.parse(run.landing_at) + LANDING_WAIT_MS] : []));
+    const next = Math.min(...alarms.filter((time) => time > current));
+    if (!Number.isFinite(next)) return;
+    const timer = setTimeout(
+      () => setNow(Date.now()),
+      Math.min(next - current + 1, LANDING_WAIT_MS),
+    );
+    return () => clearTimeout(timer);
+  }, [bots, workspaceId, now]);
+  return Math.max(now, Date.now());
 }

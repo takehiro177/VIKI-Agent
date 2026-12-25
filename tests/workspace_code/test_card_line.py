@@ -41,6 +41,7 @@ from viki_agent.code.card_line import (
     MSG_CARD_CLEANING,
     MSG_CARD_WORKTREE_STUCK,
     CardLine,
+    card_auto_approved,
     keyed_session,
 )
 from viki_agent.code.code_files import CodeError
@@ -57,7 +58,10 @@ HANG_S = 30.0  # bounds every wait on a gate
 
 
 def card_text(status: str = "todo", tags: str = "owner/engineer, project/demo") -> str:
-    return f"---\nstatus: {status}\ntags: [{tags}]\n---\n\n# Fix login\n"
+    return (
+        f"---\nstatus: {status}\ntags: [{tags}]\n---\n\n# Fix login\n"
+        "## Request\nFix login.\n## Done when\n- [ ] Login works.\n"
+    )
 
 
 class Line:
@@ -367,10 +371,12 @@ async def test_each_refusal_leaves_no_claim_copy_or_link(
         copies.sql("UPDATE workspaces SET kind='vault' WHERE workspace_id=?", copies.folder)
         expected = "untrusted"
     elif case == "card_held":
-        checker, stamp = copies.other_bot(copies.folder), now_iso()
+        verifier, stamp = copies.other_bot(copies.folder), now_iso()
         copies.sql(
-            "INSERT INTO card_runs VALUES (?,?,?,?,NULL,?,?,'check',?,'live',?,NULL)",
-            ident(), copies.wid, checker[0], ident(), line.key, REF, "c" * 64, stamp,
+            "INSERT INTO card_runs(run_id,workspace_id,bot_id,session_id,thread_id,"
+            "card_key,ref,kind,review_key,state,started_at,ended_at) VALUES "
+            "(?,?,?,?,NULL,?,?,'check',?,'live',?,NULL)",
+            ident(), copies.wid, verifier[0], ident(), line.key, REF, "c" * 64, stamp,
         )  # fmt: skip
     elif case == "main_chat":
         session_id = copies.chat
@@ -407,7 +413,9 @@ async def test_a_bot_thread_run_is_not_a_start(copies: Copies, line: Line, state
     line.switch()
     other, stamp, live = copies.other_bot(copies.folder)[0], now_iso(), state == "live"
     copies.sql(
-        "INSERT INTO card_runs VALUES (?,?,?,?,?,?,?,'thread',NULL,?,?,?)",
+        "INSERT INTO card_runs(run_id,workspace_id,bot_id,session_id,thread_id,"
+        "card_key,ref,kind,review_key,state,started_at,ended_at) VALUES "
+        "(?,?,?,?,?,?,?,'thread',NULL,?,?,?)",
         ident(), copies.wid, other, ident(), ident(), line.key, REF, state, stamp,
         None if live else stamp,
     )  # fmt: skip
@@ -514,7 +522,7 @@ async def test_a_reopened_card_whose_released_tree_is_kept_for_its_pr_goes_on_in
     """Publish opened a draft, Approve released the copy and the release sweep keeps its tree
     while the pull request is open. Review comes back, the owner moves the card back to todo and
     clicks Start: the claim binds that same tree to the new Engineer, on its branch, and the
-    card's Checker reaches it too; the earlier cycle's Engineer no longer does."""
+    card's Verifier reaches it too; the earlier cycle's Engineer no longer does."""
     first_session = ident()
     first = await line.start(first_session)
     line.end_runs()
@@ -533,14 +541,16 @@ async def test_a_reopened_card_whose_released_tree_is_kept_for_its_pr_goes_on_in
     engineer = await copies.resolve(session_id)
     assert engineer is not None and Path(engineer.path).name == first["worktree_id"]
     line.end_runs()
-    checker = copies.other_bot(copies.folder)
+    verifier = copies.other_bot(copies.folder)
     check = ident()
     stamp = now_iso()
     copies.sql(
-        "INSERT INTO card_runs VALUES (?,?,?,?,NULL,?,?,'check',?,'ended',?,?)",
-        ident(), copies.wid, checker[0], check, line.key, REF, "c" * 64, stamp, stamp,
+        "INSERT INTO card_runs(run_id,workspace_id,bot_id,session_id,thread_id,"
+        "card_key,ref,kind,review_key,state,started_at,ended_at) VALUES "
+        "(?,?,?,?,NULL,?,?,'check',?,'ended',?,?)",
+        ident(), copies.wid, verifier[0], check, line.key, REF, "c" * 64, stamp, stamp,
     )  # fmt: skip
-    copies.prepare(check, bot=checker)
+    copies.prepare(check, bot=verifier)
     assert await copies.resolve(check) == engineer
     assert copies.store.card_copy_for_session(first_session) is None
 
@@ -782,15 +792,19 @@ async def test_auto_start_refusals(
         "untrusted": "untrusted",
     }
     if case == "ran_before":  # an ended check run: the card has run before
-        checker, stamp = copies.other_bot(copies.folder), now_iso()
+        verifier, stamp = copies.other_bot(copies.folder), now_iso()
         copies.sql(
-            "INSERT INTO card_runs VALUES (?,?,?,?,NULL,?,?,'check',?,'ended',?,?)",
-            ident(), copies.wid, checker[0], ident(), line.key, REF, "c" * 64, stamp, stamp,
+            "INSERT INTO card_runs(run_id,workspace_id,bot_id,session_id,thread_id,"
+            "card_key,ref,kind,review_key,state,started_at,ended_at) VALUES "
+            "(?,?,?,?,NULL,?,?,'check',?,'ended',?,?)",
+            ident(), copies.wid, verifier[0], ident(), line.key, REF, "c" * 64, stamp, stamp,
         )  # fmt: skip
     elif case == "routine_before":  # a routine run still counts as a start
         routine, stamp = copies.other_bot(copies.folder)[0], now_iso()
         copies.sql(
-            "INSERT INTO card_runs VALUES (?,?,?,?,NULL,?,?,'routine',NULL,'ended',?,?)",
+            "INSERT INTO card_runs(run_id,workspace_id,bot_id,session_id,thread_id,"
+            "card_key,ref,kind,review_key,state,started_at,ended_at) VALUES "
+            "(?,?,?,?,NULL,?,?,'routine',NULL,'ended',?,?)",
             ident(), copies.wid, routine, ident(), line.key, REF, stamp, stamp,
         )  # fmt: skip
     elif case == "linked":  # a card link with no run left (an owner's Start, its run gone)
@@ -1082,6 +1096,31 @@ async def test_a_stop_all_before_an_auto_cards_first_turn_interrupts_that_turn(
     assert line.interrupted == [stopped]
 
 
+async def test_stop_all_waiting_for_a_completion_cannot_interrupt_the_next_owner_turn(
+    copies: Copies, line: Line
+) -> None:
+    session, command = ident(), ident()
+    assert line.line.begin_completion(session, command, line.stops)
+    assert line.line.begin_completion(session, command, line.stops)
+    assert not line.line.begin_completion(session, ident(), line.stops)
+    line.stops += 1
+    assert await line.line.stop_auto() == 0
+    line.line.observe(session, {"type": "turn.started"})
+    line.line.observe(session, {"type": "turn.done"})
+    line.line.observe(session, {"type": "turn.started"})
+    await asyncio.sleep(0)
+    assert not line.interrupted
+    line.line.observe(session, {"type": "turn.done"})
+    assert line.line.begin_completion(session, ident(), line.stops)
+    line.line.end_completion(session, command)
+    line.stops += 1
+    line.line.observe(session, {"type": "turn.started"})
+    await asyncio.sleep(0)
+    assert line.interrupted == [session]
+    line.line.observe(session, {"type": "session.closed"})
+    assert not line.line.completing(session)
+
+
 def test_at_most_max_auto_remembered_cards_are_kept_and_a_live_one_is_not_dropped(
     copies: Copies, line: Line
 ) -> None:
@@ -1134,8 +1173,8 @@ async def test_stop_auto_interrupts_only_live_auto_cards(
 async def test_stop_auto_interrupts_the_session_of_the_cards_live_check(
     copies: Copies, line: Line
 ) -> None:
-    """A card started by itself whose task run ended and whose check the window's Checker
-    launcher claimed for a fresh session: Stop all interrupts the Checker's session, not the
+    """A card started by itself whose task run ended and whose check the window's Verifier
+    launcher claimed for a fresh session: Stop all interrupts the Verifier's session, not the
     Engineer's idle task session."""
     line.switch()
     (ref,) = cards(line, 1)
@@ -1143,14 +1182,15 @@ async def test_stop_auto_interrupts_the_session_of_the_cards_live_check(
     copies.sql(
         "UPDATE card_runs SET state='ended',ended_at=? WHERE run_id=?", now_iso(), started["run_id"]
     )
-    checker = ident()
+    verifier = ident()
+    verifier_bot = copies.other_bot(copies.folder)[0]
     with copies.store._connection(write=True) as connection:
         card_claims.claim_run(
-            connection, bot_id=copies.bot_id, session_id=checker, ref=ref, kind="check",
+            connection, bot_id=verifier_bot, session_id=verifier, ref=ref, kind="check",
             review_key="a" * 64, now=now_iso(),
         )  # fmt: skip
     assert await line.line.stop_auto() == 1
-    assert line.interrupted == [checker]
+    assert line.interrupted == [verifier]
 
 
 def test_at_most_max_auto_remembered_cards_are_kept_and_the_oldest_is_dropped(
@@ -1393,7 +1433,9 @@ async def test_at_most_max_pending_releases_wait_and_the_oldest_is_dropped(
         write(copies.tmp_path / "vault" / ref, card_text("done"))
         runs.append(ident())
         copies.sql(
-            "INSERT INTO card_runs VALUES (?,?,?,?,NULL,?,?,'task',NULL,'ended',?,?)",
+            "INSERT INTO card_runs(run_id,workspace_id,bot_id,session_id,thread_id,"
+            "card_key,ref,kind,review_key,state,started_at,ended_at) VALUES "
+            "(?,?,?,?,NULL,?,?,'task',NULL,'ended',?,?)",
             runs[-1], copies.wid, copies.bot_id, ident(), card_key(copies.wid, ref), ref, stamp,
             stamp,
         )  # fmt: skip
@@ -1507,3 +1549,107 @@ async def test_a_kanban_change_logs_nothing_for_a_card_it_cannot_read(
     await line.line.release_finished(copies.wid)
     assert [b["state"] for b in copies.bindings()] == ["bound"] and line.nudges == []
     assert "card copy kept" not in caplog.text
+
+
+async def test_auto_start_needs_done_when_before_claim_or_copy(line: Line) -> None:
+    line.switch()
+    write(line.copies.tmp_path / "vault" / REF, card_text().split("## Done when")[0])
+    assert await line.checked(auto=True) == "no_predicate"
+    assert await line.refused(auto=True) == "no_predicate"
+    assert line.copies.store.card_copy(line.copies.wid, line.key) is None
+
+
+async def test_landing_requires_switch_and_stop_gate_but_spends_no_plan(line: Line) -> None:
+    project = line.copies.folder
+    line.switch()
+    with pytest.raises(CodeError, match="auto_held"):
+        line.line.require_landing(project)
+    line.line.bind_hold(lambda: True, lambda: line.stops, lambda: line.held)
+    with pytest.raises(CodeError, match="auto_held"):
+        line.line.require_auto(project)
+    line.line.require_landing(project)
+    line.held = True
+    with pytest.raises(CodeError, match="auto_held"):
+        line.line.require_landing(project)
+    line.switch(False)
+    with pytest.raises(CodeError, match="auto_off"):
+        line.line.require_landing(project)
+
+
+async def test_manual_start_allows_review_but_never_enables_landing(
+    line: Line, copies: Copies
+) -> None:
+    line.switch(False)
+    await line.start()
+    line.end_runs()
+    line.card(status="review")
+    line.line.admit_review(copies.wid, REF, copies.bot_id)
+    with pytest.raises(CodeError, match="auto_off"):
+        line.line.require_landing(copies.folder)
+    line.held = True
+    with pytest.raises(CodeError, match="auto_held"):
+        line.line.admit_review(copies.wid, REF, copies.bot_id)
+    line.held = False
+    copies.sql("UPDATE card_runs SET auto_kind='start' WHERE kind='task'")
+    with pytest.raises(CodeError, match="auto_off"):
+        line.line.admit_review(copies.wid, REF, copies.bot_id)
+
+
+async def test_only_the_servers_own_repair_may_follow_a_rollback(
+    line: Line, copies: Copies
+) -> None:
+    """The rolled-back copy is retired, so nothing else of an unapproved card may run: it would
+    work in the vault. The repair gets a new copy before it launches."""
+    from tests.messaging.test_card_runs import _seed  # it imports this module
+
+    line.switch()
+    await line.start()
+    line.end_runs()
+    line.card(status="review")
+    key, other, now = "e" * 64, "f" * 64, now_iso()
+    line.line.admit_review(copies.wid, REF, copies.bot_id)
+    with copies.store._connection(write=True) as db:
+        run = {
+            "workspace_id": copies.wid,
+            "bot_id": copies.bot_id,
+            "card_key": line.key,
+            "ref": REF,
+            "review_key": key,
+        }
+        _seed(
+            db,
+            **run,
+            kind="check",
+            state="ended",
+            ended_at=now,
+            started_at=now,
+            landing="reverted",
+            restored_oid="a" * 40,
+        )
+        db.execute("UPDATE bot_code_copies SET state='former'")
+    line.line.admit_review(copies.wid, REF, copies.bot_id, repair=key)
+    for repair in (None, other):
+        with pytest.raises(CodeError, match="auto_unapproved"):
+            line.line.admit_review(copies.wid, REF, copies.bot_id, repair=repair)
+
+    def approved() -> bool:
+        with copies.store._connection() as db:
+            return card_auto_approved(db, copies.wid, line.key, copy_at=now)
+
+    assert not approved()
+    with copies.store._connection(write=True) as db:
+        _seed(db, **run, kind="fix", started_at=now)
+    assert not approved()  # the window's own repair makes no copy
+    copies.sql("UPDATE card_runs SET auto_kind='fix' WHERE kind='fix'")
+    assert approved()
+
+
+async def test_a_vault_card_missing_both_waits_for_its_first_start_before_its_criteria(
+    copies: Copies, line: Line
+) -> None:
+    path = copies.tmp_path / "vault" / REF
+    line.card(tags="owner/engineer")
+    write(path, path.read_text(encoding="utf-8").split("## Done when")[0])
+    assert await line.checked(auto=True) == "auto_unapproved"
+    copies.sql("INSERT INTO card_approvals VALUES (?,?,?)", copies.wid, line.key, now_iso())
+    assert await line.checked(auto=True) == "no_predicate"

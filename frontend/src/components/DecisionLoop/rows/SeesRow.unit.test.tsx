@@ -119,8 +119,11 @@ describe("SeesRow", () => {
         /^91% used · resets (\d\d:\d\d|\d\d-\d\d)$/,
       ],
       [{ kind: "card", flag: "question" }, "Asks you"],
-      [{ kind: "card", flag: "verdict_fail" }, "Checker: FAIL"],
-      [{ kind: "card", flag: "verdict_pass", count: 2, total: 5 }, "Checker: PASS · Done 2 of 5"],
+      [{ kind: "card", flag: "verdict_fail" }, "Verifier: NOT PROVEN"],
+      [
+        { kind: "card", flag: "verdict_pass", count: 2, total: 5 },
+        "Verifier: PROVEN · Done 2 of 5",
+      ],
       [
         { kind: "pull", flag: "checks_failed", number: 42, count: 2, total: 6 },
         "#42: 2 of 6 checks failed",
@@ -156,7 +159,7 @@ describe("SeesRow", () => {
     const cases: Array<[PictureLineView["flag"], string]> = [
       ["question", "Asks you · Done 2 of 5"],
       ["needs_you", "Needs you · Done 2 of 5"],
-      ["verdict_fail", "Checker: FAIL · Done 2 of 5"],
+      ["verdict_fail", "Verifier: NOT PROVEN · Done 2 of 5"],
     ];
     for (const [flag, text] of cases) {
       cleanup();

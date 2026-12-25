@@ -274,7 +274,7 @@ function noticeText(notice: Notice): string {
       return "Saving took too long. Save again.";
     case "decoder_unavailable":
       // The same install-fix sentence the chat attachment path shows (Attachments.tsx).
-      return "The image checker is not installed. Quit VIKI and run uv sync.";
+      return "The image verifier is not installed. Quit VIKI and run uv sync.";
     case "failed":
       return "Could not save the avatar.";
   }

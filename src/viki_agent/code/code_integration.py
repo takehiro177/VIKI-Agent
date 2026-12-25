@@ -260,6 +260,8 @@ class CodeIntegration:
         remote: str,
         branch: str,
         head_oid: str,
+        *,
+        before_push: Callable[[], None] | None = None,
     ) -> PushResult:
         """Push `head_oid` to the remote's `branch`, never forced."""
         if not valid_branch(branch):
@@ -276,7 +278,7 @@ class CodeIntegration:
         )
         async with held(self._coordinator, root, self._resolve_root):
             return await asyncio.to_thread(
-                self._push, workspace_id, folder, remote, branch, head_oid
+                self._push, workspace_id, folder, remote, branch, head_oid, before_push
             )
 
     def _push_target(
@@ -319,14 +321,24 @@ class CodeIntegration:
         return row is not None and is_bot_copy(self._store, row["worktree_id"])
 
     def _push(
-        self, workspace_id: str, folder: Path, remote: str, branch: str, head_oid: str
+        self,
+        workspace_id: str,
+        folder: Path,
+        remote: str,
+        branch: str,
+        head_oid: str,
+        before_push: Callable[[], None] | None = None,
     ) -> PushResult:
         """Under the lease: the Git settings and the expectations again, then one push, with
         hooks off for a Bot copy's branch. After a failure the remote's branch says what
         happened; after a timeout only reaching `head_oid` is certain."""
         with self._git.operation(folder, fresh=True):
             self._require(folder, remote, branch, head_oid)
-            with hooks_off(self._bot_branch(workspace_id, branch)) as hooks:
+            if before_push is not None:
+                before_push()
+            with hooks_off(
+                before_push is not None or self._bot_branch(workspace_id, branch)
+            ) as hooks:
                 return self._push_checked(folder, remote, branch, head_oid, hooks)
 
     def _push_checked(

@@ -49,7 +49,7 @@ def switch(bot: Bot, on: bool) -> None:
     settings(bot, **{"bots.auto_projects": json.dumps([bot.folder] if on else [])})
 
 
-def card_copy(bot: Bot, session_id: str) -> None:
+def card_copy(bot: Bot, session_id: str, *, author: str | None = None) -> None:
     """The card `REF`'s copy in the Bot's granted folder, bound to its task session."""
     worktree_id, stamp = ident(), now_iso()
     bot.service.store.insert_bot_copy(
@@ -66,7 +66,7 @@ def card_copy(bot: Bot, session_id: str) -> None:
         {
             "worktree_id": worktree_id,
             "workspace_id": bot.folder,
-            "bot_id": bot.bot_id,
+            "bot_id": author or bot.bot_id,
             "session_id": session_id,
             "thread_id": None,
             "state": "bound",
@@ -83,11 +83,14 @@ def claim(bot: Bot, kind: str) -> str:
     card's check and fix buttons do before they prepare it: the task's copy made first, and each
     earlier run ended."""
     task = ident()
+    # Keep the Bot under test in its own seat for the requested run.
+    author = other_bot(bot)[0] if kind == "check" else bot.bot_id
+    verifier = other_bot(bot)[0] if kind == "fix" else bot.bot_id
     with bot.service.store._connection(write=True) as connection:
         run, _ = card_claims.claim_task(
-            connection, bot_id=bot.bot_id, session_id=task, ref=REF, now=now_iso()
+            connection, bot_id=author, session_id=task, ref=REF, now=now_iso()
         )
-    card_copy(bot, task)
+    card_copy(bot, task, author=author)
     if kind == "task":
         return task
     session_id = task
@@ -97,7 +100,7 @@ def claim(bot: Bot, kind: str) -> str:
             assert card_runs.set_live(connection, run, False, now_iso())
             run, _ = card_claims.claim_run(
                 connection,
-                bot_id=bot.bot_id,
+                bot_id=verifier if step == "check" else author,
                 session_id=session_id,
                 ref=REF,
                 kind=step,  # type: ignore[arg-type]
@@ -255,23 +258,23 @@ def test_another_bot_preparing_a_copys_bound_session_is_not_auto(granted: Bot) -
     assert mode(granted, granted.prepare(mine)) == "auto"
 
 
-def test_a_checker_on_the_engineers_copy_is_auto_by_its_own_run(granted: Bot) -> None:
-    """The check run is the Checker's own, though the copy is the Engineer's."""
+def test_a_verifier_on_the_engineers_copy_is_auto_by_its_own_run(granted: Bot) -> None:
+    """The check run is the Verifier's own, though the copy is the Engineer's."""
     switch(granted, True)
     claim(granted, "task")
-    checker = other_bot(granted)
+    verifier = other_bot(granted)
     granted.sql(
-        "INSERT INTO bot_code_folders VALUES (?,?,?)", checker[0], granted.folder, now_iso()
+        "INSERT INTO bot_code_folders VALUES (?,?,?)", verifier[0], granted.folder, now_iso()
     )
     session_id = ident()
     with granted.service.store._connection(write=True) as connection:
         run = connection.execute("SELECT run_id FROM card_runs WHERE kind='task'").fetchone()[0]
         assert card_runs.set_live(connection, run, False, now_iso())
         card_claims.claim_run(
-            connection, bot_id=checker[0], session_id=session_id, ref=REF, kind="check",
+            connection, bot_id=verifier[0], session_id=session_id, ref=REF, kind="check",
             review_key=REVIEW, now=now_iso(),
         )  # fmt: skip
-    assert mode(granted, prepare_as(granted, session_id, checker)) == "auto"
+    assert mode(granted, prepare_as(granted, session_id, verifier)) == "auto"
 
 
 def untrust(bot: Bot) -> None:
@@ -389,7 +392,7 @@ async def test_an_auto_session_whose_copy_settled_former_is_refused_by_bot_code(
     copies.launch.settings.patch(
         ident(), revision, {"bots.auto_projects": json.dumps([copies.folder])}
     )
-    check = card.run("check", card.checker)
+    check = card.run("check", card.verifier)
     assert state.prefs(check).mode == "auto"
     worktree_id = Path(copy.path).name
     copies.sql("UPDATE bot_code_copies SET state='released' WHERE worktree_id=?", worktree_id)

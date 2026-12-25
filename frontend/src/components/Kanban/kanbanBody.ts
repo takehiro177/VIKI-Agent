@@ -1,3 +1,5 @@
+import type { BotCardRun } from "../../clients/messaging/botsApi";
+import { parseDisplayMetadata } from "../../state/noteMetadata";
 import { SHA256 } from "../../state/vaultApi";
 
 // Parses a card's body (the markdown under its front matter) and writes an owner's answer back
@@ -17,7 +19,7 @@ export interface CardBody {
   now: string | null;
   needs: { question: string; options: CardOption[] } | null;
   done: { done: number; total: number } | null;
-  verdict: "PASS" | "FAIL" | null;
+  verdict: "PASS" | "FAIL" | "PROVEN" | "NOT PROVEN" | null;
   /** Card-authored details for the owner. They carry no permission or verdict authority. */
   criteria?: string;
   findings?: string;
@@ -27,6 +29,12 @@ export interface CardRead {
   source: string;
   sha256: string;
   body: CardBody;
+  proofKey?: string;
+  checkContext?: string;
+  projectTags?: readonly string[];
+  completion?: "verifier" | number;
+  reviewKey?: string;
+  priorReviewKey?: string;
 }
 
 export type CardAnswer =
@@ -64,7 +72,7 @@ const OPTION_LOOKALIKE_RE = /^-\s+\**[A-Z][.)]/;
 const RECOMMENDED_SUFFIX_RE = /\(recommended\)$/i;
 const OWNER_LINE_RE = /^\*\*Owner, \d{4}-\d{2}-\d{2}:\*\*/;
 const DONE_ITEM_RE = /^-\s*\[([ xX])\]/;
-const FINDINGS_VERDICT_RE = /^Verdict: (PASS|FAIL)\b/;
+const FINDINGS_VERDICT_RE = /^Verdict: (PASS|FAIL|PROVEN|NOT PROVEN)\b/;
 
 function withoutBom(text: string): string {
   return text.startsWith(BOM) ? text.slice(1) : text;
@@ -111,7 +119,15 @@ export function readCard(raw: Record<string, unknown>): CardRead | null {
   if (typeof source !== "string" || typeof sha256 !== "string" || !SHA256.test(sha256)) {
     return null;
   }
-  return { source, sha256, body: parseCardBody(source) };
+  // Bind the proof to the same note response as its body, even if a list refresh is stale.
+  const display = parseDisplayMetadata((note as Record<string, unknown>).display_metadata);
+  const projectTags = display?.tags?.filter((tag) => tag.startsWith("project/"));
+  return {
+    source,
+    sha256,
+    body: parseCardBody(source),
+    ...(projectTags?.length ? { projectTags } : {}),
+  };
 }
 
 function stripFrontMatter(text: string): string {
@@ -227,8 +243,10 @@ function lastVerdict(lines: Iterable<string>): CardBody["verdict"] {
   for (const line of lines) {
     if (!/^[ \t\v\f]*$/.test(line)) last = line;
   }
-  const verdict = /^[ \t\v\f]*Verdict: (PASS|FAIL)[ \t\v\f]*$/.exec(last)?.[1];
-  return verdict === "PASS" || verdict === "FAIL" ? verdict : null;
+  const word = /^[ \t\v\f]*Verdict: (PASS|FAIL|PROVEN|NOT PROVEN)[ \t\v\f]*$/.exec(last)?.[1];
+  return word === "PASS" || word === "FAIL" || word === "PROVEN" || word === "NOT PROVEN"
+    ? word
+    : null;
 }
 
 /** The Check fold label uses the same final-line rule on its own text. */
@@ -244,6 +262,64 @@ function sectionText(
   return section === null
     ? ""
     : withoutComments(lines.slice(section.start + 1, section.end).join("\n"));
+}
+
+/** Keep the same evidence, ticks and author handoffs as card_body.check_context.
+ * A single permitted completion can be prepended after the claim. */
+export function proofContext(
+  source: string,
+  projectTags: readonly string[] = [],
+): { text: string; completion?: "verifier" | number } {
+  const lines = stripFrontMatter(withoutBom(source).replace(/\r\n|\r/g, "\n")).split("\n");
+  const criteria = sectionText(lines, findSection(lines, "done when", 0)).trim();
+  const handoff = sectionText(lines, findSection(lines, "handoff", 0)).trim();
+  const [first = "", ...rest] = handoff.split("\n");
+  const closure = first.trim();
+  const verifier = /^- [0-9]{4}-[0-9]{2}-[0-9]{2} · verifier · done · this card · proven$/.test(
+    closure,
+  );
+  const merged = closure.includes(" · done · ") && closure.match(/#([1-9][0-9]*)/);
+  if (verifier || merged) {
+    return {
+      text: JSON.stringify([criteria, rest.join("\n").trim(), ...projectTags]),
+      completion: merged ? Number(merged[1]) : "verifier",
+    };
+  }
+  return { text: JSON.stringify([criteria, handoff, ...projectTags]) };
+}
+
+export function matchesProof(read: CardRead, run: BotCardRun): boolean {
+  if (
+    !read.proofKey ||
+    read.proofKey !== run.proof_key ||
+    !read.checkContext ||
+    read.checkContext !== run.check_context
+  )
+    return false;
+  if (!run.head_oid) return read.completion === "verifier";
+  return (
+    read.completion === undefined ||
+    (run.landing === "merged" && read.completion === run.landing_pr)
+  );
+}
+
+/** The server freezes the request and top-level criteria. Evidence and ticks may change. */
+export function predicateText(source: string): string | null {
+  const lines = stripFrontMatter(withoutBom(source).replace(/\r\n|\r/g, "\n")).split("\n");
+  const request = sectionText(lines, findSection(lines, "request", 0)).trim();
+  const criteria = sectionText(lines, findSection(lines, "done when", 0));
+  const items: string[] = [];
+  for (const line of criteria.split("\n")) {
+    const extra = line.trim();
+    if (DONE_ITEM_RE.test(line)) {
+      items.push(line.replace(DONE_ITEM_RE, "").trim());
+    } else if (items.length && extra && !/^(?:- )?(?:run|see|shot|src):/.test(extra)) {
+      items[items.length - 1] += "\n" + extra;
+    }
+  }
+  return !request || !items.length || items.includes("")
+    ? null
+    : JSON.stringify([request, ...items]);
 }
 
 /** The card's body: BOM and front matter skipped, `<!-- -->` ignored per section. Never
@@ -674,15 +750,52 @@ export function newestHandoff(
   const seat = fields[1];
   const status = fields[2];
   if (seat === undefined || status === undefined) return null;
-  return { line, seat: seat.trim(), status: status.trim() };
+  return { line, seat: handoffSeatName(seat), status: status.trim() };
+}
+
+/** The decision list is descriptive only. A merge also needs the server's record. */
+export function cardDecisions(
+  source: string,
+  nowMs: number,
+  merged: boolean,
+  record?: { number: number; at: string },
+): string[] {
+  const first = new Date(nowMs);
+  first.setDate(first.getDate() - 6);
+  const from = cardDate(first.getTime());
+  const through = cardDate(nowMs);
+  const decisions = handoffEntries(source).filter((line) => {
+    const [stamp, seat, status] = line.split(" · ");
+    const day = stamp?.slice(2, 12) ?? "";
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || day < from || day > through) return false;
+    return (
+      /\bassumed:/i.test(line) ||
+      (seat === "chief" && /\banswered:/i.test(line)) ||
+      (merged && !record && status === "done" && /\b(?:merged|PR\s*#\d+)\b/i.test(line))
+    );
+  });
+  if (merged && record) {
+    const date = cardDate(Date.parse(record.at));
+    if (date >= from && date <= through)
+      decisions.unshift(`- ${date} · merged PR #${record.number}`);
+  }
+  return decisions;
+}
+
+export function hasReplanned(source: string): boolean {
+  return handoffEntries(source).some((line) => /\breplanned:/i.test(line));
+}
+
+function handoffSeatName(seat: string): string {
+  return seat.trim() === "checker" ? "verifier" : seat.trim();
 }
 
 /** The seat the card's newest Handoff line hands it to: that line's seat when its status is `todo`
- * and the seat is not `owner` or `checker`, else null. */
+ * and the seat is not `owner` or `verifier`, else null. */
 export function handOffSeat(source: string): string | null {
   const newest = newestHandoff(source);
   if (newest === null || newest.status !== "todo") return null;
-  return newest.seat === "owner" || newest.seat === "checker" ? null : newest.seat;
+  return newest.seat === "owner" || newest.seat === "verifier" ? null : newest.seat;
 }
 
 const WAIT_LINK_RE = /\[\[([^[\]|#\n]+)(?:#[^[\]|\n]+)?(?:\|[^[\]]+)?\]\]/g;
@@ -756,16 +869,18 @@ export function cardsByName<T extends { ref: string }>(rows: Iterable<T>): Map<s
 /**
  * The text a card's review key hashes: the card's Handoff entries that
  * split on " · " into at least three fields (the way `newestHandoff` reads seat and status) and
- * whose trimmed seat (the second field) is not `checker`, each trimmed, in order (newest first),
- * joined by "\n". A non-entry line (such as a "- Verdict: FAIL" bullet) and the Checker's own
+ * whose trimmed seat (the second field) is not `verifier`, each trimmed, in order (newest first),
+ * joined by "\n". A non-entry line (such as a "- Verdict: FAIL" bullet) and the Verifier's own
  * entries never change the key; a repeated worker entry above them still does. Null when no such
  * line remains.
  */
-export function handoffKeyText(source: string): string | null {
-  const entries = handoffEntries(source).filter((line) => {
-    const fields = line.split(" · ");
-    const seat = fields[1];
-    return fields.length >= 3 && seat !== undefined && seat.trim() !== "checker";
-  });
+export function handoffKeyText(source: string, skipFirst = false): string | null {
+  const entries = handoffEntries(source)
+    .slice(skipFirst ? 1 : 0)
+    .filter((line) => {
+      const fields = line.split(" · ");
+      const seat = fields[1];
+      return fields.length >= 3 && seat !== undefined && handoffSeatName(seat) !== "verifier";
+    });
   return entries.length === 0 ? null : entries.join("\n");
 }

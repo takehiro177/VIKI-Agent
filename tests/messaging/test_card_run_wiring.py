@@ -90,7 +90,7 @@ class Stack:
                 await super().begin_attempt(attempt, document)
 
         class Engine(DecisionLoopEngine):
-            def starts_held(self) -> bool:  # Stop all or the plan pause, as the test sets it
+            def starts_held(self, *, probe: bool = False) -> bool:  # Stop all or the plan pause
                 return stack.held
 
         monkeypatch.setattr(server, "_VaultHub", Hub)
@@ -119,7 +119,14 @@ class Stack:
             self.client = client
             yield
 
-    async def create(self, *, profile_id: str | None = None) -> dict[str, Any]:
+    async def create(
+        self, *, verifier: bool = False, profile_id: str | None = None
+    ) -> dict[str, Any]:
+        if verifier:
+            profile_id = _id()
+            value = document()
+            value["identity"]["name"] = "Verifier"
+            ProfileService(self.store).create(profile_id, _id(), value)
         response = await self.client.post(
             "/api/v2/bots",
             headers=WRITE,
@@ -250,7 +257,9 @@ async def test_vault_reviews_wait_for_the_owners_start(
             with stack.store._connection(write=True) as connection:
                 wid = stack.rig.workspace_id
                 connection.execute(
-                    "INSERT INTO card_runs VALUES (?,?,?,?,NULL,?,?,'check',?,'ended',?,?)",
+                    "INSERT INTO card_runs(run_id,workspace_id,bot_id,session_id,card_key,ref,"
+                    "kind,review_key,state,started_at,ended_at) "
+                    "VALUES (?,?,?,?,?,?,'check',?,'ended',?,?)",
                     (_id(), wid, bot["bot_id"], _id(), card_key(wid, REF), REF, key, STAMP, STAMP),
                 )
         before = stack.kinds()
@@ -267,7 +276,7 @@ async def test_vault_reviews_wait_for_the_owners_start(
 
 @pytest.mark.parametrize("reset", [False, True])
 @pytest.mark.parametrize("outcome", [None, "error", "cancelled"])
-async def test_replacement_checker_can_finish_an_unanswered_review_once(
+async def test_replacement_verifier_can_finish_an_unanswered_review_once(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     reset: bool,
@@ -276,7 +285,7 @@ async def test_replacement_checker_can_finish_an_unanswered_review_once(
     stack = Stack(tmp_path, monkeypatch)
     worker_profile = stack.rig.profile_id
     profile = document()
-    profile["identity"]["name"] = "Checker"
+    profile["identity"]["name"] = "Verifier"
     stack.rig.profile_id = _id()
     ProfileService(stack.store).create(stack.rig.profile_id, _id(), profile)
     handoff = "- 2026-11-29 · research · review · ready"
@@ -284,7 +293,7 @@ async def test_replacement_checker_can_finish_an_unanswered_review_once(
     key = hashlib.sha256(f"{handoff}\n{earlier}".encode()).hexdigest()
     source = (
         f"---\nstatus: review\n---\n## Handoff\n  {handoff}  \n"
-        f"- 2026-11-28 · checker · review · wait\n- Note\n{earlier}\n## Check\n"
+        f"- 2026-11-28 · verifier · review · wait\n- Note\n{earlier}\n## Check\n"
     )
     path = stack.rig.vault / REF
     path.parent.mkdir()
@@ -360,6 +369,12 @@ async def test_replacement_checker_can_finish_an_unanswered_review_once(
                 (old_run, key)
             ]
         stack.approve()
+        with stack.store._connection(write=True) as connection:
+            verdict = connection.execute("SELECT verdict FROM card_runs").fetchone()
+            connection.execute("UPDATE card_runs SET verdict='PROVEN'")
+        assert _code(await claim(_id())) == (409, "checked")  # the server's record is an answer
+        with stack.store._connection(write=True) as connection:
+            connection.execute("UPDATE card_runs SET verdict=?", verdict)
         session = _id()
         fresh = await claim(session)
         assert fresh.status_code == 201, fresh.text
@@ -380,21 +395,21 @@ async def test_check_and_fix_claims_wait_out_decisions_hold_and_claim_once_it_li
     async with stack.serving():
         bot = await stack.create()
         stack.approve()
-        checker = _id()
+        verifier = _id()
 
         async def claim(kind: str, session_id: str) -> httpx.Response:
             return await stack.card_run(bot, session_id=session_id, kind=kind, review_key="a" * 64)
 
-        # Stop all or the plan pause: the Checker launcher's claim writes, notes and watches
+        # Stop all or the plan pause: the Verifier launcher's claim writes, notes and watches
         # nothing, and the launcher retries it later.
         stack.held = True
-        assert _code(await claim("check", checker)) == (409, "auto_held")
+        assert _code(await claim("check", verifier)) == (409, "auto_held")
         assert stack.kinds() == [] and stack.notified == []
         stack.held = False
-        claimed = await claim("check", checker)
+        claimed = await claim("check", verifier)
         assert claimed.status_code == 201, claimed.text
         assert stack.run(claimed.json()["run_id"]) == ("check", "live", 1)
-        await stack.finish(checker)
+        await stack.finish(verifier)
         count = len(stack.notified)
         stack.held = True
         fixer = _id()
@@ -571,12 +586,16 @@ async def test_claims_check_then_send_back_until_the_card_is_capped(
 ) -> None:
     stack = Stack(tmp_path, monkeypatch)
     async with stack.serving():
-        bot = await stack.create()
+        author = await stack.create()
+        bot = await stack.create(verifier=True)
         stack.approve()
 
         async def claim(kind: str, key: str) -> tuple[httpx.Response, str]:
             session_id = _id()
-            response = await stack.card_run(bot, session_id=session_id, kind=kind, review_key=key)
+            target = author if kind == "fix" else bot
+            response = await stack.card_run(
+                target, session_id=session_id, kind=kind, review_key=key
+            )
             return response, session_id
 
         first, session_id = await claim("check", "a" * 64)
@@ -608,7 +627,10 @@ async def test_claims_check_then_send_back_until_the_card_is_capped(
                 assert stack.run(fix.json()["run_id"]) == ("fix", "live", 1)
                 await stack.finish(session_id)
         roster = await stack.client.get("/api/v2/bots", headers=AUTH)
-        runs = roster.json()["bots"][0]["card_runs"]
+        seats = {entry["bot_id"]: entry for entry in roster.json()["bots"]}
+        runs = seats[bot["bot_id"]]["card_runs"]
+        assert runs[0]["verdict"] == "NOT PROVEN"
+        assert seats[author["bot_id"]]["card_runs"][0]["kind"] == "fix"
         assert [(run["ref"], run["kind"], run["review_key"], run["fixes"]) for run in runs] == [
             (REF, "check", "c" * 64, 2)
         ]
@@ -621,7 +643,9 @@ async def test_app_start_ends_live_card_runs_before_routine_recovery_and_shutdow
     run_id = _id()
     with stack.store._connection(write=True) as connection:
         connection.execute(
-            "INSERT INTO card_runs VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+            "INSERT INTO card_runs(run_id,workspace_id,bot_id,session_id,thread_id,"
+            "card_key,ref,kind,review_key,state,started_at,ended_at) VALUES "
+            "(?,?,?,?,?,?,?,?,?,?,?,?)",
             (
                 run_id,
                 stack.rig.workspace_id,

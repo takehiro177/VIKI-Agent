@@ -173,14 +173,14 @@ tbody tr:last-child > * { border-bottom: 0; }
 .bot-writer { background-image: url("bots/writer.svg"); }
 .bot-engineer { background-image: url("bots/engineer.svg"); }
 .bot-desk { background-image: url("bots/desk.svg"); }
-.bot-checker { background-image: url("bots/checker.svg"); }
+.bot-verifier { background-image: url("bots/verifier.svg"); }
 .seat-chief { --seat: var(--orange); }
 .seat-ops { --seat: var(--emerald); }
 .seat-research { --seat: var(--violet); }
 .seat-writer { --seat: var(--rose); }
 .seat-engineer { --seat: #facc15; }
 .seat-desk { --seat: var(--teal); }
-.seat-checker { --seat: var(--blue); }
+.seat-verifier { --seat: var(--blue); }
 
 /* ---------- Guide ---------- */
 .guide-layout { display: grid; grid-template-columns: 224px minmax(0, 1fr); max-width: 1600px; margin: auto; }

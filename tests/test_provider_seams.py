@@ -78,6 +78,7 @@ HELD = {
     "src/viki_agent/conversations/stream_state.py": 1,
     "src/viki_agent/events.py": 1,
     "src/viki_agent/llm/api.py": 1,
+    "src/viki_agent/messaging/bot_learning.py": 1,
     "src/viki_agent/profiles/mcp_config.py": 1,
     "src/viki_agent/profiles/native_assets_api.py": 1,
     "src/viki_agent/profiles/profile_document.py": 2,

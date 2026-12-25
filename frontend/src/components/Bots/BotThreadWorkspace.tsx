@@ -262,8 +262,8 @@ function ThreadLog({
                 if (message.continuation && !turn) return null;
                 const result = readHandoff(threadReply(turn));
                 const target =
-                  member?.key !== "checker" && result?.next_gate === "review"
-                    ? "checker"
+                  member?.key !== "verifier" && result?.next_gate === "review"
+                    ? "verifier"
                     : threadDirective(threadReply(turn)).target;
                 const targetMember = thread.members.find((row) => row.key === target);
                 return (

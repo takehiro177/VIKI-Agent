@@ -54,7 +54,7 @@ export const DATA_FLOWS: readonly DataFlow[] = [
   },
   {
     label: "Projects",
-    fact: "Push sends the reviewed commit to the project's Git remote. VIKI Agent uses the GitHub CLI (gh), signed in as you, to read issues, pull requests, comments and checks. You can create a draft pull request, mark it ready or merge it. With “Bots work on their own” enabled, VIKI Agent can automatically push a Bot's branch and open a draft pull request after the Checker approves the card. Programs you run in checks, previews and terminals can access the network.",
+    fact: "Push sends the reviewed commit to the project's Git remote. VIKI Agent uses the GitHub CLI (gh), signed in as you, to read issues, pull requests, comments and checks. You can create a draft pull request, mark it ready or merge it. With “Bots work on their own” enabled, VIKI Agent can automatically push a Bot's branch and open a draft pull request after the Verifier approves the card. Programs you run in checks, previews and terminals can access the network.",
   },
   {
     label: "Links",

@@ -12,12 +12,21 @@ import type { VaultApi } from "../../state/vaultApi";
 import { RECEIPT_LABELS } from "../Bots/BotChatActivity";
 import type { BotStatus } from "../Bots/botStatus";
 import { botName, teamRoster } from "../Bots/team";
-import { reviewAssessment, runsForRef, workerRun } from "../Kanban/cardChecks";
+import {
+  checkPassed,
+  isProven,
+  publishedByOwner,
+  requiresProof,
+  reviewAssessment,
+  workerEntries,
+  workerRun,
+} from "../Kanban/cardChecks";
 import type { HealView } from "../Kanban/cardHeals";
 import { KanbanNeedsYou, type NeedsYouItem } from "../Kanban/KanbanNeedsYou";
 import type { KanbanViewProps } from "../Kanban/KanbanView";
 import {
   cardRuns,
+  cardsAwaitingStart,
   type KanbanCard,
   type KanbanNotice,
   kanbanLanes,
@@ -26,12 +35,7 @@ import {
   startTarget,
   wakeTarget,
 } from "../Kanban/kanbanCards";
-import {
-  cardLineWords,
-  checkerSeated,
-  wakeMessage,
-  wakeThreadMessage,
-} from "../Kanban/kanbanMessage";
+import { answerWake, cardLineWords } from "../Kanban/kanbanMessage";
 import { type KanbanWrite, useCardAnswer, type WakeResult } from "../Kanban/useCardAnswer";
 import { useCardKeys } from "../Kanban/useCardKeys";
 import { useKanbanRead } from "../Kanban/useKanbanRead";
@@ -87,6 +91,8 @@ export interface BotHomeProps {
   /** A change here asks for a new read, as a Bot-owned routine change does. */
   refreshKey?: string;
   write: KanbanWrite | null;
+  autoVault?: boolean;
+  autoIds?: ReadonlySet<string>;
   onWake?: KanbanViewProps["onWake"];
   onResume?: KanbanViewProps["onResume"];
   /** A stopped code card's Resume goes through Start, as on Kanban, so its worktree is reused. */
@@ -103,6 +109,8 @@ export interface BotHomeProps {
   onOpenChat(sessionId: string): void;
   /** Session ids of the chats waiting on the owner; their cards join Needs you. */
   asking?: ReadonlySet<string>;
+  /** Cards the server keeps for the owner's first Start; they join Needs you with Start. */
+  awaitingStart?: ReadonlySet<string> | undefined;
   onOpenNote(ref: string): void;
   onOpenKanban(): void;
   onOpenSession(sessionId: string): void;
@@ -219,6 +227,8 @@ function BotHomeRead({
   online,
   refreshKey,
   write,
+  autoVault,
+  autoIds,
   onWake,
   onResume,
   onStartCard,
@@ -231,6 +241,7 @@ function BotHomeRead({
   onShowBot,
   onOpenChat,
   asking,
+  awaitingStart,
   onOpenNote,
   onOpenKanban,
   onOpenSession,
@@ -245,7 +256,8 @@ function BotHomeRead({
   timers,
   heal,
 }: BotHomeProps & { api: NonNullable<BotHomeProps["api"]> }): ReactElement {
-  const { state, bots, request } = useKanbanRead({
+  const kanban = useKanbanRead({
+    readDone: false,
     api,
     workspaceId,
     ...(botsApi === undefined ? {} : { botsApi }),
@@ -253,6 +265,8 @@ function BotHomeRead({
     online,
     ...(nowMs === undefined ? {} : { nowMs }),
   });
+  const { state, bots, botsRead, waiting: heldReviews, request } = kanban;
+  const knownRuns = botsApi === undefined || botsRead;
   const firstKey = useRef(refreshKey);
   useEffect(() => {
     if (firstKey.current === refreshKey) return;
@@ -269,16 +283,7 @@ function BotHomeRead({
   }, []);
   const { notice, saving, lockedRef, answer, undo } = useCardAnswer({
     write,
-    ...(onWake === undefined
-      ? {}
-      : {
-          // The ref never enters the message sent in the owner's voice: only the fixed text,
-          // and a fresh task thread's own line (as KanbanView does).
-          wake: (target: BotRow, ref: string) => {
-            const seated = checkerSeated(bots, workspaceId);
-            return onWake(target, wakeMessage(seated), wakeThreadMessage(ref, seated), ref);
-          },
-        }),
+    ...answerWake(kanban, workspaceId, { onWake, onStartCard, autoVault, autoIds, nowMs }),
     ...(onReleaseCard === undefined ? {} : { release: onReleaseCard }),
     onSettled: () => request(),
     ...(nowMs === undefined ? {} : { nowMs }),
@@ -290,6 +295,7 @@ function BotHomeRead({
 
   const [resuming, setResuming] = useState(false);
   const resumingRef = useRef(false);
+  const [startNote, setStartNote] = useState<{ ref: string; text: string } | null>(null);
   const [resumeNotice, setResumeNotice] = useState<KanbanNotice | null>(null);
 
   const ready = state.phase === "ready" && state.workspaceId === workspaceId ? state : null;
@@ -303,14 +309,20 @@ function BotHomeRead({
     : null;
   const stoppedRun = (card: KanbanCard) =>
     rule
-      ? (workerRun(card, runsForRef(bots, workspaceId, card.ref), opsBotId) ?? undefined)
+      ? (workerRun(card, workerEntries(bots, workspaceId, card.ref), opsBotId) ?? undefined)
       : runs.get(card.ref);
   const set: NeedsYouSet = ready
     ? needsYouSet(lanes, ready.listing, runs, ready.waitingSince, asking, ready.bodies, rule)
     : { cards: [], held: [], stopped: [], asking: [] };
   const seat = botSeat(fresh, bots.length > 0 ? bots : [bot], workspaceId);
-  const groups = botCardGroups({ lanes, set, runs, botId: bot.bot_id, seat });
-  const stoppedRefs = new Set(set.stopped.map((card) => card.ref));
+  const starts = onStartCard
+    ? cardsAwaitingStart(lanes, runs, awaitingStart, bots, workspaceId)
+    : [];
+  const startRefs = new Set(starts.map((card) => card.ref));
+  const groups = botCardGroups({ lanes, set, starts, runs, botId: bot.bot_id, seat });
+  const stoppedRefs = new Set(
+    set.stopped.map((card) => card.ref).filter((ref) => !startRefs.has(ref)),
+  );
   const askingRefs = new Set(set.asking.map((card) => card.ref));
 
   // Where each card works: the Bot's needs, working, planned and closed cards, one worktree per card.
@@ -330,7 +342,7 @@ function BotHomeRead({
       })
     : NO_WORKTREES;
 
-  // Closed rows read their Checker verdict only while Closed is open, for the rows drawn.
+  // Closed rows read their Verifier verdict only while Closed is open, for the rows drawn.
   const closedCards = groupCards("closed");
   const [closedAll, setClosedAll] = useState(false);
   useEffect(() => {
@@ -374,11 +386,8 @@ function BotHomeRead({
     cue,
   });
 
-  // Kanban's rule: a draft PR opened by itself says so in place of "Started by itself".
   const autoWords = (ref: string): string | null => {
-    const run = runs.get(ref)?.run;
-    if (run?.auto_published) return t("kanban.card.published_itself");
-    return run?.auto ? t("kanban.card.started_itself") : null;
+    return runs.get(ref)?.run.auto ? t("kanban.card.started_itself") : null;
   };
 
   const lessonsApi = fresh.workspace ? learningApi : undefined;
@@ -404,19 +413,30 @@ function BotHomeRead({
     const worktree = work ? worktrees.get(card.ref) : undefined;
     const auto = autoWords(card.ref);
     const read = ready?.bodies.get(card.ref) ?? null;
+    const entry = {
+      card,
+      read,
+      modifiedS: ready?.listing.modified.get(card.ref),
+      key: read?.reviewKey ?? review.get(card.ref) ?? null,
+    };
     return {
       card,
       read,
+      // Kanban's rule (`reviewUnapproved`): a verdict that passed ends the wait.
+      reviewUnapproved:
+        card.status === "review" &&
+        (awaitingStart?.has(card.ref) === true || heldReviews.has(card.ref)) &&
+        !checkPassed(entry, bots, workspaceId) &&
+        !isProven(entry, bots, workspaceId),
+      ...(startRefs.has(card.ref) ? { start: startControl(card) } : {}),
+      proofRequired: !knownRuns || requiresProof(card, bots, workspaceId),
+      published:
+        botsRead && !ready?.stale && !ready?.reading && publishedByOwner(entry, bots, workspaceId),
       review: reviewAssessment(
-        {
-          card,
-          read,
-          modifiedS: ready?.listing.modified.get(card.ref),
-          key: review.get(card.ref) ?? null,
-        },
+        entry,
         bots,
         workspaceId,
-        ready?.stale,
+        ready?.stale || ready?.reading || !botsRead,
       ),
       ownerTags: null,
       botName: target && "bot" in target ? target.name : null,
@@ -437,6 +457,49 @@ function BotHomeRead({
           }
         : {}),
     };
+  }
+
+  /** Start for a card waiting on its owner's first Start, as on Kanban's tile. */
+  function startControl(card: KanbanCard): ReactElement {
+    return (
+      <>
+        <button
+          type="button"
+          className="btn alt sm"
+          disabled={resuming || !knownRuns}
+          onClick={() => {
+            void startFirst(card);
+          }}
+        >
+          {t("kanban.card.start")}
+        </button>
+        <p className="kanban-card-note">{cardLineWords({ code: "auto_unapproved" })}</p>
+        {startNote?.ref === card.ref ? (
+          <p className="kanban-card-note" role="alert">
+            {startNote.text}
+          </p>
+        ) : null}
+      </>
+    );
+  }
+
+  async function startFirst(card: KanbanCard): Promise<void> {
+    const target = startTarget(card, bots, workspaceId);
+    if (resumingRef.current || !onStartCard || target?.kind !== "start") return;
+    resumingRef.current = true;
+    setResuming(true);
+    setStartNote(null);
+    let text: string | null = null;
+    try {
+      await onStartCard(card, target.botId);
+    } catch (error) {
+      text = cardLineWords(error);
+    }
+    resumingRef.current = false;
+    if (!mountedRef.current) return;
+    setResuming(false);
+    if (text !== null) setStartNote({ ref: card.ref, text });
+    request();
   }
 
   /** A stopped card's Resume: the run's own Bot (never the card's current wake target), at most
@@ -496,9 +559,10 @@ function BotHomeRead({
     reading: ready?.reading ?? false,
     canWrite: write !== null,
     saving: saving || resuming,
+    awaitingRuns: !knownRuns,
     lockedRef,
     onAnswer: (item: NeedsYouItem, value: Parameters<typeof answer>[3]) => {
-      if (!item.read || write === null) return;
+      if (!knownRuns || !item.read || write === null) return;
       void answer(item.card, item.read, wakeTarget(item.card.owners, bots, workspaceId), value);
     },
     onUndo: () => {
@@ -555,8 +619,28 @@ function BotHomeRead({
         autoOf={autoWords}
         resultOf={(ref) => {
           const worktree = worktrees.get(ref);
+          const read = closedBodies.get(ref) ?? null;
+          const card = lanes
+            .find((lane) => lane.id === "done")
+            ?.cards.find((card) => card.ref === ref);
+          const proven =
+            !!card &&
+            !!ready &&
+            botsRead &&
+            !ready.stale &&
+            isProven(
+              {
+                card,
+                read,
+                modifiedS: ready.listing.modified.get(ref),
+                key: read?.reviewKey ?? null,
+              },
+              bots,
+              workspaceId,
+            );
           return closedResult({
-            read: closedBodies.get(ref) ?? null,
+            read,
+            proven,
             fixes: runs.get(ref)?.run.fixes ?? null,
             ...(worktree === undefined ? {} : { worktree }),
           });

@@ -12,13 +12,13 @@ feedback.</p>
 the floating launcher shows why an item came up and what you can do next.
 Use <a href="#what-viki-may-do">What VIKI may do</a> to decide which actions need your approval.</p>
 <p><a href="bots.html#a-team-using-kanban">Kanban</a> has separate controls. Turning off
-<strong>Proactive VIKI</strong> leaves automatic card starts, checks, repairs and draft pull requests
+<strong>Proactive VIKI</strong> leaves automatic card starts, checks, repairs and landing
 under their own settings.</p>
 </header><details class="manual-toc"><summary>On this page</summary><ol><li><a href="#turning-it-on"><span class="toc-label">Turning it on</span></a></li><li><a href="#what-jev-contributes"><span class="toc-label">What JEV contributes</span></a></li><li><a href="#where-goals-come-from"><span class="toc-label">Where goals come from</span></a></li><li><a href="#examples-of-proactive-work"><span class="toc-label">Examples of proactive work</span></a></li><li><a href="#the-launcher"><span class="toc-label">The launcher</span></a></li><li><a href="#items"><span class="toc-label">Items</span></a></li><li><a href="#vikis-chat"><span class="toc-label">VIKI&#x27;s chat</span></a></li><li><a href="#what-leaves-this-computer"><span class="toc-label">What leaves this computer</span></a></li><li><a href="#how-viki-may-reach-you"><span class="toc-label">How VIKI may reach you</span></a></li><li><a href="#what-viki-may-do"><span class="toc-label">What VIKI may do</span></a></li><li><a href="#learning"><span class="toc-label">Learning</span></a></li><li><a href="#weekly-check"><span class="toc-label">Weekly check</span></a></li><li><a href="#self-improvement"><span class="toc-label">Self-improvement</span></a></li><li><a href="#better-questions"><span class="toc-label">Better questions</span></a></li><li><a href="#data"><span class="toc-label">Data</span></a></li></ol></details><section class="manual-section" aria-labelledby="turning-it-on"><h2 id="turning-it-on">Turning it on</h2>
 <p>Select the <strong>Decision</strong> icon in the left sidebar. The page opens with the <strong>Proactive VIKI</strong> card:</p>
 <ul>
 <li><strong>While it’s off</strong>, Decision skips its checks and starts. Kanban can still start eligible
-cards and run Checker. Choose <strong>Turn proactive VIKI on</strong> to start Decision.
+cards and run Verifier. Choose <strong>Turn proactive VIKI on</strong> to start Decision.
 The launcher chat works either way.</li>
 <li><strong>Once it&#x27;s on:</strong> the card shows its switch and the status line the launcher shows. It offers
 <strong>Pause for 1 hour</strong>, <strong>Pause until tomorrow</strong> (<strong>Resume</strong> once paused) and <strong>Focus for 1 hour</strong>
@@ -285,7 +285,7 @@ the turn, you stepping in or 10 minutes with no new counted failure clear it), o
 stays listed until you close it.</div></li>
 <li><strong class="label-term">Plan windows</strong><div class="label-body">a Claude plan window at 80 % or more, with its reset time.</div></li>
 <li><strong class="label-term">Cards</strong><div class="label-body">blocked and review cards. A blocked card shows the first line of its question (&quot;Asks
-you&quot;); a card in review shows the checker&#x27;s last verdict (&quot;Checker: PASS&quot; or &quot;Checker: FAIL&quot;),
+you&quot;); a card in review shows the verifier&#x27;s last verdict (&quot;Verifier: PROVEN&quot; or &quot;Verifier: NOT PROVEN&quot;),
 or &quot;Needs you&quot; when it has none, even if the card still holds an answered question. Both show
 the card&#x27;s Done when progress (&quot;Done 4 of 6&quot;). VIKI reads a card&#x27;s text again only when the
 card changes, at most 4 cards at each check.</div></li>
@@ -716,20 +716,18 @@ your settings again. It waits if you turn off or pause <strong>Proactive VIKI</s
 app window.</li>
 </ul>
 <p>Under Decision, VIKI starts a Bot only through its own tested routine, under <strong>Start Bots&#x27;
-work</strong>. Outside Decision, the <a href="security.html#the-card-starter">card starter</a> can run two cards at
-once, and the <a href="security.html#the-checker-launcher">Checker launcher</a> starts the Checker on a card
-set to review and the card&#x27;s Bot after a FAIL. A vault card waits for your first <strong>Start</strong>,
-even if a chat or a Bot wrote it. A run from a routine you turned on, or from Decision, counts
-as that Start. Ops, checks and fixes need that approval too, unless the card already has a
-project worktree to use. In projects with <strong>Bots work on their own</strong> enabled, VIKI can also
-<a href="security.html#pull-request-writes-from-the-window">push the checked commit and open a draft pull request</a>.
-You decide when to merge.</p>
-<p><strong>Stop all</strong> interrupts cards that started automatically and holds new automatic card
-starts and publication for one check interval. Both also wait while Claude plan usage
-is at or above your threshold or you&#x27;ve reached your plan limit. After a restart,
-automatic card starts wait for Claude Code&#x27;s first plan usage report and automatic
-publication needs a new check. Quiet hours leave automatic card starts enabled.
-The project switch controls code cards. Eligible vaults honor earlier opt-outs for vault cards.</p>
+work</strong>. Kanban runs separately on the server. It can run two cards at once, hands each finished
+result to the Verifier and returns failed proof to the author. See <a href="security.html#the-card-starter">The card
+starter</a> and <a href="security.html#the-verifier-launcher">The Verifier launcher</a>.
+A vault card waits for your first <strong>Start</strong>, even if a chat or a Bot wrote it. A run from a
+routine you turned on, or from Decision, counts as that Start. In projects with <strong>Bots work on
+their own</strong> enabled and a proof command saved, VIKI can also
+<a href="bots.html#prove-and-merge">push, merge and check the proven commit</a>.</p>
+<p><strong>Stop all</strong> interrupts cards that started automatically and holds new card starts and landing for
+one check interval. Starts also wait while Claude plan usage is at or above your threshold or
+you&#x27;ve reached your plan limit. After a restart, one eligible card may start first to get Claude
+Code&#x27;s first plan usage report. Quiet hours leave automatic card starts enabled. The project
+switch controls code cards. Eligible vaults honor earlier opt-outs for vault cards.</p>
 <p>Apart from the notice of a Bot whose delivery you turned on, VIKI does not message other chats or people or send
 to your phone.</p>
 <p>Ordinary Claude Code chats can start <strong>Claude Code</strong> or <strong>Codex</strong> workers, each in a worktree
@@ -994,7 +992,7 @@ does not apply to them.</div></li>
 </ul>
 <h3 id="run-my-saved-checks">Run my saved checks</h3>
 <p>This setting controls checks that Decision can start when a project moves to a new commit.
-For a Kanban card, <a href="security.html#the-checker-launcher">Checker</a> checks the requirements
+For a Kanban card, <a href="security.html#the-verifier-launcher">Verifier</a> checks the requirements
 in a separate chat.</p>
 <p><strong>Run my saved checks</strong> picks <strong>Off</strong>, <strong>Ask first</strong> (the default) or <strong>Allowed</strong>. When
 a trusted project stays for ten minutes at a commit that some of its saved checks have not run

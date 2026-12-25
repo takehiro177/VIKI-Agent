@@ -22,7 +22,7 @@ afterAll(async () => {
   await server?.stop();
 });
 
-test("a worker hands completion to a fresh Checker through the native replay path", async () => {
+test("a worker hands completion to a fresh Verifier through the native replay path", async () => {
   if (!browser) throw new Error("Browser did not launch");
   const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
   const submittedSessions: string[] = [];
@@ -63,7 +63,7 @@ test("a worker hands completion to a fresh Checker through the native replay pat
     ).toBe(true);
     expect(
       await participants
-        .getByRole("checkbox", { name: "Include Checker", exact: true })
+        .getByRole("checkbox", { name: "Include Verifier", exact: true })
         .isChecked(),
     ).toBe(true);
     // The message box is in the pane of the tab in front.
@@ -73,12 +73,12 @@ test("a worker hands completion to a fresh Checker through the native replay pat
       .fill("Review the example");
     await page.getByRole("button", { name: "Send to team", exact: true }).click();
     await page
-      .getByText("Checker reports PASS with criteria, artifact references and evidence.", {
+      .getByText("Verifier reports PROVEN with evidence for each criterion.", {
         exact: true,
       })
       .waitFor();
     const log = page.locator(".bot-thread-pane .bot-thread-log");
-    expect(await log.locator(".reply-name").allTextContents()).toEqual(["Chief", "Checker"]);
+    expect(await log.locator(".reply-name").allTextContents()).toEqual(["Chief", "Verifier"]);
     expect(await log.locator(".reply").allTextContents()).toEqual([
       expect.stringContaining("Example reviewed."),
       expect.stringContaining("Example reviewed."),
@@ -97,7 +97,7 @@ test("a worker hands completion to a fresh Checker through the native replay pat
         profile: { identity: { name: string } };
       }[];
     };
-    for (const [index, name] of ["Chief", "Checker"].entries()) {
+    for (const [index, name] of ["Chief", "Verifier"].entries()) {
       const source = prepared.get(submittedSessions[index] ?? "");
       const participant = bots.find(
         (row) => row.profile_id === source?.profile_id && row.workspace_id === source?.workspace_id,

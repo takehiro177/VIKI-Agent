@@ -9,7 +9,7 @@ export interface TeamLive {
   sessions: Readonly<Record<string, SessionView | undefined>>;
   others: readonly OtherSession[];
   routines: RoutinesSnapshot | null;
-  checker: "running" | "listed" | "absent" | "unknown";
+  verifier: "running" | "listed" | "absent" | "unknown";
   sessionRows: readonly SessionRow[];
   nowMs: number;
 }

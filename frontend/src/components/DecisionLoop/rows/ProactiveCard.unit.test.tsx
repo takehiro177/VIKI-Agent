@@ -85,7 +85,7 @@ test("on shows the checked switch, the launcher's status line and the hint", () 
   expect(screen.getByText(expected)).toBeTruthy();
   expect(
     screen.getByText(
-      "Pause: VIKI stops checking and starts nothing. Focus: VIKI keeps watching but holds nudges and alerts. Neither stops Kanban's automatic Checker.",
+      "Pause: VIKI stops checking and starts nothing. Focus: VIKI keeps watching but holds nudges and alerts. Neither stops Kanban's automatic Verifier.",
     ),
   ).toBeTruthy();
   expect(screen.queryByRole("button", { name: "Turn proactive VIKI on" })).toBeNull();

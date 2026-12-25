@@ -820,7 +820,9 @@ async def test_a_session_with_a_task_row_gets_the_card_run_fence(
     assert await fence.fence(call, "t1", context) == {}  # no card run yet
     with harness.store._connection(write=True) as connection:
         connection.execute(
-            "INSERT INTO card_runs VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+            "INSERT INTO card_runs(run_id,workspace_id,bot_id,session_id,thread_id,"
+            "card_key,ref,kind,review_key,state,started_at,ended_at) VALUES "
+            "(?,?,?,?,?,?,?,?,?,?,?,?)",
             (
                 str(uuid.uuid4()),
                 harness.wid,
@@ -1212,7 +1214,9 @@ def test_open_lists_every_bots_open_proposals(tmp_path: Path) -> None:
     with harness.store._connection(write=True) as connection:
         for wid, bot, session in [(harness.wid, BOT, SESSION), (elsewhere, other, unlinked)]:
             connection.execute(
-                "INSERT INTO card_runs VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+                "INSERT INTO card_runs(run_id,workspace_id,bot_id,session_id,thread_id,"
+                "card_key,ref,kind,review_key,state,started_at,ended_at) VALUES "
+                "(?,?,?,?,?,?,?,?,?,?,?,?)",
                 (
                     str(uuid.uuid4()),
                     wid,
@@ -1581,3 +1585,73 @@ def test_counts_from_before_the_ledger_give_a_margin_but_no_session(tmp_path: Pa
     _scored(harness, memory_id, [("helpful", str(uuid.uuid4()))], start=10)
     assert learning.offer_skills(harness.wid, BOT, "Research") == 1
     assert len(offered) == 1
+
+
+async def test_verifier_holds_just_its_card_until_the_check_ends(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tests.messaging.test_card_runs import _seed
+    from tests.persistence.test_storage import _workspace
+    from viki_agent.messaging.bot_fence import MSG_CHECK_HELD, MSG_CHECK_NOTE
+    from viki_agent.messaging.card_runs import set_live
+
+    harness = _harness(tmp_path, "ordinary")
+    learning = _learning(harness, tmp_path)
+    harness.store.update_workspace(
+        harness.wid, lambda _row, _rows: _workspace(harness.wid, display_root=str(harness.root))
+    )
+    harness.write("kanban/card.md", b"card")
+    info = SessionInfo(BOT, harness.wid, "task")
+    monkeypatch.setattr(learning.episodes, "session", lambda _sid: info)
+    other = str(uuid.uuid4())
+    hooks = {
+        session: learning.fence(
+            session,
+            mcp_off=lambda _b: McpOff(all=False, names=frozenset()),
+            own=lambda _s: frozenset(),
+        )
+        for session in (SESSION, other)
+    }
+
+    async def write(session: str, path: str) -> str | None:
+        hook = hooks[session]
+        assert hook is not None
+        call = cast(
+            HookInput,
+            {
+                "hook_event_name": "PreToolUse",
+                "tool_name": "Edit",
+                "tool_input": {"file_path": path},
+                "session_id": SESSION,  # The caller can't impersonate the holder with this field.
+            },
+        )
+        reply = cast(
+            dict[str, Any], await hook.fence(call, "t", cast(HookContext, {"signal": None}))
+        )
+        return reply.get("hookSpecificOutput", {}).get("permissionDecisionReason")
+
+    assert await write(other, "kanban/card.md") is None
+    with harness.store._connection(write=True) as db:
+        run = _seed(
+            db,
+            workspace_id=harness.wid,
+            bot_id=BOT,
+            session_id=SESSION,
+            kind="check",
+            review_key="c" * 64,
+        )
+    assert await write(SESSION, "kanban/card.md") is None
+    assert await write(SESSION, "elsewhere.md") == MSG_CHECK_NOTE
+    assert await write(other, "kanban/card.md") == MSG_CHECK_HELD
+    assert (
+        await write(other, str(harness.root / "kanban" / ".." / "kanban" / "card.md"))
+        == MSG_CHECK_HELD
+    )
+    assert await write(other, " kanban/card.md") == MSG_CHECK_HELD
+    codex = hooks[other]  # a Codex Bot's edits are judged by the same method, with no hook
+    assert codex is not None
+    assert await codex.check_write(["note.md", "kanban/card.md"], None) == MSG_CHECK_HELD
+    assert await write(other, "kanban/other.md") is None
+    with harness.store._connection(write=True) as db:
+        assert set_live(db, run["run_id"], False, stamp(NOW))
+    assert await write(other, "kanban/card.md") is None

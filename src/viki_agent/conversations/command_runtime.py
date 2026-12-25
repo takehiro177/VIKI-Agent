@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Callable
 from dataclasses import replace
+from functools import partial
 from typing import Any
 
 from anyio.to_thread import run_sync
@@ -72,6 +73,7 @@ class CommandRunner:
         admitted: Callable[[], bool] | None = None,
         finished: Callable[[TerminalState], None] | None = None,
         continuation: Continuation | None = None,
+        revalidate: Callable[[bool], bool] | None = None,
     ) -> tuple[CommandRecord, bool]:
         if self._closing:
             raise CommandDispatchRejected("closing")
@@ -81,7 +83,9 @@ class CommandRunner:
             asyncio.get_running_loop().create_future()
         )
         receipt.add_done_callback(_observe_exception)
-        job = asyncio.create_task(self._attempt(value, receipt, admitted, finished, continuation))
+        job = asyncio.create_task(
+            self._attempt(value, receipt, admitted, finished, continuation, revalidate)
+        )
         self._jobs[job] = value
 
         def done(task: asyncio.Task[None]) -> None:
@@ -114,6 +118,7 @@ class CommandRunner:
         admitted: Callable[[], bool] | None = None,
         finished: Callable[[TerminalState], None] | None = None,
         continuation: Continuation | None = None,
+        revalidate: Callable[[bool], bool] | None = None,
     ) -> None:
         accepted = False
         intent = False
@@ -133,7 +138,7 @@ class CommandRunner:
         async def accept() -> TurnInput | None:
             if self._closing:
                 raise CommandDispatchRejected("closing")
-            check_target()
+            await check_target()
             context = continuation.quoted() if continuation else ""
 
             def commit() -> tuple[CommandRecord, bool]:
@@ -142,7 +147,7 @@ class CommandRunner:
                 return self.service.accept(value)
 
             record, created = await storage_call(commit, accepted_receipt)
-            check_target()
+            await check_target()
             if not created:
                 return None
             if not context:
@@ -156,19 +161,24 @@ class CommandRunner:
 
         async def dispatch_intent() -> None:
             nonlocal intent
-            check_target()
+            await check_target()
             await storage_call(
                 lambda: self.service.mark_dispatching(value.command_id), committed_intent
             )
             try:
-                check_target()
+                await check_target()
             except CommandDispatchRejected:
                 # Refused before the driver call, synchronously: the native send never ran,
                 # so this attempt is certainly not_dispatched, not unknown.
                 intent = False
                 raise
 
-        def check_target() -> None:
+        async def check_target() -> None:
+            # Some automatic requests depend on a file or project grant. Re-read
+            # those off the loop after waits, under the same actor lock as acceptance
+            # and driver dispatch. The outbox can already have charged an accepted id.
+            if revalidate is not None and not await storage_call(partial(revalidate, accepted)):
+                raise CommandDispatchRejected("no_target")
             if admitted is not None and not admitted():
                 raise CommandDispatchRejected("no_target")
             if continuation is not None:
@@ -191,10 +201,10 @@ class CommandRunner:
             if actor is None:
                 raise CommandDispatchRejected("no_target")
             if continuation is not None:
-                check_target()
+                await check_target()
                 if not await self.manager.same_chat_root(continuation.session_id, value.session_id):
                     raise CommandDispatchRejected("no_target")
-                check_target()
+                await check_target()
             result = await actor.send_command(
                 expected_generation=value.generation,
                 accept=accept,

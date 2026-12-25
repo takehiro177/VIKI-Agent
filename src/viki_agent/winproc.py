@@ -111,6 +111,21 @@ def scrub_env(env: Mapping[str, str]) -> dict[str, str]:
     return {k: v for k, v in env.items() if not _is_leaked(k)}
 
 
+def bot_env(env: Mapping[str, str], private_root: Path) -> dict[str, str]:
+    """Keep the interactive GitHub account out of Bot children. This is not a sandbox."""
+    hidden = {
+        "GH_TOKEN",
+        "GITHUB_TOKEN",
+        "GH_CONFIG_DIR",
+        "GH_ENTERPRISE_TOKEN",
+        "GITHUB_ENTERPRISE_TOKEN",
+    }
+    result = {key: value for key, value in env.items() if key.upper() not in hidden}
+    # A fresh, initially absent config path prevents reusing another session's gh login.
+    result["GH_CONFIG_DIR"] = str(private_root / ("gh-" + os.urandom(16).hex()))
+    return result
+
+
 def child_env(
     entrypoint: str, base: Mapping[str, str] | None = None, *, pin_updates: bool = True
 ) -> dict[str, str]:

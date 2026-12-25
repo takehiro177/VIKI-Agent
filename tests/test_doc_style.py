@@ -159,10 +159,7 @@ DASH_ALLOW = (
         "the label the app shows on a merged card (frontend/src/i18n/kanban.ts)",
         ("i18n/kanban.ts", f"Merged {EM_DASH} Approve to finish"),
         (
-            "docs/bots.md",
             "docs/using-the-app.md",
-            "frontend/src/help/topics/messaging.md",
-            "frontend/src/help/topics/projects.md",
             "frontend/src/help/whats-new.md",
         ),
     ),

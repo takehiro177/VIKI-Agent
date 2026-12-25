@@ -200,7 +200,9 @@ async def test_a_task_thread_supplies_owner_evidence_only_outside_a_card_run(
         review_key = "b" * 64 if card_kind in ("check", "fix") else None
         with harness.store._connection(write=True) as connection:
             connection.execute(
-                "INSERT INTO card_runs VALUES (?,?,?,?,NULL,?,'kanban/card.md',?,?,'ended',?,?)",
+                "INSERT INTO card_runs (run_id,workspace_id,bot_id,session_id,card_key,ref,"
+                "kind,review_key,state,started_at,ended_at) "
+                "VALUES (?,?,?,?,?,'kanban/card.md',?,?,'ended',?,?)",
                 (
                     str(uuid.uuid4()),
                     harness.wid,

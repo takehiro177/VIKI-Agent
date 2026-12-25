@@ -11,7 +11,7 @@ const marker =
 
 /** The fixed designs, plus profile-drawn examples whose seeds give varied shapes. */
 export const BOT_ICONS = [
-  ...["chief", "ops", "research", "writer", "engineer", "desk", "checker", "builder"].map(
+  ...["chief", "ops", "research", "writer", "engineer", "desk", "verifier", "builder"].map(
     (seat) => ({
       file: `${seat}.svg`,
       seed: seat,

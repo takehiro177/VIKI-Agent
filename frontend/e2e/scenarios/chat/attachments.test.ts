@@ -26,7 +26,7 @@ function fileBuffer(base64: string, encoding: "base64" | "utf-8" = "base64"): ne
   return nodeBuffer.from(base64, encoding) as never;
 }
 
-/** A tiny valid 1x1 PNG (68 bytes), decodes cleanly through the real image checker. */
+/** A tiny valid 1x1 PNG (68 bytes), decodes cleanly through the real image verifier. */
 const PNG_BASE64 =
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=";
 

@@ -186,7 +186,9 @@ async def test_ops_of_a_card_whose_run_its_owner_stopped_is_refused(
     ops = copies.other_bot(None)[0]
     stamp_now = ago(100)
     copies.sql(
-        "INSERT INTO card_runs VALUES (?,?,?,?,NULL,?,?,'task',NULL,'ended',?,?)",
+        "INSERT INTO card_runs(run_id,workspace_id,bot_id,session_id,thread_id,"
+        "card_key,ref,kind,review_key,state,started_at,ended_at) VALUES "
+        "(?,?,?,?,NULL,?,?,'task',NULL,'ended',?,?)",
         ident(), copies.wid, ops, ident(), line.key, REF, stamp_now,
         stamp(parse_stamp(stamp_now) + timedelta(seconds=RETRY_WAIT_S)),
     )  # fmt: skip

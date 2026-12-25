@@ -3,7 +3,7 @@ import type { BotRow } from "../../clients/messaging/botsApi";
 import type { VaultApi } from "../../state/vaultApi";
 import type { HealView } from "./cardHeals";
 import { cardRuns, cardsAwaitingStart, kanbanLanes, needsYouSet } from "./kanbanCards";
-import { type UseKanbanReadOptions, useKanbanRead } from "./useKanbanRead";
+import { type UseKanbanReadOptions, useKanbanRead, useLandingTime } from "./useKanbanRead";
 
 export interface CardTitles {
   workspaceId: string;
@@ -54,7 +54,7 @@ export function KanbanNeedsCount({
     if (note) wrapped.note = (id, ref, signal) => note(id, ref, signal);
     return wrapped;
   }, [entries, metadata, note]);
-  const { state } = useKanbanRead({ api: readApi, workspaceId, changes, online });
+  const { state } = useKanbanRead({ api: readApi, workspaceId, changes, online, readDone: false });
 
   // Reuse the badge's metadata pass for Bot task labels, without another vault read.
   useEffect(() => {
@@ -69,6 +69,7 @@ export function KanbanNeedsCount({
     return () => onTitles(null);
   }, [state, workspaceId, onTitles]);
 
+  const landingTime = useLandingTime(bots, workspaceId);
   const count = useMemo(() => {
     if (state.phase !== "ready" || state.workspaceId !== workspaceId) return null;
     const lanes = kanbanLanes(state.listing, state.items, Date.now());
@@ -81,11 +82,12 @@ export function KanbanNeedsCount({
       asking,
       state.bodies,
       heal?.workspaceId === workspaceId ? heal : undefined,
+      landingTime,
     );
     const starts = cardsAwaitingStart(lanes, runs, awaitingStart, bots, workspaceId);
     return new Set([...set.cards, ...set.stopped, ...set.asking, ...starts].map((card) => card.ref))
       .size;
-  }, [state, bots, workspaceId, asking, heal, awaitingStart]);
+  }, [state, bots, workspaceId, asking, heal, awaitingStart, landingTime]);
 
   const onCountRef = useRef(onCount);
   onCountRef.current = onCount;

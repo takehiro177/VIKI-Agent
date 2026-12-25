@@ -111,7 +111,7 @@ function troubledCard(ref: string, olderS: number): CardSpec {
 }
 
 const sourceOf = (card: CardSpec): string =>
-  `---\ntype: card\nstatus: ${card.status}\nmodified: 2026-12-12\n---\n\n## Summary\nWhat: Do it.\n`;
+  `---\ntype: card\nstatus: ${card.status}\nmodified: 2026-12-12\n---\n\n## Summary\nWhat: Do it.\n## Request\nDo it\n## Done when\n- [ ] It works\n`;
 
 function metadataItem(card: CardSpec): VaultMetadataItem {
   return {

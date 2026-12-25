@@ -32,7 +32,7 @@ import scrub_fixture  # noqa: E402
 
 RESOURCES = Path(viki_agent.__file__).parent / "resources" / "starter"
 
-AGENTS = frozenset({"librarian", "curator", "connector", "researcher", "checker"})
+AGENTS = frozenset({"librarian", "curator", "connector", "researcher", "verifier"})
 SKILLS = frozenset(
     {
         "capture",
@@ -460,7 +460,7 @@ def test_the_kanban_skill_holds_the_card_format_and_every_seats_rules(
         "Fetch any fact that could change an action",
         "propose lessons for /retro, and do not edit `system/memory/` yourself",
         "`system/log.md`",
-        # the checker loop
+        # the verifier loop
         "in place of any earlier one",
         "A card made without `## Summary` gets one now.",
         "If your prompt names your card for this run, take that card",
@@ -482,10 +482,10 @@ def test_the_kanban_skill_holds_the_card_format_and_every_seats_rules(
         "**Ask a seat for a part.**",
         '`waits: "[[<card>]] [[<card>]]"`',
         "write the whole verdict under `## Check` in place of any earlier one, ending with "
-        "`Verdict: PASS` or `Verdict: FAIL`",
-        # A-12e: the checker subagent also runs past the kanban/ 128-card read cap
-        "Only where VIKI Agent does not run the vault (no Checker Bot, or another tool), or "
-        "where `kanban/` holds more than 128 cards, run the `checker` subagent in the "
+        "`Verdict: PROVEN` or `Verdict: NOT PROVEN`",
+        # A-12e: the verifier subagent also runs past the kanban/ 128-card read cap
+        "Only where VIKI Agent does not run the vault (no Verifier Bot, or another tool), or "
+        "where `kanban/` holds more than 128 cards, run the `verifier` subagent in the "
         "foreground",
         # A-10b: the check line's own carve-out against step 4's unconditional handoff line
         "not its status and not `## Handoff`",
@@ -494,7 +494,7 @@ def test_the_kanban_skill_holds_the_card_format_and_every_seats_rules(
         "`## Request`: the owner's words that asked for the card, quoted exactly; "
         "no seat rewords it.",
         "quote the owner's words that asked for the card under `## Request`",
-        "The Kanban message that starts your run says whether a Checker Bot is seated.",
+        "The Kanban message that starts your run says whether a Verifier Bot is seated.",
         "<unverified or blocked, or none>",
         # who leaves what behind: a code card's end, a review's ask, a chat's held card
         "A code card's `## Done when` ends at a checked commit on the card's branch: "
@@ -527,8 +527,8 @@ def test_a_cancelled_card_is_not_waiting_stale_or_moved_work(
     assert "cancelled" not in seats.MOVED
 
 
-def test_the_checker_starts_its_verdict(rendered: dict[str, str]) -> None:
-    assert "Start with one line: `Verdict: PASS`" in rendered[".claude/agents/checker.md"]
+def test_the_verifier_ends_with_its_verdict(rendered: dict[str, str]) -> None:
+    assert "End with `Verdict: PROVEN`" in rendered[".claude/agents/verifier.md"]
 
 
 # --- writing for the owner -------------------------------------------------------------------

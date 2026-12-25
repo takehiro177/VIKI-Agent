@@ -1,5 +1,5 @@
 /**
- * The default team: Chief, Ops, the specialists Research, Writer and Engineer, Desk and the independent Checker Bot.
+ * The default team: Chief, Ops, the specialists Research, Writer and Engineer, Desk and the independent Verifier Bot.
  * A Bot fills a seat by its profile's fixed id, else by its profile name; the roster sorts a vault's
  * Bots into seats, other Bots, and Bots of other vaults.
  */
@@ -7,7 +7,7 @@ import type { BotRow } from "../../clients/messaging/botsApi";
 import type { ProfileIdentityV1 } from "../../clients/profiles/profileApi";
 import { SEAT_STARTERS, type SeatStarter } from "../Profiles/seatStarters";
 
-export type SeatId = "chief" | "ops" | "research" | "writer" | "engineer" | "desk" | "checker";
+export type SeatId = "chief" | "ops" | "research" | "writer" | "engineer" | "desk" | "verifier";
 
 export interface TeamSeat {
   seat: SeatId;
@@ -35,7 +35,13 @@ export const TEAM: readonly TeamSeat[] = [
   seat("writer", "Writer", "Specialist", "61a1448b-613a-4880-92f7-ec0dd6604bf9", "Writer"),
   seat("engineer", "Engineer", "Specialist", "3f1c9a6e-5b2d-4e8f-9a07-c41d2b6e8f53", "Engineer"),
   seat("desk", "Desk", "General desk", "b9f8d2d5-0670-4212-a744-f4180c3a36fe", "Desk"),
-  seat("checker", "Checker", "Quality gate", "9b0e32bf-2d57-46d8-86ce-799a81ecb248", "Checker"),
+  seat(
+    "verifier",
+    "Verifier",
+    "Independent proof",
+    "9b0e32bf-2d57-46d8-86ce-799a81ecb248",
+    "Verifier",
+  ),
 ];
 
 const BOT_SEATS = TEAM.filter((s) => s.profileId !== null);
@@ -43,6 +49,7 @@ const BOT_SEATS = TEAM.filter((s) => s.profileId !== null);
 /** The Bot seat a name claims (trimmed, any letter case), or null. */
 export function seatOf(name: string): SeatId | null {
   const key = name.trim().toLowerCase();
+  if (key === "checker") return "verifier";
   return BOT_SEATS.find((s) => s.seat === key)?.seat ?? null;
 }
 
@@ -50,7 +57,7 @@ export function seatOf(name: string): SeatId | null {
 export function seatFace(id: SeatId): { profileId: string; identity: ProfileIdentityV1 } {
   const found = TEAM.find((s) => s.seat === id) as TeamSeat;
   return {
-    profileId: found.profileId ?? "seat:checker",
+    profileId: found.profileId ?? "seat:verifier",
     identity: {
       name: found.starter?.name ?? found.name,
       purpose: found.starter?.purpose ?? "",

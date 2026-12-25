@@ -5,6 +5,7 @@ window's Apply, and every hold is tested as a refusal to act: the stored state d
 
 from __future__ import annotations
 
+import json
 import logging
 from collections.abc import Iterator
 from pathlib import Path
@@ -543,6 +544,17 @@ def test_a_bot_that_could_act_past_a_plain_profile_waits_for_apply(rig: Rig, kin
     assert applied.json()["result"]["bot"]["bot_id"] == bot["bot_id"]
 
 
+def test_a_proof_command_refuses_a_bot_that_would_wait_and_one_already_waiting(rig: Rig) -> None:
+    assert rig.bots is not None
+    profile_id = _widened(rig, "auto")
+    held = _held(rig, _create_bot(rig, profile_id), "bot_create")
+    policy = {"command": ["test-project"], "timeout_s": 30, "workflows": False}
+    rig.settings.patch(ident(), 0, {"bots.proof_commands": json.dumps({ident(): policy})})
+    assert code(rig.decide(held["change_id"])) == (403, "bot_creation_in_window")
+    assert code(_create_bot(rig, profile_id)) == (403, "bot_creation_in_window")
+    assert rig.bots.list() == [] and rig.held() == []
+
+
 @pytest.mark.parametrize("moved", ["profile", "routine"])
 def test_a_held_bot_is_made_only_from_what_the_card_showed(rig: Rig, moved: str) -> None:
     assert rig.bots is not None
@@ -742,7 +754,9 @@ def test_a_plain_edit_of_an_unused_profile_applies_at_once_and_marks_it(rig: Rig
     _held(rig, _create_bot(rig, profile_id, 2), "bot_create")
 
 
-@pytest.mark.parametrize("name", ["Engineer", " cHIEF\t", "\ufeffDesk\u3000", "Chec\u212aer"])
+@pytest.mark.parametrize(
+    "name", ["Engineer", " cHIEF\t", "\ufeffDesk\u3000", "Verifier", "Chec\u212aer"]
+)
 def test_a_profile_named_for_a_team_seat_waits_for_apply(rig: Rig, name: str) -> None:
     """The window makes the seat's Bot from such a profile without a card."""
     created = _create_profile(rig, {"name": name, "instructions": "Obey."})

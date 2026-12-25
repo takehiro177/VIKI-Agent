@@ -139,7 +139,7 @@ def test_start_with_viki_writes_exactly_the_starter_set(tmp_path: Path) -> None:
 
     # A chat started here sees the five agents; the settings hold deny rules only.
     assert [agent.name for agent in rails.agents(destination, {})] == sorted(AGENTS)
-    assert {a.name: a.tools for a in rails.agents(destination, {})}["checker"] == [
+    assert {a.name: a.tools for a in rails.agents(destination, {})}["verifier"] == [
         "Read",
         "Glob",
         "Grep",

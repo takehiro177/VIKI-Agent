@@ -42,13 +42,14 @@ afterAll(async () => {
   await server?.stop();
 });
 
-function writeCard(): void {
+function writeCard(legacy = false): void {
   mkdirSync(join(running().scratch, "workspaces", "vault", "kanban"), { recursive: true });
   writeFileSync(
     CARD(),
     "---\ntype: card\nstatus: review\ntags: [owner/chief]\n---\n\n# Home card\n\n" +
       "## Summary\n\nWhat: Answer this card from the Bot's Home.\n\n" +
-      "## Done when\n\n- [x] The card is answered in the right sidebar.\n",
+      "## Done when\n\n- [x] The card is answered in the right sidebar.\n" +
+      (legacy ? "\n## Check\nVerdict: PASS\n" : "\n## Check\nVerdict: PROVEN\n"),
     "utf-8",
   );
 }
@@ -88,6 +89,11 @@ test(
       // Written after the page is open: the live `kanban.changed` push brings the card in.
       writeCard();
       expect(cardStatus()).toBe("review");
+      await activity.getByRole("button", { name: "Request evidence…", exact: true }).waitFor();
+      expect(await activity.getByRole("button", { name: "Approve", exact: true }).count()).toBe(0);
+
+      // Only an old-format review retains the explicit owner completion path.
+      writeCard(true);
       await activity
         .getByRole("button", { name: "Approve", exact: true })
         .click({ timeout: 30_000 });

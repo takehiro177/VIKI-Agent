@@ -47,6 +47,15 @@ class Card:
     tags: tuple[str, ...]
     changed: datetime
 
+    def matches(self, display: DisplayMetadata | None) -> bool:
+        """Reject a changed status or assignment between the scan and the card read."""
+        return (
+            display is not None
+            and display.frontmatter_state == "ready"
+            and self.status == display.status
+            and self.tags == _card_tags(display)
+        )
+
 
 @dataclass(frozen=True)
 class KanbanRead:
@@ -79,6 +88,10 @@ def batches(
         yield reader.metadata(workspace_id, capped[start : start + _BATCH]).items
 
 
+def _card_tags(display: DisplayMetadata) -> tuple[str, ...]:
+    return tuple("owner/verifier" if tag == "owner/checker" else tag for tag in display.tags or ())
+
+
 def waiting_cards(reader: VaultService, workspace_id: str, seat: str) -> tuple[str, ...] | None:
     """The ref of every todo card for `seat` among the first `MAX_KANBAN_NOTES` `kanban/` notes,
     oldest file time first, then by ref, whenever one matched, even beside a note or a later
@@ -105,7 +118,7 @@ def waiting_cards(reader: VaultService, workspace_id: str, seat: str) -> tuple[s
                     display.frontmatter_state == "ready"
                     and display.status == "todo"
                     and display.tags is not None
-                    and owner_tag in display.tags
+                    and owner_tag in _card_tags(display)
                 ):
                     matched.add(item.ref)
     except VaultError:
@@ -271,7 +284,7 @@ def _cards(items: tuple[MetadataItem, ...], modified: dict[str, float]) -> Itera
             item.ref,
             display.display_title or _path_title(item.ref),
             display.status,
-            tuple(display.tags or ()),
+            _card_tags(display),
             changed,
         )
 

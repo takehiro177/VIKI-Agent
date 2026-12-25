@@ -17,7 +17,9 @@ import { type CardLineApi, CardLineApiError } from "../../clients/code/cardLineA
 import { PullsApiError } from "../../clients/code/pullsApi";
 import type { ReviewApi } from "../../clients/code/reviewApi";
 import { type BotCardRun, type BotRow, BotsApiError } from "../../clients/messaging/botsApi";
+import { withProofKeys } from "../../components/Kanban/cardChecks";
 import { keyedSession } from "../../components/Kanban/cardStarts";
+import { readCard } from "../../components/Kanban/kanbanBody";
 import { handoffThreadMessage, waitOverThreadMessage } from "../../components/Kanban/kanbanMessage";
 import { UNDO_MS } from "../../components/Kanban/useCardAnswer";
 import { t, tf } from "../../i18n/t";
@@ -30,7 +32,6 @@ import {
   CODE_ID,
   cardCopy,
   cardLineApi,
-  checker,
   click,
   ENGINEER,
   engineer,
@@ -42,6 +43,7 @@ import {
   openThreads,
   pending,
   REVIEW_REF,
+  reviewSource,
   rootsApi,
   seatBot,
   seatProfile,
@@ -51,6 +53,7 @@ import {
   syncApi,
   TODO_REF,
   tileOf,
+  verifier,
   WORKTREE_ID,
 } from "./kanbanHarness";
 
@@ -167,7 +170,7 @@ test("AC-14: a card copy's Open card on the Projects tree opens Kanban with that
 });
 
 test("the check launcher words an ungranted refusal under the card", async () => {
-  const { bots } = mount({ bots: [engineer, checker([])], check: "" });
+  const { bots } = mount({ bots: [engineer, verifier([])], check: "" });
   bots.cardRun.mockRejectedValue(new BotsApiError(409, "ungranted"));
   await openKanban();
   await waitFor(() => expect(bots.cardRun).toHaveBeenCalled());
@@ -417,8 +420,8 @@ test("in a protected vault a switched-on project's todo card starts by itself", 
   });
 });
 
-test("in a protected vault the Checker launcher checks a review card", async () => {
-  const { bots } = mount({ bots: [engineer, checker([])], check: "", policy: "protected" });
+test("in a protected vault the Verifier launcher checks a review card", async () => {
+  const { bots } = mount({ bots: [engineer, verifier([])], check: "", policy: "protected" });
   await waitFor(() => expect(bots.cardRun).toHaveBeenCalled());
   expect(bots.cardRun.mock.calls[0]?.[1]).toEqual(
     expect.objectContaining({ ref: REVIEW_REF, kind: "check" }),
@@ -427,7 +430,7 @@ test("in a protected vault the Checker launcher checks a review card", async () 
 
 test("a read-only vault starts and checks nothing by itself", async () => {
   const { line, bots } = mount({
-    bots: [engineer, checker([])],
+    bots: [engineer, verifier([])],
     check: "",
     auto: [CODE_ID],
     policy: "existing_readonly",
@@ -570,7 +573,11 @@ test.each(["start", "check"])(
       line.start.mockRejectedValueOnce(new CardLineApiError("auto_unapproved"));
       line.check.mockRejectedValue(new Error("no dry run"));
     } else {
-      line.start.mockRejectedValueOnce(new CardLineApiError("auto_held"));
+      const claim = line.start.getMockImplementation() as typeof line.start;
+      line.start.mockImplementation(async (vault, body, signal) => {
+        if (body.auto) throw new CardLineApiError("auto_held");
+        return claim(vault, body, signal);
+      });
       line.check.mockImplementation(async (_vault, cards) =>
         cards.map(() =>
           line.start.mock.calls.some(([, body]) => !body.auto) ? null : "auto_unapproved",
@@ -580,8 +587,11 @@ test.each(["start", "check"])(
     await openKanban();
     await waitFor(() => expect(line.check).toHaveBeenCalled());
     await settled();
-    expect(line.start).toHaveBeenCalledTimes(1);
-    expect(line.start.mock.calls[0]?.[1].auto).toBe(true);
+    // A dry run that answers first leaves the start runner nothing to ask.
+    const asked = line.start.mock.calls.length;
+    if (route === "start") expect(asked).toBe(1);
+    else expect(asked).toBeLessThanOrEqual(1);
+    expect(line.start.mock.calls.every(([, body]) => body.auto === true)).toBe(true);
     expect(launch.prepare).not.toHaveBeenCalled();
     if (route === "start") expect(retryTimer(timeouts)).toBeUndefined();
     const needs = within(screen.getByRole("region", { name: /^Needs you/ }));
@@ -590,23 +600,39 @@ test.each(["start", "check"])(
     expect(needs.getByRole("heading", { name: /^Needs you · 2/ })).toBeTruthy();
     expect(tileOf(TODO_REF).getByText(WAIT_FOR_START)).toBeTruthy();
     await click(needs.getByRole("button", { name: "Start" }));
-    expect(line.start).toHaveBeenCalledTimes(2);
-    expect(line.start.mock.calls[1]?.[1]).toEqual({
-      ref: TODO_REF,
-      bot_id: ENGINEER,
-      session_id: expect.any(String),
-    });
+    expect(line.start.mock.calls.filter(([, body]) => !body.auto).map(([, body]) => body)).toEqual([
+      { ref: TODO_REF, bot_id: ENGINEER, session_id: expect.any(String) },
+    ]);
     expect(sentText(durable)).toHaveLength(1);
     expect(screen.queryByText(WAIT_FOR_START)).toBeNull();
     expect(icons().getByRole("button", { name: "Kanban, 1 need you" })).toBeTruthy();
   },
 );
 
-test("the Checker waits for an owner start without retrying a refused review", async () => {
+test("with the server's runner the window starts nothing, and the badge still counts a first Start", async () => {
+  const mounted = mount({ tags: PLAIN });
+  const { line, bots, launch } = mounted;
+  const list = vi.mocked(bots.list);
+  const answer = await bots.list();
+  list.mockResolvedValue({ ...answer, card_runner: true });
+  line.check.mockImplementation(async (_vault, cards) => cards.map(() => "auto_unapproved"));
+  // Kanban never opens: the read-only dry run alone tells the badge.
+  await waitFor(() =>
+    expect(icons().getByRole("button", { name: "Kanban, 2 need you" })).toBeTruthy(),
+  );
+  await settled();
+  expect(line.check).toHaveBeenCalledWith(FAKE_WORKSPACE_ID, [
+    { ref: TODO_REF, bot_id: ENGINEER, auto: true },
+  ]);
+  expect(line.start).not.toHaveBeenCalled();
+  expect(launch.prepare).not.toHaveBeenCalled();
+});
+
+test("the Verifier waits for an owner start without retrying a refused review", async () => {
   const timeouts = vi.spyOn(globalThis, "setTimeout");
   const { bots, launch } = mount({
     tags: PLAIN,
-    bots: [engineer, checker([])],
+    bots: [engineer, verifier([])],
     check: "",
     manualVaults: [FAKE_WORKSPACE_ID],
   });
@@ -620,6 +646,42 @@ test("the Checker waits for an owner start without retrying a refused review", a
   expect(review.getByText(/To do.*Start/)).toBeTruthy();
   expect(review.queryByText(t("kanban.needs.check_eligible"))).toBeNull();
 });
+
+test.each([
+  ["with", true, false],
+  ["without", false, true],
+])(
+  "a proven card in an automatic project %s a proof command offers one route",
+  async (_, command, publishes) => {
+    const report = "1. PROVEN · login test · passed\nVerdict: PROVEN\n";
+    const card = readCard({ note: { source: reviewSource(report), sha256: "a".repeat(64) } });
+    if (card === null) throw new Error("Expected a card");
+    const keys = await withProofKeys(card);
+    const [check] = verifier().card_runs ?? [];
+    const proven = {
+      ...check,
+      run_id: ENGINEER,
+      verdict: "PROVEN",
+      proof_key: keys.proofKey,
+      check_context: keys.checkContext,
+      head_oid: HEAD,
+    } as BotCardRun;
+    mount({
+      auto: [CODE_ID],
+      check: report,
+      bots: [engineer, verifier([proven])],
+      proofCommands: JSON.stringify(
+        command ? { [CODE_ID]: { command: ["check"], timeout_s: 60, workflows: false } } : {},
+      ),
+    });
+    await openKanban();
+    await waitFor(() => expect(tileOf(REVIEW_REF).getByText("Proven")).toBeTruthy());
+    await settled();
+    expect(tileOf(REVIEW_REF).queryAllByRole("button", { name: "Publish" })).toHaveLength(
+      publishes ? 1 : 0,
+    );
+  },
+);
 
 /** Keep the same card and handoff while the owner changes the status in the note. */
 function changeStatus(vault: ReturnType<typeof mount>["vault"], ref: string, initial: string) {
@@ -647,10 +709,10 @@ function changeStatus(vault: ReturnType<typeof mount>["vault"], ref: string, ini
   };
 }
 
-test("the Checker can take the same handoff after the owner's Start", async () => {
+test("the Verifier can take the same handoff after the owner's Start", async () => {
   const mounted = mount({
     tags: PLAIN,
-    bots: [engineer, checker([])],
+    bots: [engineer, verifier([])],
     check: "",
     manualVaults: [FAKE_WORKSPACE_ID],
   });
@@ -710,7 +772,7 @@ test("a plain card's Start claims the run, then opens the thread under that id",
 test("a routine's run of a card counts as its first Start, so its check follows by itself", async () => {
   const { vault, bots, socket, launch } = mount({
     tags: PLAIN,
-    bots: [engineer, checker([])],
+    bots: [engineer, verifier([])],
     check: "",
     manualVaults: [FAKE_WORKSPACE_ID],
   });
@@ -729,7 +791,7 @@ test("a routine's run of a card counts as its first Start, so its check follows 
       },
     ];
     vi.mocked(bots.list).mockResolvedValue({
-      bots: [{ ...engineer, card_runs }, checker([])],
+      bots: [{ ...engineer, card_runs }, verifier([])],
       scheduler: { state: "running", attended: true, paused: false },
       projects: [],
     });
@@ -955,7 +1017,7 @@ test("a Resume that goes through resumeCard (a card with two project tags) claim
     ],
   } as Partial<BotRow>);
   const { line, launch, bots } = mount({
-    bots: [stopped, checker()],
+    bots: [stopped, verifier()],
     todoStatus: "working",
     tags: ["owner/engineer", "project/app", "project/other"],
   });
@@ -1020,7 +1082,7 @@ test("a Resume whose claim answers card_changed binds the run with cardRun befor
     ],
   } as Partial<BotRow>);
   const mounted = mount({
-    bots: [stopped, checker()],
+    bots: [stopped, verifier()],
     todoStatus: "working",
     tags: ["owner/engineer", "project/app", "project/other"],
   });
@@ -1039,7 +1101,7 @@ test("a Resume whose claim answers card_changed binds the run with cardRun befor
 
 const HANDOFF = "- 2026-12-05 · engineer · todo · next part · ready · none";
 const handedSource = (front = "") =>
-  `---\ntype: card\nstatus: todo\nmodified: 2026-12-05\n${front}---\n\n## Summary\nWhat: Next part.\n\n## Handoff\n${HANDOFF}\n`;
+  `---\ntype: card\nstatus: todo\nmodified: 2026-12-05\n${front}---\n\n## Summary\nWhat: Next part.\n## Request\nDo it\n## Done when\n- [ ] Next part ready\n\n## Handoff\n${HANDOFF}\n`;
 /** The Engineer has ended a run of the card already, so the card's next start is a hand-off. */
 const endedEngineer = seatBot(ENGINEER, "engineer", "Engineer", {
   card_runs: [
@@ -1057,7 +1119,7 @@ const endedEngineer = seatBot(ENGINEER, "engineer", "Engineer", {
 test("an automatic hand-off start sends its start key under the keyed session id, with the hand-off text", async () => {
   const mounted = mount({
     auto: [CODE_ID],
-    bots: [endedEngineer, checker()],
+    bots: [endedEngineer, verifier()],
     source: handedSource(),
   });
   openThreads(mounted);
@@ -1080,7 +1142,19 @@ test("an automatic hand-off start sends its start key under the keyed session id
 test("an automatic start of a card whose waits are over sends the wait-over text under its key", async () => {
   const mounted = mount({
     auto: [CODE_ID],
-    bots: [endedEngineer, checker()],
+    bots: [
+      endedEngineer,
+      verifier(
+        verifier().card_runs?.map((run) => ({
+          ...run,
+          verdict: "PROVEN",
+          proof_key: sha('["Do it","Login works"]'),
+          check_context: sha(JSON.stringify(["- [x] Login works", LINE])),
+          head_oid: HEAD,
+          landing: "merged",
+        })),
+      ),
+    ],
     source: handedSource(`waits: "[[fix-login]]"\n`),
   });
   openThreads(mounted);

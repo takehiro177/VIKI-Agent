@@ -1869,7 +1869,7 @@ function team(over: Partial<TeamLive> = {}, readiness: TeamReadiness = "ready") 
       sessions: {},
       others: [],
       routines: { status: "ready", items: [], scheduler: null, error: null },
-      checker: "listed",
+      verifier: "listed",
       sessionRows: [],
       nowMs: 0,
       ...over,
@@ -1902,7 +1902,7 @@ describe("BotsView team", () => {
     const { api } = setup({ team: team(), profiles });
     await act(async () => {});
     expect(screen.getByRole("heading", { name: "Core team" })).toBeTruthy();
-    for (const name of ["Chief", "Ops", "Research", "Writer", "Engineer", "Desk", "Checker"])
+    for (const name of ["Chief", "Ops", "Research", "Writer", "Engineer", "Desk", "Verifier"])
       expect(screen.getByRole("button", { name })).toBeTruthy();
     expect(screen.getByRole("heading", { name: "Your Bots" })).toBeTruthy();
     expect(screen.queryByText("Manage your Bots, profiles, routines and delivery.")).toBeNull();
@@ -2214,7 +2214,7 @@ describe("BotsView team", () => {
     await act(async () => {});
     expect(described("Planner")).toBe("Waiting for you in its conversation");
     expect(described("Chief")).toBe("Not started");
-    expect(described("Checker")).toBe("Not started");
+    expect(described("Verifier")).toBe("Not started");
     expect(document.querySelector(".bots-summary")?.textContent).toBe("1 needs you");
     const desk = screen.getByRole("region", { name: "Selected Bot" });
     expect(desk.textContent).toContain("Waiting for you in its conversation");
@@ -2286,7 +2286,7 @@ describe("BotsView Add missing Bots", () => {
     expect(profiles.create).toHaveBeenCalledTimes(7);
     expect(api.create).toHaveBeenCalledTimes(7);
     expect(screen.getByRole("status").textContent).toMatch(
-      /^Added Chief, Ops, Research, Writer, Engineer, Desk,? and Checker\.$/,
+      /^Added Chief, Ops, Research, Writer, Engineer, Desk,? and Verifier\.$/,
     );
     expect(api.chat).not.toHaveBeenCalled();
     expect(all.onOpenChat).not.toHaveBeenCalled();
@@ -2301,7 +2301,7 @@ describe("BotsView Add missing Bots", () => {
     await act(async () => {});
     expect(api.create).toHaveBeenCalledTimes(6);
     expect(screen.getByRole("status").textContent).toMatch(
-      /^Added Ops, .* Checker\. Already in your team: Chief\.$/,
+      /^Added Ops, .* Verifier\. Already in your team: Chief\.$/,
     );
   });
 
@@ -2319,7 +2319,7 @@ describe("BotsView Add missing Bots", () => {
     await act(async () => {});
     expect(api.create).toHaveBeenCalledTimes(6);
     const note = screen.getByRole("status").textContent ?? "";
-    expect(note).toMatch(/^Added Chief, .* Checker\./);
+    expect(note).toMatch(/^Added Chief, .* Verifier\./);
     expect(note).not.toMatch(/Added[^.]*Writer/);
     expect(note).toContain(
       "Writer was not added: VIKI Agent cannot store another profile. Add a Bot for one of your profiles with New Bot instead.",
@@ -2430,8 +2430,8 @@ describe("BotsView Add missing Bots", () => {
 
   it("shows no note and reloads nothing when the vault changes during the last seat's create", async () => {
     const { api, rerender, release } = holdFirstCreate();
-    const checker = SEATS.find((row) => row.seat === "checker") as TeamSeat;
-    api.list.mockResolvedValue(listOf(SEATS.filter((row) => row !== checker).map(seatBot)));
+    const verifier = SEATS.find((row) => row.seat === "verifier") as TeamSeat;
+    api.list.mockResolvedValue(listOf(SEATS.filter((row) => row !== verifier).map(seatBot)));
     await act(async () => {});
     await click("Add missing Bots");
     expect(api.create).toHaveBeenCalledTimes(1);

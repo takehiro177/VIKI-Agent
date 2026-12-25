@@ -16,7 +16,7 @@ from viki_agent.automation.kanban import card_key
 STAMP = "2026-12-05T00:00:00.000Z"
 EARLY = "2026-12-04T00:00:00.000Z"
 CODE, OTHER_CODE, VAULT, OTHER_VAULT = _id(900), _id(901), _id(902), _id(903)
-ENGINEER, CHECKER = _id(904), _id(905)
+ENGINEER, VERIFIER = _id(904), _id(905)
 START, CHECK, FIX, THREAD, ROUTINE, STRANGER = (_id(n) for n in (1, 2, 3, 4, 5, 6))
 REF = "kanban/Fix login.md"
 KEY = card_key(VAULT, REF)
@@ -38,7 +38,7 @@ def store(tmp_path: Path) -> storage.SessionStore:
             (OTHER_VAULT, "vault"),
         ):
             _insert(connection, "workspaces", _workspace(workspace_id, kind=kind))
-        for number, bot_id in enumerate((ENGINEER, CHECKER)):
+        for number, bot_id in enumerate((ENGINEER, VERIFIER)):
             _insert(
                 connection,
                 "bots",
@@ -119,7 +119,7 @@ def _run(
             {
                 "run_id": str(uuid.uuid4()),
                 "workspace_id": VAULT,
-                "bot_id": CHECKER,
+                "bot_id": VERIFIER,
                 "session_id": session_id,
                 "thread_id": _id(700) if kind == "thread" else None,
                 "card_key": key,
@@ -300,8 +300,8 @@ def test_card_copy_insert_and_rebind_need_no_grant_row(store: storage.SessionSto
     with store._connection() as connection:
         assert connection.execute("SELECT count(*) FROM bot_code_folders").fetchone() == (0,)
     worktree_id = _released_ready(store)
-    _rebind(store, worktree_id, bot_id=CHECKER)
-    assert store.card_copy(VAULT, KEY) == {**_binding(200), "bot_id": CHECKER, "session_id": NEW}
+    _rebind(store, worktree_id, bot_id=VERIFIER)
+    assert store.card_copy(VAULT, KEY) == {**_binding(200), "bot_id": VERIFIER, "session_id": NEW}
 
 
 @pytest.mark.parametrize("how", ["removed", "protected", "existing_readonly", "vault"])
@@ -450,8 +450,8 @@ def test_a_task_run_started_before_the_copy_was_linked_reaches_no_copy(
 def test_a_check_from_an_earlier_cycle_reaches_no_later_copy(
     store: storage.SessionStore,
 ) -> None:
-    """Cycle 1's Checker reached cycle 1's copy. Once that copy settled and Start made the
-    card a new one, the old Checker's chat neither reaches the new tree nor holds it off."""
+    """Cycle 1's Verifier reached cycle 1's copy. Once that copy settled and Start made the
+    card a new one, the old Verifier's chat neither reaches the new tree nor holds it off."""
     first = _make(store, 200)
     _run(store, CHECK, kind="check", started_at=EARLY)
     with store._connection(write=True) as connection:  # cycle 1's copy was linked before it
@@ -647,15 +647,15 @@ def test_a_released_ready_card_copy_is_bound_again_to_the_new_start_session(
     store: storage.SessionStore,
 ) -> None:
     worktree_id = _released_ready(store)
-    _rebind(store, worktree_id, bot_id=CHECKER)
-    bound = {**_binding(200), "bot_id": CHECKER, "session_id": NEW}
+    _rebind(store, worktree_id, bot_id=VERIFIER)
+    bound = {**_binding(200), "bot_id": VERIFIER, "session_id": NEW}
     assert store.card_copy(VAULT, KEY) == bound
     assert store.card_copy_for_session(NEW) == bound
     with store._connection() as connection:
         assert connection.execute(
             "SELECT linked_at FROM worktree_cards WHERE worktree_id=?", (worktree_id,)
         ).fetchone() == (LATER,)
-    # Re-linked: the earlier cycle's Engineer and Checker no longer reach it.
+    # Re-linked: the earlier cycle's Engineer and Verifier no longer reach it.
     for session_id in (START, CHECK):
         assert store.card_copy_for_session(session_id) is None
     assert store.card_sessions(VAULT, KEY) == [NEW]
@@ -692,9 +692,9 @@ def test_rebind_refuses_unless_released_ready_of_that_card_in_a_trusted_folder(
     elif case == "other_vault_bot":
         with store._connection(write=True) as connection:
             connection.execute(
-                "UPDATE bots SET workspace_id=? WHERE bot_id=?", (OTHER_VAULT, CHECKER)
+                "UPDATE bots SET workspace_id=? WHERE bot_id=?", (OTHER_VAULT, VERIFIER)
             )
-        bot_id = CHECKER
+        bot_id = VERIFIER
     else:
         _distrust(store, case)
     before = store.copy_states([worktree_id])

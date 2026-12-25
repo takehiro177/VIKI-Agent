@@ -883,16 +883,26 @@ class DecisionLoopEngine:
         knows a Stop all ran since once the count moved, even after `starts_held`'s cadence."""
         return self._stop_alls
 
-    def starts_held(self) -> bool:
+    def landing_held(self) -> bool:
+        """Local proof and landing spend no model budget. Stop all still applies."""
+        try:
+            return self._clock.monotonic() - self._stopped_at < self._cadence_s
+        except Exception:
+            return True
+
+    def starts_held(self, *, probe: bool = False) -> bool:
         """Whether VIKI's own starts are held now, for a start that is not a cycle's (a card
         start): within a cadence of a Stop all, or while the plan brake holds over the newest plan
-        reading and the settings read again (no reading yet holds). Synchronous, reads the
+        reading and the settings read again. Only the first card may probe before a reading. Reads
         settings on the calling thread, and never raises: a settings or clock error holds."""
         try:
             if self._clock.monotonic() - self._stopped_at < self._cadence_s:
                 return True
             settings = self._read_settings()
-            hold = plan_hold(self._plan_reading(), settings.plan_brake, self._clock.wall())
+            reading = self._plan_reading()
+            if reading is None:
+                return not probe
+            hold = plan_hold(reading, settings.plan_brake, self._clock.wall())
             return hold is not None
         except Exception:
             return True

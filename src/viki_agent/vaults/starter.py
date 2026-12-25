@@ -15,7 +15,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 
 STARTER_NAME = "viki"
-STARTER_VERSION = 29
+STARTER_VERSION = 31
 
 # Write order: every file the starter vault ships, as the destination path a chat session sees.
 FILES: tuple[str, ...] = (
@@ -44,7 +44,7 @@ FILES: tuple[str, ...] = (
     ".claude/agents/curator.md",
     ".claude/agents/connector.md",
     ".claude/agents/researcher.md",
-    ".claude/agents/checker.md",
+    ".claude/agents/verifier.md",
     ".claude/skills/capture/SKILL.md",
     ".claude/skills/inbox/SKILL.md",
     ".claude/skills/daily/SKILL.md",

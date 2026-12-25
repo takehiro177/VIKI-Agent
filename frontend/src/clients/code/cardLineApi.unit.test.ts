@@ -527,3 +527,18 @@ test("a cancelled signal never reaches the network", async () => {
   ).rejects.toThrow("cancelled");
   expect(fetchImpl).not.toHaveBeenCalled();
 });
+
+test("releases only a named hold for the displayed run and commit", async () => {
+  const fetchImpl = reply({ released: true });
+  const api = createCardLineApi("tok", fetchImpl);
+  if (!api.letItLand) throw new Error("hold route missing");
+  const hold = { run_id: RUN, head_oid: OID, reason: "dependency" } as const;
+  await api.letItLand(V, hold);
+  const [url, init] = call(fetchImpl);
+  expect(url).toBe(`/api/v2/kanban/${V}/let-it-land`);
+  expect(JSON.parse(String(init.body))).toEqual(hold);
+  await expect(api.letItLand(V, { ...hold, head_oid: "main" })).rejects.toBeInstanceOf(
+    CardLineApiError,
+  );
+  expect(fetchImpl).toHaveBeenCalledTimes(1);
+});

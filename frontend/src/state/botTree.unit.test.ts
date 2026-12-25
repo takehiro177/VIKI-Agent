@@ -53,7 +53,7 @@ const LIVE: TeamLive = {
   sessions: {},
   others: [],
   routines: { status: "ready", items: [], scheduler: null, error: null },
-  checker: "unknown",
+  verifier: "unknown",
   sessionRows: [],
   nowMs: NOW,
 };

@@ -70,7 +70,9 @@ def _card_run(
     ref = f"kanban/{session_id}.md"
     with service.store._connection(write=True) as connection:
         connection.execute(
-            "INSERT INTO card_runs VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+            "INSERT INTO card_runs(run_id,workspace_id,bot_id,session_id,thread_id,"
+            "card_key,ref,kind,review_key,state,started_at,ended_at) VALUES "
+            "(?,?,?,?,?,?,?,?,?,?,?,?)",
             (
                 _id(),
                 bot["workspace_id"],

@@ -129,17 +129,26 @@ sends and **New task thread** are not limited. Across every Bot, at most 10 rout
 once. The setting is stored as `bots.max_tasks` in the app settings document. An older VIKI Agent
 keeps the key but ignores it.
 
-### Automatic cards
+### Automatic cards and code landing
 
-In a trusted project's **Settings**, turn on **Bots work on their own** to let Kanban
-start eligible code cards. VIKI Agent stores the project's folder ID in `bots.auto_projects`.
-This also lets VIKI Agent push a checked commit and open a draft pull request under the
-[automatic publication rules](security.md#pull-request-writes-from-the-window). You merge it.
+In a trusted project's **Settings**, turn on **Bots work on their own** to let Kanban start
+eligible code cards. VIKI Agent stores the project's folder ID in `bots.auto_projects`. The
+switch alone does not push anything.
+
+To authorize pushes and merges, save a command under **Prove and merge** in the same project.
+`bots.proof_commands` maps each folder ID to an argument array (`command`), a timeout
+(`timeout_s`, 1 to 3,600 seconds) and a boolean `workflows` choice. The command runs project code
+as you. **Remove proof command** takes the permission back, and turning the switch off clears it.
+Importing settings cannot set executable commands or turn on automatic projects. Read
+[the landing conditions](security.md#pull-request-writes-from-the-window) first.
+
+`bots.daily_runs` sets the daily limit of automatic runs in each vault: starts, checks, repairs,
+recovery runs and the author's turn to close a merged card. Choose 1 to 500 under **Chat** in
+**Settings**. The default is 50 and the day is the UTC day.
 
 A card without a project tag waits for your first **Start**. A run from a routine you turned
-on, or from Decision, counts as that Start.
-`bots.manual_vaults` lists vault IDs that opted out. [Decision](decision-engine.md#start-bots-work)
-has its own settings for starting routines.
+on, or from Decision, counts as that Start. `bots.manual_vaults` lists vault IDs that opted out.
+[Decision](decision-engine.md#start-bots-work) has its own settings for starting routines.
 
 ### Several Claude accounts
 

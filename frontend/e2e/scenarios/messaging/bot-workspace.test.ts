@@ -42,7 +42,7 @@ test("Bots search keeps its size beside Chief, and Kanban has status lanes", asy
       .evaluate((node) => [...node.children].map((child) => child.getBoundingClientRect().top));
     expect(tops[0]).toBe(tops[1]);
     expect(await rail.getByRole("button", { name: "Agents", exact: true }).count()).toBe(0);
-    await page.getByRole("button", { name: "Checker", exact: true }).click();
+    await page.getByRole("button", { name: "Verifier", exact: true }).click();
     await page.getByRole("button", { name: "Open conversation", exact: true }).waitFor();
     await page.getByRole("button", { name: "Bot settings", exact: true }).click();
     await page.getByRole("heading", { name: "Bot settings", exact: true }).waitFor();
@@ -94,7 +94,7 @@ test("a standalone thread starts a core Bot without settings and shows the real 
     await page.goto(appUrl(running().port));
     const rail = page.getByRole("navigation", { name: "Navigation and sessions" });
     // The thread is made from the Bots section's + menu with the default members, Chief and
-    // Checker, and opens as a tab; Research joins from the Participants block of the right sidebar.
+    // Verifier, and opens as a tab; Research joins from the Participants block of the right sidebar.
     await newSharedThread(page);
     const tab = threadTab(page);
     await tab.waitFor();

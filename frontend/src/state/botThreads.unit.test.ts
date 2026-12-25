@@ -98,17 +98,17 @@ afterEach(() => {
 function setup(
   reply: (count: number) => string = () => "Done.\nVIKI_DONE",
   seed = "",
-  withChecker = false,
+  withVerifier = false,
 ) {
   const durable = fakeDurable();
   const editors = createEditorStore(durable, { storage: null });
   const app = new AppStore();
   app.setStatus("open");
   const bots = [bot(1), bot(2)];
-  if (withChecker) {
-    const checker = bot(3);
-    if (checker.profile) checker.profile.identity.name = "Checker";
-    bots.push(checker);
+  if (withVerifier) {
+    const verifier = bot(3);
+    if (verifier.profile) verifier.profile.identity.name = "Verifier";
+    bots.push(verifier);
   }
   const api = {
     get: vi.fn(async (botId: string) => ({
@@ -1921,12 +1921,12 @@ describe("shared Bot threads", () => {
     ]);
   });
 
-  it("routes review to an explicitly selected replacement Checker UUID", async () => {
-    const f = setup((n) => packet(n ? { verdict: "PASS", next_gate: "done" } : {}), "", true);
-    const old = f.members.find((row) => row.key === "checker") as ThreadMember;
+  it("routes review to an explicitly selected replacement Verifier UUID", async () => {
+    const f = setup((n) => packet(n ? { verdict: "PROVEN", next_gate: "done" } : {}), "", true);
+    const old = f.members.find((row) => row.key === "verifier") as ThreadMember;
     f.store.toggle(f.threadId, old);
     const replacement = bot(4);
-    if (replacement.profile) replacement.profile.identity.name = "Checker";
+    if (replacement.profile) replacement.profile.identity.name = "Verifier";
     const get = f.api.get.bind(f.api);
     f.api.get = vi.fn<BotsApi["get"]>(async (botId, signal) =>
       botId === id(4)
@@ -1942,13 +1942,13 @@ describe("shared Bot threads", () => {
     expect(f.store.getSnapshot().threads[0]?.phase).toBe("done");
   });
 
-  it("binds every fresh Chief and Checker source to its stable Bot UUID", async () => {
-    const f = setup((n) => packet(n % 2 ? { verdict: "PASS", next_gate: "done" } : {}));
+  it("binds every fresh Chief and Verifier source to its stable Bot UUID", async () => {
+    const f = setup((n) => packet(n % 2 ? { verdict: "PROVEN", next_gate: "done" } : {}));
     const chief = bot(1);
-    const checker = bot(3);
+    const verifier = bot(3);
     if (chief.profile) chief.profile.identity.name = "Chief";
-    if (checker.profile) checker.profile.identity.name = "Checker";
-    const rows = [chief, checker];
+    if (verifier.profile) verifier.profile.identity.name = "Verifier";
+    const rows = [chief, verifier];
     f.api.get = vi.fn<BotsApi["get"]>(async (botId) => ({
       bot: rows.find((row) => row.bot_id === botId) as BotRow,
       chat_status: { state: "prepared", blockers: [] },
@@ -1960,9 +1960,9 @@ describe("shared Bot threads", () => {
     expect(f.send).toHaveBeenCalledTimes(4);
     expect(calls.map((args) => args[6])).toEqual([
       chief.bot_id,
-      checker.bot_id,
+      verifier.bot_id,
       chief.bot_id,
-      checker.bot_id,
+      verifier.bot_id,
     ]);
     expect(new Set(calls.map((args) => args[2])).size).toBe(4);
     const previews = await Promise.all(
@@ -1973,13 +1973,17 @@ describe("shared Bot threads", () => {
     ).toEqual(calls.map((args) => args[6]));
   });
 
-  it("keeps a replacement Checker's Bot memory distinct when it shares the former profile", async () => {
-    const f = setup((n) => packet(n === 1 ? {} : { verdict: "PASS", next_gate: "done" }), "", true);
-    await f.store.send(f.threadId, "first review", "checker");
-    const old = f.members.find((row) => row.key === "checker") as ThreadMember;
+  it("keeps a replacement Verifier's Bot memory distinct when it shares the former profile", async () => {
+    const f = setup(
+      (n) => packet(n === 1 ? {} : { verdict: "PROVEN", next_gate: "done" }),
+      "",
+      true,
+    );
+    await f.store.send(f.threadId, "first review", "verifier");
+    const old = f.members.find((row) => row.key === "verifier") as ThreadMember;
     f.store.toggle(f.threadId, old);
     const replacement = { ...bot(4), profile_id: old.profileId };
-    if (replacement.profile) replacement.profile.identity.name = "Checker";
+    if (replacement.profile) replacement.profile.identity.name = "Verifier";
     const get = f.api.get.bind(f.api);
     f.api.get = vi.fn<BotsApi["get"]>(async (botId, signal) =>
       botId === replacement.bot_id
@@ -1994,7 +1998,7 @@ describe("shared Bot threads", () => {
     expect(calls[0]?.[0]).toBe(calls[2]?.[0]);
     expect(calls[0]?.[2]).not.toBe(calls[2]?.[2]);
     const messages = f.store.getSnapshot().threads[0]?.messages.filter((row) => row.memberKey);
-    expect(messages?.map((row) => row.memberKey)).toEqual(["checker", id(1), replacement.bot_id]);
+    expect(messages?.map((row) => row.memberKey)).toEqual(["verifier", id(1), replacement.bot_id]);
     expect(f.store.getSnapshot().threads[0]?.phase).toBe("done");
   });
 
@@ -2063,7 +2067,7 @@ describe("shared Bot threads", () => {
     "rejects whitespace-only %s without rewriting valid values",
     async (field) => {
       const change = field === "objective" || field === "progress" ? " \n\t " : [" \n\t "];
-      const invalid = packet({ verdict: "PASS", next_gate: "done", [field]: change });
+      const invalid = packet({ verdict: "PROVEN", next_gate: "done", [field]: change });
       expect(readHandoff(invalid)).toBeNull();
       const valid = packet({ objective: "  authored objective  ", progress: "  proof  " });
       expect(readHandoff(valid)).toMatchObject({
@@ -2071,7 +2075,7 @@ describe("shared Bot threads", () => {
         progress: "  proof  ",
       });
       const f = setup(() => invalid, "", true);
-      await f.store.send(f.threadId, "request", "checker");
+      await f.store.send(f.threadId, "request", "verifier");
       expect(f.store.getSnapshot().threads[0]?.phase).toBe("paused");
     },
   );
@@ -2259,12 +2263,12 @@ describe("shared Bot threads", () => {
     expect(f.send).toHaveBeenCalledTimes(1);
   });
 
-  it("hands off only the structured result and requires an independent Checker PASS", async () => {
+  it("hands off only the structured result and requires an independent Verifier PROVEN", async () => {
     const { store, threadId, send, durable, launch } = setup(
       (n) =>
         n === 0
           ? `Builder's private transcript is not a handoff.\n${packet()}`
-          : `Checked both source refs.\n${packet({ next_gate: "done", verdict: "PASS", progress: "Sources independently checked" })}`,
+          : `Checked both source refs.\n${packet({ next_gate: "done", verdict: "PROVEN", progress: "Sources independently checked" })}`,
       "",
       true,
     );
@@ -2275,14 +2279,14 @@ describe("shared Bot threads", () => {
     expect(promptContext(submissions[1]?.text ?? "")?.handoff).toEqual(readHandoff(packet()));
     expect(submissions[1]?.session_id).not.toBe(submissions[0]?.session_id);
     expect(store.getSnapshot().threads[0]?.phase).toBe("done");
-    await store.send(threadId, "Check another comparison", "checker");
+    await store.send(threadId, "Check another comparison", "verifier");
     expect(launch.prepare).toHaveBeenCalledTimes(3);
     expect([...durable.commands.values()].at(-1)?.session_id).not.toBe(submissions[1]?.session_id);
   });
 
-  it("does not accept a worker's PASS or a Checker's verdict without evidence", async () => {
+  it("does not accept a worker's PROVEN or a Verifier's verdict without evidence", async () => {
     const { store, threadId, send } = setup(
-      (n) => packet({ next_gate: "done", verdict: "PASS", evidence: n ? [] : ["worker claim"] }),
+      (n) => packet({ next_gate: "done", verdict: "PROVEN", evidence: n ? [] : ["worker claim"] }),
       "",
       true,
     );
@@ -2300,12 +2304,12 @@ describe("shared Bot threads", () => {
         n === 1
           ? packet({
               to: id(1),
-              verdict: "FAIL",
+              verdict: "NOT PROVEN",
               next_gate: "work",
               progress: "Source for option B is missing",
             })
           : n === 3
-            ? packet({ verdict: "PASS", next_gate: "done", progress: "Both refs inspected" })
+            ? packet({ verdict: "PROVEN", next_gate: "done", progress: "Both refs inspected" })
             : packet({ progress: n ? "Added option B source" : "First comparison" }),
       "",
       true,
@@ -2315,16 +2319,16 @@ describe("shared Bot threads", () => {
     expect(sends).toHaveLength(4);
     expect(sends[0]?.session_id).not.toBe(sends[2]?.session_id);
     expect(sends[1]?.session_id).not.toBe(sends[3]?.session_id);
-    expect(promptContext(sends[2]?.text ?? "")?.handoff?.verdict).toBe("FAIL");
+    expect(promptContext(sends[2]?.text ?? "")?.handoff?.verdict).toBe("NOT PROVEN");
     expect(store.getSnapshot().threads[0]?.phase).toBe("done");
   });
 
-  it("pauses checkerFailed on the third Checker FAIL in one send, naming the correction owner", async () => {
+  it("pauses verifierFailed on the third Verifier NOT PROVEN in one send, naming the correction owner", async () => {
     const { store, threadId, durable } = setup(
       (n) =>
         n % 2 === 0
           ? packet({ next_gate: "review", progress: `Draft ${n}` })
-          : packet({ to: id(1), verdict: "FAIL", next_gate: "work", progress: `Fail ${n}` }),
+          : packet({ to: id(1), verdict: "NOT PROVEN", next_gate: "work", progress: `Fail ${n}` }),
       "",
       true,
     );
@@ -2332,22 +2336,27 @@ describe("shared Bot threads", () => {
     const sends = [...durable.commands.values()];
     // Two FAILs route back to the correction owner; the third pauses instead of a third redo.
     expect(sends).toHaveLength(6);
-    expect(promptContext(sends[4]?.text ?? "")?.handoff?.verdict).toBe("FAIL");
+    expect(promptContext(sends[4]?.text ?? "")?.handoff?.verdict).toBe("NOT PROVEN");
     expect(store.getSnapshot().threads[0]).toMatchObject({
       phase: "paused",
-      note: "bots.thread.checkerFailed",
+      note: "bots.thread.verifierFailed",
       noteBot: id(1),
     });
   });
 
-  it("pauses checkerFailed naming the Checker itself when the third FAIL names no correction owner", async () => {
+  it("pauses verifierFailed naming the Verifier itself when the third NOT PROVEN names no correction owner", async () => {
     const { store, threadId, durable } = setup(
       (n) =>
         n === 5
-          ? packet({ to: null, verdict: "FAIL", next_gate: "work", progress: "Fail 5" })
+          ? packet({ to: null, verdict: "NOT PROVEN", next_gate: "work", progress: "Fail 5" })
           : n % 2 === 0
             ? packet({ next_gate: "review", progress: `Draft ${n}` })
-            : packet({ to: id(1), verdict: "FAIL", next_gate: "work", progress: `Fail ${n}` }),
+            : packet({
+                to: id(1),
+                verdict: "NOT PROVEN",
+                next_gate: "work",
+                progress: `Fail ${n}`,
+              }),
       "",
       true,
     );
@@ -2356,8 +2365,8 @@ describe("shared Bot threads", () => {
     expect([...durable.commands.values()]).toHaveLength(6);
     expect(store.getSnapshot().threads[0]).toMatchObject({
       phase: "paused",
-      note: "bots.thread.checkerFailed",
-      noteBot: "checker",
+      note: "bots.thread.verifierFailed",
+      noteBot: "verifier",
     });
   });
 
@@ -2369,7 +2378,7 @@ describe("shared Bot threads", () => {
   });
 
   it("runs eight participants serially while releasing every completed live slot", async () => {
-    const seats = ["Chief", "Ops", "Research", "Writer", "Desk", "Builder", "Reviewer", "Checker"];
+    const seats = ["Chief", "Ops", "Research", "Writer", "Desk", "Builder", "Reviewer", "Verifier"];
     const rows = seats.map((name, index) => {
       const row = bot(index + 1);
       if (row.profile) row.profile.identity.name = name;
@@ -2378,7 +2387,7 @@ describe("shared Bot threads", () => {
     const f = setup((n) =>
       packet(
         n === seats.length - 1
-          ? { verdict: "PASS", next_gate: "done", progress: "Independent review passed" }
+          ? { verdict: "PROVEN", next_gate: "done", progress: "Independent review passed" }
           : {
               to: threadMembers(rows, id(90)).find((row) => row.name === seats[n + 1])?.key ?? null,
               next_gate: n === seats.length - 2 ? "review" : "work",
@@ -2409,7 +2418,7 @@ describe("shared Bot threads", () => {
   });
 
   it("keys the Engineer seat by its profile UUID and the other seats by their words", () => {
-    const words = ["chief", "ops", "research", "writer", ENGINEER_ID, "desk", "checker"];
+    const words = ["chief", "ops", "research", "writer", ENGINEER_ID, "desk", "verifier"];
     const keys = (bots: BotRow[]) => threadMembers(bots, id(90)).map((row) => row.key);
     expect(keys([])).toEqual(words);
     expect(keys([named(1, "Engineer")])).toEqual(words);
@@ -2425,13 +2434,13 @@ describe("shared Bot threads", () => {
     ],
     ["a VIKI_HANDOFF word", () => "Handed on.\nVIKI_HANDOFF engineer"],
   ])("hands off to the Engineer seat by %s", async (_name, handoff) => {
-    const rows = [named(1, "Chief"), named(2, "Engineer"), named(3, "Checker")];
+    const rows = [named(1, "Chief"), named(2, "Engineer"), named(3, "Verifier")];
     const f = setup((n) =>
       n === 0
         ? handoff()
         : n === 1
           ? packet({ next_gate: "review", progress: "Built" })
-          : packet({ verdict: "PASS", next_gate: "done", progress: "Checked" }),
+          : packet({ verdict: "PROVEN", next_gate: "done", progress: "Checked" }),
     );
     f.api.get = vi.fn(async (botId) => ({
       bot: rows.find((row) => row.bot_id === botId) as BotRow,
@@ -2490,12 +2499,12 @@ describe("shared Bot threads", () => {
     );
   });
 
-  it("keeps a Checker from reviewing itself under a resolved key", async () => {
-    const rows = [named(1, "Chief"), named(3, "Checker")];
+  it("keeps a Verifier from reviewing itself under a resolved key", async () => {
+    const rows = [named(1, "Chief"), named(3, "Verifier")];
     const f = setup((n) =>
       n === 0
         ? packet({ next_gate: "review" })
-        : packet({ verdict: "FAIL", to: "checker", next_gate: "work" }),
+        : packet({ verdict: "NOT PROVEN", to: "verifier", next_gate: "work" }),
     );
     f.api.get = vi.fn(async (botId) => ({
       bot: rows.find((row) => row.bot_id === botId) as BotRow,
@@ -2503,8 +2512,8 @@ describe("shared Bot threads", () => {
     }));
     const members = threadMembers(rows, id(90))
       .filter((row) => row.bot)
-      .map((row) => (row.seat?.seat === "checker" ? { ...row, key: id(3) } : row));
-    expect(members.some((row) => row.key === "checker")).toBe(false);
+      .map((row) => (row.seat?.seat === "verifier" ? { ...row, key: id(3) } : row));
+    expect(members.some((row) => row.key === "verifier")).toBe(false);
     const threadId = f.store.create(members) as string;
     await f.store.send(threadId, "Write the script", "chief");
     expect(f.send).toHaveBeenCalledTimes(2);
@@ -2535,7 +2544,7 @@ describe("shared Bot threads", () => {
   });
 
   it("allows all seven filled seats when creating or extending a thread", () => {
-    const names = ["Chief", "Ops", "Research", "Writer", "Engineer", "Desk", "Checker"];
+    const names = ["Chief", "Ops", "Research", "Writer", "Engineer", "Desk", "Verifier"];
     const rows = names.map((name, index) => named(index + 1, name));
     const f = setup();
     const options = threadMembers(rows, id(90));
@@ -2635,7 +2644,7 @@ describe("shared Bot threads", () => {
     expect(restored.getSnapshot().threads).toHaveLength(0);
     expect(f.durable.commands.size).toBe(1);
   });
-  it("routes legacy handoffs but requires Checker before completion", async () => {
+  it("routes legacy handoffs but requires Verifier before completion", async () => {
     const { store, threadId, send, durable } = setup((n) =>
       n === 0 ? `Research brief.\nVIKI_HANDOFF ${id(2)}` : "Checked the brief.\nVIKI_DONE",
     );
@@ -2647,7 +2656,7 @@ describe("shared Bot threads", () => {
     expect(submissions.every((row) => row.session_id !== bot(1).chat_session_id)).toBe(true);
     expect(store.getSnapshot().threads[0]).toMatchObject({
       phase: "paused",
-      note: "bots.thread.checkerRequired",
+      note: "bots.thread.verifierRequired",
       messages: [{ memberKey: null }, { memberKey: id(1) }, { memberKey: id(2) }],
     });
     expect([...durable.drafts.values()].every((draft) => draft.text === "")).toBe(true);
@@ -2827,7 +2836,7 @@ describe("shared Bot threads", () => {
     expect(cardRun).toHaveBeenCalledTimes(1);
     expect(f.store.getSnapshot().threads[0]).toMatchObject({
       phase: "paused",
-      note: "bots.thread.checkerRequired",
+      note: "bots.thread.verifierRequired",
     });
   });
 
@@ -2976,7 +2985,7 @@ describe("shared Bot threads", () => {
 
   it("folds a steer into the working Bot's turn and hands off from its continuation", async () => {
     const f = setup(
-      (n) => (n === 2 ? packet({ verdict: "PASS", next_gate: "done" }) : ""),
+      (n) => (n === 2 ? packet({ verdict: "PROVEN", next_gate: "done" }) : ""),
       "",
       true,
     );
@@ -3026,11 +3035,11 @@ describe("shared Bot threads", () => {
       [held.t1, true],
       [`${held.t1}:steer`, undefined],
     ]);
-    answer(f.app, held.sessionId, packet({ to: "checker", progress: "Option B compared" }));
+    answer(f.app, held.sessionId, packet({ to: "verifier", progress: "Option B compared" }));
     await sending;
-    const checker = promptContext([...f.durable.commands.values()][2]?.text ?? "");
-    expect(checker?.request).toBe("original request");
-    expect(checker?.handoff?.progress).toBe("Option B compared");
+    const verifier = promptContext([...f.durable.commands.values()][2]?.text ?? "");
+    expect(verifier?.request).toBe("original request");
+    expect(verifier?.handoff?.progress).toBe("Option B compared");
     expect(f.store.getSnapshot().threads[0]?.phase).toBe("done");
   });
 

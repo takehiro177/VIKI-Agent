@@ -231,8 +231,8 @@ test("Resume binds a stopped card's new task thread to it, naming the run's own 
   ).toBeTruthy();
 });
 
-// P5: with a Bot in the Checker seat, Resume's message says the Checker checks the card.
-test("Resume tells the run's Bot that the Checker checks the card when a Bot holds that seat", async () => {
+// P5: with a Bot in the Verifier seat, Resume's message says the Verifier checks the card.
+test("Resume tells the run's Bot that the Verifier checks the card when a Bot holds that seat", async () => {
   const durable = fakeDurable();
   const cardRun = vi
     .fn()
@@ -245,7 +245,7 @@ test("Resume tells the run's Bot that the Checker checks the card when a Bot hol
     },
     (bots) => {
       bots.list = vi.fn(async () => {
-        const listed = await checkerTeamList()();
+        const listed = await verifierTeamList()();
         const [research, ...rest] = listed.bots as BotRow[];
         return {
           ...listed,
@@ -282,8 +282,8 @@ test("Resume tells the run's Bot that the Checker checks the card when a Bot hol
   expect(command?.text).not.toBe(resumeThreadMessage(STOPPED_REF, false));
 });
 
-// P5: with a Bot in the Checker seat, Start's message says the Checker checks the card.
-test("Start tells the owner Bot that the Checker checks the card when a Bot holds that seat", async () => {
+// P5: with a Bot in the Verifier seat, Start's message says the Verifier checks the card.
+test("Start tells the owner Bot that the Verifier checks the card when a Bot holds that seat", async () => {
   const durable = fakeDurable();
   const claim = vi.fn().mockResolvedValue({
     run_id: "44444444-4444-4444-8444-444444444444",
@@ -323,7 +323,7 @@ test("Start tells the owner Bot that the Checker checks the card when a Bot hold
     },
     (bots) => {
       bots.list = vi.fn(async () => {
-        const listed = await checkerTeamList()();
+        const listed = await verifierTeamList()();
         const [research, ...rest] = listed.bots as BotRow[];
         return {
           ...listed,
@@ -363,9 +363,9 @@ What: Ship the thing.
 ## Handoff
 ${CHECK_LINE}
 `;
-const CHECKER_BOT = "00000000-0000-4000-8000-0000000000c1";
-const CHECKER_SESSION = "00000000-0000-4000-8000-0000000000c2";
-const CHECKER_PROFILE = "00000000-0000-4000-8000-0000000000c3";
+const VERIFIER_BOT = "00000000-0000-4000-8000-0000000000c1";
+const VERIFIER_SESSION = "00000000-0000-4000-8000-0000000000c2";
+const VERIFIER_PROFILE = "00000000-0000-4000-8000-0000000000c3";
 
 /** A vault holding one review card (`CHECK_REF`, research seat) whose newest Handoff line is that
  * seat's review, listed at `CHECK_MODIFIED_S`. Read-only: the launcher never writes a card. */
@@ -418,17 +418,17 @@ function reviewKanbanVault(): VaultApi {
   } as unknown as VaultApi;
 }
 
-/** The research seat's Bot (the file's `bot`, renamed) and a Bot named for the Checker seat. */
-function checkerTeamList() {
+/** The research seat's Bot (the file's `bot`, renamed) and a Bot named for the Verifier seat. */
+function verifierTeamList() {
   return vi.fn().mockResolvedValue({
     bots: [
       { ...bot, profile: { ...bot.profile, identity: { ...document.identity, name: "Research" } } },
       {
         ...bot,
-        bot_id: CHECKER_BOT,
-        profile_id: CHECKER_PROFILE,
-        chat_session_id: CHECKER_SESSION,
-        profile: { ...bot.profile, identity: { ...document.identity, name: "Checker" } },
+        bot_id: VERIFIER_BOT,
+        profile_id: VERIFIER_PROFILE,
+        chat_session_id: VERIFIER_SESSION,
+        profile: { ...bot.profile, identity: { ...document.identity, name: "Verifier" } },
       },
     ],
     scheduler: { state: "running", attended: true, paused: false },
@@ -449,9 +449,9 @@ function launchableForAnyProfile(app: ReturnType<typeof setup>) {
  * way (D-4; A-13 withdraws A-12 (d)'s gate). */
 const PROACTIVE_ON = { "decision.enabled": true };
 
-/** App on a vault Kanban saves to, holding `reviewKanbanVault`'s card, with a Bot in the Checker
+/** App on a vault Kanban saves to, holding `reviewKanbanVault`'s card, with a Bot in the Verifier
  * seat, `cardRun` as its claim and `decision` as the Proactive VIKI settings. */
-function checkerKanbanApp(
+function verifierKanbanApp(
   cardRun: NonNullable<BotsApi["cardRun"]>,
   decision: Record<string, unknown> = PROACTIVE_ON,
 ) {
@@ -459,7 +459,7 @@ function checkerKanbanApp(
   const durable = fakeDurable();
   const shell = writableKanbanShell(true, { "bots.max_tasks": 5, ...decision });
   const app = setup({ vaultApi, shell, durable }, (bots) => {
-    bots.list = checkerTeamList();
+    bots.list = verifierTeamList();
     bots.cardRun = cardRun;
   });
   launchableForAnyProfile(app);
@@ -481,17 +481,17 @@ function kanbanChanged(app: ReturnType<typeof setup>, seq: number) {
 
 const CLAIMED = { run_id: "44444444-4444-4444-8444-444444444444", replayed: false };
 
-// P21: the window-side Checker launcher (section 4) claims the check before its task thread
+// P21: the window-side Verifier launcher (section 4) claims the check before its task thread
 // starts, under the thread's own session id, and never selects or shows that thread.
-test("a Bot's review gets one claimed Checker task thread, unshown, and a second read claims none", async () => {
+test("a Bot's review gets one claimed Verifier task thread, unshown, and a second read claims none", async () => {
   const cardRun = vi.fn().mockResolvedValue(CLAIMED);
-  const { app, vaultApi, durable } = checkerKanbanApp(cardRun);
+  const { app, vaultApi, durable } = verifierKanbanApp(cardRun);
   await settled();
   await waitFor(() => expect(durable.commands.size).toBe(1));
   const [command] = [...durable.commands.values()];
   expect(command?.text).toBe(checkThreadMessage(CHECK_REF));
   expect(cardRun).toHaveBeenCalledExactlyOnceWith(
-    CHECKER_BOT,
+    VERIFIER_BOT,
     {
       session_id: command?.session_id,
       ref: CHECK_REF,
@@ -512,9 +512,9 @@ test("a Bot's review gets one claimed Checker task thread, unshown, and a second
 
 // The claim gates the start (AC-16, section 3 G): a refusal starts nothing and is not asked
 // again in this window; `card_held` or a claim that got no answer is asked again on a later read.
-test("a refused claim starts no Checker thread and is not asked again", async () => {
+test("a refused claim starts no Verifier thread and is not asked again", async () => {
   const cardRun = vi.fn().mockRejectedValue(new BotsApiError(409, "checked"));
-  const { app, vaultApi, durable } = checkerKanbanApp(cardRun);
+  const { app, vaultApi, durable } = verifierKanbanApp(cardRun);
   await settled();
   await waitFor(() => expect(cardRun).toHaveBeenCalledTimes(1));
   await settled();
@@ -532,7 +532,7 @@ test("a refused claim starts no Checker thread and is not asked again", async ()
  * claim's session is the thread that starts. */
 async function claimsAgainAfter(error: BotsApiError) {
   const cardRun = vi.fn().mockRejectedValueOnce(error).mockResolvedValue(CLAIMED);
-  const { app, durable } = checkerKanbanApp(cardRun);
+  const { app, durable } = verifierKanbanApp(cardRun);
   await settled();
   await waitFor(() => expect(cardRun).toHaveBeenCalledTimes(1));
   await settled();
@@ -557,7 +557,7 @@ test("a claim lost to a network failure is asked again on the next read", async 
   await claimsAgainAfter(new BotsApiError(0, "unavailable"));
 });
 
-test("with no Bot in the Checker seat, the launcher reads no Kanban and claims nothing", async () => {
+test("with no Bot in the Verifier seat, the launcher reads no Kanban and claims nothing", async () => {
   const cardRun = vi.fn();
   const app = setup(
     {
@@ -575,12 +575,12 @@ test("with no Bot in the Checker seat, the launcher reads no Kanban and claims n
   await settled();
   // The rail's Kanban count reads the bodies of the vault's needs-you, working and todo cards
   // through `note`, so `note` no longer shows the launcher stayed away. Only the launcher claims
-  // a check and prepares the Checker's task thread: neither happened.
+  // a check and prepares the Verifier's task thread: neither happened.
   expect(cardRun).not.toHaveBeenCalled();
   expect(app.launch.prepare).not.toHaveBeenCalled();
 });
 
-test("a protected vault opened from a folder (bootstrap none) gets its Checker run", async () => {
+test("a protected vault opened from a folder (bootstrap none) gets its Verifier run", async () => {
   const cardRun = vi.fn().mockResolvedValue(CLAIMED);
   const durable = fakeDurable();
   const app = setup(
@@ -590,7 +590,7 @@ test("a protected vault opened from a folder (bootstrap none) gets its Checker r
       durable,
     },
     (bots) => {
-      bots.list = checkerTeamList();
+      bots.list = verifierTeamList();
       bots.cardRun = cardRun;
     },
   );
@@ -600,13 +600,13 @@ test("a protected vault opened from a folder (bootstrap none) gets its Checker r
   const [command] = [...durable.commands.values()];
   expect(command?.text).toBe(checkThreadMessage(CHECK_REF));
   expect(cardRun).toHaveBeenCalledExactlyOnceWith(
-    CHECKER_BOT,
+    VERIFIER_BOT,
     expect.objectContaining({ session_id: command?.session_id, ref: CHECK_REF, kind: "check" }),
     expect.any(AbortSignal),
   );
 });
 
-test("a vault still being set up (bootstrap pending) gets no Checker run", async () => {
+test("a vault still being set up (bootstrap pending) gets no Verifier run", async () => {
   const cardRun = vi.fn();
   const app = setup(
     {
@@ -614,7 +614,7 @@ test("a vault still being set up (bootstrap pending) gets no Checker run", async
       shell: protectedKanbanShell({ "bots.max_tasks": 5, ...PROACTIVE_ON }, "pending"),
     },
     (bots) => {
-      bots.list = checkerTeamList();
+      bots.list = verifierTeamList();
       bots.cardRun = cardRun;
     },
   );
@@ -623,34 +623,34 @@ test("a vault still being set up (bootstrap pending) gets no Checker run", async
   await waitFor(() => expect(app.bots.list).toHaveBeenCalled());
   await settled();
   // Same as the test above: the count may read card bodies through `note`, but only the
-  // launcher claims a check or prepares a Checker thread.
+  // launcher claims a check or prepares a Verifier thread.
   expect(cardRun).not.toHaveBeenCalled();
   expect(app.launch.prepare).not.toHaveBeenCalled();
 });
 
 // D-4 (A-13 withdraws A-12 (d)'s gate): the launcher's own starts run outside Proactive VIKI, a
 // second start path beside Start Bots' work, which the Decision page states; its Off and Pause
-// stop neither it nor Kanban's automatic Checker.
-async function expectOneCheckerClaim(decision: Record<string, unknown>) {
+// stop neither it nor Kanban's automatic Verifier.
+async function expectOneVerifierClaim(decision: Record<string, unknown>) {
   const cardRun = vi.fn().mockResolvedValue(CLAIMED);
-  const { durable } = checkerKanbanApp(cardRun, decision);
+  const { durable } = verifierKanbanApp(cardRun, decision);
   await settled();
   await waitFor(() => expect(durable.commands.size).toBe(1));
   const [command] = [...durable.commands.values()];
   expect(command?.text).toBe(checkThreadMessage(CHECK_REF));
   expect(cardRun).toHaveBeenCalledExactlyOnceWith(
-    CHECKER_BOT,
+    VERIFIER_BOT,
     expect.objectContaining({ session_id: command?.session_id, kind: "check" }),
     expect.any(AbortSignal),
   );
 }
 
-test("Proactive VIKI Off still claims exactly one Checker check", async () => {
-  await expectOneCheckerClaim({ "decision.enabled": false });
+test("Proactive VIKI Off still claims exactly one Verifier check", async () => {
+  await expectOneVerifierClaim({ "decision.enabled": false });
 });
 
-test("a Proactive VIKI pause still claims exactly one Checker check", async () => {
-  await expectOneCheckerClaim({
+test("a Proactive VIKI pause still claims exactly one Verifier check", async () => {
+  await expectOneVerifierClaim({
     "decision.enabled": true,
     "decision.paused_until": new Date(Date.now() + 60 * 60 * 1000).toISOString(),
   });

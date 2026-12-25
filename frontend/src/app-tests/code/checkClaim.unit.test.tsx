@@ -37,7 +37,7 @@ What: Ship the thing.
 ## Handoff
 ${CHECK_LINE}
 `;
-const CHECKER_BOT = "00000000-0000-4000-8000-0000000000c1";
+const VERIFIER_BOT = "00000000-0000-4000-8000-0000000000c1";
 
 function vault() {
   const { vaultApi } = decideKanbanVault(CHECK_REF);
@@ -79,10 +79,10 @@ function teamList() {
       { ...bot, profile: { ...bot.profile, identity: { ...document.identity, name: "Research" } } },
       {
         ...bot,
-        bot_id: CHECKER_BOT,
+        bot_id: VERIFIER_BOT,
         profile_id: "00000000-0000-4000-8000-0000000000c3",
         chat_session_id: "00000000-0000-4000-8000-0000000000c2",
-        profile: { ...bot.profile, identity: { ...document.identity, name: "Checker" } },
+        profile: { ...bot.profile, identity: { ...document.identity, name: "Verifier" } },
       },
     ],
     scheduler: { state: "running", attended: true, paused: false },
@@ -90,7 +90,7 @@ function teamList() {
 }
 
 test.each(["blocked", "throws", "started"] as const)(
-  "a Checker claim is given back only if its task thread did not start (%s)",
+  "a Verifier claim is given back only if its task thread did not start (%s)",
   async (outcome) => {
     const cardRun = vi.fn<NonNullable<BotsApi["cardRun"]>>().mockResolvedValue({
       run_id: "44444444-4444-4444-8444-444444444444",

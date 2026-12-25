@@ -19,7 +19,7 @@ from tests.persistence.test_storage import (
     _after_step_46,
     _after_step_48,
     _after_step_49,
-    _after_steps_50_to_56,
+    _after_steps_50_to_57,
     _downgrade_routine_occurrences,
 )
 from tests.persistence.test_storage_schema_proposals import _every_row
@@ -120,9 +120,9 @@ def test_upgrade_from_28_rebuilds_routine_occurrences_behind_one_backup(tmp_path
     state = AppState(tmp_path / "state.json", Prefs())
     assert state.prefs(SID) == Prefs(mode="plan", effort="high", model="preserved-v28-model")
     with contextlib.closing(sqlite3.connect(database)) as connection:
-        assert connection.execute("PRAGMA user_version").fetchone() == (56,)
+        assert connection.execute("PRAGMA user_version").fetchone() == (57,)
         assert _occurrence_ddl(connection) == storage.ROUTINE_SCHEMAS["routine_occurrences"]
-        assert _every_row(connection) == _after_steps_50_to_56(
+        assert _every_row(connection) == _after_steps_50_to_57(
             _after_step_49(_after_step_48(_after_step_46(before)))
         )
     (backup,) = tmp_path.glob("app.sqlite3.v28-backup-*.sqlite3")

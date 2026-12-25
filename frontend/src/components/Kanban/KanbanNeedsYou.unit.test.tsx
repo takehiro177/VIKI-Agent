@@ -138,7 +138,7 @@ describe("KanbanNeedsYou", () => {
     expect(onOpenNote).toHaveBeenCalledWith("kanban/x.md");
   });
 
-  it("shows the lane chip, owner tags, Updated, the done count and the checker verdict", () => {
+  it("shows the lane chip, owner tags, Updated, the done count and the verifier verdict", () => {
     const { container } = setup({
       items: [
         item({
@@ -153,7 +153,7 @@ describe("KanbanNeedsYou", () => {
     expect(meta.querySelector('.kanban-chip[data-stage="review"]')).toBeTruthy();
     expect(within(meta).getByText(t("kanban.card.updated_yesterday"))).toBeTruthy();
     expect(within(meta).getByText(tf("kanban.card.done_of", { done: 3, total: 5 }))).toBeTruthy();
-    expect(within(meta).getByText(t("kanban.card.checker_fail"))).toBeTruthy();
+    expect(within(meta).getByText(t("kanban.card.verifier_fail"))).toBeTruthy();
     expect(within(meta).getByTestId("owner")).toBeTruthy();
   });
 
@@ -244,7 +244,7 @@ describe("KanbanNeedsYou", () => {
       "Unverified",
       "Report",
     ]);
-    expect(screen.getAllByText(t("kanban.card.checker_pass"))).toHaveLength(1);
+    expect(screen.getAllByText(t("kanban.card.verifier_pass"))).toHaveLength(1);
     expect(screen.getByText(t("kanban.needs.check_capped"))).toBeTruthy();
   });
 
@@ -255,7 +255,7 @@ describe("KanbanNeedsYou", () => {
       read: read({ criteria: "- [x] Run tests", verdict: "PASS", findings: "<b>Passed</b>" }),
     });
     const { onAnswer } = setup({ items: [target] });
-    expect(screen.queryByText(t("kanban.card.checker_pass"))).toBeNull();
+    expect(screen.queryByText(t("kanban.card.verifier_pass"))).toBeNull();
     expect(screen.getByText(t("kanban.needs.no_check"))).toBeTruthy();
     fireEvent.click(screen.getByText(t("kanban.needs.details")));
     expect(screen.getByText("<b>Passed</b>")).toBeTruthy();

@@ -177,6 +177,7 @@ class CodexRPC:
         cwd: Path,
         *,
         home: Path,
+        bot: bool = False,
         on_notification: Notification | None = None,
         on_request: Request | None = None,
         on_exit: Callable[[], None] | None = None,
@@ -185,6 +186,7 @@ class CodexRPC:
         self._exe = exe
         self._cwd = cwd
         self._home = home
+        self._bot = bot
         self._on_notification = on_notification
         self._on_request = on_request
         self._on_exit = on_exit
@@ -224,6 +226,8 @@ class CodexRPC:
             except importlib.metadata.PackageNotFoundError:
                 version = "0.0.0"
             env = await asyncio.to_thread(_private_environment, self._home, self._rules_for)
+            if self._bot:
+                env = winproc.bot_env(env, self._home)
             if self._closing:
                 raise CodexRPCError("closed")
             try:

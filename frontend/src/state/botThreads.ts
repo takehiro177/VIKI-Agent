@@ -70,7 +70,7 @@ export interface TeamThread {
   messages: ThreadMessage[];
   phase: "idle" | "running" | "paused" | "done";
   note: Key | null;
-  /** The member key the pause's note is about (`waiting`, `noResult`, `checkerFailed`); null once
+  /** The member key the pause's note is about (`waiting`, `noResult`, `verifierFailed`); null once
    * a send starts. */
   noteBot?: string | null;
   activeMember: string | null;
@@ -1044,15 +1044,15 @@ export function createBotThreadStore({
       "List what you assumed or did not verify under questions.",
       "Kanban cards: a card in kanban/ that the request or handoff names is this turn's card; keep its ref in artifacts as kanban/<name>.md. Finish it through its status as /kanban says: review when every Done when item has evidence, blocked with one question. A card left todo or working when your turn ends shows the owner that you stopped. Do not end your turn while a helper you started still runs: run helpers in the foreground, and to check again start a new one, never SendMessage.",
       "Keep the entire final reply, including the VIKI_RESULT line, below 16000 characters, with at most 16 items per list and 2000 characters per item.",
-      "Only Checker can finish the thread: it must independently inspect the criteria and evidence, then return verdict PASS and next_gate done. Otherwise Checker returns FAIL with the failed criteria and a correction owner. Workers request review instead of approving their own work.",
-      ...(member.seat?.seat === "checker"
+      "Only Verifier can finish the thread: it must independently inspect the criteria and evidence, then return verdict PROVEN and next_gate done with one evidence entry per criterion. Otherwise Verifier returns NOT PROVEN, naming the gaps and using the to field to name the correction owner. Workers request review instead of approving their own work.",
+      ...(member.seat?.seat === "verifier"
         ? [
-            "This is a fresh independent review. Check the original request against the supplied artifact refs and proof yourself. Missing criteria, inaccessible artifacts or unsupported claims require FAIL. Do not fix the work while checking it.",
+            "This is a fresh independent review. Check the original request against the supplied artifact refs and proof yourself. Decide what would prove each item first, then inspect the artifacts and add one independent check. Missing criteria, inaccessible artifacts or unsupported claims require NOT PROVEN. Do not fix the work while checking it.",
           ]
         : []),
-      member.seat?.seat === "checker"
-        ? "For a Kanban card, write your whole verdict under its ## Check and change nothing else on it."
-        : "For a card, hand the check to Checker: set it to review instead of running a checker subagent.",
+      member.seat?.seat === "verifier"
+        ? "For a Kanban card, give the thread your verdict here. Leave the card in review and its Check section empty for its independent verification run."
+        : "For a card, hand the check to Verifier: set it to review instead of running a verifier subagent.",
       "Only use a handoff for useful remaining work. Do not repeat a failed action or resend a message.",
       "Participating Bots:",
       ...participants.map((row) => {
@@ -1471,8 +1471,8 @@ export function createBotThreadStore({
       let handoff = prior ? readHandoff(threadReply(threadTurn(prior, sessions))) : null;
       let previousProgress: string | null = null;
       let unchanged = 0;
-      // Checker FAILs within this one send(); the third pauses instead of routing on.
-      let checkerFails = 0;
+      // Verifier FAILs within this one send(); the third pauses instead of routing on.
+      let verifierFails = 0;
       for (let count = 0; next && count < MAX_THREAD_HANDOFFS; count++) {
         admitted(id, signal);
         const current = find(id);
@@ -1648,11 +1648,11 @@ export function createBotThreadStore({
           }
         }
         if (
-          member.seat?.seat === "checker" &&
-          handoff?.verdict === "PASS" &&
+          member.seat?.seat === "verifier" &&
+          handoff?.verdict === "PROVEN" &&
           handoff.next_gate === "done" &&
           handoff.criteria.length &&
-          handoff.evidence.length &&
+          handoff.evidence.length === handoff.criteria.length &&
           handoff.artifacts.length
         ) {
           patch(id, (value) => ({
@@ -1665,36 +1665,39 @@ export function createBotThreadStore({
         }
         next = handoff?.to ?? directive.target;
         if (
-          member.seat?.seat !== "checker" &&
+          member.seat?.seat !== "verifier" &&
           (directive.done || handoff?.next_gate === "review")
         ) {
           next =
-            find(id)?.members.find((row) => row.seat?.seat === "checker" && row.enabled)?.key ??
+            find(id)?.members.find((row) => row.seat?.seat === "verifier" && row.enabled)?.key ??
             null;
           if (!next) {
             patch(id, (value) => ({
               ...value,
               phase: "paused",
-              note: "bots.thread.checkerRequired",
+              note: "bots.thread.verifierRequired",
               activeMember: null,
             }));
             return;
           }
         }
         next = resolveTarget(find(id), next);
-        const checkerFail = member.seat?.seat === "checker" && handoff?.verdict === "FAIL";
+        const verifierFail = member.seat?.seat === "verifier" && handoff?.verdict === "NOT PROVEN";
         // The resolved correction owner this FAIL names, before the self-review null-out below
-        // can clear it; the FAIL cap's noteBot falls back to the Checker itself when this is null.
-        const correctionOwner = checkerFail && next !== member.key ? next : null;
+        // can clear it; the FAIL cap's noteBot falls back to the Verifier itself when this is null.
+        const correctionOwner = verifierFail && next !== member.key ? next : null;
         // A malformed or unsupported review cannot approve completion or keep reviewing itself.
-        if (member.seat?.seat === "checker" && (handoff?.verdict !== "FAIL" || next === member.key))
+        if (
+          member.seat?.seat === "verifier" &&
+          (handoff?.verdict !== "NOT PROVEN" || next === member.key)
+        )
           next = null;
-        // Three Checker FAILs in one send pause for the owner instead of cycling further.
-        if (checkerFail && ++checkerFails >= 3) {
+        // Three Verifier FAILs in one send pause for the owner instead of cycling further.
+        if (verifierFail && ++verifierFails >= 3) {
           patch(id, (value) => ({
             ...value,
             phase: "paused",
-            note: "bots.thread.checkerFailed",
+            note: "bots.thread.verifierFailed",
             noteBot: correctionOwner ?? member.key,
             activeMember: null,
           }));

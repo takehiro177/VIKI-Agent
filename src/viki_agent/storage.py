@@ -55,8 +55,13 @@ from viki_agent.persistence.bot_schemas import (
     BOT_USAGE_SCHEMAS,
     CARD_APPROVAL_SCHEMA,
     CARD_APPROVAL_SCHEMA_STEP,
+    CARD_PROOF_COLUMNS,
+    CARD_PROOF_SCHEMA_STEP,
     CARD_RUN_INDEXES,
+    CARD_RUN_INDEXES_V45,
     CARD_RUN_SCHEMAS,
+    CARD_RUN_SCHEMAS_V45,
+    CARD_SEND_BACK_SCHEMA,
     INHERITED_ONLY_COLUMN,
     LEARNING_TABLES,
 )
@@ -695,7 +700,7 @@ WORKER_INDEXES = {
 DECISION_ACTIONS_SCHEMA_STEP = 51
 CODEX_SESSIONS_SCHEMA_STEP = 52
 CODEX_VAULT_ACCESS_SCHEMA_STEP = 53
-SCHEMA_VERSION = CARD_APPROVAL_SCHEMA_STEP
+SCHEMA_VERSION = CARD_PROOF_SCHEMA_STEP
 _CODEX_SESSION_SCHEMA = """CREATE TABLE codex_sessions (
     session_id TEXT PRIMARY KEY NOT NULL REFERENCES sessions(session_id),
     scope TEXT NOT NULL,
@@ -790,6 +795,7 @@ _RECOGNISED_VERSIONS = (
     CODEX_VAULT_ACCESS_SCHEMA_STEP,
     BOT_TAINT_ORIGIN_SCHEMA_STEP,
     DECISION_SAVED_SCHEMA_STEP,
+    CARD_APPROVAL_SCHEMA_STEP,
     SCHEMA_VERSION,
 )
 _APPROVAL_FIELDS = (
@@ -1664,10 +1670,16 @@ class SessionStore:
             )
             expected.sort(key=lambda value: value[1])
         if version >= BOT_CARD_RUN_SCHEMA_STEP:
-            expected.extend(("table", name, name, sql) for name, sql in CARD_RUN_SCHEMAS.items())
-            expected.extend(
-                ("index", name, "card_runs", sql) for name, sql in CARD_RUN_INDEXES.items()
-            )
+            cards = CARD_RUN_SCHEMAS_V45
+            indexes = CARD_RUN_INDEXES_V45
+            if version >= CARD_PROOF_SCHEMA_STEP:
+                cards = CARD_RUN_SCHEMAS
+                indexes = CARD_RUN_INDEXES
+                expected.append(
+                    ("table", "card_send_backs", "card_send_backs", CARD_SEND_BACK_SCHEMA)
+                )
+            expected.extend(("table", name, name, sql) for name, sql in cards.items())
+            expected.extend(("index", name, "card_runs", sql) for name, sql in indexes.items())
             expected.sort(key=lambda value: value[1])
         if version >= MESSAGING_SCHEMA_STEP:
             expected.extend(("table", name, name, sql) for name, sql in MESSAGING_SCHEMAS.items())
@@ -1872,6 +1884,7 @@ class SessionStore:
                 connection.execute(sql)
             for sql in BOT_LESSON_SCORE_SCHEMAS.values():
                 connection.execute(sql)
+            connection.execute(CARD_SEND_BACK_SCHEMA)
             for sql in (*CARD_RUN_SCHEMAS.values(), *CARD_RUN_INDEXES.values()):
                 connection.execute(sql)
             for sql in MESSAGING_SCHEMAS.values():
@@ -1955,6 +1968,8 @@ class SessionStore:
                 ("session_bot_memory", 37, None),
                 ("bot_session_taint", BOT_LEARNING_SCHEMA_STEP, None),
                 ("codex_sessions", CODEX_SESSIONS_SCHEMA_STEP, None),
+                ("card_runs", BOT_CARD_RUN_SCHEMA_STEP, None),
+                ("card_approvals", CARD_APPROVAL_SCHEMA_STEP, None),
             )
             if since <= version and (until is None or version + 1 < until)
         }
@@ -2339,9 +2354,9 @@ class SessionStore:
             # need to read one: rollback means reverting to that build and restoring this step's
             # verified backup (app.sqlite3.v44-backup-<id>.sqlite3), which loses every change made
             # since the upgrade.
-            for sql in (*CARD_RUN_SCHEMAS.values(), *CARD_RUN_INDEXES.values()):
+            for sql in (*CARD_RUN_SCHEMAS_V45.values(), *CARD_RUN_INDEXES_V45.values()):
                 connection.execute(sql)
-            target, added = BOT_CARD_RUN_SCHEMA_STEP, tuple(CARD_RUN_SCHEMAS)
+            target, added = BOT_CARD_RUN_SCHEMA_STEP, tuple(CARD_RUN_SCHEMAS_V45)
         elif version == BOT_CARD_RUN_SCHEMA_STEP:
             # Step 46 rebuilds worktrees with its five new columns and adds projects. _validate
             # compares exact text, so the old table is renamed aside and the new one created
@@ -2450,6 +2465,14 @@ class SessionStore:
                 "GROUP BY workspace_id,card_key"
             )
             target, added = CARD_APPROVAL_SCHEMA_STEP, ()
+        elif version == CARD_APPROVAL_SCHEMA_STEP:
+            # Step 57 adds proof fields that read as unproven and an empty send-back ledger.
+            for column in CARD_PROOF_COLUMNS:
+                connection.execute("ALTER TABLE card_runs ADD COLUMN " + column)
+            connection.execute("DROP INDEX card_runs_review")
+            connection.execute(CARD_RUN_INDEXES["card_runs_review"])
+            connection.execute(CARD_SEND_BACK_SCHEMA)
+            target, added = CARD_PROOF_SCHEMA_STEP, ("card_send_backs",)
         else:
             connection.execute(
                 "ALTER TABLE session_profile_bindings ADD COLUMN " + LAUNCH_ORIGIN_COLUMN
@@ -3845,6 +3868,9 @@ class SessionStore:
                 )
                 connection.execute("DELETE FROM card_runs WHERE workspace_id=?", (workspace_id,))
                 connection.execute(
+                    "DELETE FROM card_send_backs WHERE workspace_id=?", (workspace_id,)
+                )
+                connection.execute(
                     "DELETE FROM card_approvals WHERE workspace_id=?", (workspace_id,)
                 )
                 # A card link goes with its vault, and with the folder its tree belongs to.
@@ -4476,14 +4502,23 @@ class SessionStore:
         False when it was not bound."""
         if copy["state"] != "bound":
             return False
+        self._require_card_idle(connection, vault_id, card_key, live)
+        self._release_copies(connection, [copy["worktree_id"]])
+        return True
+
+    def _require_card_idle(
+        self,
+        connection: sqlite3.Connection,
+        vault_id: str,
+        card_key: str,
+        live: Callable[[str], bool],
+    ) -> None:
         if connection.execute(
             "SELECT 1 FROM card_runs WHERE workspace_id=? AND card_key=? AND state='live' "
             f"AND kind IN {_CARD_COPY_RUN_KINDS}",
             (vault_id, card_key),
         ).fetchone() or any(live(s) for s in self._card_sessions(connection, vault_id, card_key)):
             raise StateError("card_busy")
-        self._release_copies(connection, [copy["worktree_id"]])
-        return True
 
     def release_card(
         self, vault_id: str, card_key: str, *, live: Callable[[str], bool]
@@ -4502,6 +4537,32 @@ class SessionStore:
             ):
                 return []
             return [copy["worktree_id"]]
+
+    def retire_reverted_copy(
+        self, db: sqlite3.Connection, run_id: str, *, live: Callable[[str], bool]
+    ) -> None:
+        """Keep the rolled-back checkout intact without letting new repairs reuse its PR.
+
+        Only the attested copy may retire. The binding remains as history and
+        the retained tree still counts against the project worktree limit.
+        """
+        link = db.execute(
+            "SELECT r.workspace_id,r.card_key,c.worktree_id FROM card_runs r "
+            "JOIN worktree_cards l ON l.worktree_id=r.check_worktree_id "
+            "AND l.vault_id=r.workspace_id AND l.card_key=r.card_key "
+            "JOIN bot_code_copies c ON c.worktree_id=l.worktree_id "
+            "AND c.workspace_id=r.landing_project AND c.state<>'former' "
+            "WHERE r.run_id=? AND r.landing='reverted' AND r.restored_oid IS NOT NULL",
+            (run_id,),
+        ).fetchone()
+        if link is None:
+            return  # The checkout may have been released and removed already.
+        self._require_card_idle(db, link[0], link[1], live)
+        db.execute(
+            "UPDATE bot_code_copies SET state='former' WHERE worktree_id=? "
+            "AND state IN ('bound','released')",
+            (link[2],),
+        )
 
     def release_card_copy(self, worktree_id: str, *, live: Callable[[str], bool]) -> bool:
         """Release the card copy `worktree_id` as `release_card` does: True when this call

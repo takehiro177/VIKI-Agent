@@ -772,6 +772,89 @@ describe("Bots API", () => {
       ended_at: STAMP,
     };
 
+    it("preserves server runner, proof and landing details only in their wire shapes", async () => {
+      const check = {
+        ...endedCheck,
+        run_id: BOT,
+        proof_key: "a".repeat(64),
+        check_context: "b".repeat(64),
+        verdict: "PROVEN",
+        reasons: [],
+        head_oid: "a".repeat(40),
+        base_oid: "b".repeat(40),
+        landing: "dependency",
+      };
+      const response = (fields: object = {}) => ({
+        ...listing({ ...bot, card_runs: [{ ...check, ...fields }] }),
+        card_runner: true,
+      });
+      const list = (data: unknown) =>
+        createBotsApi("secret", vi.fn<typeof fetch>().mockResolvedValue(ok(data))).list();
+      expect(await list(response())).toEqual(response());
+      for (const fields of [
+        { verdict: "PASS" },
+        { proof_key: "a" },
+        { check_context: "no" },
+        { reasons: [1] },
+      ]) {
+        await expect(list(response(fields))).rejects.toThrow();
+      }
+      await expect(list({ ...response(), card_runner: "true" })).rejects.toThrow();
+      const held = { workspace_id: bot.workspace_id, ref: "kanban/held.md" };
+      const waiting = { ...response(), kanban_waiting: [held] };
+      expect(await list(waiting)).toEqual(waiting);
+      for (const kanban_waiting of [
+        held,
+        [{ ...held, ref: 1 }],
+        [{ ...held, workspace_id: "no" }],
+        [{ ...held, extra: true }],
+        Array.from({ length: 129 }, () => held),
+      ])
+        await expect(list({ ...response(), kanban_waiting })).rejects.toThrow();
+      await expect(
+        list({ ...listing({ ...bot, card_runs: [] }), kanban_waiting: [held] }),
+      ).rejects.toThrow();
+      const kanban = Array.from({ length: 17 }, (_, i) => ({
+        bot_id: BOT,
+        run: {
+          ...check,
+          ref: `kanban/card${i}.md`,
+          landing_at: STAMP,
+          landing_pr: i + 1,
+          auto_kind: "check",
+        },
+      }));
+      const withKanban = { ...response(), kanban_runs: kanban };
+      const read = await list(withKanban);
+      expect(read.bots[0]?.card_runs).toHaveLength(1);
+      expect(read.bots[0]?.kanban_runs?.slice(0, 17)).toEqual(kanban.map((item) => item.run));
+      await expect(list({ ...withKanban, kanban_runs: [...kanban, kanban[0]] })).rejects.toThrow();
+      const prior = { ...endedCheck, kind: "task", review_key: null, auto_kind: "retry" };
+      const delivery = {
+        bot_id: BOT,
+        run: { ...prior, auto_kind: "ops" },
+        worker: { bot_id: BOT, run: prior },
+      };
+      const action = await list({ ...response(), kanban_runs: [delivery] });
+      expect(action.bots[0]?.kanban_workers).toEqual([prior]);
+      await expect(
+        list({
+          ...response(),
+          kanban_runs: [
+            { ...delivery, worker: { bot_id: BOT, run: { ...prior, ref: "kanban/other.md" } } },
+          ],
+        }),
+      ).rejects.toThrow();
+      await expect(
+        list({
+          ...withKanban,
+          kanban_runs: [{ bot_id: BOT, run: { ...check, auto_kind: "other" } }],
+        }),
+      ).rejects.toThrow();
+      await expect(list(response({ landing_pr: 0 }))).rejects.toThrow();
+      await expect(list(response({ landing_at: "not a time" }))).rejects.toThrow();
+    });
+
     it("accepts absent or populated card_runs and keeps the row untouched", async () => {
       const api = (row: unknown) =>
         createBotsApi("secret", vi.fn<typeof fetch>().mockResolvedValue(ok(listing(row))));

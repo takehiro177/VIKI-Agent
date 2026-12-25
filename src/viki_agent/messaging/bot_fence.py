@@ -96,6 +96,7 @@ from claude_agent_sdk import HookContext, HookInput, HookJSONOutput, HookMatcher
 from claude_agent_sdk.types import HookEvent
 
 from viki_agent.app.settings import McpOff
+from viki_agent.drivers.codex.record import CODEX
 from viki_agent.messaging.bot_taint import MCP_RESOURCE_TOOLS, taint_source
 from viki_agent.messaging.push_guard import MSG_GUARD_FAILED, command_of, push_reason
 from viki_agent.messaging.shell_paths import SESSION_TMP, folder_reason, vault_reason
@@ -123,7 +124,7 @@ INSTRUCTION_NAMES = frozenset(
 )
 # The folders Codex loads settings, rules and skills from, and Claude Code's beside them. Codex
 # reads its skills through the shell, so the shell rule keeps its folders only in a tainted session.
-CODEX_FOLDERS = frozenset({".agents", ".codex"})
+CODEX_FOLDERS = frozenset({".agents", CODEX.home})
 AGENT_FOLDERS = CODEX_FOLDERS | {".claude"}
 
 MSG_BOT_MEMORY = (
@@ -149,6 +150,8 @@ MSG_CARD_RUN = (
     "This session works a Kanban card VIKI Agent started, so it can't change instruction, skill, "
     "settings or memory files. Say in your reply what should change; the owner makes it."
 )
+MSG_CHECK_HELD = "The Verifier is checking this card. Wait until the check ends to edit it."
+MSG_CHECK_NOTE = "A Verifier checking a vault card can edit only that card."
 MSG_SPELLING = (
     "VIKI Agent refuses this path spelling: a stream name, a trailing dot or space, or a "
     "\\\\?\\, device or network path. Use the plain path."
@@ -507,8 +510,10 @@ class WriteFence:
     included); `mark` stores a new source; `mcp_off` reads what the Bot has switched off. All
     three block, so the hooks call them in a thread. `own` holds the session's own app server
     names. `card_run` reads whether the session works a card run the app started; it blocks
-    too, is read at each write and kept once true, and never marks. A worker chat's fence comes
-    from `for_worker` instead, and gives `worker_hooks()` only; a Bot's gives `hooks()` only.
+    too, is read at each write and kept once true, and never marks. `check_write` says why a
+    running card check refuses a write to a path; it blocks and is read at each write. A worker
+    chat's fence comes from `for_worker` instead, and gives `worker_hooks()` only; a Bot's gives
+    `hooks()` only.
     A Codex Bot's driver calls the same checks on Codex's approval requests (`check_command`,
     `check_write`, `note`)."""
 
@@ -521,6 +526,7 @@ class WriteFence:
         mcp_off: Callable[[], McpOff],
         own: frozenset[str],
         card_run: Callable[[], bool] = lambda: False,
+        check_write: Callable[[Path], str | None] | None = None,
     ) -> None:
         self.roots = roots
         self._tainted = tainted
@@ -528,6 +534,7 @@ class WriteFence:
         self._mcp_off = mcp_off
         self._own = own
         self._card_run = card_run
+        self._check_write = check_write
         self._seen: set[str] = set()
         self._card_run_seen = False
         self._worker = False
@@ -646,6 +653,14 @@ class WriteFence:
                     return reason
             return None
 
+        def held(check_write: Callable[[Path], str | None]) -> str | None:
+            for path in paths:
+                for spelling in _spellings(path):
+                    reason = check_write(self.roots.cwd / spelling)
+                    if reason is not None:
+                        return reason
+            return None
+
         try:
             tainted = bool(self._seen) or await run_sync(self._tainted, abandon_on_cancel=True)
             if not self._card_run_seen and await run_sync(self._card_run, abandon_on_cancel=True):
@@ -657,7 +672,12 @@ class WriteFence:
                 card_run = self._card_run_seen
                 reason = await run_sync(check, tainted, card_run, abandon_on_cancel=True)
                 if (tainted or not self._seen) and card_run == self._card_run_seen:
-                    return reason
+                    break
+            # Unlike the sticky marks, another session can take or end a check between any two
+            # writes, so its claim is read again each time.
+            if reason is None and self._check_write is not None and tool in WRITE_TOOLS:
+                reason = await run_sync(held, self._check_write, abandon_on_cancel=True)
+            return reason
         except Exception as error:
             log.warning("Bot write fence failed: %s", type(error).__name__)
             return MSG_FAILED

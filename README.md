@@ -40,15 +40,13 @@ An autonomous software factory needs collective memory, decision intelligence an
 execution. [The vision](docs/concepts.md#the-vision) explains why, and lists what VIKI Agent
 does for each today.
 
-<a href="docs/concepts.md#the-vision"><img src="docs/assets/diagrams/factory-line.svg" alt="People share one VIKI vault through Git. The Decision Engine reads active project titles and due tasks from the vault, works out the next step, then suggests, plans or starts it. The Chief Bot assigns a Kanban card to a specialist Bot, which can use the knowledge and decisions in the vault. In the development preview, the Verifier Bot checks each requirement and sends gaps back to the specialist. VIKI Agent runs the saved proof command before and after an authorized merge. Your answers go back into the vault." width="100%" /></a>
+<a href="docs/concepts.md#the-vision"><img src="docs/assets/diagrams/factory-line.svg" alt="People share one VIKI vault through Git. The Decision Engine reads active project titles and due tasks from the vault, works out the next step, then suggests, plans or starts it. The Chief Bot assigns a Kanban card to a specialist Bot, which can use the knowledge and decisions in the vault. The Verifier Bot checks each requirement and sends gaps back to the specialist. VIKI Agent runs the saved proof command before and after an authorized merge. Your answers go back into the vault." width="100%" /></a>
 
-The diagram shows the [Verifier preview](docs/bots.md#verifier-preview), where you can authorize
-automatic merges.
+[Verifier](docs/bots.md#verifier) explains what you authorize before VIKI Agent merges anything.
 
 ## Features
 
-These scripted examples use sample data from the same preview. In the current app, the review
-Bot is called **Checker** and you decide when to merge.
+These scripted examples use sample data.
 
 <table>
 <tr>
@@ -151,13 +149,13 @@ judgment comes back to you.
 ### Bots work on their own
 
 Turn on **Bots work on their own** in a trusted project and its code cards start by
-themselves. A specialist Bot makes the change in the card's own worktree. Checker tests each
+themselves. A specialist Bot makes the change in the card's own worktree. Verifier tests each
 requirement and sends gaps back for repair. You review the change and decide when to merge.
 
-The preview also shows **Prove and merge**. With your permission, VIKI Agent runs your
-project's checks before and after an automatic merge.
+To let proven work merge by itself, save a proof command under **Prove and merge**. VIKI Agent
+then runs your project's checks before and after the merge.
 
-[Kanban](docs/bots.md#kanban) · [Verifier preview](docs/bots.md#verifier-preview)
+[Kanban](docs/bots.md#kanban) · [Verifier](docs/bots.md#verifier)
 
 </td>
 <td width="50%">
@@ -186,7 +184,7 @@ the next Bot reads them too.
 ### Your Bot team
 
 Chief turns a request into cards for the right Bots. Specialists handle research, writing,
-engineering and desk work. Ops gets stalled cards moving again, and Checker tests the
+engineering and desk work. Ops gets stalled cards moving again, and Verifier tests the
 result. Each card carries its request, evidence and handoffs, so one Bot can continue where
 another stopped.
 
@@ -203,7 +201,7 @@ another stopped.
 ### A shared thread with Chief
 
 Ask Chief for one outcome in a shared thread. Follow the handoffs and read the evidence for
-each requirement. In the preview, Verifier reports **PROVEN** when every item passes.
+each requirement. Verifier reports **PROVEN** when every item passes.
 
 [Shared Bot threads](docs/bots.md#shared-bot-threads)
 

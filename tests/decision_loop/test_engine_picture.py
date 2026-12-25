@@ -560,7 +560,7 @@ async def test_untrusted_text_never_reaches_the_model_or_logs(
     sight = Sight(pulls=pulls, cards=CardReads(note_source))
     rig.keys.save(KEY)  # the cycle asks the model
     rig.values["decision.watch.pulls"] = True
-    # a blocked card shows its question (a card in review shows the checker's verdict instead)
+    # a blocked card shows its question (a card in review shows the verifier's verdict instead)
     blocked = replace(CARD, status="blocked")
     rig.observation = replace(rig.observation, kanban=KanbanRead((blocked,), (), True))
     rig.rebuild(FakeChats(), lambda: LINKS, sight)

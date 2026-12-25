@@ -45,6 +45,44 @@ function apiOf(defs: ProfileDefinition[]) {
   };
 }
 
+test("shows the saved seat name before updating the same profile to Verifier", async () => {
+  const seat = TEAM.find((member) => member.seat === "verifier");
+  if (!seat) throw new Error("missing Verifier");
+  // The Bot list can be older than the full profile read on this page.
+  const previous = { ...seat, name: "Checker" };
+  const api = apiOf([definition(previous)]);
+  render(<TeamTextCard bots={[bot(seat)]} profileApi={api} />);
+  const rename = await screen.findByRole("checkbox", {
+    name: `Rename ${previous.name} to Verifier and update its text`,
+  });
+  expect(screen.getByText(/any name change shown below/i)).toBeTruthy();
+  fireEvent.click(rename);
+  fireEvent.click(screen.getByRole("button", { name: "Update all" }));
+  await waitFor(() => expect(screen.getByRole("status")).toBeTruthy());
+  expect(api.revise).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("checkbox"));
+  fireEvent.click(screen.getByRole("button", { name: "Update all" }));
+  await waitFor(() => expect(api.revise).toHaveBeenCalledTimes(1));
+  expect(api.revise).toHaveBeenCalledWith(
+    seat.profileId,
+    expect.stringMatching(/^[0-9a-f-]{36}$/),
+    1,
+    definition(seat).document,
+  );
+});
+
+test("a custom name on the Verifier profile survives a text update", async () => {
+  const seat = TEAM.find((member) => member.seat === "verifier");
+  if (!seat) throw new Error("missing Verifier");
+  const custom = { ...seat, name: "My reviewer" };
+  const api = apiOf([definition(custom, { instructions: "old" })]);
+  render(<TeamTextCard bots={[bot(custom)]} profileApi={api} />);
+  expect(await screen.findByRole("checkbox", { name: custom.name })).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Update all" }));
+  await waitFor(() => expect(api.revise).toHaveBeenCalledTimes(1));
+  expect(api.revise.mock.calls[0]?.[3]).toEqual(definition(custom).document);
+});
+
 test("lists only differing seats; Update all revises only purpose and instructions", async () => {
   const api = apiOf([
     definition(chief, { purpose: "old", instructions: "old" }),

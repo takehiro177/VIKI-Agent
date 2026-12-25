@@ -8,6 +8,7 @@ import {
   checkActions,
   checkNote,
   checkPassed,
+  isProven,
   reviewAssessment,
   reviewKey,
   runsForRef,
@@ -18,7 +19,7 @@ import type { KanbanCard } from "./kanbanCards";
 
 // Real seat profile ids from `components/Bots/team.ts`'s fixed TEAM roster, so `teamRoster` seats
 // a fixture Bot the same way it would seat a real one.
-const CHECKER_PROFILE = "9b0e32bf-2d57-46d8-86ce-799a81ecb248";
+const VERIFIER_PROFILE = "9b0e32bf-2d57-46d8-86ce-799a81ecb248";
 const ENGINEER_PROFILE = "3f1c9a6e-5b2d-4e8f-9a07-c41d2b6e8f53";
 const OPS_PROFILE = "e7b63f13-9eb1-4b0d-8df6-cc08d3be33a1";
 
@@ -129,7 +130,7 @@ function bot(overrides: Partial<BotRow> & { bot_id: string; profile_id: string }
   };
 }
 
-const CHECKER_BOT = bot({ bot_id: "checker-bot", profile_id: CHECKER_PROFILE });
+const VERIFIER_BOT = bot({ bot_id: "verifier-bot", profile_id: VERIFIER_PROFILE });
 const ENGINEER_BOT = bot({ bot_id: "engineer-bot", profile_id: ENGINEER_PROFILE });
 
 function entry(overrides: Partial<CardCheckEntry> = {}): CardCheckEntry {
@@ -172,22 +173,22 @@ describe("checkActions and checkNote: eligibility", () => {
         ],
       }),
     });
-    expect(checkActions({ workspaceId: WORKSPACE, bots: [CHECKER_BOT], cards: [e] })).toEqual([]);
-    expect(checkNote(e, [CHECKER_BOT], WORKSPACE)).toBeNull();
+    expect(checkActions({ workspaceId: WORKSPACE, bots: [VERIFIER_BOT], cards: [e] })).toEqual([]);
+    expect(checkNote(e, [VERIFIER_BOT], WORKSPACE)).toBeNull();
   });
 
-  it("the Checker's own newest line is never treated as a card to check", () => {
+  it("the Verifier's own newest line is never treated as a card to check", () => {
     const e = entry({
-      read: read({ handoffLines: ["- 2026-11-20 · checker · review · this card · note · none"] }),
+      read: read({ handoffLines: ["- 2026-11-20 · verifier · review · this card · note · none"] }),
     });
-    expect(checkActions({ workspaceId: WORKSPACE, bots: [CHECKER_BOT], cards: [e] })).toEqual([]);
-    expect(checkNote(e, [CHECKER_BOT], WORKSPACE)).toBeNull();
+    expect(checkActions({ workspaceId: WORKSPACE, bots: [VERIFIER_BOT], cards: [e] })).toEqual([]);
+    expect(checkNote(e, [VERIFIER_BOT], WORKSPACE)).toBeNull();
   });
 
   it("a card that is not itself in review is left alone", () => {
     const e = entry({ card: card({ status: "working" }) });
-    expect(checkActions({ workspaceId: WORKSPACE, bots: [CHECKER_BOT], cards: [e] })).toEqual([]);
-    expect(checkNote(e, [CHECKER_BOT], WORKSPACE)).toBeNull();
+    expect(checkActions({ workspaceId: WORKSPACE, bots: [VERIFIER_BOT], cards: [e] })).toEqual([]);
+    expect(checkNote(e, [VERIFIER_BOT], WORKSPACE)).toBeNull();
   });
 
   it("a Handoff line whose own status is not review is left alone", () => {
@@ -196,55 +197,55 @@ describe("checkActions and checkNote: eligibility", () => {
         handoffLines: ["- 2026-11-20 · engineer · blocked · this card · waits · none"],
       }),
     });
-    expect(checkActions({ workspaceId: WORKSPACE, bots: [CHECKER_BOT], cards: [e] })).toEqual([]);
-    expect(checkNote(e, [CHECKER_BOT], WORKSPACE)).toBeNull();
+    expect(checkActions({ workspaceId: WORKSPACE, bots: [VERIFIER_BOT], cards: [e] })).toEqual([]);
+    expect(checkNote(e, [VERIFIER_BOT], WORKSPACE)).toBeNull();
   });
 
   it("an unread card (no body) is left alone", () => {
     const e = entry({ read: null });
-    expect(checkActions({ workspaceId: WORKSPACE, bots: [CHECKER_BOT], cards: [e] })).toEqual([]);
-    expect(checkNote(e, [CHECKER_BOT], WORKSPACE)).toBeNull();
+    expect(checkActions({ workspaceId: WORKSPACE, bots: [VERIFIER_BOT], cards: [e] })).toEqual([]);
+    expect(checkNote(e, [VERIFIER_BOT], WORKSPACE)).toBeNull();
   });
 
   it("a card whose review key has not resolved yet is left alone", () => {
     const e = entry({ key: null });
-    expect(checkActions({ workspaceId: WORKSPACE, bots: [CHECKER_BOT], cards: [e] })).toEqual([]);
-    expect(checkNote(e, [CHECKER_BOT], WORKSPACE)).toBeNull();
+    expect(checkActions({ workspaceId: WORKSPACE, bots: [VERIFIER_BOT], cards: [e] })).toEqual([]);
+    expect(checkNote(e, [VERIFIER_BOT], WORKSPACE)).toBeNull();
   });
 
-  it("a Bot in another workspace never supplies a run or a Checker seat", () => {
+  it("a Bot in another workspace never supplies a run or a Verifier seat", () => {
     const e = entry();
-    const foreignChecker = bot({
-      bot_id: "foreign-checker",
-      profile_id: CHECKER_PROFILE,
+    const foreignVerifier = bot({
+      bot_id: "foreign-verifier",
+      profile_id: VERIFIER_PROFILE,
       workspace_id: OTHER_WORKSPACE,
     });
-    expect(checkActions({ workspaceId: WORKSPACE, bots: [foreignChecker], cards: [e] })).toEqual(
+    expect(checkActions({ workspaceId: WORKSPACE, bots: [foreignVerifier], cards: [e] })).toEqual(
       [],
     );
-    expect(checkNote(e, [foreignChecker], WORKSPACE)).toBeNull();
+    expect(checkNote(e, [foreignVerifier], WORKSPACE)).toBeNull();
   });
 });
 
 describe("checkActions: starting a check", () => {
-  it("a fresh review with an empty Check section starts one check for the Checker seat's Bot", () => {
+  it("a fresh review with an empty Check section starts one check for the Verifier seat's Bot", () => {
     const e = entry();
-    expect(checkActions({ workspaceId: WORKSPACE, bots: [CHECKER_BOT], cards: [e] })).toEqual([
-      { kind: "check", ref: REF, reviewKey: "key-current", bot: CHECKER_BOT },
+    expect(checkActions({ workspaceId: WORKSPACE, bots: [VERIFIER_BOT], cards: [e] })).toEqual([
+      { kind: "check", ref: REF, reviewKey: "key-current", bot: VERIFIER_BOT },
     ]);
-    expect(checkNote(e, [CHECKER_BOT], WORKSPACE)).toBeNull();
+    expect(checkNote(e, [VERIFIER_BOT], WORKSPACE)).toBeNull();
   });
 
   it("a kept subagent verdict starts nothing", () => {
     const e = entry({ read: read({ verdict: "PASS" }) }); // no check/fix entry anywhere on this card
-    expect(checkActions({ workspaceId: WORKSPACE, bots: [CHECKER_BOT], cards: [e] })).toEqual([]);
-    expect(checkNote(e, [CHECKER_BOT], WORKSPACE)).toBeNull();
+    expect(checkActions({ workspaceId: WORKSPACE, bots: [VERIFIER_BOT], cards: [e] })).toEqual([]);
+    expect(checkNote(e, [VERIFIER_BOT], WORKSPACE)).toBeNull();
   });
 
   it("a leftover verdict is rechecked once the app already has history on the card", () => {
     const withHistory = bot({
-      bot_id: "checker-bot",
-      profile_id: CHECKER_PROFILE,
+      bot_id: "verifier-bot",
+      profile_id: VERIFIER_PROFILE,
       card_runs: [run({ kind: "check", review_key: "key-old", fixes: 0 })],
     });
     const e = entry({ read: read({ verdict: "PASS" }), key: "key-new" });
@@ -261,10 +262,10 @@ describe("checkActions: starting a check", () => {
       card_runs: [run({ kind: "task", state: "live", ended_at: null })],
     });
     const e = entry();
-    expect(checkActions({ workspaceId: WORKSPACE, bots: [CHECKER_BOT, live], cards: [e] })).toEqual(
-      [],
-    );
-    expect(checkNote(e, [CHECKER_BOT, live], WORKSPACE)).toBeNull();
+    expect(
+      checkActions({ workspaceId: WORKSPACE, bots: [VERIFIER_BOT, live], cards: [e] }),
+    ).toEqual([]);
+    expect(checkNote(e, [VERIFIER_BOT, live], WORKSPACE)).toBeNull();
   });
 
   it("leaves a Bot thread's card alone while it is unchanged since the thread ended", () => {
@@ -277,9 +278,9 @@ describe("checkActions: starting a check", () => {
     });
     const e = entry({ modifiedS: UNCHANGED_MODIFIED_S });
     expect(
-      checkActions({ workspaceId: WORKSPACE, bots: [CHECKER_BOT, threaded], cards: [e] }),
+      checkActions({ workspaceId: WORKSPACE, bots: [VERIFIER_BOT, threaded], cards: [e] }),
     ).toEqual([]);
-    expect(checkNote(e, [CHECKER_BOT, threaded], WORKSPACE)).toBeNull();
+    expect(checkNote(e, [VERIFIER_BOT, threaded], WORKSPACE)).toBeNull();
   });
 
   it("checks a Bot thread's card once it changed since the thread ended", () => {
@@ -292,11 +293,11 @@ describe("checkActions: starting a check", () => {
     });
     const e = entry({ modifiedS: CHANGED_MODIFIED_S });
     expect(
-      checkActions({ workspaceId: WORKSPACE, bots: [CHECKER_BOT, threaded], cards: [e] }),
-    ).toEqual([{ kind: "check", ref: REF, reviewKey: "key-current", bot: CHECKER_BOT }]);
+      checkActions({ workspaceId: WORKSPACE, bots: [VERIFIER_BOT, threaded], cards: [e] }),
+    ).toEqual([{ kind: "check", ref: REF, reviewKey: "key-current", bot: VERIFIER_BOT }]);
   });
 
-  it("starts nothing when nobody holds the Checker seat", () => {
+  it("starts nothing when nobody holds the Verifier seat", () => {
     const e = entry();
     expect(checkActions({ workspaceId: WORKSPACE, bots: [ENGINEER_BOT], cards: [e] })).toEqual([]);
     expect(checkNote(e, [ENGINEER_BOT], WORKSPACE)).toBeNull();
@@ -304,10 +305,10 @@ describe("checkActions: starting a check", () => {
 });
 
 describe("checkActions and checkNote: after a check ends", () => {
-  function checkerWithRun(overrides: Partial<BotCardRun> = {}): BotRow {
+  function verifierWithRun(overrides: Partial<BotCardRun> = {}): BotRow {
     return bot({
-      bot_id: "checker-bot",
-      profile_id: CHECKER_PROFILE,
+      bot_id: "verifier-bot",
+      profile_id: VERIFIER_PROFILE,
       card_runs: [
         run({
           kind: "check",
@@ -322,37 +323,95 @@ describe("checkActions and checkNote: after a check ends", () => {
   }
 
   it("notes missing when the card has not changed since the check started", () => {
-    const checker = checkerWithRun();
+    const verifier = verifierWithRun();
     const e = entry({ read: read({ verdict: "PASS" }), modifiedS: STALE_MODIFIED_S });
-    expect(checkActions({ workspaceId: WORKSPACE, bots: [checker], cards: [e] })).toEqual([]);
-    expect(checkNote(e, [checker], WORKSPACE)).toBe("missing");
+    expect(checkActions({ workspaceId: WORKSPACE, bots: [verifier], cards: [e] })).toEqual([]);
+    expect(checkNote(e, [verifier], WORKSPACE)).toBe("missing");
   });
 
   it("notes missing when the check ended with no readable verdict", () => {
-    const checker = checkerWithRun();
+    const verifier = verifierWithRun();
     const e = entry({ read: read({ verdict: null }), modifiedS: FRESH_MODIFIED_S });
-    expect(checkActions({ workspaceId: WORKSPACE, bots: [checker], cards: [e] })).toEqual([]);
-    expect(checkNote(e, [checker], WORKSPACE)).toBe("missing");
+    expect(checkActions({ workspaceId: WORKSPACE, bots: [verifier], cards: [e] })).toEqual([]);
+    expect(checkNote(e, [verifier], WORKSPACE)).toBe("missing");
+  });
+
+  it("accepts only the recorded proof of the current request and criteria", () => {
+    const check = verifierWithRun({
+      verdict: "PROVEN",
+      proof_key: "a".repeat(64),
+      check_context: "c".repeat(64),
+      head_oid: "d".repeat(40),
+    });
+    const evidence = { ...read(), proofKey: "a".repeat(64), checkContext: "c".repeat(64) };
+    const e = entry({ read: evidence, modifiedS: FRESH_MODIFIED_S });
+    expect(
+      isProven({ ...e, read: { ...evidence, checkContext: "e".repeat(64) } }, [check], WORKSPACE),
+    ).toBe(false);
+    expect(isProven(e, [check], WORKSPACE)).toBe(true);
+    expect(
+      isProven({ ...e, read: { ...evidence, proofKey: "b".repeat(64) } }, [check], WORKSPACE),
+    ).toBe(false);
+    expect(isProven(e, [verifierWithRun()], WORKSPACE)).toBe(false);
+    expect(isProven(e, [], WORKSPACE)).toBe(false);
+  });
+
+  it("matches one closing handoff from the main chat only after the check has landed", () => {
+    const proof = "a".repeat(64);
+    const e = entry({
+      card: card({ status: "done" }),
+      key: "closing-handoff",
+      read: {
+        ...read(),
+        proofKey: proof,
+        checkContext: proof,
+        completion: 41,
+        priorReviewKey: "key-current",
+      },
+    });
+    const check = {
+      verdict: "PROVEN" as const,
+      proof_key: proof,
+      check_context: proof,
+      landing_pr: 41,
+      head_oid: "b".repeat(40),
+    };
+    expect(isProven(e, [verifierWithRun({ ...check, landing: "merged" })], WORKSPACE)).toBe(true);
+    expect(isProven(e, [verifierWithRun({ ...check, landing: "waiting" })], WORKSPACE)).toBe(false);
+    expect(
+      isProven(e, [verifierWithRun({ ...check, landing: "merged", landing_pr: 4 })], WORKSPACE),
+    ).toBe(false);
+  });
+
+  it("routes a server rejection back even if the author writes PROVEN", () => {
+    const check = verifierWithRun({ verdict: "NOT PROVEN", reasons: ["no_evidence"] });
+    const e = entry({
+      read: { ...read(), body: body({ verdict: "PROVEN" }) },
+      modifiedS: FRESH_MODIFIED_S,
+    });
+    expect(
+      checkActions({ workspaceId: WORKSPACE, bots: [check, ENGINEER_BOT], cards: [e] }),
+    ).toEqual([{ kind: "fix", ref: REF, reviewKey: "key-current", bot: ENGINEER_BOT }]);
   });
 
   it("PASS leaves the card alone", () => {
-    const checker = checkerWithRun();
+    const verifier = verifierWithRun();
     const e = entry({ read: read({ verdict: "PASS" }), modifiedS: FRESH_MODIFIED_S });
-    expect(checkActions({ workspaceId: WORKSPACE, bots: [checker], cards: [e] })).toEqual([]);
-    expect(checkNote(e, [checker], WORKSPACE)).toBeNull();
+    expect(checkActions({ workspaceId: WORKSPACE, bots: [verifier], cards: [e] })).toEqual([]);
+    expect(checkNote(e, [verifier], WORKSPACE)).toBeNull();
   });
 
   it("FAIL with no fix entry for the key starts one fix for the review seat's Bot", () => {
-    const checker = checkerWithRun();
+    const verifier = verifierWithRun();
     const e = entry({ read: read({ verdict: "FAIL" }), modifiedS: FRESH_MODIFIED_S });
     expect(
-      checkActions({ workspaceId: WORKSPACE, bots: [checker, ENGINEER_BOT], cards: [e] }),
+      checkActions({ workspaceId: WORKSPACE, bots: [verifier, ENGINEER_BOT], cards: [e] }),
     ).toEqual([{ kind: "fix", ref: REF, reviewKey: "key-current", bot: ENGINEER_BOT }]);
-    expect(checkNote(e, [checker, ENGINEER_BOT], WORKSPACE)).toBeNull();
+    expect(checkNote(e, [verifier, ENGINEER_BOT], WORKSPACE)).toBeNull();
   });
 
   it("FAIL falls back to the wakeTarget of the card's owners when the review seat has no Bot", () => {
-    const checker = checkerWithRun();
+    const verifier = verifierWithRun();
     const e = entry({
       read: read({
         verdict: "FAIL",
@@ -362,12 +421,12 @@ describe("checkActions and checkNote: after a check ends", () => {
       card: card({ owners: ["engineer"] }),
     });
     expect(
-      checkActions({ workspaceId: WORKSPACE, bots: [checker, ENGINEER_BOT], cards: [e] }),
+      checkActions({ workspaceId: WORKSPACE, bots: [verifier, ENGINEER_BOT], cards: [e] }),
     ).toEqual([{ kind: "fix", ref: REF, reviewKey: "key-current", bot: ENGINEER_BOT }]);
   });
 
   it("FAIL notes no_worker when neither the review seat nor an owner resolves a Bot", () => {
-    const checker = checkerWithRun();
+    const verifier = verifierWithRun();
     const e = entry({
       read: read({
         verdict: "FAIL",
@@ -376,12 +435,12 @@ describe("checkActions and checkNote: after a check ends", () => {
       modifiedS: FRESH_MODIFIED_S,
       card: card({ owners: ["research"] }),
     });
-    expect(checkActions({ workspaceId: WORKSPACE, bots: [checker], cards: [e] })).toEqual([]);
-    expect(checkNote(e, [checker], WORKSPACE)).toBe("no_worker");
+    expect(checkActions({ workspaceId: WORKSPACE, bots: [verifier], cards: [e] })).toEqual([]);
+    expect(checkNote(e, [verifier], WORKSPACE)).toBe("no_worker");
   });
 
   it("FAIL after an Ops Handoff line goes to the owner's Bot, never the Ops seat's", () => {
-    const checker = checkerWithRun();
+    const verifier = verifierWithRun();
     const opsBot = bot({ bot_id: "ops-bot", profile_id: OPS_PROFILE });
     const e = entry({
       read: read({
@@ -390,19 +449,19 @@ describe("checkActions and checkNote: after a check ends", () => {
       }),
       modifiedS: FRESH_MODIFIED_S,
     });
-    const bots = [checker, opsBot, ENGINEER_BOT];
+    const bots = [verifier, opsBot, ENGINEER_BOT];
     expect(checkActions({ workspaceId: WORKSPACE, bots, cards: [e] })).toEqual([
       { kind: "fix", ref: REF, reviewKey: "key-current", bot: ENGINEER_BOT },
     ]);
-    const lone = [checker, opsBot];
+    const lone = [verifier, opsBot];
     expect(checkActions({ workspaceId: WORKSPACE, bots: lone, cards: [e] })).toEqual([]);
     expect(checkNote(e, lone, WORKSPACE)).toBe("no_worker");
   });
 
   it("a re-review after a FAIL checks again", () => {
-    const checker = bot({
-      bot_id: "checker-bot",
-      profile_id: CHECKER_PROFILE,
+    const verifier = bot({
+      bot_id: "verifier-bot",
+      profile_id: VERIFIER_PROFILE,
       card_runs: [
         run({
           kind: "check",
@@ -435,35 +494,35 @@ describe("checkActions and checkNote: after a check ends", () => {
       key: "key-b",
       modifiedS: FRESH_MODIFIED_S,
     });
-    expect(checkActions({ workspaceId: WORKSPACE, bots: [checker, fixer], cards: [e] })).toEqual([
-      { kind: "check", ref: REF, reviewKey: "key-b", bot: checker },
+    expect(checkActions({ workspaceId: WORKSPACE, bots: [verifier, fixer], cards: [e] })).toEqual([
+      { kind: "check", ref: REF, reviewKey: "key-b", bot: verifier },
     ]);
-    expect(checkNote(e, [checker, fixer], WORKSPACE)).toBeNull();
+    expect(checkNote(e, [verifier, fixer], WORKSPACE)).toBeNull();
   });
 
   it("the third FAIL only notes", () => {
-    const checker = checkerWithRun({ fixes: 2 });
+    const verifier = verifierWithRun({ fixes: 2 });
     const e = entry({ read: read({ verdict: "FAIL" }), modifiedS: FRESH_MODIFIED_S });
     expect(
-      checkActions({ workspaceId: WORKSPACE, bots: [checker, ENGINEER_BOT], cards: [e] }),
+      checkActions({ workspaceId: WORKSPACE, bots: [verifier, ENGINEER_BOT], cards: [e] }),
     ).toEqual([]);
-    expect(checkNote(e, [checker, ENGINEER_BOT], WORKSPACE)).toBe("capped");
+    expect(checkNote(e, [verifier, ENGINEER_BOT], WORKSPACE)).toBe("capped");
   });
 
   it("an ended fix already on the key waits with no new action or note", () => {
     // The worker's fix thread ended without resubmitting a new Handoff line, so the newest line
     // (and its key) is still the one that just failed; no second fix is claimed for it.
-    const checker = checkerWithRun();
+    const verifier = verifierWithRun();
     const endedFix = bot({
       bot_id: "other-engineer-bot",
       profile_id: ENGINEER_PROFILE,
       card_runs: [run({ kind: "fix", review_key: "key-current" })],
     });
     const e = entry({ read: read({ verdict: "FAIL" }), modifiedS: FRESH_MODIFIED_S });
-    expect(checkActions({ workspaceId: WORKSPACE, bots: [checker, endedFix], cards: [e] })).toEqual(
-      [],
-    );
-    expect(checkNote(e, [checker, endedFix], WORKSPACE)).toBeNull();
+    expect(
+      checkActions({ workspaceId: WORKSPACE, bots: [verifier, endedFix], cards: [e] }),
+    ).toEqual([]);
+    expect(checkNote(e, [verifier, endedFix], WORKSPACE)).toBeNull();
   });
 });
 
@@ -482,20 +541,20 @@ describe("checkActions: several cards at once", () => {
     });
     const actions = checkActions({
       workspaceId: WORKSPACE,
-      bots: [CHECKER_BOT],
+      bots: [VERIFIER_BOT],
       cards: [keptEntry, freshEntry, ineligibleEntry],
     });
     expect(actions).toEqual([
-      { kind: "check", ref: "kanban/fresh.md", reviewKey: "key-fresh", bot: CHECKER_BOT },
+      { kind: "check", ref: "kanban/fresh.md", reviewKey: "key-fresh", bot: VERIFIER_BOT },
     ]);
   });
 });
 
 describe("checkPassed", () => {
-  function checkerWithRun(overrides: Partial<BotCardRun> = {}, workspace = WORKSPACE): BotRow {
+  function verifierWithRun(overrides: Partial<BotCardRun> = {}, workspace = WORKSPACE): BotRow {
     return bot({
-      bot_id: "checker-bot",
-      profile_id: CHECKER_PROFILE,
+      bot_id: "verifier-bot",
+      profile_id: VERIFIER_PROFILE,
       workspace_id: workspace,
       card_runs: [
         run({
@@ -512,15 +571,15 @@ describe("checkPassed", () => {
   const fresh = (over: Partial<CardCheckEntry> = {}) =>
     entry({ read: read({ verdict: "PASS" }), modifiedS: FRESH_MODIFIED_S, ...over });
 
-  it("is true for a review card whose Checker run on this review key ended with a PASS", () => {
-    expect(passed(fresh(), [checkerWithRun()])).toBe(true);
+  it("is true for a review card whose Verifier run on this review key ended with a PASS", () => {
+    expect(passed(fresh(), [verifierWithRun()])).toBe(true);
   });
 
   it("withholds an unmatched verdict, stale view and previous check from the review queue", () => {
-    const bots = [checkerWithRun()];
+    const bots = [verifierWithRun()];
     expect(reviewAssessment(fresh(), bots, WORKSPACE)?.verdict).toBe("PASS");
     expect(reviewAssessment(fresh(), bots, WORKSPACE, true)).toBeNull();
-    expect(reviewAssessment(fresh(), [CHECKER_BOT], WORKSPACE)?.verdict).toBeNull();
+    expect(reviewAssessment(fresh(), [VERIFIER_BOT], WORKSPACE)?.verdict).toBeNull();
     expect(reviewAssessment(fresh({ key: "other" }), bots, WORKSPACE)).toEqual({
       verdict: null,
       eligible: "check",
@@ -534,23 +593,23 @@ describe("checkPassed", () => {
   });
 
   it("is false for a FAIL or a missing verdict", () => {
-    expect(passed(fresh({ read: read({ verdict: "FAIL" }) }), [checkerWithRun()])).toBe(false);
-    expect(passed(fresh({ read: read({ verdict: null }) }), [checkerWithRun()])).toBe(false);
+    expect(passed(fresh({ read: read({ verdict: "FAIL" }) }), [verifierWithRun()])).toBe(false);
+    expect(passed(fresh({ read: read({ verdict: null }) }), [verifierWithRun()])).toBe(false);
   });
 
   it("is false while the card has not changed since the check started (not counted)", () => {
-    expect(passed(fresh({ modifiedS: STALE_MODIFIED_S }), [checkerWithRun()])).toBe(false);
-    expect(passed(fresh({ modifiedS: undefined }), [checkerWithRun()])).toBe(false);
+    expect(passed(fresh({ modifiedS: STALE_MODIFIED_S }), [verifierWithRun()])).toBe(false);
+    expect(passed(fresh({ modifiedS: undefined }), [verifierWithRun()])).toBe(false);
   });
 
-  it("is false for a kept verdict no Checker run produced", () => {
+  it("is false for a kept verdict no Verifier run produced", () => {
     expect(passed(fresh(), [])).toBe(false);
-    expect(passed(fresh(), [CHECKER_BOT])).toBe(false);
+    expect(passed(fresh(), [VERIFIER_BOT])).toBe(false);
   });
 
-  it("is false when the Checker's run is on another review key", () => {
-    expect(passed(fresh({ key: "key-other" }), [checkerWithRun()])).toBe(false);
-    expect(passed(fresh({ key: null }), [checkerWithRun()])).toBe(false);
+  it("is false when the Verifier's run is on another review key", () => {
+    expect(passed(fresh({ key: "key-other" }), [verifierWithRun()])).toBe(false);
+    expect(passed(fresh({ key: null }), [verifierWithRun()])).toBe(false);
   });
 
   it("is false while any run on the card is live", () => {
@@ -559,24 +618,24 @@ describe("checkPassed", () => {
       profile_id: ENGINEER_PROFILE,
       card_runs: [run({ kind: "fix", state: "live", ended_at: null })],
     });
-    expect(passed(fresh(), [checkerWithRun(), live])).toBe(false);
+    expect(passed(fresh(), [verifierWithRun(), live])).toBe(false);
   });
 
   it("is false for a card that is not in review or was not read", () => {
-    expect(passed(fresh({ card: card({ status: "working" }) }), [checkerWithRun()])).toBe(false);
-    expect(passed(fresh({ read: null }), [checkerWithRun()])).toBe(false);
+    expect(passed(fresh({ card: card({ status: "working" }) }), [verifierWithRun()])).toBe(false);
+    expect(passed(fresh({ read: null }), [verifierWithRun()])).toBe(false);
   });
 
-  it("ignores a Checker run of another workspace", () => {
-    expect(passed(fresh(), [checkerWithRun({}, OTHER_WORKSPACE)])).toBe(false);
+  it("ignores a Verifier run of another workspace", () => {
+    expect(passed(fresh(), [verifierWithRun({}, OTHER_WORKSPACE)])).toBe(false);
   });
 
   it("agrees with checkActions: a PASS that starts nothing is the one that passes", () => {
-    const checker = checkerWithRun();
+    const verifier = verifierWithRun();
     const e = fresh();
-    expect(checkActions({ workspaceId: WORKSPACE, bots: [checker], cards: [e] })).toEqual([]);
-    expect(checkNote(e, [checker], WORKSPACE)).toBeNull();
-    expect(passed(e, [checker])).toBe(true);
+    expect(checkActions({ workspaceId: WORKSPACE, bots: [verifier], cards: [e] })).toEqual([]);
+    expect(checkNote(e, [verifier], WORKSPACE)).toBeNull();
+    expect(passed(e, [verifier])).toBe(true);
   });
 });
 

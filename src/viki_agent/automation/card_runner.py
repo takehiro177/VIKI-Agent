@@ -1,0 +1,649 @@
+"""Single active-vault consumer. The database arbitrates claims, even across restarts."""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import logging
+import sqlite3
+import uuid
+from collections.abc import Awaitable, Callable
+from contextvars import ContextVar
+from dataclasses import dataclass
+from datetime import datetime
+from typing import Any
+
+from viki_agent.app.settings import (
+    SettingsService,
+    auto_project_ids,
+    proof_commands,
+    vault_switched_off,
+)
+from viki_agent.automation.card_body import newest_handoff, owner_done
+from viki_agent.automation.card_dispatch import Action, Bot, choose, digest, message, waits
+from viki_agent.automation.kanban import MAX_KANBAN_NOTES, Card, card_key, kanban_notes, read_kanban
+from viki_agent.automation.routines import parse_stamp, stamp
+from viki_agent.code.card_line import (
+    MAX_AUTO_CARDS,
+    RETRY_WAIT_S,
+    CardLine,
+    card_auto_approved,
+    keyed_session,
+    rolled_back,
+)
+from viki_agent.code.card_publish import CardPublish
+from viki_agent.code.code_files import CodeError
+from viki_agent.conversations.command_runtime import CommandRunner
+from viki_agent.conversations.commands import CommandError, CommandInput
+from viki_agent.conversations.drafts import DraftConflict, DraftError, DraftService
+from viki_agent.messaging import card_proof, card_runs
+from viki_agent.messaging.bot_team import roster
+from viki_agent.messaging.card_runs import CardRunError, completion_id, kanban_runs
+from viki_agent.profiles.service import ProfileError, _decode
+from viki_agent.session import CommandDispatchRejected
+from viki_agent.storage import SessionStore
+from viki_agent.turn_input import TurnInput
+from viki_agent.vaults.vault import VaultError, VaultService
+
+log = logging.getLogger(__name__)
+# Only the server consumer may try a first card while a new process awaits
+# its first plan reading. The request handlers run in independent contexts.
+FIRST_CARD = ContextVar("first_card", default=False)
+type Claim = Callable[[str, dict[str, Any]], Awaitable[dict[str, Any]]]
+
+
+@dataclass(frozen=True)
+class DispatchContext:
+    """Inputs that must still match when a queued command reaches the driver."""
+
+    content_digest: str
+    project: str | None
+    command: tuple[str, ...]
+
+
+def clear_prompt(drafts: DraftService, session: str, revision: int) -> None:
+    """The outbox owns accepted text. A newer edit in the owner's chat always wins."""
+    with contextlib.suppress(DraftConflict):
+        drafts.save(session, revision, TurnInput(""))
+
+
+def recorded_verdict(store: SessionStore, vault: str, ref: str, source: str) -> str | None:
+    """Decision may summarize the newest Verifier run, never a note's own claim."""
+    with store._connection() as db:
+        return card_proof.verdict_for(db, vault, ref, source)
+
+
+def seats(db: sqlite3.Connection, vault: str) -> dict[str, Bot]:
+    """Resolve the seven seats using only the claiming transaction's profile snapshot."""
+    rows = db.execute(
+        "SELECT b.bot_id,r.* FROM bots b JOIN profiles p ON p.profile_id=b.profile_id "
+        "JOIN profile_revisions r ON r.profile_id=p.profile_id AND r.revision=p.current_revision "
+        "WHERE b.workspace_id=? AND p.archived=0 ORDER BY b.created_at,b.bot_id LIMIT 65",
+        (vault,),
+    )
+    columns = [c[0] for c in rows.description]
+    bots: dict[str, Bot] = {}
+    for values in rows:
+        row = dict(zip(columns, values, strict=True))
+        try:
+            identity = _decode(row)["identity"]
+        except ProfileError:
+            # A damaged or unavailable profile must never impersonate a seat.
+            return {}
+        bots[row["bot_id"]] = {
+            "bot_id": row["bot_id"],
+            "profile_id": row["profile_id"],
+            "profile": {"revision": row["revision"], "identity": identity},
+        }
+    names = roster(
+        [(key, b["profile_id"], b["profile"]["identity"]["name"]) for key, b in bots.items()]
+    )
+    return {seat: bots[member[0]] for seat, member in names.items()}
+
+
+def dependencies(
+    db: sqlite3.Connection,
+    reader: VaultService,
+    vault: str,
+    source: str,
+    cards: dict[str, Card],
+    unread: tuple[str, ...] = (),
+) -> str:
+    names = waits(source)
+    if names is None:
+        return "dead"
+    for name in names:
+        ref = f"kanban/{name}.md"
+        if ref in unread:
+            return "waiting"
+        card = cards.get(ref)
+        try:
+            current = reader.read(vault, ref if card else f"90-archive/{ref}")
+        except VaultError:
+            return "dead"
+        metadata = current.display_metadata
+        status = metadata.status if metadata and metadata.frontmatter_state == "ready" else None
+        if status == "cancelled":
+            return "dead"
+        note = current.source
+        if status == "done" and owner_done(note):
+            continue
+        if status not in ("done", "review") or not card_proof.proven(db, vault, ref, note):
+            return "waiting"
+    return "met"
+
+
+class CardRunner:
+    def __init__(
+        self,
+        *,
+        store: SessionStore,
+        reader: VaultService,
+        settings: SettingsService,
+        line: CardLine,
+        publisher: CardPublish,
+        active: Callable[[], str],
+        held: Callable[[], bool],
+        unread: Callable[[], bool],
+        stops: Callable[[], int],
+        now: Callable[[], datetime],
+        claim: Claim,
+        prepare: Claim,
+        drafts: DraftService,
+        commands: CommandRunner,
+        recover: Callable[[], Awaitable[None]],
+        finish: Callable[[str, str, str, int], Awaitable[bool]],
+        notify: Callable[[str], None] = lambda _vault: None,
+    ) -> None:
+        self.store, self.reader, self.settings = store, reader, settings
+        self.line, self.publisher = line, publisher
+        self.active, self.held, self.stops, self.now = active, held, stops, now
+        self.claim, self.prepare, self.drafts, self.commands = claim, prepare, drafts, commands
+        self.recover, self.finish = recover, finish
+        self.changed = asyncio.Event()
+        self.closing = False
+        self.job: asyncio.Task[None] | None = None
+        self.landing: asyncio.Task[None] | None = None
+        self.cursor = 0
+        self.unread = unread
+        self.probed = False
+        self.notify = notify
+        self.resuming = False
+        self.working = False
+        self.monitor: set[str] = set()
+        self._waiting: tuple[tuple[str, str], ...] = ()  # vault and ref, from the last pass
+
+    def retaining(self) -> bool:
+        return not self.closing and bool(
+            self.resuming
+            or self.working
+            or self.monitor
+            or self.landing
+            and not self.landing.done()
+        )
+
+    def follow(self) -> None:
+        self.resuming = True
+        self.wake()
+
+    def wake(self) -> None:
+        self.changed.set()
+
+    def start(self) -> None:
+        self.job = asyncio.create_task(self.run())
+
+    async def close(self) -> None:
+        self.closing = True
+        self.wake()
+        if self.job:
+            await self.job
+        if self.landing:
+            await self.landing
+
+    async def settle_landing(self, run_id: str) -> None:
+        """One project proof at a time, independent of the dispatch and stall timer."""
+
+        def status() -> tuple[str, str | None, str | None] | None:
+            with self.store._connection() as db:
+                row = db.execute(
+                    "SELECT workspace_id,landing,verdict FROM card_runs WHERE run_id=?", (run_id,)
+                ).fetchone()
+            return (row[0], row[1], row[2]) if row else None
+
+        try:
+            before = await asyncio.to_thread(status)
+            result = await self.publisher.land(run_id)
+            after = await asyncio.to_thread(status)
+            if before != after and (vault := after or before):
+                self.notify(vault[0])
+            if result in ("waiting", "creating", "merging", "queued", "reverting", "postcheck"):
+                self.monitor.add(run_id)
+            if result in ("merged", "reverted", "sent_back"):
+                self.follow()
+        except CodeError:
+            pass  # the next sweep will read the current card again
+        except Exception as error:
+            log.warning("Card landing deferred: %s", type(error).__name__)
+
+    async def run(self) -> None:
+        while not self.closing:
+            self.changed.clear()
+            self.working = True
+            self.resuming = False
+            try:
+                await self.recover()
+                await self.tick()
+            except Exception as error:
+                log.warning("Card dispatch deferred: %s", type(error).__name__)
+            finally:
+                self.working = False
+            with contextlib.suppress(TimeoutError):
+                await asyncio.wait_for(self.changed.wait(), timeout=30)
+
+    def kanban(self) -> list[dict[str, Any]]:
+        """Read runs only for the active vault. No note bodies go to the Bots endpoint."""
+        try:
+            vault = self.active()
+            with self.store._connection() as db:
+                refs = tuple(
+                    row[0]
+                    for row in db.execute(
+                        "SELECT DISTINCT ref FROM card_runs WHERE workspace_id=? LIMIT ?",
+                        (vault, MAX_KANBAN_NOTES + 1),
+                    )
+                )
+                if len(refs) <= MAX_KANBAN_NOTES:
+                    return kanban_runs(db, vault, refs)
+            # Only larger histories need the current list of Kanban cards.
+            refs = tuple(note.ref for note in kanban_notes(self.reader.scan(vault)))
+            with self.store._connection() as db:
+                return kanban_runs(db, vault, refs)
+        except Exception as error:
+            log.warning("Card statuses unavailable: %s", type(error).__name__)
+            return []
+
+    def _room(self, db: sqlite3.Connection, vault: str, now: datetime, limit: object) -> bool:
+        """Count autonomous card turns, including the author's post-merge chat."""
+        if type(limit) is not int or not 1 <= limit <= 500:
+            return False
+        today = stamp(now)[:10]
+        started, finished, running = db.execute(
+            "SELECT count(*) FILTER (WHERE auto_kind IS NOT NULL AND substr(started_at,1,10)=?),"
+            "count(*) FILTER (WHERE substr(completion_at,1,10)=?),"
+            "count(*) FILTER (WHERE auto_kind IS NOT NULL AND state='live') "
+            "FROM card_runs WHERE workspace_id=?",
+            (today, today, vault),
+        ).fetchone()
+        # A crash can separate command acceptance from the usage stamp. Count
+        # every such acceptance before choosing a card, in any order, even if
+        # its author has already closed it. No transcript is read.
+        for (run_id,) in db.execute(
+            "SELECT run_id FROM card_runs WHERE workspace_id=? AND landing='merged' "
+            "AND completion_at IS NULL",
+            (vault,),
+        ):
+            if db.execute(
+                "SELECT 1 FROM commands WHERE scope=? AND command_id=? "
+                "AND substr(created_at,1,10)=?",
+                (self.commands.service._scope, completion_id(run_id), today),
+            ).fetchone():
+                finished += 1
+        return started + finished < limit and running + self.line.finishing_count() < MAX_AUTO_CARDS
+
+    def _may_work(self, vault: str) -> bool:
+        if self.held():
+            return False
+        doc = self.settings.read()
+        if doc.document.read_only:
+            return False
+        with self.store._connection() as db:
+            return self._room(db, vault, self.now(), doc.effective["bots.daily_runs"])
+
+    def waiting_approval(self) -> list[dict[str, str]]:
+        """The cards the last pass would have worked on but for the owner's first Start, at most
+        `MAX_KANBAN_NOTES`. Empty while Stop all, the plan or a run limit holds every card."""
+        return [{"workspace_id": vault, "ref": ref} for vault, ref in self._waiting]
+
+    def _show_waiting(self, vault: str, waiting: tuple[tuple[str, str], ...]) -> None:
+        if waiting != self._waiting:
+            self._waiting = waiting
+            self.notify(vault)
+
+    def plans(
+        self, vault: str, waiting: list[tuple[str, str]] | None = None
+    ) -> list[tuple[Card, Action, DispatchContext]]:
+        """The next runs. `waiting` collects each card held only by the missing approval, also
+        when its Bot is busy or its retry is not due yet."""
+        if self.held():
+            return []
+        doc = self.settings.read()
+        if doc.document.read_only:
+            return []
+        config = doc.effective
+        projects = {p["slug"]: p["workspace_id"] for p in self.store.list_projects()}
+        automatic = auto_project_ids(config["bots.auto_projects"])
+        policies = proof_commands(config["bots.proof_commands"])
+        now = self.now()
+        with self.store._connection() as db:
+            db.row_factory = sqlite3.Row
+            team = seats(db, vault)
+            if not team:
+                return []
+            rows = db.execute(
+                "SELECT * FROM card_runs WHERE workspace_id=? ORDER BY rowid DESC", (vault,)
+            ).fetchall()
+            live = [r for r in rows if r["state"] == "live"]
+            busy = {r["bot_id"] for r in live}
+            if not self._room(db, vault, now, config["bots.daily_runs"]):
+                return []
+            listing = read_kanban(self.reader, vault, self.reader.scan(vault))
+            if not listing.complete:
+                return []
+            cards = {c.ref: c for c in listing.cards}
+            histories: dict[str, list[dict[str, Any]]] = {}
+            for row in rows:
+                histories.setdefault(row["card_key"], []).append(dict(row))
+            result = []
+            for card in sorted(cards.values(), key=lambda c: (c.changed, c.ref)):
+                if card.status not in ("review", "blocked", "todo", "working", "done"):
+                    continue
+                tags = {t[8:] for t in card.tags if t.startswith("project/")}
+                folder = projects.get(next(iter(tags))) if len(tags) == 1 else None
+                if tags and folder is None:
+                    continue
+                enabled = (
+                    folder in automatic
+                    if folder
+                    else not vault_switched_off(config["bots.manual_vaults"], vault)
+                )
+                key = card_key(vault, card.ref)
+                # Assigned routine and thread runs can carry an owner stop
+                # even on a todo card. Only unassigned discussions drop out.
+                history = [
+                    row
+                    for row in histories.get(key, [])
+                    if row["state"] == "live"
+                    or row["kind"] not in ("thread", "routine")
+                    or row["proof_key"]
+                ]
+                if history and (
+                    any(row["state"] == "live" for row in history)
+                    or card_runs.latest_stopped(db, vault, key)
+                ):
+                    continue
+                if card.status not in ("review", "done"):
+                    history = [row for row in history if row["kind"] not in ("thread", "routine")]
+                if not enabled:
+                    task = next((row for row in history if row["kind"] == "task"), None)
+                    if not task or task["auto_kind"] or not task["proof_key"]:
+                        continue
+                try:
+                    note = self.reader.read(vault, card.ref)
+                except VaultError:
+                    continue
+                if not card.matches(note.display_metadata):
+                    continue
+                source = note.source
+                # The window can undo an answer or send-back for ten seconds.
+                if (
+                    card.status == "todo"
+                    and newest_handoff(source) == ("owner", "todo")
+                    and (now - card.changed).total_seconds() < 10
+                ):
+                    continue
+                action = choose(
+                    vault,
+                    card,
+                    source,
+                    team,
+                    history,
+                    dependencies=dependencies(
+                        db, self.reader, vault, source, cards, listing.unread
+                    ),
+                )
+                if not action:
+                    continue
+                if not enabled and action.kind not in ("check", "fix"):
+                    continue
+                # A card written by a chat or a Bot waits for the owner's first Start. A project
+                # start works in its own copy, which the project's switch allows.
+                if (
+                    not (folder and action.kind in ("start", "retry"))
+                    and not card_auto_approved(db, vault, key, copy_at=stamp(now))
+                    and not (action.kind == "fix" and rolled_back(db, vault, key, action.key))
+                ):
+                    if waiting is not None and len(waiting) < MAX_KANBAN_NOTES:
+                        waiting.append((vault, card.ref))
+                    continue
+                if action.bot["bot_id"] in busy:
+                    continue
+                if (
+                    action.kind == "retry"
+                    and not history[0].get("interrupted")
+                    and (now - parse_stamp(history[0]["ended_at"])).total_seconds() < RETRY_WAIT_S
+                ):
+                    continue
+                command = tuple(policies[folder]["command"]) if folder in policies else ()
+                result.append((card, action, DispatchContext(digest(source), folder, command)))
+            return result
+
+    async def tick(self) -> None:
+        vault = await asyncio.to_thread(self.active)
+        before = self.stops()
+        if self.landing is None or self.landing.done():
+            pending = await asyncio.to_thread(self.publisher.pending, vault)
+            self.monitor.intersection_update(pending)
+            if pending and not self.closing and self.stops() == before:
+                run_id = pending[self.cursor % len(pending)]
+                self.cursor += 1
+                self.monitor.discard(run_id)
+                self.landing = asyncio.create_task(self.settle_landing(run_id))
+        if self.closing or self.stops() != before:
+            return
+        if self.unread() and not self.probed:
+            # Only a successful claim consumes the probe. A live hold on an
+            # observed plan or Stop all has precedence even inside this scope.
+            with FIRST_CARD.set(True):
+                await self.work(vault, before)
+            return
+        await self.work(vault, before)
+
+    async def work(self, vault: str, before: int) -> None:
+        if await asyncio.to_thread(self.held):
+            self._show_waiting(vault, ())
+            return
+        for run, ref, number in await asyncio.to_thread(self.publisher.to_finish, vault):
+            if (
+                self.closing
+                or not await asyncio.to_thread(self._may_work, vault)
+                or self.stops() != before
+                or await asyncio.to_thread(self.active) != vault
+            ):
+                return
+            try:
+                if await self.finish(vault, run, ref, number):
+                    self.probed = True
+                    self.wake()
+                    return
+            except Exception as error:
+                log.warning("Card completion deferred: %s", type(error).__name__)
+        await self.start_one(vault, before)
+
+    async def start_one(self, vault: str, before: int) -> None:
+        waiting: list[tuple[str, str]] = []
+        try:
+            plans = await asyncio.to_thread(self.plans, vault, waiting)
+        except Exception:
+            waiting.clear()
+            raise
+        finally:
+            self._show_waiting(vault, tuple(waiting))
+        for card, action, context in plans:
+            if (
+                self.closing
+                or self.stops() != before
+                or await asyncio.to_thread(self.active) != vault
+            ):
+                return
+            try:
+                if await self.dispatch(vault, card, action, context, before):
+                    return
+            except (
+                CardRunError,
+                CodeError,
+                ProfileError,
+                DraftError,
+                CommandError,
+                CommandDispatchRejected,
+            ):
+                continue  # a raced or ineligible card must not starve the next one
+
+    def _current(
+        self, vault: str, card: Card, action: Action, context: DispatchContext, run_id: str
+    ) -> bool:
+        """A claim cannot authorize a stale assignment after a wait in the queue."""
+        if self.active() != vault:
+            return False
+        try:
+            if action.kind in ("check", "fix"):
+                repair = action.key if action.kind == "fix" else None
+                self.line.admit_review(vault, card.ref, action.bot["bot_id"], repair=repair)
+            elif context.project:
+                self.line.require_auto(context.project)
+            else:
+                self.line.require_auto_vault(vault)
+            if context.project and action.kind == "check":
+                policies = proof_commands(self.settings.read().effective["bots.proof_commands"])
+                command = policies.get(context.project, {}).get("command", ())
+                if tuple(command) != context.command:
+                    return False
+            source = self.reader.read(vault, card.ref).source
+            if digest(source) != context.content_digest:
+                return False
+            listing = None
+            if (action.kind in ("start", "retry") or action.issue == "waits_dead") and waits(
+                source
+            ):
+                # A prerequisite may have reopened without changing the waiting card.
+                listing = read_kanban(self.reader, vault, self.reader.scan(vault))
+                if not listing.complete:
+                    return False
+            with self.store._connection() as db:
+                if listing:
+                    current = dependencies(
+                        db,
+                        self.reader,
+                        vault,
+                        source,
+                        {c.ref: c for c in listing.cards},
+                        listing.unread,
+                    )
+                    if current != ("dead" if action.issue == "waits_dead" else "met"):
+                        return False
+                if not db.execute(
+                    "SELECT 1 FROM card_runs WHERE run_id=? AND state='live' "
+                    "AND owner_stopped IS NULL",
+                    (run_id,),
+                ).fetchone():
+                    return False
+                if context.project:
+                    row = db.execute(
+                        "SELECT slug FROM projects WHERE workspace_id=?", (context.project,)
+                    ).fetchone()
+                    if not row or "project/" + row[0] not in card.tags:
+                        return False
+            return True
+        except CodeError, VaultError:
+            return False
+
+    async def dispatch(
+        self, vault: str, card: Card, action: Action, context: DispatchContext, before: int
+    ) -> bool:
+        """True after a submission. A preparation failure leaves room for the next card."""
+        bot, kind, key = action.bot, action.kind, action.key
+        bot_id, ref = bot["bot_id"], card.ref
+        session = str(uuid.uuid4())
+        if kind in ("check", "fix"):
+            repair = key if kind == "fix" else None
+            await asyncio.to_thread(self.line.admit_review, vault, ref, bot_id, repair=repair)
+            row = await self.claim(
+                bot_id,
+                {
+                    "session_id": session,
+                    "ref": ref,
+                    "kind": kind,
+                    "review_key": key,
+                    "thread_id": None,
+                },
+            )
+            if row["replayed"]:
+                return False
+        else:
+            if key:
+                session = keyed_session(vault, ref, key)
+            if kind in ("chief", "ops") and key:
+                row = await self.line.hand_to_ops(
+                    vault, ref, bot_id, session, key, chief=kind == "chief"
+                )
+            else:
+                row = await self.line.start(
+                    vault, ref, bot_id, session, auto=True, start_key=key, retry=kind == "retry"
+                )
+        submitted = False
+        draft = None
+        try:
+            if self.closing or self.stops() != before:
+                return False
+            if kind == "fix":
+                await self.line.repair_copy(vault, ref, bot_id, session)
+            result = await self.prepare(
+                bot["profile_id"],
+                {
+                    "command_id": session,
+                    "session_id": session,
+                    "workspace_id": vault,
+                    "bot_id": bot_id,
+                    "expected_profile_revision": bot["profile"]["revision"],
+                },
+            )
+            if (
+                result.get("session_id") != session
+                or not result.get("launchable")
+                or result["draft"]["text"]
+                or result["draft"].get("attachments")
+                or result["draft"].get("parts")
+                or self.stops() != before
+                or self.closing
+                or await asyncio.to_thread(self.held)
+                or await asyncio.to_thread(self.active) != vault
+            ):
+                return False
+            draft = await asyncio.to_thread(
+                self.drafts.save,
+                session,
+                result["draft"]["revision"],
+                TurnInput(message(action, ref, context.command)),
+            )
+            if self.closing or self.stops() != before or await asyncio.to_thread(self.held):
+                return False
+            await self.commands.submit(
+                CommandInput(row["run_id"], session, result["generation"], draft.revision),
+                admitted=lambda: not self.closing and self.stops() == before,
+                revalidate=lambda _: self._current(vault, card, action, context, row["run_id"]),
+            )
+            submitted = True
+        finally:
+            # A cancelled waiter can leave a send committed. The watch and its
+            # claim timer own uncertain sends, including during shutdown.
+            task = asyncio.current_task()
+            if not submitted and not (task and task.cancelling()):
+                await self.line.abandon(vault, ref, session, row["run_id"])
+                self.notify(vault)
+            # Background sends have no open editor to consume this draft.
+            # Without this, one hundred turns exhaust the nonempty draft quota.
+            if draft is not None and not (task and task.cancelling()):
+                with contextlib.suppress(DraftError):
+                    await asyncio.to_thread(clear_prompt, self.drafts, session, draft.revision)
+        self.probed = True
+        self.wake()
+        return True
