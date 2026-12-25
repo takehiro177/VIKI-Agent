@@ -1060,6 +1060,8 @@ Every request also includes a summary of your activity. This part leaves out not
 - Titles of the items you most recently marked mute or wrong
 - Your recent feedback
 - How often VIKI showed you this item and how you answered, in words such as "one" or "a few"
+- Whether Focus is on, whether you are typing, the time of day and how many nudges the last hour had,
+  also in words
 
 **Never send** applies to this summary too.
 
