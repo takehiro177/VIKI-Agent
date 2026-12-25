@@ -1279,7 +1279,7 @@ the other chats of a Bot thread it takes part in, and keeps the mark after the t
 Marked chats stay out of learning. A card run can inherit a mark from another chat in the vault.
 If that is its only mark, its local work can still supply evidence. Its own web or MCP use
 excludes it, even after a restart. In both cases the write restrictions still apply.
-The Learning card lists marked chats under **Sessions that read web or MCP content**.
+The Learning card lists marked chats under **Sessions with writing restrictions**.
 Use **Clear** only after checking the chat.
 
 ### The write fence
@@ -1562,7 +1562,8 @@ run's card shows as stopped here even though nothing else changed; continuing th
 afterward, or reopening one you had closed, picks the run back up unless another run already holds
 the card.
 
-VIKI Agent can retry a stopped vault card once you have started it yourself. Automatic starts
+VIKI Agent can retry a stopped vault card once it has had its first **Start** (a run from a
+routine you turned on, or from Decision, counts too). Automatic starts
 also need the vault to be outside `bots.manual_vaults`. This list starts empty and has no switch
 in the window. For a code card, turn on **Bots work on their own** in the project's **Settings**
 (`bots.auto_projects`).

@@ -789,6 +789,35 @@ function parseKeySpec(value: unknown): boolean {
   );
 }
 
+/** The entries of a stored `decision.never_send`, each once, as JSON; null unless it is a
+ * non-empty list of strings within the server's caps (settings._never_send_list). */
+function neverSendEntries(stored: unknown): string | null {
+  if (!text(stored) || Array.from(stored).length > 4193) return null;
+  let entries: unknown;
+  try {
+    entries = JSON.parse(stored);
+  } catch {
+    return null;
+  }
+  if (
+    !Array.isArray(entries) ||
+    entries.length === 0 ||
+    entries.length > 32 ||
+    !entries.every((entry) => text(entry) && entry !== "" && Array.from(entry).length <= 128)
+  )
+    return null;
+  return JSON.stringify([...new Set(entries)]);
+}
+
+/** While Never send reads as "!unreadable", its saved entries under a name of their own, beside
+ * the effective values the Decision page is handed. `never_send` itself stays "!unreadable". */
+function withSavedNeverSend(view: SettingsView): SettingsView {
+  if (view.effective["decision.never_send"] !== "!unreadable") return view;
+  const saved = neverSendEntries(view.values?.["decision.never_send"]);
+  if (saved === null) return view;
+  return { ...view, effective: { ...view.effective, "decision.never_send_saved": saved } };
+}
+
 function parseSettingsView(value: unknown): SettingsView {
   const row = object(value);
   if (
@@ -802,7 +831,7 @@ function parseSettingsView(value: unknown): SettingsView {
     !mapOf(row.keys, parseKeySpec)
   )
     invalidResponse();
-  return row as unknown as SettingsView;
+  return withSavedNeverSend(row as unknown as SettingsView);
 }
 
 function parsePatchResult(value: unknown, commandId: string): SettingsPatchResult {

@@ -34,55 +34,84 @@ async function settled() {
   });
 }
 
-test("Draft a handoff keeps the chat's saved unsent text and adds the handoff after it", async () => {
-  const api = createFakeDecisionLoopApi();
-  const item = decisionLoopExamples().launcher.items.find(
-    (found) => found.candidate === "context_handoff",
-  );
-  const draft = item?.actions.find((action) => action.type === "draft_chat");
-  if (!item || !draft?.session_id || !draft.text) throw new Error("no handoff example");
-  const durable = fakeDurable();
-  durable.drafts.set(draft.session_id, {
-    key: draft.session_id,
-    revision: 1,
-    text: "my half-written message",
-    saved_at: "2026-09-14T00:00:00.000Z",
-  });
-  const { viki, socket } = fakeViki();
-  const settings = settingsFixture({ "onboarding.completed": true });
-  render(
-    <App
-      viki={viki}
-      rest={fakeRest({
-        sessions: [sessionRow({ session_id: draft.session_id, title: "Garden plan" })],
-      })}
-      durable={durable}
-      shell={fakeShellApi({ settings })}
-      profileApi={profiles}
-      decisionApi={api}
-    />,
-  );
-  act(() => socket.open());
-  await settled();
-  const button = document.querySelector<HTMLButtonElement>("button.dloop-launcher");
-  if (!button) throw new Error("no launcher");
-  button.focus();
-  await act(async () => void fireEvent.click(button));
-  await settled();
-  const panel = within(screen.getByRole("dialog", { name: "VIKI" }));
-  const card = panel.getByText(item.what).closest("article");
-  if (!(card instanceof HTMLElement)) throw new Error("no card");
-  await act(
-    async () => void fireEvent.click(within(card).getByRole("button", { name: "Draft a handoff" })),
-  );
-  await settled();
-  await settled();
-  const box = screen.getByRole("textbox", { name: "Message" }) as HTMLTextAreaElement;
-  expect(box.value).toBe(`my half-written message\n\n${draft.text}\n\n`);
-  expect(document.querySelector(".draft-status")?.textContent ?? "").not.toContain(
-    "another window",
-  );
-});
+test.each(["saved", "unreadable", "forked"])(
+  "Draft a handoff adds to the chat's own unsent text when the draft is %s",
+  async (state) => {
+    const api = createFakeDecisionLoopApi();
+    const item = decisionLoopExamples().launcher.items.find(
+      (found) => found.candidate === "context_handoff",
+    );
+    const draft = item?.actions.find((action) => action.type === "draft_chat");
+    if (!item || !draft?.session_id || !draft.text) throw new Error("no handoff example");
+    const durable = fakeDurable();
+    durable.drafts.set(draft.session_id, {
+      key: draft.session_id,
+      revision: 1,
+      text: "my half-written message",
+      saved_at: "2026-09-14T00:00:00.000Z",
+    });
+    const read = durable.getDraft;
+    durable.getDraft = async (key) => {
+      if (state === "unreadable" && key === draft.session_id) throw new Error("offline");
+      return read(key);
+    };
+    const { viki, socket } = fakeViki();
+    const settings = settingsFixture({ "onboarding.completed": true });
+    render(
+      <App
+        viki={viki}
+        rest={fakeRest({
+          sessions: [sessionRow({ session_id: draft.session_id, title: "Garden plan" })],
+        })}
+        durable={durable}
+        shell={fakeShellApi({ settings })}
+        profileApi={profiles}
+        decisionApi={api}
+      />,
+    );
+    act(() => socket.open());
+    await settled();
+    if (state === "forked") {
+      const row = `[data-session-id="${draft.session_id}"]`;
+      await act(async () => void fireEvent.click(document.querySelector(row) as HTMLElement));
+      fireEvent.click(document.querySelector(`${row} .sess-menu`) as HTMLElement);
+      fireEvent.click(await screen.findByRole("menuitem", { name: "Fork" }));
+      fireEvent.change(screen.getByRole("textbox", { name: "Message" }), {
+        target: { value: "unsent fork" },
+      });
+    }
+    const button = document.querySelector<HTMLButtonElement>("button.dloop-launcher");
+    if (!button) throw new Error("no launcher");
+    button.focus();
+    await act(async () => void fireEvent.click(button));
+    await settled();
+    const panel = within(screen.getByRole("dialog", { name: "VIKI" }));
+    const card = panel.getByText(item.what).closest("article");
+    if (!(card instanceof HTMLElement)) throw new Error("no card");
+    await act(
+      async () =>
+        void fireEvent.click(within(card).getByRole("button", { name: "Draft a handoff" })),
+    );
+    await settled();
+    await settled();
+    const box = screen.getByRole("textbox", { name: "Message" }) as HTMLTextAreaElement;
+    const acted = { method: "observe", args: ["acted", [item.item_key]] };
+    if (state === "unreadable") {
+      expect(api.requests).not.toContainEqual(acted);
+      expect(screen.getByRole("dialog", { name: "VIKI" }).textContent).toContain(
+        "message box is busy",
+      );
+      return;
+    }
+    expect(api.requests).toContainEqual(acted);
+    expect(screen.queryByRole("dialog", { name: "VIKI" })).toBeNull();
+    expect(box.value).toBe(`my half-written message\n\n${draft.text}\n\n`);
+    expect(document.activeElement).toBe(box);
+    expect(document.querySelector(".draft-status")?.textContent ?? "").not.toContain(
+      "another window",
+    );
+  },
+);
 
 test.each(["ready", "unavailable"])(
   "a suggested skill is marked acted only after insertion when the draft is %s",

@@ -649,6 +649,87 @@ test("PrivacyRow's damaged never_send: shows the warning, starts the editor empt
   await waitFor(() => expect(patch).toHaveBeenCalledWith({ "decision.never_send": '["proj/"]' }));
 });
 
+/** A list an older version saved that holds entries the stricter rules refuse. */
+function oldList(...entries: string[]) {
+  return {
+    "decision.never_send": "!unreadable",
+    "decision.never_send_saved": JSON.stringify(entries),
+  };
+}
+
+test("PrivacyRow shows every saved entry of a list it can't use and saves only once each is usable", async () => {
+  const patch = vi.fn().mockResolvedValue(undefined);
+  const values = oldList("#work.team", "#private", "#1984", "Clients/");
+  const { rerender } = render(<PrivacyRow {...baseProps({ values, patch })} />);
+  const shown = () => screen.getAllByRole("listitem").map((item) => item.textContent);
+  expect(shown()).toEqual([
+    "#work.teamVIKI can't use this entry. Use letters, numbers, symbols, _, - or / in a tag.Remove",
+    "#privateRemove",
+    "#1984VIKI can't use this entry. A tag can't contain only numbers.Remove",
+    "Clients/Remove",
+  ]);
+  expect(
+    screen.getByText(
+      "VIKI can't use every entry on your never-send list, so it sends nothing to the Decision model. Remove or replace the marked entries, then save the list.",
+    ),
+  ).toBeTruthy();
+  expect(screen.queryByText(/could not be read/)).toBeNull();
+  const save = screen.getByRole("button", { name: "Save the list" }) as HTMLButtonElement;
+  expect(save.disabled).toBe(true);
+
+  // Replace one, remove the other. Nothing is saved, so VIKI sends nothing, until Save.
+  fireEvent.change(screen.getByLabelText("Never send"), { target: { value: "#work_team" } });
+  fireEvent.click(screen.getByRole("button", { name: "Add" }));
+  expect((screen.getByLabelText("Never send") as HTMLInputElement).value).toBe("");
+  fireEvent.click(screen.getByRole("button", { name: "Remove #work.team" }));
+  expect(save.disabled).toBe(true);
+  fireEvent.click(screen.getByRole("button", { name: "Remove #1984" }));
+  expect(shown()).toEqual(["#privateRemove", "Clients/Remove", "#work_teamRemove"]);
+  expect(
+    screen.getByText("VIKI sends nothing to the Decision model until you save this list."),
+  ).toBeTruthy();
+  expect(patch).not.toHaveBeenCalled();
+  fireEvent.change(screen.getByLabelText("Never send"), { target: { value: "#later" } });
+  fireEvent.click(save);
+  const saved = '["#private","Clients/","#work_team"]';
+  await waitFor(() => expect(patch).toHaveBeenCalledWith({ "decision.never_send": saved }));
+
+  rerender(<PrivacyRow {...baseProps({ values: { "decision.never_send": saved }, patch })} />);
+  expect(shown()).toEqual(["#privateRemove", "Clients/Remove", "#work_teamRemove"]);
+  expect((screen.getByLabelText("Never send") as HTMLInputElement).value).toBe("#later");
+  expect(screen.queryByRole("button", { name: "Save the list" })).toBeNull();
+});
+
+test("PrivacyRow keeps the edited list when its save fails, and drops it once the saved list changes", async () => {
+  const patch = vi.fn().mockRejectedValue(new Error("refused"));
+  const { rerender } = render(
+    <PrivacyRow {...baseProps({ values: oldList("#1984", "#private"), patch })} />,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Remove #1984" }));
+  fireEvent.click(screen.getByRole("button", { name: "Save the list" }));
+  expect(await screen.findByText("Could not save. Try again.")).toBeTruthy();
+  expect(screen.getAllByRole("listitem")).toHaveLength(1);
+  rerender(<PrivacyRow {...baseProps({ values: oldList("#1984", "#x"), patch })} />);
+  expect(screen.getAllByRole("listitem")).toHaveLength(2);
+});
+
+test("PrivacyRow's list it can't use: read-only while not writable, and Clear still asks first", () => {
+  const { rerender } = render(
+    <PrivacyRow {...baseProps({ values: oldList("#1984"), writable: false })} />,
+  );
+  for (const name of ["Remove #1984", "Save the list", "Clear the damaged list"]) {
+    expect((screen.getByRole("button", { name }) as HTMLButtonElement).disabled).toBe(true);
+  }
+  rerender(<PrivacyRow {...baseProps({ values: oldList("#1984") })} />);
+  // With every entry removed, only Clear, which says VIKI sends again, saves an empty list.
+  fireEvent.click(screen.getByRole("button", { name: "Remove #1984" }));
+  expect(
+    (screen.getByRole("button", { name: "Save the list" }) as HTMLButtonElement).disabled,
+  ).toBe(true);
+  fireEvent.click(screen.getByRole("button", { name: "Clear the damaged list" }));
+  expect(screen.getByRole("button", { name: "Clear" })).toBeTruthy();
+});
+
 test("PrivacyRow's damaged never_send: Clear the damaged list asks to confirm before saving an empty list", async () => {
   const patch = vi.fn().mockResolvedValue(undefined);
   render(

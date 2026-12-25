@@ -1,5 +1,5 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, expect, test } from "vitest";
+import { afterEach, expect, test, vi } from "vitest";
 import { App } from "../../App";
 import { fakeRest, fakeViki, GENERATION, sessionRow } from "../../accept/m3b/fakes";
 import type { Envelope, EventMap } from "../../protocol";
@@ -73,6 +73,8 @@ async function startFork() {
       viki={viki}
       rest={rest}
       durable={fakeDurable()}
+      // With the organization client the window draws its tab strip.
+      organization={{ list: async () => [], patch: vi.fn(), remove: async () => true }}
       assets={{
         upload: async () => ({
           asset_id: GENERATION,
@@ -142,4 +144,15 @@ test("a fork with only an attachment returns after opening another fork", async 
   expect(screen.queryByText("alpha.png")).toBeNull();
   await openRow(container, "s1");
   expect(screen.getByText("alpha.png")).toBeTruthy();
+});
+
+test("a fork draft returns when its source chat's tab is selected", async () => {
+  const container = await startFork();
+  fireEvent.change(box(), { target: { value: "unsent" } });
+  await openRow(container, "s2");
+  expect(box().value).toBe("");
+  await act(async () => {
+    fireEvent.click(document.getElementById("session-tab-s1") as HTMLElement);
+  });
+  expect(box().value).toBe("unsent");
 });

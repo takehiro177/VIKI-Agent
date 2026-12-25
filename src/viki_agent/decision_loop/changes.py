@@ -25,7 +25,9 @@ write, or rejects an open one, at the revision the user saw: a digest of the key
 stamps, which each approval and rejection moves. Its check and its write share one write
 transaction. `change_draft` words the fixed request for a chat to make the change, with refs and
 stems filled in. Given a complete scan, `forget_gone` removes readable open changes whose
-source or paired note is missing, freeing their keys.
+source or paired note is missing, freeing their keys and reopening their agenda items
+(`agenda.reopen_done`); one created that day keeps its row, which the day's limit counts, until
+a later day's scan.
 
 Each method checks its arguments, then the store's privacy, then runs its transactions; bodies
 are sealed before a write transaction and opened after a read one, except that `forget_gone`
@@ -51,7 +53,14 @@ from viki_agent import protection
 from viki_agent.api_json import unique_object
 from viki_agent.automation.routines import RoutineError, _uuid, parse_stamp
 from viki_agent.conversations.drafts import require_private_store
-from viki_agent.decision_loop.agenda import _is_key, _key, _require, _seal, _stamp
+from viki_agent.decision_loop.agenda import (
+    _is_key,
+    _key,
+    _require,
+    _seal,
+    _stamp,
+    reopen_done,
+)
 from viki_agent.decision_loop.contracts import (
     _LIMITS,
     CHANGES,
@@ -225,19 +234,32 @@ class ChangeProposals:
             reason=None,
         )
 
-    def forget_gone(self, scope: str, notes: frozenset[str]) -> int:
+    def forget_gone(
+        self, scope: str, notes: frozenset[str], day: str, now: datetime | None = None
+    ) -> int:
         """Remove open changes missing a note in this scope and return how many were removed.
-        A tasks archive may be created by the change itself."""
+        A tasks archive may be created by the change itself. A row created on the local day `day`
+        stays, so that day's count does not drop. A removed change's agenda item turns stale in
+        the same transaction, so a later cycle that finds the change again can file it."""
         scope = _id(scope)
         _require(isinstance(notes, frozenset) and all(isinstance(ref, str) for ref in notes))
+        start, _end = _day(day)
+        stamped = self._now(now)
         with self._transaction(write=True) as connection:
             rows = _read(connection, scope, CHANGES, open_only=True)
             gone = [
-                (record.proposal_id,)
+                record
                 for record in _records(scope, rows)
-                if record.ref not in notes or (record.kind in PAIRED and record.other not in notes)
+                if record.created_at < start
+                and (
+                    record.ref not in notes or (record.kind in PAIRED and record.other not in notes)
+                )
             ]
-            connection.executemany("DELETE FROM decision_proposals WHERE proposal_id=?", gone)
+            connection.executemany(
+                "DELETE FROM decision_proposals WHERE proposal_id=?",
+                [(record.proposal_id,) for record in gone],
+            )
+            reopen_done(connection, scope, [record.item_key for record in gone], stamped)
             return len(gone)
 
     def held(self, scope: str, day: str) -> Held:

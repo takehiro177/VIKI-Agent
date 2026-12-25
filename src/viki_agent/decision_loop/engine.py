@@ -1922,7 +1922,7 @@ class DecisionLoopEngine:
         cannot be set done stays open with its key held, so the next cycle drops it."""
         if obs.notes is not None:
             try:
-                self._changes.forget_gone(scope, obs.notes)
+                self._changes.forget_gone(scope, obs.notes, day, now)
             except DecisionLoopError as exc:
                 log.warning("decision changes not cleared: %s", exc.code)
         archive = {} if obs.changes is None else obs.changes.archive

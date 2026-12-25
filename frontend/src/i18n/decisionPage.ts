@@ -174,6 +174,12 @@ export const catalog = defineCatalog({
       "The model receives titles, paths and facts. Chat messages stay out. An excerpt can include a whole short note.",
     "decision_page.privacy.never_hint": "Exclude a folder like Private/ or a tag like #personal.",
     "decision_page.privacy.remove": "Remove {entry}",
+    "decision_page.privacy.unusable":
+      "VIKI can't use every entry on your never-send list, so it sends nothing to the Decision model. Remove or replace the marked entries, then save the list.",
+    "decision_page.privacy.unusable_entry": "VIKI can't use this entry. {reason}",
+    "decision_page.privacy.unsaved":
+      "VIKI sends nothing to the Decision model until you save this list.",
+    "decision_page.privacy.save": "Save the list",
     "decision_page.do.description": "For each kind of work, choose whether VIKI may start it.",
     "decision_page.do.legend.off": "VIKI doesn't start it.",
     "decision_page.do.legend.ask": "VIKI offers it as an action on its item in the launcher.",

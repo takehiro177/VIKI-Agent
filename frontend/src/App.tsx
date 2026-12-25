@@ -1426,6 +1426,9 @@ interface DecisionLauncherProps {
   /** Follows an item's open_* action to its place in the app; the panel is already closing. */
   onNavigate: (action: ItemAction) => void;
   onDraftSkill: (action: ItemAction) => Promise<boolean>;
+  /** Shows the action's chat and adds its text to that chat's draft; false when nothing was
+   * added. */
+  onDraftChat: (action: ItemAction) => Promise<boolean>;
   /** Opens Decision at the given row; "proactive" by default (openDecisionFromLauncher). */
   onOpenDecision: (row?: string) => void;
   /** The launcher view's `started`, space-joined ("" for none), for the session list. */
@@ -1459,6 +1462,7 @@ function DecisionLauncher({
   patch,
   onNavigate,
   onDraftSkill,
+  onDraftChat,
   onOpenDecision,
   onStarted,
   onNotice,
@@ -1568,11 +1572,14 @@ function DecisionLauncher({
           (error: unknown) => onNotice(startRefusal(error)),
         );
     }
-    if (item.candidate === "skill_suggest" && action.type === "draft_chat") {
-      return onDraftSkill(action).then((inserted) => {
+    if (action.type === "draft_chat") {
+      const skill = item.candidate === "skill_suggest";
+      return (skill ? onDraftSkill : onDraftChat)(action).then((inserted) => {
         if (!inserted) {
           onNotice(
-            "Could not verify this skill for the current vault chat. Check the chat and refresh.",
+            skill
+              ? "Could not verify this skill for the current vault chat. Check the chat and refresh."
+              : t("pulls.draft_busy"),
           );
           return;
         }
@@ -1582,7 +1589,7 @@ function DecisionLauncher({
     }
     // A draft never starts anything by itself: it only fills a composer, so it counts as acted
     // on, the same as a started chat, not merely opened.
-    if (action.type === "draft_chat" || action.type === "draft_new") {
+    if (action.type === "draft_new") {
       observe("acted", [item.item_key]);
       onClose();
       onNavigate(action);
@@ -4282,6 +4289,16 @@ export function App({
       since: runningView ? firstUserAt(runningView) : "",
     };
   });
+  /** A chat selected without `openSession` still brings its unfinished fork back, as its sidebar
+   * row does. An empty fork is left as it is. */
+  function restoreFork(sourceId: string): void {
+    setForks((current) => {
+      const fork = current.editors.get(sourceId);
+      return fork !== undefined && hasForkContent(fork)
+        ? forkDrafts.showSource(current, sourceId, hasForkContent)
+        : current;
+    });
+  }
   /** A tab's chat: selected when this window holds it, else opened existing-only. A file tab
    * shows its file instead (`showFile`), a terminal tab its terminal (`showTerminal`), a thread
    * tab its thread (`showThread`); any other id that is no chat tab does nothing. */
@@ -4298,8 +4315,10 @@ export function App({
     else if (!isChatTab(id)) return;
     else if (newestPanes.current.drafts?.[id]) {
       if (allowEditor(id)) selectDraft(id);
-    } else if (viki.store.getSnapshot().sessions[id]) select(id);
-    else openSession(id, true);
+    } else if (viki.store.getSnapshot().sessions[id]) {
+      select(id);
+      restoreFork(id);
+    } else openSession(id, true);
   }
   /** Thread tab `tab` active in its pane, which takes the focus, as `showTerminal` shows a
    * terminal tab. The selected chat stays as it is; the thread's id stays in the layout's
@@ -4479,8 +4498,10 @@ export function App({
     if (archivingNow.current.has(id) || !UUID.test(id) || !chatSinkAllowed(id) || !allowEditor(id))
       return;
     updatePanes((l) => moveTab(l, id, { group: groupId, zone, ...(before ? { before } : {}) }));
-    if (viki.store.getSnapshot().sessions[id]) select(id);
-    else {
+    if (viki.store.getSnapshot().sessions[id]) {
+      select(id);
+      restoreFork(id);
+    } else {
       quietOpens.current.add(id);
       openSession(id, true);
     }
@@ -6336,6 +6357,8 @@ export function App({
     if (!draftFits(joined)) return "too_long";
     if (!navigate({ view: "chat" })) return "unavailable";
     openSession(sessionId, true);
+    // The text joins the chat's own draft, so an unfinished fork's box must not cover it.
+    setForks(forkDrafts.disarm);
     editors.edit(sessionId, joined);
     return null;
   };
@@ -8285,8 +8308,21 @@ export function App({
    * window holds it, else opened existing-only. `origin` is the open panel. */
   function showLauncherChat(sessionId: string, origin?: HTMLElement): void {
     if (view !== "chat" && !navigate({ view: "chat" }, undefined, origin)) return;
-    if (viki.store.getSnapshot().sessions[sessionId]) select(sessionId);
-    else openSession(sessionId, true);
+    if (viki.store.getSnapshot().sessions[sessionId]) {
+      select(sessionId);
+      restoreFork(sessionId);
+    } else openSession(sessionId, true);
+  }
+
+  /** A draft_chat action: its chat on screen, then its text after that chat's own draft. */
+  async function draftInChat(action: ItemAction): Promise<boolean> {
+    if (!action.session_id || !action.text) return false;
+    showLauncherChat(action.session_id, launcherPanelOrigin());
+    // The text joins the chat's own draft, so an unfinished fork's box must not cover it.
+    setForks(forkDrafts.disarm);
+    // Keyed by the target chat's own id, not the (still stale this render) editorKey
+    // showLauncherChat's own select() is about to move: see appendToDraft's own note.
+    return appendToDraft(action.text, action.session_id);
   }
 
   /** An item's open_* action, through App's own openers with the open panel as the modal origin.
@@ -8340,12 +8376,7 @@ export function App({
         openDecisionTab(origin, action.call_id);
         return;
       case "draft_chat":
-        // Keyed by the target chat's own id, not the (still stale this render) editorKey
-        // showLauncherChat's own select() is about to move: see appendToDraft's own note.
-        if (action.session_id && action.text) {
-          showLauncherChat(action.session_id, origin);
-          void appendToDraft(action.text, action.session_id);
-        }
+        void draftInChat(action);
         return;
       case "draft_new":
         if (action.text && navigate({ view: "chat" }, undefined, origin)) restoreText(action.text);
@@ -8668,7 +8699,7 @@ export function App({
                       onHintsOff={() =>
                         setSkillHintsOff((prev) => (prev.has(sid) ? prev : new Set(prev).add(sid)))
                       }
-                      onDraft={appendToDraft}
+                      onDraft={(text) => appendToDraft(text)}
                       onOpenProposal={(item) => {
                         showDecisions(true);
                         if (item) setInspecting(item);
@@ -9840,8 +9871,10 @@ export function App({
       case "remove_from_list":
       case "clean_up":
         // A project whose folder is gone leaves the list from its page's Settings tab.
-        if (row?.worktreeId) void finishWorktree(row.worktreeId);
-        else openProjectTrust(workspaceId);
+        if (!row?.worktreeId) openProjectTrust(workspaceId);
+        // A folder that is gone has nothing to delete; Clean up asks first.
+        else if (action.kind === "remove_from_list") void runFinishWorktree(row.worktreeId);
+        else finishWorktree(row.worktreeId);
         return;
       case "answer_in_chat":
       case "open_chat":
@@ -11720,6 +11753,7 @@ export function App({
         patch={(changes) => shellStore.patch(changes)}
         onNavigate={openFromLauncher}
         onDraftSkill={draftSuggestedSkill}
+        onDraftChat={draftInChat}
         onOpenDecision={openDecisionFromLauncher}
         onStarted={setVikiStarted}
         onNotice={setLauncherNotice}

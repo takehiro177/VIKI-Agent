@@ -2743,7 +2743,7 @@ async def test_cap_skips_asks(rig: Rig) -> None:
 async def test_a_complete_scan_drops_gone_changes_before_filing(
     rig: Rig, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    file_row(rig, SCOPE, "note_link", NOTE_A, NOTE_B)
+    file_row(rig, SCOPE, "note_link", NOTE_A, NOTE_B, WALL - timedelta(days=1))
     await rig.engine.recheck()  # no complete scan
     assert len(rows_of(rig)) == 1
     rig.observation = replace(
@@ -2762,7 +2762,77 @@ async def test_a_complete_scan_drops_gone_changes_before_filing(
     assert [row[0] for row in rows_of(rig)] == ["tasks_ticked"]
     rig.observation = replace(observation(), notes=frozenset())
     await rig.engine.recheck()
+    assert [row[0] for row in rows_of(rig)] == ["tasks_ticked"]  # filed today, so it counts today
+    rig.clock.advance(timedelta(days=1).total_seconds())
+    await rig.engine.recheck()
     assert rows_of(rig) == []
+
+
+async def test_a_gone_change_still_counts_toward_its_day_s_limit(rig: Rig) -> None:
+    """A change filed today whose note goes keeps its row, and so its place in today's limit; the
+    next day's first complete scan removes it, and that day files anew."""
+    rig.keys.save(KEY)
+    rig.model.answers = dict(CHANGE_YES)
+    rig.values["decision.limit.changes"] = 1
+    first = with_changes(links=(link(note(NOTE_A), note(NOTE_B)),))
+    rig.observation = replace(first, notes=frozenset({NOTE_A, NOTE_B}))
+    await rig.engine.recheck()
+    filed = [("note_link", "open", "Link alpha planning to beta planning")]
+    assert rows_of(rig) == filed
+
+    second = with_changes(links=(link(note(OLDER), note(NEWER)),))
+    rig.observation = replace(second, notes=frozenset({NOTE_A, OLDER, NEWER}))
+    for _ in range(2):
+        await rig.engine.recheck()
+        assert rows_of(rig) == filed and rig.engine.changes.today(DAY) == 1
+
+    rig.clock.advance(timedelta(days=1).total_seconds())
+    await rig.engine.recheck()
+    assert rows_of(rig) == [("note_link", "open", "Link gamma plan one to gamma plan two")]
+
+
+@pytest.mark.parametrize("days", [0, 1])
+async def test_a_change_is_offered_again_once_its_note_is_back(rig: Rig, days: int) -> None:
+    """A complete scan that misses a note once (a branch switch, a rename undone) loses no
+    proposal: today's row waits for the note, and an older one is filed anew."""
+    rig.keys.save(KEY)
+    rig.model.answers = dict(CHANGE_YES)
+    links = (link(note(NOTE_A), note(NOTE_B)),)
+    there = replace(with_changes(links=links), notes=frozenset({NOTE_A, NOTE_B}))
+    rig.observation = there
+    await rig.engine.recheck()
+    filed = [("note_link", "open", "Link alpha planning to beta planning")]
+    assert rows_of(rig) == filed
+
+    rig.clock.advance(timedelta(days=days).total_seconds())
+    rig.observation = replace(with_changes(), notes=frozenset({NOTE_A}))
+    await rig.engine.recheck()
+    assert rows_of(rig) == ([] if days else filed)
+
+    rig.observation = there
+    for _ in range(2):
+        await rig.engine.recheck()
+        assert rows_of(rig) == filed
+    assert state_of(rig, item_key("note_link", NOTE_A, NOTE_B)) == "done"
+
+
+@pytest.mark.parametrize(("action", "state"), [("reject", "rejected"), ("approve", "approved")])
+async def test_a_change_the_user_answered_is_not_offered_again(
+    rig: Rig, action: str, state: str
+) -> None:
+    rig.keys.save(KEY)
+    rig.model.answers = dict(CHANGE_YES)
+    links = (link(note(NOTE_A), note(NOTE_B)),)
+    there = replace(with_changes(links=links), notes=frozenset({NOTE_A, NOTE_B}))
+    rig.observation = there
+    await rig.engine.recheck()
+    act_on(rig, "note_link", action)
+    rig.clock.advance(timedelta(days=1).total_seconds())
+    for scan in (replace(with_changes(), notes=frozenset({NOTE_A})), there):
+        rig.observation = scan
+        await rig.engine.recheck()
+        assert rows_of(rig) == [("note_link", state, "Link alpha planning to beta planning")]
+        assert state_of(rig, item_key("note_link", NOTE_A, NOTE_B)) == "done"
 
 
 async def test_failed_gone_note_cleanup_still_files_new_changes(
