@@ -47,6 +47,7 @@ from viki_agent.domain import (
     WorkspaceKind,
     WorkspaceSource,
 )
+from viki_agent.drivers.roster import PROVIDER_HOMES, PROVIDERS
 from viki_agent.file_ids import find_folder
 from viki_agent.storage import SessionStore, StateError, WorkspaceRow
 
@@ -81,7 +82,7 @@ TRUST_SETTINGS = ("settings.json", "settings.local.json")  # under `.claude/`
 INSTRUCTION_FILES = ("CLAUDE.md", "AGENTS.md")
 EXCLUDED_FROM_WRITES = ("CLAUDE.md", ".claude/", ".git/")
 CODE_EDITOR_REFUSES = (
-    *(f"{name}/" for name in (".claude", ".codex", ".git", ".viki")),
+    *(f"{name}/" for name in sorted({*PROVIDER_HOMES, ".git", ".viki"})),
     ".credentials.json",
     ".env",
     ".env.local",
@@ -662,8 +663,7 @@ def denied_roots(
         *entry(data_dir / "edge", "edge_profile"),
         *entry(data_dir / "scratch", "scratch"),
         *entry(install, "install"),
-        *entry(home / ".claude", "claude_home"),
-        *entry(home / ".codex", "codex_home"),
+        *(found for row in PROVIDERS for found in entry(home / row.home, f"{row.id}_home")),
         *entry(home, "profile", prefix=False),
     ]
     # The Claude home CLAUDE_CONFIG_DIR names is a provider home too; a relative value is no

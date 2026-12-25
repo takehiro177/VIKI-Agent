@@ -50,7 +50,7 @@ from collections import OrderedDict
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, Never
 
 import anyio
 from anyio.to_thread import run_sync
@@ -202,6 +202,7 @@ from viki_agent.drivers.base import StartError, StartFacts
 from viki_agent.drivers.claude.control import EFFORTS, PERMISSION_MODES, Launch
 from viki_agent.drivers.codex import CODEX_MODES, DEFAULT_CODEX_MODE
 from viki_agent.drivers.codex.transport import valid_reasoning_effort
+from viki_agent.drivers.provider import CHAT_AGENTS
 from viki_agent.events import ModelOption, OtherSession, SessionStarted, VaultSessions
 from viki_agent.llm.api import connection_routes
 from viki_agent.llm.connections import PREFIX, Connections
@@ -473,7 +474,7 @@ def _valid_field(name: str, value: Any) -> bool:
     if name in {"allow", "existing_only"}:
         return isinstance(value, bool)
     if name == "provider":
-        return value in events.CHAT_AGENTS
+        return value in CHAT_AGENTS
     if name == "expected_effort":
         return valid_reasoning_effort(value)
     if name == "ui":  # a window's nonce, as `window_host.WindowHost.spawn` records it
@@ -529,6 +530,12 @@ def _log_dropped(raw: Any) -> None:
 
 class SessionTargetUnavailable(Exception):
     """A window target lacks a current transcript or eligible prepared profile binding."""
+
+
+def _refuse_unbranched(provider: Never) -> Never:
+    """The end of a branch per provider. A new provider fails the type check at the call, and an
+    app built without its branch answers the window that the chat is unavailable."""
+    raise SessionTargetUnavailable
 
 
 def existing_session_source(
@@ -2302,10 +2309,13 @@ def create_app(
         if workspaces is not None:
             binding = await run_sync(manager.app_state.store.codex_session, session_id)
             if binding is not None:
-                if provider == "claude":
+                if provider not in (None, "codex"):
                     raise SessionTargetUnavailable
                 return _attach_codex(binding)
-        if provider == "codex" and (not codex_enabled or existing_only):
+        if provider == "codex" and not codex_enabled:
+            raise SessionTargetUnavailable
+        # Only Claude Code keeps a chat this app holds no binding for.
+        if existing_only and provider not in (None, "claude"):
             raise SessionTargetUnavailable
         if existing_only:
             try:
@@ -2383,6 +2393,8 @@ def create_app(
                 mode=mode,
             )
             return _attach_codex(binding)
+        if provider not in (None, "claude"):
+            _refuse_unbranched(provider)
         if exists:
             return manager.open(session_id, profile=False, agent_cli=True)
         if labelled:
