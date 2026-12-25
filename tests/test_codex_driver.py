@@ -1309,7 +1309,7 @@ async def test_codex_bot_judges_a_line_typed_over_two_turns(
         done = {"threadId": THREAD, "turnId": "first", "item": item}
         assert driver._notification("item/completed", done) is None
     await typed("second", " push\n")
-    assert len(stops) == (not ended)
+    assert len(stops) == 1  # text reported after the end still joins its line
 
 
 async def test_codex_bot_stops_past_its_limit_of_unfinished_lines(

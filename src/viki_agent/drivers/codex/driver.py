@@ -565,7 +565,7 @@ class CodexDriver:
         self._additional = tuple(Path(p) for p in additional_roots)
         self._review_roots = () if self._full else (cwd, *self._additional)
         self._command_approvals: dict[int | str, _CommandApproval] = {}
-        # Each running program's unfinished input line. A program can outlive its turn.
+        # Each program's unfinished input line. A program can outlive its turn.
         self._typed: dict[str, str] = {}
         self._ended: dict[str, None] = {}  # oldest first
         self._preparing: _Turn | None = None
@@ -1440,7 +1440,7 @@ class CodexDriver:
                 self._stop_unreviewed(turn)
 
     def _program_ended(self, item_id: str) -> None:
-        self._typed.pop(item_id, None)
+        """Its line stays until its id drops out, so text reported late still joins it."""
         self._ended[item_id] = None
         if len(self._ended) > _MAX_ENDED_PROGRAMS:
             oldest = next(iter(self._ended))
