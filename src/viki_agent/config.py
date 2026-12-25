@@ -17,6 +17,7 @@ import claude_agent_sdk
 from viki_agent import osfs, winproc, workspaces
 from viki_agent.compiled import INSTALL_DIR
 from viki_agent.domain import ProviderProblem
+from viki_agent.drivers.roster import PROVIDERS
 
 log = logging.getLogger(__name__)
 
@@ -190,7 +191,8 @@ def admit_data_dir(own: Path, env: Mapping[str, str]) -> Path:
     own = Path(os.path.abspath(own))
     home = Path.home()
     configured, invalid = _claude_home(env)
-    guards = (home / ".claude", None if invalid else configured, home / ".codex", vault_path(env))
+    homes = (home / record.home for record in PROVIDERS)
+    guards = (*homes, None if invalid else configured, vault_path(env))
     for protected in guards:
         if protected is None:
             continue

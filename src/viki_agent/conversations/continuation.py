@@ -7,7 +7,7 @@ import uuid
 from dataclasses import dataclass
 from typing import Any
 
-from viki_agent.events import CHAT_AGENTS
+from viki_agent.drivers.provider import CHAT_AGENTS
 
 MAX_CONTINUATION_BYTES = 64 * 1024
 MAX_TURNS = 6

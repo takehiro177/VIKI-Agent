@@ -433,6 +433,7 @@ import {
   continuationPlace,
   defaultChatAgent,
   sessionAgent,
+  unreachableAgent,
   useAgentDrafts,
 } from "./state/chatAgents";
 import {
@@ -7648,9 +7649,7 @@ export function App({
           : {}),
         onOpen: (targetId) => {
           handleUnboundSession(targetId);
-          if (agent === "codex") startCodexChat(targetId, key);
-          else if (preview) viki.actions.newSession(targetId, preview.model);
-          else viki.actions.newSession(targetId);
+          startChat(agent, targetId, key, preview);
         },
       });
       if ("note" in result) return refused(result.note);
@@ -7678,6 +7677,25 @@ export function App({
     if (pick && !codexAccount.status.models.some((model) => model.value === pick))
       return t("codex.send.switch_model");
     return undefined;
+  }
+
+  function startChat(
+    agent: ChatAgent,
+    id: string,
+    preferenceKey: string,
+    preview?: { model: string | null } | null,
+  ): void {
+    switch (agent) {
+      case "codex":
+        startCodexChat(id, preferenceKey);
+        return;
+      case "claude":
+        if (preview) viki.actions.newSession(id, preview.model);
+        else viki.actions.newSession(id);
+        return;
+      default:
+        unreachableAgent(agent);
+    }
   }
 
   function startCodexChat(key: string, preferenceKey = key): void {
@@ -7811,7 +7829,8 @@ export function App({
 
   async function handleSend(text: string, key = editorKey, id = selectedId): Promise<boolean> {
     // Freeze the displayed raw preference before a held effort/model save can await a reply.
-    const codex = id ? chatUsesCodex(id) : agentDrafts.agent(key) === "codex";
+    const agent = id ? chatAgentOf(id) : agentDrafts.agent(key);
+    const codex = agent === "codex";
     const preview = codex ? undefined : prestarts.current.get(key)?.preview(key);
     const setSendRefusal = (note: string | null) =>
       setSendRefusals((current) => ({ ...current, [key]: note }));
@@ -7955,9 +7974,7 @@ export function App({
           }
           if (!composerTargetMatches(key, id)) return false;
           consumeDraft(key);
-          if (codex) startCodexChat(key);
-          else if (preview) viki.actions.newSession(key, preview.model);
-          else viki.actions.newSession(key);
+          startChat(agent, key, key, preview);
           startedHereRef.current.add(key);
           select(key);
         }
@@ -14289,8 +14306,7 @@ export function App({
               onClick={() => {
                 setSendRefusals((current) => ({ ...current, [key]: null }));
                 prestarts.current.get(key)?.refresh();
-                if (codex) startCodexChat(key);
-                else viki.actions.newSession(key);
+                startChat(agent, key, key);
               }}
             >
               {t("llm.reopen")}

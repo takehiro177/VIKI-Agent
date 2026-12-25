@@ -150,7 +150,8 @@ def test_oversized_result_is_typed_instead_of_partially_hashed() -> None:
     ],
 )
 def test_structured_edits_share_the_edit_path(tool: str, fields: dict[str, object]) -> None:
-    item = classify_artifact("a", tool, fields, workspace=ROOT)
+    root = ROOT if sys.platform == "win32" else "/vault"
+    item = classify_artifact("a", tool, fields, workspace=root)
     assert item is not None and item.operation == "edit" and item.path == "notes/a.md"
 
 

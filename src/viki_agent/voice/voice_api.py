@@ -148,8 +148,9 @@ _INSTALL_BODY = {"model": _in_app_model}
 # route below, since it does not call a same-named method on the pack itself.
 _PACK_ACTIONS = ("check", "install", "repair", "cancel", "remove", "retry")
 # The pack states voicebox.warm() is allowed to run in (VoicePack.status()'s "state", once
-# installed): a server that is stopped, mid-start or already ready. Everything else (not yet
-# installed, installing, removing, unsupported, failed) is left alone.
+# installed): a server that is stopped, mid-start or already ready. An install that adds to a
+# working pack counts too. Everything else (not yet installed, removing, unsupported, failed) is
+# left alone.
 _WARM_STATES = frozenset({"stopped", "starting", "ready"})
 
 
@@ -320,7 +321,8 @@ def voice_routes(
             live = warm_task is not None and not warm_task.done()
             if voicebox is not None and not live and voicebox.engine() == "pack":
                 status = await natural.status()
-                if status["state"] in _WARM_STATES:
+                adding = status["state"] == "installing" and status.get("installed") is True
+                if status["state"] in _WARM_STATES or adding:
 
                     async def run_warm() -> None:
                         assert voicebox is not None

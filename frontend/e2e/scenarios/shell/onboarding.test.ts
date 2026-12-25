@@ -22,7 +22,7 @@ import { existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import type { Browser, Page } from "playwright-core";
 import { afterAll, afterEach, beforeAll, expect, test } from "vitest";
-import { chooseFolder } from "../../folderPicker";
+import { enterFolder } from "../../folderPicker";
 import { appUrl, launchEdge, TEST_TOKEN, waitForText } from "../../harness";
 import { type Server, startServer } from "../../server";
 
@@ -219,15 +219,7 @@ test("open an existing folder lands in the plain chat-only chat, and onboarding 
   // real to register read-only.
   const vault = join(server.scratch, "vault");
   const field = page.getByLabel("Vault folder", { exact: true });
-  expect(await field.isEditable()).toBe(false);
-  const picked = await chooseFolder(
-    page,
-    page.getByRole("button", { name: /Browse/ }),
-    server.origin,
-    vault,
-  );
-  expect(picked).toMatchObject({ multiple: false, title: "Vault folder" });
-  await expect.poll(() => field.inputValue()).toBe(vault);
+  await enterFolder(page, field, server.origin, vault, "Vault folder");
   await page.getByRole("button", { name: "Open" }).click();
   await page.waitForSelector('[data-region="open-vault-result"]');
   await waitForText(page, '[data-region="open-vault-result"]', "read-only");

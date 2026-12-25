@@ -14,6 +14,8 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any, Literal
 
+from viki_agent.drivers.roster import PROVIDER_HOMES
+
 MAX_ARTIFACT_ID_CHARS = 160
 MAX_ARTIFACT_ID_BYTES = 512
 MAX_ARTIFACT_PATH_CHARS = 512
@@ -30,9 +32,8 @@ PathState = Literal["workspace_relative", "unknown"]
 _PRIVATE_COMPONENTS = frozenset(
     {
         ".git",
-        ".claude",
-        ".codex",
         ".viki",
+        *PROVIDER_HOMES,
         "credentials",
         "credentials.json",
         ".credentials.json",
