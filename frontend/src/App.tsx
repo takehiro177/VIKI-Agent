@@ -183,6 +183,7 @@ import { RevisionSearch } from "./components/ConversationTools/RevisionSearch";
 // biome-ignore lint/suspicious/noShadowRestrictedNames: see above
 import { DataView } from "./components/Data/DataView";
 import { DecisionLoopPage } from "./components/DecisionLoop/DecisionLoopPage";
+import { DecisionPage } from "./components/DecisionLoop/DecisionPage";
 import { useDecisionChat } from "./components/DecisionLoop/decisionChat";
 import { LAUNCHER_SIZE, Launcher } from "./components/DecisionLoop/Launcher";
 import { LauncherChat } from "./components/DecisionLoop/LauncherChat";
@@ -310,7 +311,6 @@ import { useProposalAttention } from "./components/RightRail/proposalAttention";
 import { RailSection } from "./components/RightRail/RailSection";
 import { UpNextSection } from "./components/RightRail/RailSections";
 import { type RailTabId, RailTabs } from "./components/RightRail/RailTabs";
-import { RequestActions } from "./components/RightRail/RequestActions";
 import { RightRail } from "./components/RightRail/RightRail";
 import { useRunStops } from "./components/RightRail/RunStop";
 import { railSubject } from "./components/RightRail/railSubject";
@@ -411,6 +411,7 @@ import { t, tf } from "./i18n/t";
 import { isMac, platformKind } from "./platform";
 import type { SessionHandoff } from "./sessionHandoff";
 import { claudeLimitedUntil, codexLimitedUntil } from "./state/agentLimit";
+import { createAnswerDrafts } from "./state/answerDrafts";
 import { type AnswerOutcome, createApprovalStore } from "./state/approvals";
 import { shellRows } from "./state/backgroundShells";
 import { startTaskThreads } from "./state/botTasks";
@@ -456,6 +457,7 @@ import { getBuffer, useCodeBuffers } from "./state/codeBuffers";
 import { useCodexProvider } from "./state/codexProvider";
 import { applyHistoryAnchorPage } from "./state/conversationSearch";
 import { useDecisionLauncher } from "./state/decisionLoop";
+import { type Covered, lastMessage, queueRows, requestId } from "./state/decisionQueue";
 import { canAnswerFromSummary, collectDecisions, type NativeDecision } from "./state/decisions";
 import {
   type DecisionsApi,
@@ -480,6 +482,7 @@ import {
 } from "./state/explorerViews";
 import * as forkDrafts from "./state/forkDrafts";
 import { observeGit } from "./state/git";
+import { createLauncherItems, type LauncherItemsStore } from "./state/launcherItems";
 import { liveSessionIds, maxLiveFrom } from "./state/live";
 import {
   chatRowKey,
@@ -567,7 +570,7 @@ import {
   timeLabel,
   titleIsPrompt,
 } from "./state/rows";
-import { groupRuns, runElapsed, runKey } from "./state/runGroups";
+import { groupRuns, runKey } from "./state/runGroups";
 import { useCardArrivals, useRunNotifications } from "./state/runNotifications";
 import { rememberSent } from "./state/sentExcerpts";
 import {
@@ -1448,10 +1451,12 @@ interface DecisionLauncherProps {
   /** Shows the action's chat and adds its text to that chat's draft; false when nothing was
    * added. */
   onDraftChat: (action: ItemAction) => Promise<boolean>;
-  /** Opens Decision at the given row; "proactive" by default (openDecisionFromLauncher). */
+  /** Opens Decision on what waits, or on the given row of its settings. */
   onOpenDecision: (row?: string) => void;
   /** The launcher view's `started`, space-joined ("" for none), for the session list. */
   onStarted: (sessionIds: string) => void;
+  /** Where the Decision page finds what this lists. */
+  items: LauncherItemsStore;
   onNotice: (text: string | null) => void;
   /** VIKI's chat, drawn at the open panel's foot. */
   renderChat: (view: LauncherView | null, checking: boolean, refresh: () => void) => ReactNode;
@@ -1484,6 +1489,7 @@ function DecisionLauncher({
   onDraftChat,
   onOpenDecision,
   onStarted,
+  items,
   onNotice,
   renderChat,
 }: DecisionLauncherProps): ReactElement | null {
@@ -1663,7 +1669,8 @@ function DecisionLauncher({
   function choose(choice: LauncherMenuChoice): void {
     if (choice === "open_decision") {
       onClose();
-      onOpenDecision();
+      // While VIKI is off there is one thing to do there: turn it on.
+      onOpenDecision(view?.state === "off" ? "proactive" : undefined);
       return;
     }
     if (!writable) {
@@ -1689,6 +1696,25 @@ function DecisionLauncher({
       .preference({ name: "review_seen" })
       .then(refresh, () => onNotice("Couldn't save that change."));
   }
+
+  // The Decision page lists the same items from the same reads (`launcherItems.ts`), and its
+  // buttons do what the panel's do, with this render's own handlers.
+  const own = useRef({ launcher, handleAction });
+  own.current = { launcher, handleAction };
+  const listed = view?.items ?? null;
+  const { error } = launcher;
+  useEffect(() => {
+    items.set({
+      items: listed,
+      error,
+      act: (action, item) => own.current.handleAction(action, item),
+      feedback: (item, value, reason) =>
+        own.current.launcher.feedback({ item_key: item.item_key }, value, reason, "page"),
+      shown: (keys) => own.current.launcher.observe("shown", keys),
+      retry: () => own.current.launcher.open(),
+    });
+  }, [items, listed, error]);
+  useEffect(() => () => items.set(null), [items]);
 
   // Alt+V opens or closes the panel from anywhere in the window; Alt+T, while a voice
   // handler is given, opens the panel first when it is closed, then starts or ends VIKI's voice
@@ -2492,9 +2518,7 @@ export function App({
       counts.set(row.sessionId, (counts.get(row.sessionId) ?? 0) + 1);
     return counts;
   }, [runGroups]);
-  // One stop state for a run wherever it lists: AgentRuns and Needs you both read and
-  // drive this same `RunStops`, over the run groups' needs and working keys, so a Stop sent from
-  // either keeps its phase if the run moves to the other list before it ends.
+  // The stop state of every running run, held here so it outlives the panel that lists them.
   const runningRunKeys = useMemo(
     () => new Set([...runGroups.needs, ...runGroups.working].map((row) => row.key)),
     [runGroups],
@@ -3477,6 +3501,17 @@ export function App({
     request: number;
   } | null>(null);
   const cardTargetSerial = useRef(0);
+  // Half-made answers by request, kept while their card is not on screen.
+  const [answerDrafts] = useState(createAnswerDrafts);
+  useEffect(() => {
+    const open = Object.values(appSnapshot.sessions).flatMap((held) => held.cards.map(requestId));
+    answerDrafts.keep(new Set(open));
+  }, [answerDrafts, appSnapshot.sessions]);
+  // The Kanban card a row of what waits leads to, until the user leaves the board.
+  const [cardFocus, setCardFocus] = useState<{ ref: string; serial: number } | null>(null);
+  useEffect(() => {
+    if (nav.view !== "kanban") setCardFocus(null);
+  }, [nav.view]);
   useEffect(() => {
     if (
       cardTarget &&
@@ -8390,9 +8425,15 @@ export function App({
     });
   }
 
-  /** One open card of session `sid`, answerable. The card column and the decision inbox both
-   * render through here, so a card has one answer path wherever it is shown. */
-  function renderCard(card: Card, sid: string, view: SessionView, inColumn = false): ReactNode {
+  /** One open card of session `sid`, answerable. The card column, the Decision page and Approvals
+   * all render through here, so a card has one answer path wherever it is shown. `onSend` is
+   * called as an answer is sent. */
+  function renderCard(
+    card: Card,
+    sid: string,
+    view: SessionView,
+    { inColumn = false, onSend }: { inColumn?: boolean; onSend?: () => void } = {},
+  ): ReactNode {
     // The ledger's own view of this request, when this page has one. The answer itself goes
     // through `approvals.decide`, which records it before the server delivers it.
     const approval = card.nativeRequest
@@ -8413,12 +8454,15 @@ export function App({
         recoveryKey={view.synced ? (view.requestId ?? "") : ""}
         {...(targeted ? { target: true, targetRequest: cardTarget.request } : {})}
         {...(approval ? { approval } : {})}
-        onRespond={(_toolUseId, allow) =>
-          approvals.decide(card, sid, generation, { kind: "permission", allow }).then((outcome) => {
-            if (targeted) setCardTarget(null);
-            return outcome;
-          })
-        }
+        onRespond={(_toolUseId, allow) => {
+          onSend?.();
+          return approvals
+            .decide(card, sid, generation, { kind: "permission", allow })
+            .then((outcome) => {
+              if (targeted) setCardTarget(null);
+              return outcome;
+            });
+        }}
         onOpenUrl={viki.actions.openUrl}
       />
     ) : (
@@ -8430,24 +8474,32 @@ export function App({
         recoveryKey={view.synced ? (view.requestId ?? "") : ""}
         {...(targeted ? { target: true, targetRequest: cardTarget.request } : {})}
         {...(approval ? { approval } : {})}
-        onAnswer={(_toolUseId, answers, response) =>
-          approvals
+        draft={answerDrafts.of(requestId(card))}
+        onAnswer={(_toolUseId, answers, response) => {
+          onSend?.();
+          return approvals
             .decide(card, sid, generation, { kind: "question", answers, response })
             .then((outcome) => {
               if (targeted) setCardTarget(null);
               return outcome;
-            })
-        }
+            });
+        }}
       />
     );
   }
 
-  // The row the Decision page opens on arrival (DecisionLoopPage's `openRow`). Cleared on leaving
-  // the view, so a later visit starts from the page's own defaults.
-  const [decisionRow, setDecisionRow] = useState<string | null>(null);
+  // Where a link into the Decision page leads: a row of its settings, or null for what waits.
+  // Back to null on leaving the view, so a later visit opens on what waits.
+  const [decisionTarget, setDecisionTarget] = useState<{ row: string | null; serial: number }>({
+    row: null,
+    serial: 0,
+  });
   useEffect(() => {
-    if (view !== "decision") setDecisionRow(null);
+    if (view !== "decision")
+      setDecisionTarget((target) => (target.row === null ? target : { ...target, row: null }));
   }, [view]);
+  // What the launcher lists, for the page's second group.
+  const [launcherItems] = useState(createLauncherItems);
 
   // Context & loadout opens on its Decision tab for each new request (the launcher's "See what
   // was sent", the Decision page's "See the last state sent"). Cleared on leaving the view, so a
@@ -8636,10 +8688,21 @@ export function App({
     }
   }
 
-  /** The launcher's Open Decision, Turn on in Decision and the weekly check's Check: the
-   * Decision page at the given row, "proactive" by default. */
-  function openDecisionFromLauncher(row: string = "proactive"): void {
-    if (navigate({ view: "decision" }, undefined, launcherPanelOrigin())) setDecisionRow(row);
+  /** The Decision page on what waits, or on the given row of its settings. */
+  function openDecision(row?: string, origin?: HTMLElement): void {
+    if (navigate({ view: "decision" }, undefined, origin))
+      setDecisionTarget(({ serial }) => ({ row: row ?? null, serial: serial + 1 }));
+  }
+  /** A chat at its open request, for a row of the Decision page. */
+  function openChatAtRequest(sessionId: string): void {
+    const card = appSnapshot.sessions[sessionId]?.cards[0];
+    setCardTarget(null);
+    if (!navigate({ view: "chat" }) || !jumpToRun(sessionId, null) || !card) return;
+    setCardTarget({
+      sessionId,
+      toolUseId: card.data.tool_use_id,
+      request: ++cardTargetSerial.current,
+    });
   }
 
   function openLauncherPanel(): void {
@@ -8677,7 +8740,7 @@ export function App({
           }}
           onOpenDecision={(row) => {
             closeLauncherPanel();
-            openDecisionFromLauncher(row);
+            openDecision(row, launcherPanelOrigin());
           }}
           {...(dictationApi
             ? { handsFree: launcherVoice, voiceShortcut: launcherShortcutHint("voice") }
@@ -8981,7 +9044,7 @@ export function App({
             the offset is theirs to carry. BlockedCard below keeps the full width: it sits at
             column level, because it is about the session, not about a reply. */}
         <div className="card-column">
-          {view.cards.map((card) => renderCard(card, sid, view, true))}
+          {view.cards.map((card) => renderCard(card, sid, view, { inColumn: true }))}
         </div>
         {view.blocked ? (
           <BlockedCard
@@ -10413,6 +10476,7 @@ export function App({
               api={vaultApi}
               workspaceId={activeVault.workspace_id}
               onOpenNote={openVaultNote}
+              {...(cardFocus ? { focusCard: cardFocus } : {})}
               {...(botsApi ? { botsApi } : {})}
               readiness={teamReadiness}
               onOpenSeat={(seat) => {
@@ -10809,19 +10873,43 @@ export function App({
       return (
         <>
           {renderBack(goBack)}
-          <DecisionLoopPage
-            api={decisionApi}
-            values={shellSnapshot.settings?.effective ?? {}}
-            writable={decisionWritable}
-            patch={(changes) => shellStore.patch(changes)}
-            onOpenUrl={viki.actions.openUrl}
-            onOpenContext={() => openDecisionTab()}
-            onOpenChat={(sessionId) => {
-              if (navigate({ view: "chat" })) openSession(sessionId, true);
+          <DecisionPage
+            attention={liveNow.attention}
+            rows={queueRows(needing, appSnapshot.sessions).map((row) => {
+              const { asks } = row;
+              return asks ? { ...row, onOpen: () => openChatAtRequest(asks.sessionId) } : row;
+            })}
+            covered={covered}
+            launcher={launcherItems}
+            notice={launcherNotice}
+            cardsOf={(sessionId, onSend) => {
+              const session = appSnapshot.sessions[sessionId];
+              return session?.cards.map((card) => renderCard(card, sessionId, session, { onSend }));
             }}
-            {...(decisionRow ? { openRow: decisionRow } : {})}
-            chatTitle={(id) => sessionLabel(id, restSnapshot.sessions, metadata.sessions)}
-            onOpenAction={openFromLauncher}
+            messageOf={(sessionId) => {
+              const session = appSnapshot.sessions[sessionId];
+              return session ? lastMessage(session) : "";
+            }}
+            onOpenApprovals={() => showDecisions(true)}
+            onOpenUrl={viki.actions.openUrl}
+            nowMs={now}
+            target={decisionTarget}
+            settings={() => (
+              <DecisionLoopPage
+                api={decisionApi}
+                values={shellSnapshot.settings?.effective ?? {}}
+                writable={decisionWritable}
+                patch={(changes) => shellStore.patch(changes)}
+                onOpenUrl={viki.actions.openUrl}
+                onOpenContext={() => openDecisionTab()}
+                onOpenChat={(sessionId) => {
+                  if (navigate({ view: "chat" })) openSession(sessionId, true);
+                }}
+                {...(decisionTarget.row ? { openRow: decisionTarget.row } : {})}
+                chatTitle={(id) => sessionLabel(id, restSnapshot.sessions, metadata.sessions)}
+                onOpenAction={openFromLauncher}
+              />
+            )}
           />
         </>
       );
@@ -11207,14 +11295,10 @@ export function App({
 
   const decisionItems = collectDecisions(appSnapshot.sessions, activeWorkspaceId);
   const needs = needsYou({
-    sessions: appSnapshot.sessions,
     workspaceId: activeWorkspaceId,
     // Until the hook's effect drops them, a changed workspace still holds the old scope's items.
     proposals: attention.workspaceId === activeWorkspaceId ? attention.items : null,
     threads: botThreadSnapshot.threads,
-    // Lets a card be told apart from a same-named sibling run by id, same as AgentRuns' own run
-    // groups.
-    requests,
   });
   function openNeededThread(threadId: string): void {
     if (!commandFor("bots.open", shellSnapshot, view).enabled) return;
@@ -11252,7 +11336,10 @@ export function App({
         open: {
           thread: openNeededThread,
           proposal: openNeededProposal,
-          card: () => navigate({ view: "kanban" }, undefined, sidebarModalOrigin()),
+          card: (ref) => {
+            if (navigate({ view: "kanban" }, undefined, sidebarModalOrigin()))
+              setCardFocus((last) => ({ ref, serial: (last?.serial ?? 0) + 1 }));
+          },
           routine: (routineId) => navigate({ view: "routines" }, routineId, sidebarModalOrigin()),
         },
       }),
@@ -11262,11 +11349,12 @@ export function App({
   );
   livePlaces.current = liveNow.places;
   const needing = liveNow.groups.find((entry) => entry.group === "needs")?.rows ?? [];
-  const requesting = new Set(
-    needs.rows.flatMap((row) =>
-      row.kind === "native" ? [chatRowKey(row.item.origin.session_id)] : [],
-    ),
-  );
+  // What the launcher's own items would only repeat on the Decision page.
+  const covered: Covered = {
+    chats: listedChats,
+    cards: new Set(cardNeeds.map((card) => card.ref)),
+    approvals: decisionItems.length > 0 || needs.rows.some((row) => row.kind === "proposal"),
+  };
 
   /** Opening the inbox re-reads the section; closing it drops whatever dialog or line belonged to
    * the last visit, so a reopen starts from the server's answer, and re-reads the proposals the
@@ -11285,9 +11373,14 @@ export function App({
 
   /** A hand-off's draft, after the server has recorded the hand-off. The text goes into a NEW
    * editor and nothing is sent; false means this window had no editor left, so no draft exists
-   * and the caller says so instead of announcing one. */
+   * and the caller says so instead of announcing one. The Decision page, where Approvals opens,
+   * gives way to the draft; one that Approvals' close sent finds the focus still in the page. */
   function openHandoffDraft(text: string, agent?: ChatAgent): boolean {
     if (!restoreText(text, [], agent)) return false;
+    if (currentNavigation.current.view === "decision") {
+      const inPage = document.activeElement?.closest(".dpage");
+      if (navigate({ view: "chat" }) && inPage) messageBoxWish.current = newestPanes.current;
+    }
     setInboxNote({ text: t("decisions.handoff.drafted"), kind: "status" });
     return true;
   }
@@ -11711,6 +11804,7 @@ export function App({
           }
         }}
         onClose={() => showDecisions(false)}
+        restoreFocus={focusedMessageBox}
         onDecide={decideNative}
         line={approvalLine}
         // The queue's own failure line, for a decision that failed once this panel had closed.
@@ -12071,7 +12165,8 @@ export function App({
         onNavigate={openFromLauncher}
         onDraftSkill={draftSuggestedSkill}
         onDraftChat={draftInChat}
-        onOpenDecision={openDecisionFromLauncher}
+        onOpenDecision={(row) => openDecision(row, launcherPanelOrigin())}
+        items={launcherItems}
         onStarted={setVikiStarted}
         onNotice={setLauncherNotice}
         renderChat={renderLauncherChat}
@@ -12712,15 +12807,6 @@ export function App({
         onTitles={setCardTitles}
       />
     ) : null;
-  const visiblePaneChats = new Set(
-    visibleMultiPanes && view === "chat"
-      ? paneGroups(panes.layout).flatMap((group) =>
-          group.active && isChatTab(group.active) && !fileOf(panes.layout.files, group.active)
-            ? [group.active]
-            : [],
-        )
-      : [],
-  );
   async function requestDesktopNotices(): Promise<void> {
     if (noticeInFlight.current) return;
     noticeInFlight.current = true;
@@ -12750,58 +12836,9 @@ export function App({
   }
   const pinnedNeeds = (
     <NeedsYou
-      needs={needs}
       total={liveNow.attention}
-      others={needing.filter(
-        (row) => row.kind !== "thread" && row.kind !== "proposal" && !requesting.has(row.key),
-      )}
-      selectedId={selectedId}
-      labelOf={(id) => sessionLabel(id, restSnapshot.sessions, metadata.sessions)}
-      {...(recovery
-        ? {}
-        : {
-            onOpenApprovals: () => {
-              if (!shellStore.getSnapshot().recovery) showDecisions(true);
-            },
-          })}
-      onOpenNative={(row) => {
-        setCardTarget(null);
-        if (view !== "chat" && !navigate({ view: "chat" })) return;
-        const sessionId = row.item.origin.session_id;
-        if (!jumpToRun(sessionId, null)) return;
-        setCardTarget({
-          sessionId,
-          toolUseId: row.item.card.data.tool_use_id,
-          request: ++cardTargetSerial.current,
-        });
-      }}
-      onOpenProposal={openNeededProposal}
-      onOpenThread={openNeededThread}
-      actions={(row, now) => {
-        const { card } = row.item;
-        if (card.kind !== "permission" || !row.item.inline) return undefined;
-        const sessionId = row.item.origin.session_id;
-        if (sessionId === selectedId || visiblePaneChats.has(sessionId)) return undefined;
-        const toolUseId = card.data.tool_use_id;
-        // The row's own title is one clipped line cut to 200 code points, so RequestActions
-        // shows the whole command beside Allow once, not its opening words.
-        return (
-          <RequestActions
-            request={card.data}
-            waitingSince={null}
-            nowMs={now}
-            onDecide={(allow) => decideRequest(sessionId, toolUseId, allow)}
-          />
-        );
-      }}
-      waiting={(row, now) => {
-        const since = requests
-          .get(row.item.origin.session_id)
-          ?.get(row.item.card.data.tool_use_id)?.raisedAt;
-        return since === undefined ? null : `waiting ${runElapsed(Math.max(0, now - since))}`;
-      }}
-      {...(runsApi ? { stops } : {})}
-      nowMs={now}
+      urgent={needing.some((row) => row.kind !== "thread" && row.kind !== "proposal")}
+      {...(decisionApi && !recovery ? { onDecide: () => openDecision() } : {})}
       footer={
         liveNow.attention > 0 && !routineControls.notificationsEnabled && !noticeDismissed ? (
           <>
@@ -13406,7 +13443,6 @@ export function App({
                     onJump={jumpToRun}
                     {...(plainHome ? { shells: shellRows(appSnapshot.sessions) } : {})}
                     api={subagentsApi}
-                    hideNeeds
                     runs={runsApi}
                     stops={stops}
                     requests={requests}

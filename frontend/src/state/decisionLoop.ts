@@ -2,8 +2,8 @@
  * Keeps the launcher's view fresh: `useDecisionLauncher(api, {visible})` reads GET `launcher`
  * once whenever the launcher is or becomes visible and every `POLL_MS` after that while it
  * stays visible; `open()` re-checks through POST `launcher/open` before the panel shows
- * anything, holding `checking` true until it settles; `feedback()` answers one item with source
- * "launcher"; `observe()` posts an impression/open/act best effort.
+ * anything, holding `checking` true until it settles; `feedback()` answers one item, from the
+ * launcher unless its caller says the Decision page; `observe()` posts an impression/open/act best effort.
  *
  * Rules:
  * - Every plain read and every `open()` call claims the next number off one shared counter. A
@@ -92,7 +92,12 @@ export interface UseDecisionLauncherResult {
   /** Re-checks through `launcher/open`; see the module doc. */
   open(): void;
   /** Answers one item (or held-back episode) with source "launcher"; see the module doc. */
-  feedback(target: FeedbackTarget, value: FeedbackValue, reason?: FeedbackReason): void;
+  feedback(
+    target: FeedbackTarget,
+    value: FeedbackValue,
+    reason?: FeedbackReason,
+    source?: "launcher" | "page",
+  ): void;
   /** Posts an observation best effort; never throws, never retried. */
   observe(event: ObserveEvent, keys: string[]): void;
   /** Forces a plain read now (folded with whatever plain-read discipline already applies). */
@@ -193,6 +198,7 @@ export function useDecisionLauncher(
       target: FeedbackTarget,
       value: FeedbackValue,
       reason?: FeedbackReason,
+      source: "launcher" | "page" = "launcher",
     ): Promise<void> => {
       const mySeq = ++seqRef.current;
       const entry = { target };
@@ -206,14 +212,14 @@ export function useDecisionLauncher(
               episode_id: null,
               value,
               reason: reason ?? null,
-              source: "launcher",
+              source,
             }
           : {
               item_key: null,
               episode_id: target.episode_id,
               value,
               reason: reason ?? null,
-              source: "launcher",
+              source,
             };
 
       let confirmed: HiddenItem | undefined;

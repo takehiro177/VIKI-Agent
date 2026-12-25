@@ -3,6 +3,7 @@
 ## Unreleased
 
 - **What needs you comes first.** The left sidebar lists your live work as **Needs you**, **Finished** and **Working**, the longest first, and each row says how long. Kanban cards, Bot threads, terminals and routines that wait for you are in the same list, and one number counts them all.
+- **Answer in one place.** **Decide** opens the Decision page on what waits, the longest first. Answer a chat's question, plan or permission there and the next one opens; a double click or a held key never answers the next one, and a half-made answer stays while you look elsewhere. What VIKI suggests is listed under it, and the settings are on the page's second tab.
 - **More tabs in view.** Chat tabs shrink again. With four or more, **All** at the end of the strip lists every tab and can close the ones with nothing new. **Pin** and **Rename…** are in each tab's menu.
 - **Go to the longest wait.** Press `Ctrl`+`K`, then `Enter`. Before you type, the search lists your live chats in the same order.
 - **Usage limits.** When Claude Code or Codex stops at its usage limit, the chat says when usage resets and offers one button to go on with the other agent. You still press **Send** yourself.

@@ -73,7 +73,7 @@ function runRow(over: Partial<RunRow> = {}): RunRow {
 }
 
 function groups(over: Partial<RunGroups> = {}): RunGroups {
-  return { needs: [], working: [], review: [], done: [], unattributed: [], ...over };
+  return { needs: [], working: [], review: [], done: [], ...over };
 }
 
 function sessionsOf(byId: Record<string, Card[]>): Readonly<Record<string, SessionView>> {

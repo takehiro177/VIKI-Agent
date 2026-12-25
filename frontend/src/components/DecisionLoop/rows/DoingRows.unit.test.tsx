@@ -800,11 +800,9 @@ const UPKEEP_LINKS_OFF =
 const UPKEEP_TASKS_OFF =
   "Tasks due is off in What VIKI watches, so VIKI proposes no archiving of ticked tasks.";
 
-test("DoRow's description says to choose per kind of work, and its legend names the three choices", () => {
+test("DoRow's heading stands alone, and its legend names the three choices", () => {
   mountDoRow();
-  expect(document.getElementById("do-description")?.textContent).toBe(
-    "For each kind of work, choose whether VIKI may start it.",
-  );
+  expect(document.getElementById("do-description")).toBeNull();
   const legend = document.querySelector("#do-body dl.dloop-legend") as HTMLElement;
   expect(Array.from(legend.querySelectorAll("dt")).map((dt) => dt.textContent)).toEqual([
     "Off",

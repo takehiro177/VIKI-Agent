@@ -1,6 +1,6 @@
 /**
- * Vault-change proposals as App wires them: a change row reads the same way in the right rail's
- * Needs you and in Approvals, Approve opens a fixed draft in the composer (relabelled Draft again
+ * Vault-change proposals as App wires them: a change row reads the same way in the left list
+ * and in Approvals, Approve opens a fixed draft in the composer (relabelled Draft again
  * once approved, answering the same draft once more with no further write), Reject takes an
  * optional reason and drafts nothing, the Decision page's "What VIKI may do" row shows the day's
  * vault-change count against its limit, and the launcher — a wholly separate surface, fed by a
@@ -25,6 +25,7 @@ import {
   listingFixture,
   settingsFixture,
 } from "../../testShell";
+import { openApprovals } from "../openApprovals";
 
 beforeEach(() => {
   sessionStorage.clear();
@@ -165,8 +166,8 @@ async function mountPlain(decisionApi: FakeDecisionLoopApi) {
   return { socket, ...view };
 }
 
-async function openApprovals(): Promise<HTMLElement> {
-  await click(screen.getByRole("button", { name: "Open Approvals" }));
+async function openSection(): Promise<HTMLElement> {
+  await openApprovals();
   return screen.findByRole("region", { name: "Proposals" });
 }
 
@@ -179,8 +180,10 @@ async function openLauncher(): Promise<HTMLElement> {
 }
 
 const sidebar = () => within(screen.getByRole("navigation", { name: "Navigation and sessions" }));
+/** Opens the page on its settings, the second tab. */
 async function openDecisionPage(): Promise<void> {
   await click(sidebar().getByRole("button", { name: "Decision" }));
+  await click(screen.getByRole("tab", { name: "How VIKI decides" }));
   await settled();
 }
 async function expandRow(name: string): Promise<HTMLElement> {
@@ -189,22 +192,27 @@ async function expandRow(name: string): Promise<HTMLElement> {
   return row;
 }
 
-test("a change row reads the same in Needs you and Approvals, opens no inspector, and the launcher lists neither", async () => {
+test("a change row reads the same in the waiting list and Approvals, opens no inspector, and the launcher lists neither", async () => {
   const api = createFakeDecisionLoopApi();
   const decisions = fakeChangeInbox(api, [LINK_ITEM, UPKEEP_ITEM]);
   await mountVault(api, decisions);
   await settled();
 
-  // Needs you: both rows, each chipped "Vault change" regardless of its own kind.
-  const needs = within(screen.getByRole("region", { name: /^Needs you/ }));
-  const linkNeedRow = needs.getByText(LINK_ITEM.title).closest("button");
-  const upkeepNeedRow = needs.getByText(UPKEEP_ITEM.title).closest("button");
-  if (!linkNeedRow || !upkeepNeedRow) throw new Error("Needs you is missing a change row");
-  expect(within(linkNeedRow).getByText(`${LINK_ITEM.ref} · Vault change`)).toBeTruthy();
-  expect(within(upkeepNeedRow).getByText(`${UPKEEP_ITEM.ref} · Vault change`)).toBeTruthy();
+  // The left list's rows, each chipped "Vault change" regardless of its own kind.
+  const needRow = (title: string) =>
+    [...document.querySelectorAll('[data-group="needs"] .live-now-row[data-kind="proposal"]')].find(
+      (row) => row.querySelector(".live-now-title")?.textContent === title,
+    );
+  const linkNeedRow = needRow(LINK_ITEM.title);
+  const upkeepNeedRow = needRow(UPKEEP_ITEM.title);
+  if (!linkNeedRow || !upkeepNeedRow) throw new Error("the waiting list is missing a change row");
+  expect(linkNeedRow.textContent).toContain(`${LINK_ITEM.ref} · Vault change`);
+  expect(upkeepNeedRow.textContent).toContain(`${UPKEEP_ITEM.ref} · Vault change`);
 
-  // Clicking a Needs-you change row opens Approvals, never an inspector.
-  await click(linkNeedRow);
+  // Clicking a change row opens Approvals, never an inspector.
+  const openRow = linkNeedRow.querySelector("button");
+  if (!openRow) throw new Error("the change row has no button");
+  await click(openRow);
   expect(await screen.findByRole("dialog", { name: "Approvals" })).toBeTruthy();
   expect(screen.queryByRole("dialog", { name: LINK_ITEM.title })).toBeNull();
 
@@ -242,7 +250,7 @@ test("a change row reads the same in Needs you and Approvals, opens no inspector
 
   // The launcher is a separate surface fed by a separate endpoint: it lists no change item, by
   // title or by either kind's own label (wording.ts's CANDIDATE_LABELS), even while both rows
-  // above are live in Needs you and Approvals.
+  // above are live in the waiting list and Approvals.
   const launcher = await openLauncher();
   for (const text of [
     LINK_ITEM.title,
@@ -261,7 +269,7 @@ test("Approve opens a draft in the composer; Draft again opens it once more", as
   await mountVault(api, decisions);
   await settled();
 
-  const section = await openApprovals();
+  const section = await openSection();
   let row = section.querySelector(`[data-id="${LINK_ITEM.id}"]`);
   if (!(row instanceof HTMLElement)) throw new Error("the open row is missing");
   const approve = within(row).getByRole("button", { name: "Approve" }) as HTMLButtonElement;
@@ -321,7 +329,7 @@ test("Reject takes a reason; the row records it and drafts nothing", async () =>
   await mountVault(api, decisions);
   await settled();
 
-  const section = await openApprovals();
+  const section = await openSection();
   const row = section.querySelector(`[data-id="${UPKEEP_ITEM.id}"]`);
   if (!(row instanceof HTMLElement)) throw new Error("the open row is missing");
   const reject = within(row).getByRole("button", { name: "Reject" }) as HTMLButtonElement;

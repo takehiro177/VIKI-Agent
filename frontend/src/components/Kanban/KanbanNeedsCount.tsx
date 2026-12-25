@@ -86,7 +86,7 @@ export function KanbanNeedsCount({
       heal?.workspaceId === workspaceId ? heal : undefined,
     );
     const starts = cardsAwaitingStart(lanes, runs, awaitingStart, bots, workspaceId);
-    return cardNeeds(set, runs, state.waitingSince, starts);
+    return cardNeeds(set, runs, state.waitingSince, state.bodies, starts);
   }, [state, bots, workspaceId, asking, heal, awaitingStart]);
 
   const onNeedsRef = useRef(onNeeds);
