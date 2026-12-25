@@ -9,7 +9,7 @@ import {
   type MessagingState,
   type MessagingStatus,
 } from "../../../src/clients/messaging/messagingApi";
-import { appUrl, launchEdge, TEST_TOKEN } from "../../harness";
+import { appUrl, catchAnswer, launchEdge, TEST_TOKEN } from "../../harness";
 import { type Server, startServer } from "../../server";
 import { navigateSidebar } from "../../sidebar-navigation";
 
@@ -201,13 +201,14 @@ test("Messaging shows real unconfigured status, safe setup and existing Capabili
       "requestfinished",
       (request) => new URL(request.url()).pathname === "/api/v2/messaging",
     );
+    const answer = await catchAnswer(page, "GET", "/api/v2/messaging");
     await navigateSidebar(page, "Messaging");
     const response = await (await statusRead).response();
     if (!response) throw new Error("the Messaging status read has no response");
     expect(response.status()).toBe(200);
     expect(response.request().headers().authorization).toBe(`Bearer ${TEST_TOKEN}`);
     expect(response.headers()["cache-control"]).toBe("no-store");
-    expect(await response.json()).toEqual(status("not_configured"));
+    expect((await answer()).body).toEqual(status("not_configured"));
     const messaging = page.getByRole("region", { name: "Messaging", exact: true });
     await providerLogos(page);
     for (const name of ["Mattermost", "Slack", "Discord"]) {
