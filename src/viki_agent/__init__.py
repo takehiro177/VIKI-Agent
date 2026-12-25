@@ -1,1 +1,1 @@
-"""VIKI Agent: a local chat UI that drives the unmodified Claude Code CLI."""
+"""VIKI Agent: the Decision Engine for an autonomous software factory, run on your computer."""
