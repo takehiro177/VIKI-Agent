@@ -645,10 +645,10 @@ function applyToTurns(
         ) ?? turns
       );
     case "permission.denied":
-      return pushBlock(
-        turns,
-        notice(`permission.denied-${label}`, "denied", item.data.tool, item.data.reason),
-      );
+      return pushBlock(turns, {
+        ...notice(`permission.denied-${label}`, "denied", item.data.tool, item.data.reason),
+        judged: item.data.judged,
+      });
     case "hook":
       return pushBlock(turns, notice(`hook-${label}`, "hook", item.data.name, item.data.message));
     case "compacted":
