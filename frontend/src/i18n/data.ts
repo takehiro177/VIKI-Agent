@@ -65,7 +65,7 @@ export const catalog = defineCatalog({
     "data.locations.empty": "Nothing to show.",
     "data.locations.partial": "Partially measured",
     "data.location.database": "Database",
-    "data.location.backups": "Backups",
+    "data.location.backups": "Upgrade backups and recovery copies of the database and journal",
     "data.location.logs": "Logs",
     "data.location.edge_profile": "Browser profile",
     "data.location.scratch": "Scratch folder",
@@ -116,14 +116,16 @@ export const catalog = defineCatalog({
     "data.import.action.unknown_key": "Unknown setting",
     "data.import.action.invalid_value": "Invalid value",
     "data.import.action.conflict": "Conflict",
+    "data.import.safety": "This changes a safety setting. Check the new value before you apply it.",
     "data.import.current": "Current",
     "data.import.incoming": "Incoming",
 
-    "data.reset.category.settings": "Resets the app's settings to defaults.",
+    "data.reset.category.settings":
+      "Removes saved model connections and their API keys. Keeps permission modes, Never send rules, the send level, hidden previews, Decision permissions and limits, and paused routines. Bot task limits, automatic learning and project choices, the vaults where Bots ask first, and disabled MCP servers also stay as they are. Resets other settings to their defaults.",
     "data.reset.category.drafts":
       "Deletes this vault's drafts (the vault is not changed). Images attached only to these drafts are deleted within a day.",
     "data.reset.category.commands":
-      "Deletes this vault's copy of the send history, apart from any turn still on its way. Sent images lose their original names at once, and VIKI's own local copies go within a day; Claude Code keeps its own conversation record and temporary copies. Export the conversations you want to keep first.",
+      "Deletes this vault's copy of the send history, apart from any turn still on its way. This removes the affected Bot thread groupings and releases their Bot worktrees, even with cleanup off. Sent images lose their original names at once, and VIKI's own local copies go within a day. Claude Code keeps its own conversation record and temporary copies. Export the conversations you want to keep first.",
     "data.reset.category.scratch": "Empties the shared temporary folder.",
     "data.reset.category.approvals":
       "Deletes this vault's recorded permission answers, apart from the ones this launch recorded — reopen VIKI Agent and run this again to clear those too.",

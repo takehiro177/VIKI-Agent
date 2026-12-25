@@ -856,6 +856,31 @@ test("an ordinary vault keeps its own AGENTS.md editor button and leaves the rul
   expect(onDraft.mock.calls[0]?.[0]).not.toContain("### `AGENTS.md`");
 });
 
+test("opening an update with an unsaved draft keeps the text and explains how to try again", async () => {
+  const api = editApi();
+  const starterPlan = vi.fn(async () =>
+    starterPlanFixture({ agents: { proposal: "# Updated AGENTS", sha256: SHA_READ } }),
+  );
+  render(
+    <PersonaPage
+      api={api}
+      vault={workspaceFixture(ORDINARY)}
+      starterPlan={starterPlan}
+      onDraft={vi.fn()}
+      onBack={vi.fn()}
+    />,
+  );
+  fireEvent.change(await editor("AGENTS.md"), { target: { value: "my unsaved draft" } });
+  fireEvent.click(
+    await screen.findByRole("button", { name: settingsCatalog.en["settings.starter.open_agents"] }),
+  );
+  expect((await editor("AGENTS.md")).value).toBe("my unsaved draft");
+  expect(
+    screen.getByText(settingsCatalog.en["settings.persona.editor.proposal_dirty"]),
+  ).toBeTruthy();
+  expect(screen.queryByText(/now shows the update/)).toBeNull();
+});
+
 test("the Open AGENTS.md button loads the Starter update's proposal into the editor", async () => {
   const api = editApi();
   const starterPlan = vi.fn(async () =>

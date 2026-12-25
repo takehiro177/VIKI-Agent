@@ -87,6 +87,8 @@ export interface VoicePackFallback {
 
 export interface VoicePackStatus {
   state: PackState;
+  /** During an add-on download, the existing pack can still speak. */
+  installed?: boolean;
   reason: PackReason | null;
   error: string | null;
   progress: VoicePackProgress | null;
@@ -112,10 +114,14 @@ const ACT_TIMEOUT_MS: Partial<Record<PackAction, number>> = {
   remove: 120_000,
 };
 
-/** True once the pack has a server worth talking to (even a failed one), vs. not yet reached that
- * point (`unchecked`...`installing`) or torn back down (`install_failed`, `removing`). */
-export function installedState(state: PackState): boolean {
+/** An add-on install leaves an existing pack in place, unlike the initial download. */
+export function installedState(state: PackState, installed?: boolean): boolean {
+  if (state === "installing") return installed === true;
   return state === "stopped" || state === "starting" || state === "ready" || state === "failed";
+}
+
+export function packFilesInstalled(status: VoicePackStatus): boolean {
+  return installedState(status.state, status.installed);
 }
 
 export class VoicePackError extends Error {
@@ -211,9 +217,11 @@ function parseFallbacks(value: unknown): VoicePackFallback[] {
 }
 
 function parseStatus(answer: Record<string, unknown>): VoicePackStatus {
+  const hasInstalled = answer.state === "installing" && "installed" in answer;
   if (
     !exactKeys(answer, [
       "state",
+      ...(hasInstalled ? ["installed"] : []),
       "reason",
       "error",
       "progress",
@@ -227,6 +235,7 @@ function parseStatus(answer: Record<string, unknown>): VoicePackStatus {
       "fallbacks",
     ]) ||
     !STATES.includes(answer.state as PackState) ||
+    (hasInstalled && typeof answer.installed !== "boolean") ||
     !(answer.reason === null || REASONS.includes(answer.reason as PackReason)) ||
     !(answer.error === null || str(answer.error)) ||
     !int(answer.download_bytes) ||
@@ -238,6 +247,7 @@ function parseStatus(answer: Record<string, unknown>): VoicePackStatus {
     throw unavailable();
   return {
     state: answer.state as PackState,
+    ...(hasInstalled ? { installed: answer.installed === true } : {}),
     reason: answer.reason as PackReason | null,
     error: answer.error as string | null,
     progress: parseProgress(answer.progress),

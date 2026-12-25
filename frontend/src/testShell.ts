@@ -413,6 +413,7 @@ export function importPreviewFixture(overrides: Partial<ImportPreview> = {}): Im
         current: "comfortable",
         incoming: "compact",
         action: "apply",
+        safety: false,
       },
     ],
     workspaces: [],
@@ -630,7 +631,7 @@ export function fakeShellApi(overrides: Partial<FakeShellData> = {}): FakeShellA
     },
     async policy(workspaceId) {
       record("policy", workspaceId);
-      return data.inspection;
+      return { ...data.inspection, workspace_id: workspaceId };
     },
     async setPolicy(
       commandId,
@@ -638,8 +639,17 @@ export function fakeShellApi(overrides: Partial<FakeShellData> = {}): FakeShellA
       expectedPolicyRevision,
       policy: PolicyKind,
       acknowledged,
+      ...digest
     ) {
-      record("setPolicy", commandId, workspaceId, expectedPolicyRevision, policy, acknowledged);
+      record(
+        "setPolicy",
+        commandId,
+        workspaceId,
+        expectedPolicyRevision,
+        policy,
+        acknowledged,
+        ...digest,
+      );
       data.inspection = { ...data.inspection, policy, policy_revision: expectedPolicyRevision + 1 };
       const noteWrite =
         data.workspace.kind === "vault" &&
@@ -725,8 +735,7 @@ export function deferredShellApi(): DeferredShellApi {
     folderPickerStatus: () => defer("folderPickerStatus"),
     pickFolders: (multiple, title) => defer("pickFolders", multiple, title),
     policy: (workspaceId) => defer("policy", workspaceId),
-    setPolicy: (commandId, workspaceId, expectedPolicyRevision, policy, acknowledged) =>
-      defer("setPolicy", commandId, workspaceId, expectedPolicyRevision, policy, acknowledged),
+    setPolicy: (...args) => defer("setPolicy", ...args),
     dataLocations: () => defer("dataLocations"),
     exportPreview: (kind, include) => defer("exportPreview", kind, include),
     exportWrite: (commandId, previewId, destination) =>

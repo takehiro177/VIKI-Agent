@@ -63,6 +63,8 @@ export interface CaptureHandle {
   stop(): Promise<void>;
 } // flushes the last batch (<= 200 ms), then stops tracks, closes the context
 export interface CaptureOptions {
+  /** Cancel startup. Once connected, stop() owns the final audio flush. */
+  signal?: AbortSignal;
   deviceId: string | null;
   workletUrl: string;
   onAudio(chunk: ArrayBuffer): void;

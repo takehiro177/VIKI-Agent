@@ -11,16 +11,15 @@ pages travel outside it (`HistoryPage`).
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass, field
-from typing import Any, ClassVar, Literal, get_args
+from typing import Any, ClassVar, Literal
 
 from viki_agent.conversations.artifacts import ArtifactResult, ArtifactStart
+from viki_agent.drivers.provider import AgentProvider
 from viki_agent.turn_input import Attachment
 
 VERSION = 2
 
 TurnStatus = Literal["success", "cancelled", "error"]
-AgentProvider = Literal["claude", "codex"]
-CHAT_AGENTS: tuple[AgentProvider, ...] = get_args(AgentProvider)
 # A Bot-owned session's part: the Bot's own chat, a chat opened with it, or anything else it owns.
 BotRole = Literal["main", "chat", "run"]
 ErrorCode = Literal[

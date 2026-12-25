@@ -61,6 +61,9 @@ export const catalog = defineCatalog({
     "kanban.needs.title": "Needs you",
     "kanban.needs.title_count": "Needs you · {count}",
     "kanban.needs.summary": "{blocked} blocked · {review} to review",
+    "kanban.needs.waiting_start": "{count} waiting for Start",
+    "kanban.needs.review_unapproved":
+      "To let Bots work on this card, change its status to To do and choose Start.",
     "kanban.needs.summary_stopped": "{blocked} blocked · {review} to review · {stopped} stopped",
     "kanban.needs.summary_asking":
       "{asking} waiting in a chat · {blocked} blocked · {review} to review",
@@ -246,6 +249,8 @@ export const catalog = defineCatalog({
     "kanban.refusal.card_seat":
       "This card's code stays with the Bot whose worktree it uses, so it waits for your Start.",
     "kanban.refusal.auto_budget": "This card has started 8 times, so it waits for your Start.",
+    "kanban.refusal.auto_unapproved":
+      "This card needs your first Start before a Bot can work on it automatically.",
     "kanban.refusal.retry_early": "This card's run ended less than a minute ago.",
     "kanban.refusal.retry_used": "This card was already tried again once.",
     "kanban.refusal.ops_busy": "Ops is already working on a card.",

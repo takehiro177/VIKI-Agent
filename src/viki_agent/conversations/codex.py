@@ -34,6 +34,9 @@ from viki_agent.storage import CodexSessionRow
 
 _LIST_LIMIT = 100
 _LIST_DEADLINE_S = 5.0
+_LIST_MAX_PAGES = 41  # Up to 4,096 bindings.
+_LIST_TOTAL_S = 30.0
+HISTORY_WAIT_S = 20.0
 _TURN_LIMIT = 20
 _CURSOR_LIMIT = 256
 _PAGE_DEADLINE_S = 30.0
@@ -293,6 +296,7 @@ class CodexConversations:
     def __init__(self, cwd: Path) -> None:
         self._cwd = cwd
         self._listing = asyncio.Lock()
+        self._list_rpc: CodexRPC | None = None
         self._listed: dict[str, SessionRow] = {}
         self._history = asyncio.Lock()
         self._connection = _HistoryConnection(cwd)  # Used only under the history lock.
@@ -301,25 +305,35 @@ class CodexConversations:
         self._cursors: OrderedDict[str, tuple[str, str, str]] = OrderedDict()
 
     async def _read(self, method: str, params: dict[str, Any]) -> dict[str, Any] | None:
-        """History reads share the page's process and raise; other reads are one-shot."""
+        """History reads share the page's process and raise. One process serves all title pages
+        while the listing lock is held; other reads are one-shot."""
         if method in _HISTORY_METHODS:
             return await self._connection.call(method, params)
-        exe = find_cli()
-        if exe is None:
-            return None
-        rpc = CodexRPC(exe, self._cwd, home=self._cwd / "codex")
+        listing = method == "thread/list"
+        rpc = self._list_rpc if listing else None
+        opening = rpc is None
+        if rpc is None:
+            exe = find_cli()
+            if exe is None:
+                return None
+            rpc = CodexRPC(exe, self._cwd, home=self._cwd / "codex")
+            if listing:
+                self._list_rpc = rpc
         try:
-            await asyncio.to_thread(protection.require_private_directory, self._cwd)
+            if opening:
+                await asyncio.to_thread(protection.require_private_directory, self._cwd)
             # Bound startup and lookup together for optional titles and skill previews.
             # Leave shutdown outside the timer.
             deadline = _LIST_DEADLINE_S if method in ("thread/list", "skills/list") else None
             async with asyncio.timeout(deadline):
-                await rpc.open()
+                if opening:
+                    await rpc.open()
                 return await rpc.call(method, params)
         except CodexRPCError, OSError, ValueError, protection.ProtectionError:
             return None
         finally:
-            await rpc.close()
+            if not listing:
+                await rpc.close()
 
     async def preview_skills(self, cwd: Path) -> dict[str, object] | None:
         """Ask about the selected folder without opening or resuming a thread."""
@@ -331,58 +345,71 @@ class CodexConversations:
         except TypeError, ValueError:
             return None
 
-    async def listing(self, bindings: list[CodexSessionRow]) -> list[SessionRow]:
-        """The durable bindings keep chats reachable even when native metadata is unavailable."""
-        if not bindings:
-            return []
-        native: dict[str, dict[str, Any]] = {}
-        # Overlapping window refreshes share the in-flight lookup. The newest request
-        # wins in the UI, so returning placeholders to it would discard a good result.
-        refresh = not self._listing.locked()
-        async with self._listing:
-            if refresh:
-                # Only the saved bindings admit threads from these native client kinds.
-                result = await self._read(
-                    "thread/list",
-                    {
-                        "limit": _LIST_LIMIT,
-                        "sortKey": "updated_at",
-                        "sourceKinds": ["appServer", "cli", "vscode"],
-                    },
-                )
-                data = None if result is None else result.get("data")
-                if isinstance(data, list):
-                    admitted = {row["thread_id"] for row in bindings}
+    async def _titles(self, bindings: list[CodexSessionRow]) -> dict[str, SessionRow]:
+        pending = {row["thread_id"]: row for row in bindings if row["thread_id"] is not None}
+        found: dict[str, SessionRow] = {}
+        params: dict[str, Any] = {
+            "limit": _LIST_LIMIT,
+            "sortKey": "updated_at",
+            "sourceKinds": ["appServer", "cli", "vscode"],
+        }
+        try:
+            async with asyncio.timeout(_LIST_TOTAL_S):
+                for _ in range(_LIST_MAX_PAGES):
+                    if not pending:
+                        break
+                    result = await self._read("thread/list", params)
+                    if result is None or not isinstance(data := result.get("data"), list):
+                        break
                     for item in data[:_LIST_LIMIT]:
                         if (
                             isinstance(item, dict)
                             and isinstance(key := item.get("id"), str)
-                            and key in admitted
+                            and (row := pending.pop(key, None)) is not None
                         ):
-                            native[key] = item
-        rows: list[SessionRow] = []
-        for row in bindings:
-            key = row["thread_id"] or ""
-            thread = native.get(key, {})
-            preview = _preview(thread.get("preview"))
-            name = _one_line(thread.get("name"))
-            previous = self._listed.get(key)
-            if not (name or preview) and previous and previous.session_id == row["session_id"]:
-                rows.append(previous)
-                continue
-            title = preview if len(preview) <= TITLE_LEN else preview[: TITLE_LEN - 1] + "…"
-            rows.append(
-                SessionRow(
-                    session_id=row["session_id"],
-                    title=name or title or "Codex chat",
-                    first_prompt=preview,
-                    entrypoint="viki-agent",
-                    modified=_iso(thread.get("updatedAt"), row["created_at"]),
-                    cli_version=_one_line(thread.get("cliVersion")),
-                    other=False,
-                    provider="codex",
-                )
-            )
+                            found[key] = self._display_row(row, item)
+                    cursor = result.get("nextCursor")
+                    if not isinstance(cursor, str) or not cursor or cursor == params.get("cursor"):
+                        break
+                    params = {**params, "cursor": cursor}
+        except TimeoutError:
+            pass  # Keep the pages already read.
+        finally:
+            if self._list_rpc is not None:
+                rpc, self._list_rpc = self._list_rpc, None
+                await rpc.close()
+        return found
+
+    def _display_row(self, row: CodexSessionRow, thread: dict[str, Any]) -> SessionRow:
+        preview = _preview(thread.get("preview"))
+        name = _one_line(thread.get("name"))
+        previous = self._listed.get(row["thread_id"] or "")
+        if not (name or preview) and previous and previous.session_id == row["session_id"]:
+            return previous
+        title = preview if len(preview) <= TITLE_LEN else preview[: TITLE_LEN - 1] + "…"
+        return SessionRow(
+            session_id=row["session_id"],
+            title=name or title or "Codex chat",
+            first_prompt=preview,
+            entrypoint="viki-agent",
+            modified=_iso(thread.get("updatedAt"), row["created_at"]),
+            cli_version=_one_line(thread.get("cliVersion")),
+            other=False,
+            provider="codex",
+        )
+
+    async def listing(self, bindings: list[CodexSessionRow]) -> list[SessionRow]:
+        """The durable bindings keep chats reachable even when native metadata is unavailable."""
+        if not bindings:
+            return []
+        # Overlapping window refreshes share the in-flight lookup. The newest request
+        # wins in the UI, so returning placeholders to it would discard a good result.
+        refresh = not self._listing.locked()
+        async with self._listing:
+            native = await self._titles(bindings) if refresh else {}
+        rows = [
+            native.get(row["thread_id"] or "") or self._display_row(row, {}) for row in bindings
+        ]
         # Keep only the last display rows for current bindings in this process.
         self._listed = {
             binding["thread_id"]: listed
@@ -407,11 +434,14 @@ class CodexConversations:
             if saved is None or saved[:2] != (thread, generation):
                 return self._failed("stale_cursor")
             cursor = saved[2]
-        if self._history.locked():
+        try:
+            async with asyncio.timeout(HISTORY_WAIT_S):
+                await self._history.acquire()
+        except TimeoutError:
             return HistoryPage([], None, "busy")
-        cutoff = datetime.fromisoformat(until).timestamp() if until is not None else None
         reading = _Reading(cursor)
-        async with self._history:
+        try:
+            cutoff = datetime.fromisoformat(until).timestamp() if until is not None else None
             try:
                 # Leave shutdown outside the timer.
                 async with asyncio.timeout(_PAGE_DEADLINE_S) as timer:
@@ -430,6 +460,8 @@ class CodexConversations:
                 return self._failed("protocol")
             finally:
                 await self._connection.close()
+        finally:
+            self._history.release()
         if reading.empty:
             # The server decides whether this chat should have had a record.
             return HistoryPage([], None, "missing")

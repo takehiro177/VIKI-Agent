@@ -54,6 +54,11 @@ _STATUS = {
     "denied_location": 403,
     "protected_overlap": 403,
     "protected_root": 403,
+    "protected_unresolved": 403,
+    "protected_moved": 403,
+    "protected_recreated": 409,
+    "stale_inspection": 409,
+    "project_busy": 409,
     "unknown_workspace": 404,
     "destination_not_empty": 409,
     "overlaps_registration": 409,
@@ -311,7 +316,7 @@ def workspace_routes(
             )
             return await run(lambda: _create(raw))
         if path.endswith("/open"):
-            raw = await body(request, {"command_id", "path"}, set())
+            raw = await body(request, {"command_id", "path"}, {"confirm_recreated"})
             return await run(lambda: _open(raw))
         if path.endswith("/workspaces/code"):
             raw = await body(request, {"command_id", "path"}, set())
@@ -323,7 +328,9 @@ def workspace_routes(
             raw = await body(request, {"command_id"}, set())
             return await run(lambda: _remove(raw, workspace_id))
         raw = await body(
-            request, {"command_id", "expected_policy_revision", "policy", "acknowledged"}, set()
+            request,
+            {"command_id", "expected_policy_revision", "policy", "acknowledged"},
+            {"inspection_digest"},
         )
         return await run(lambda: _set_policy(raw, workspace_id))
 
@@ -359,7 +366,7 @@ def workspace_routes(
     async def select_workspace(request: Request, raw: dict[str, Any], run: _Run) -> Response:
         restart = switch_vault
         if restart is None:
-            return await run(lambda: _select(raw))
+            return await run(lambda: _json(_select(raw)))
         # The launcher resolved the workspace before starting the window.
         active = workspaces.resolve_active()
         current = None if active.chat_only else active.workspace.workspace_id
@@ -391,8 +398,14 @@ def workspace_routes(
                     raw, changing=changing, before_commit=lambda: on_loop(check_selection)
                 )
                 if changing:
-                    on_loop(reopen)
-                return result
+                    try:
+                        on_loop(reopen)
+                    except _Refused:
+                        # The owner may have started a turn since we saved the selection.
+                        # The new vault will be used at the next launch.
+                        logger.warning("vault switch saved; restart pending")
+                        result["restart_required"] = True
+                return _json(result)
             finally:
                 selecting.release()
 
@@ -408,7 +421,7 @@ def workspace_routes(
         *,
         changing: bool = False,
         before_commit: Callable[[], None] | None = None,
-    ) -> Response:
+    ) -> dict[str, object]:
         command_id = _command_id(raw)
         target = raw["workspace_id"]
         if target is not None and not isinstance(target, str):
@@ -434,13 +447,11 @@ def workspace_routes(
         if changing and active.selected_id != target:
             raise WorkspaceError("stale_revision")
         capabilities = _capabilities_workspace_json(active, root_available=True)
-        return _json(
-            {
-                "selected_id": active.selected_id,
-                "active_id": active.workspace.workspace_id,
-                "restart_required": capabilities["restart_required"],
-            }
-        )
+        return {
+            "selected_id": active.selected_id,
+            "active_id": active.workspace.workspace_id,
+            "restart_required": capabilities["restart_required"],
+        }
 
     def _create(raw: dict[str, Any]) -> Response:
         command_id = _command_id(raw)
@@ -471,8 +482,11 @@ def workspace_routes(
 
     def _open(raw: dict[str, Any], kind: Literal["vault", "code"] = "vault") -> Response:
         command_id = _command_id(raw)
+        confirmed = raw.get("confirm_recreated", False)
+        if not isinstance(confirmed, bool):
+            raise _invalid_body()
         workspace, created = workspaces.register_existing(
-            command_id, _text(raw["path"], MAX_PATH_CHARS), kind=kind
+            command_id, _text(raw["path"], MAX_PATH_CHARS), kind=kind, confirm_recreated=confirmed
         )
         return _json(
             {
@@ -529,7 +543,14 @@ def workspace_routes(
         if policy not in ("ordinary", "existing_readonly", "protected"):
             raise _invalid_body()
         acknowledged = _acknowledged(raw["acknowledged"])
-        workspace = workspaces.set_policy(command_id, workspace_id, expected, policy, acknowledged)
+        digest = raw.get("inspection_digest")
+        if "inspection_digest" in raw and (
+            not isinstance(digest, str) or re.fullmatch(r"[0-9a-f]{64}", digest) is None
+        ):
+            raise _invalid_body()
+        workspace = workspaces.set_policy(
+            command_id, workspace_id, expected, policy, acknowledged, inspection_digest=digest
+        )
         return _json(
             {
                 "policy": workspace.policy,

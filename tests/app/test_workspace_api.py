@@ -1178,3 +1178,144 @@ def test_switch_respects_an_environment_override(tmp_path: Path) -> None:
     )
     assert _refusal(answer) == (409, "vault_override")
     assert pinned.selected_id() is None
+
+
+def test_switch_refused_after_commit_reports_the_saved_selection(tmp_path: Path) -> None:
+    # A turn starts between committing the selection and asking the window to reopen.
+    checks = iter((False, False, True))
+    reopened: list[bool] = []
+    app, service = app_at(
+        tmp_path,
+        switch_busy=lambda: next(checks, False),
+        switch_vault=lambda: reopened.append(True),
+    )
+    client = TestClient(app, base_url=BASE)
+    root = tmp_path / "other"
+    root.mkdir()
+    opened = client.post(
+        "/api/v2/vaults/open", headers=MUTATION, json={"command_id": COMMAND, "path": str(root)}
+    ).json()
+    target = opened["workspace"]["workspace_id"]
+    request = {
+        "command_id": OTHER_COMMAND,
+        "workspace_id": target,
+        "acknowledged": opened["inspection"]["acknowledgements_required"],
+    }
+    url = "/api/v2/workspaces/select"
+    answer = client.post(url, headers=MUTATION, json=request)
+    assert answer.status_code == 200
+    assert answer.json()["selected_id"] == service.selected_id() == target
+    assert answer.json()["restart_required"] is True
+    assert reopened == []
+    assert service_at(tmp_path).resolve_active().workspace.workspace_id == target
+    # The refused reopen must not hold the single switch reservation.
+    assert client.post(url, headers=MUTATION, json=request).status_code == 200
+    assert reopened == [True]
+
+
+def test_policy_change_checks_the_inspected_bytes(tmp_path: Path) -> None:
+    app, service = app_at(tmp_path)
+    client = TestClient(app, base_url=BASE)
+    repo = tmp_path / "project"
+    repo.mkdir()
+    note = repo / "CLAUDE.md"
+    note.write_text("One", encoding="utf-8")
+    opened = client.post(
+        "/api/v2/workspaces/code", headers=MUTATION, json={"command_id": COMMAND, "path": str(repo)}
+    ).json()
+    wid = opened["workspace"]["workspace_id"]
+    url = f"/api/v2/vaults/{wid}/policy"
+    inspection = client.get(url, headers=AUTH).json()
+    digest = inspection["digest"]
+    assert digest == opened["inspection"]["digest"]
+    request = {
+        "command_id": OTHER_COMMAND,
+        "expected_policy_revision": 1,
+        "policy": "ordinary",
+        "acknowledged": inspection["acknowledgements_required"],
+        "inspection_digest": digest,
+    }
+    for malformed in (None, 3, [], "A" * 64, "a" * 63, "g" * 64):
+        bad = client.patch(url, headers=MUTATION, json={**request, "inspection_digest": malformed})
+        assert bad.status_code == 400 and bad.json()["error"]["code"] == "invalid_body"
+    note.write_text("Two", encoding="utf-8")
+    stale = client.patch(url, headers=MUTATION, json=request)
+    assert stale.status_code == 409
+    assert stale.json()["error"]["code"] == "stale_inspection"
+    assert service.get(wid, kind="code").policy == "existing_readonly"
+    request["inspection_digest"] = client.get(url, headers=AUTH).json()["digest"]
+    assert client.patch(url, headers=MUTATION, json=request).status_code == 200
+    assert service.get(wid, kind="code").policy == "ordinary"
+
+
+@pytest.mark.parametrize(
+    ("code", "status"),
+    [
+        ("project_busy", 409),
+        ("protected_moved", 403),
+        ("protected_unresolved", 403),
+        ("protected_recreated", 409),
+        ("stale_inspection", 409),
+    ],
+)
+def test_workspace_refusals_preserve_status_and_message(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    code: str,
+    status: int,
+) -> None:
+    app, service = app_at(tmp_path)
+    client = TestClient(app, base_url=BASE)
+
+    def refuse(*args: Any, **kwargs: Any) -> None:
+        raise WorkspaceError(code, workspace_id=COMMAND)
+
+    monkeypatch.setattr(service, "register_existing", refuse)
+    response = client.post(
+        "/api/v2/vaults/open", headers=MUTATION, json={"command_id": COMMAND, "path": str(tmp_path)}
+    )
+    assert response.status_code == status
+    assert response.json()["error"] == {
+        "code": code,
+        "message": WorkspaceError(code).message,
+        "workspace_id": COMMAND,
+    }
+
+
+def test_confirm_recreated_is_an_explicit_vault_choice(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    app, service = app_at(tmp_path)
+    client = TestClient(app, base_url=BASE)
+    calls: list[bool] = []
+
+    def register(*args: Any, **kwargs: Any) -> None:
+        calls.append(kwargs["confirm_recreated"])
+        raise WorkspaceError("protected_moved")
+
+    monkeypatch.setattr(service, "register_existing", register)
+    request = {"command_id": COMMAND, "path": str(tmp_path)}
+    for value in (None, 1, "true", []):
+        assert (
+            client.post(
+                "/api/v2/vaults/open",
+                headers=MUTATION,
+                json={**request, "confirm_recreated": value},
+            ).status_code
+            == 400
+        )
+    assert (
+        client.post(
+            "/api/v2/workspaces/code", headers=MUTATION, json={**request, "confirm_recreated": True}
+        ).status_code
+        == 400
+    )
+    for body in (
+        request,
+        {**request, "confirm_recreated": False},
+        {**request, "confirm_recreated": True},
+    ):
+        answer = client.post("/api/v2/vaults/open", headers=MUTATION, json=body)
+        assert answer.status_code == 403
+    assert calls == [False, False, True]

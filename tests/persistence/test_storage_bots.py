@@ -13,7 +13,7 @@ from tests.persistence.test_storage import (
     _after_step_46,
     _after_step_48,
     _after_step_49,
-    _after_steps_50_to_55,
+    _after_steps_50_to_56,
     _downgrade_decision_loop,
 )
 from viki_agent import storage
@@ -115,9 +115,9 @@ def _insert(connection: sqlite3.Connection, table: str, row: dict[str, Any]) -> 
 
 def test_fresh_store_has_exact_metadata_only_bot_schema(tmp_path: Path) -> None:
     store = _store(tmp_path)
-    assert storage.SCHEMA_VERSION == 55 and storage.BOT_SCHEMA_STEP == 22
+    assert storage.SCHEMA_VERSION == 56 and storage.BOT_SCHEMA_STEP == 22
     with store._connection() as connection:
-        assert connection.execute("PRAGMA user_version").fetchone() == (55,)
+        assert connection.execute("PRAGMA user_version").fetchone() == (56,)
         for name, ddl in storage.BOT_SCHEMAS.items():
             assert connection.execute(
                 "SELECT sql FROM sqlite_schema WHERE name=?", (name,)
@@ -144,13 +144,13 @@ def test_upgrade_v21_keeps_state_and_backup(tmp_path: Path) -> None:
     store = _store(tmp_path)
     assert store.get(_SID) == {"mode": "plan", "effort": "max", "model": "preserved-v21-model"}
     with store._connection() as connection:
-        assert connection.execute("PRAGMA user_version").fetchone() == (55,)
+        assert connection.execute("PRAGMA user_version").fetchone() == (56,)
         # Step 24 also moves v21's jev_* rows (none here) into its six decision_* tables, and
         # step 25 adds the proposal table.
         assert _rows(connection) == {
             **{
                 name: rows
-                for name, rows in _after_steps_50_to_55(
+                for name, rows in _after_steps_50_to_56(
                     _after_step_49(_after_step_48(_after_step_46(before)))
                 ).items()
                 if name not in storage.JEV_SCHEMAS

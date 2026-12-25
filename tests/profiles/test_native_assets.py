@@ -928,3 +928,24 @@ def test_claude_user_root_reads_only_when_the_cli_would_read_it(tmp_path: Path) 
     file_path = tmp_path / "not-a-folder"
     file_path.write_text("x", encoding="utf-8")
     assert claude_user_root(file_path, config_dir_invalid=False) is None
+
+
+@pytest.mark.parametrize("read", [True, False])
+def test_a_policy_probe_during_a_scan_preserves_the_source(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, read: bool
+) -> None:
+    _write(tmp_path / ".claude/skills/one/SKILL.md", "---\nname: one\ndescription: d\n---\nbody\n")
+    inspector, owner = _inspector(tmp_path)
+    source = f"claude:workspace:{owner.workspace.workspace_id}"
+    original = owner.current_root
+
+    def probe(workspace: Workspace) -> CanonicalRoot | None:
+        result = original(workspace)
+        owner.workspace = dataclasses.replace(workspace, updated_at="2026-09-22T00:00:00.000Z")
+        return result
+
+    monkeypatch.setattr(owner, "current_root", probe)
+    if read:
+        assert inspector.read_skill(source, "one") is not None
+    else:
+        assert inspector.inspect(source).assets

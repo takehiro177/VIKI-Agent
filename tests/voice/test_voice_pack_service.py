@@ -8,11 +8,13 @@ import shutil
 import threading
 from pathlib import Path
 from typing import Any
+from unittest.mock import AsyncMock
 
 import pytest
 
+from tests.voice.test_voice_pack_install import FakeInstalled, PendingChild
 from viki_agent.voice import voice_pack
-from viki_agent.voice.voice_pack_install import PackRefused
+from viki_agent.voice.voice_pack_install import PackInstaller, PackRefused
 from viki_agent.voice.voice_pack_service import VoicePack
 from viki_agent.voice.voicebox_http import VoiceboxError
 
@@ -53,6 +55,7 @@ class FakeInstaller:
     async def status(self) -> dict[str, Any]:
         return {
             "state": self.state,
+            **({"installed": False} if self.state == "installing" else {}),
             "reason": self.reason,
             "error": self.error,
             "progress": self.progress,
@@ -264,6 +267,50 @@ async def test_two_concurrent_installs_spawn_once(tmp_path: Path) -> None:
 
 
 # --- speech, outside the action lock -------------------------------------------------------------
+
+
+async def test_speech_keeps_working_while_adding_a_voice(tmp_path: Path) -> None:
+    installed = FakeInstalled(True)
+    installer = PackInstaller(
+        tmp_path,
+        spawn=AsyncMock(return_value=PendingChild()),
+        is_installed=installed,
+        platform="win32",
+        machine="AMD64",
+    )
+    server = FakeServer([])
+    pack = VoicePack(tmp_path, installer, server)
+    try:
+        status = await pack.install()
+        assert status["state"] == "installing"
+        assert await pack.address() == server.addr
+        assert await pack.profile("ja", "Ono_Anna") == "profile-ja-Ono_Anna"
+        assert status["installed"] is True
+        installed.value = False
+        assert (await pack.status())["installed"] is False
+        with pytest.raises(VoiceboxError, match="voicebox_pack_missing"):
+            await pack.address()
+    finally:
+        await pack.close()
+
+
+async def test_repair_keeps_speech_stopped_while_the_child_replaces_files(tmp_path: Path) -> None:
+    installer = PackInstaller(
+        tmp_path,
+        spawn=AsyncMock(return_value=PendingChild()),
+        is_installed=FakeInstalled(True),
+        platform="win32",
+        machine="AMD64",
+    )
+    pack = VoicePack(tmp_path, installer, FakeServer([]))
+    try:
+        status = await pack.repair()
+        assert status["state"] == "installing"
+        assert status["installed"] is False
+        with pytest.raises(VoiceboxError, match="voicebox_pack_missing"):
+            await pack.address()
+    finally:
+        await pack.close()
 
 
 async def test_address_is_pack_missing_while_installing(tmp_path: Path) -> None:

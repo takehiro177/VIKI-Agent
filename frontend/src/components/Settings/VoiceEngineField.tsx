@@ -131,7 +131,7 @@ function failedSentence(code: string | null): string {
 
 /** The action error line's plain words for the voice-pack facade's own refusals (src/viki_agent/voice/voice_api.py);
  * any other code keeps the raw-code fallback. */
-function actionErrorSentence(code: string): string {
+export function actionErrorSentence(code: string): string {
   if (code === "pack_busy")
     return "Natural voices are busy with another change. Try again in a moment.";
   if (code === "pack_unsupported") return "This PC can't run natural voices.";

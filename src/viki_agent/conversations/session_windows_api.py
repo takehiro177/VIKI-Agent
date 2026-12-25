@@ -16,7 +16,7 @@ from starlette.routing import Route
 from viki_agent.api_json import failure, json_response, unique_object
 from viki_agent.protection import ProtectionError
 from viki_agent.storage import StateError
-from viki_agent.window import WindowManager
+from viki_agent.window import MAX_WINDOWS, WindowManager
 
 MAX_WINDOW_REQUESTS = 2
 MAX_BODY_BYTES = 1024
@@ -60,12 +60,12 @@ def session_window_routes(
             if not await available(session_id):
                 return failure("unavailable_target", "This conversation is unavailable.", 404)
             async with windows.admission_lock:
-                if windows.admitted_count >= 8:
+                if windows.admitted_count >= MAX_WINDOWS:
                     return failure(
                         "window_limit", "Close an app window before opening another.", 429
                     )
             if not await windows.open(session_id):
-                if windows.admitted_count >= 8:
+                if windows.admitted_count >= MAX_WINDOWS:
                     return failure(
                         "window_limit", "Close an app window before opening another.", 429
                     )

@@ -18,19 +18,22 @@ from __future__ import annotations
 
 import sqlite3
 import uuid
+from pathlib import PurePosixPath
 from typing import Any
 
 from viki_agent.automation.kanban import KANBAN_FOLDER, card_key
-from viki_agent.automation.routines import card_nameable
+from viki_agent.automation.routines import RoutineError, card_nameable, frozen_revision
 from viki_agent.messaging import bot_episodes
 from viki_agent.profiles.service import ProfileError
 from viki_agent.profiles.service import _id as profile_id
+from viki_agent.vaults.vault import NOTE_SUFFIXES
 
-# At most this many card_runs rows per workspace (`prune`, oldest ended rows first; live rows and
-# the task, check and fix rows of a card with a Bot copy not yet `former` may hold it above) and
-# this many distinct cards in one Bot's `rows_for_bot` (its newest run per card, newest first).
+# The workspace target excludes no rows from the count. Live runs and the history needed for
+# card starts and Bot copies may hold it above the target (`prune`).
 MAX_CARD_RUNS = 256
-MAX_BOT_ROWS = 16
+MAX_FIXES = 2  # fix runs on one card across every review key
+MAX_CARD_STARTS = 8  # task runs one card may have for an automatic keyed start (`auto_budget`)
+MAX_BOT_ROWS = 16  # distinct cards in one Bot's `rows_for_bot`, newest first
 # The kinds of run the app itself starts on a card; `thread` rows are an owner's own chat.
 GUARDED_KINDS = ("task", "check", "fix", "routine")
 
@@ -55,14 +58,14 @@ def _id(value: object) -> str:
 
 
 def card_ref(ref: object) -> str:
-    """`ref` as a Kanban card path: one level under `kanban/`, ending in `.md`, nameable in a
+    """`ref` as a Kanban card path: a Markdown note one level under `kanban/`, nameable in a
     run's first message (`card_nameable`: at most 200 code points, no invisible character)."""
     if (
         not isinstance(ref, str)
-        or not ref.endswith(".md")
         or not card_nameable(ref)
         or ref.count("/") != 1
         or ref.split("/")[0] != KANBAN_FOLDER
+        or PurePosixPath(ref).suffix.casefold() not in NOTE_SUFFIXES
     ):
         raise CardRunError("invalid_input")
     return ref
@@ -74,6 +77,28 @@ def _live_holder(connection: sqlite3.Connection, workspace_id: str, key: str) ->
         "WHERE workspace_id=? AND card_key=? AND state='live'",
         (workspace_id, key),
     ).fetchone()
+
+
+def routine_holds(
+    connection: sqlite3.Connection, workspace_id: str, key: str, *, own_session: str | None = None
+) -> bool:
+    """A card-bound routine holds its card from claim, before its first turn binds a live row.
+    Only the routine itself can bind or reopen against its own reservation."""
+    rows = connection.execute(
+        "SELECT o.routine_id,o.revision,a.session_id FROM task_attempts a "
+        "JOIN routine_occurrences o ON o.occurrence_id=a.origin_id "
+        "WHERE a.state<>'done' AND o.kind<>'manual' AND o.request_hash=?",
+        (key,),
+    )
+    for routine_id, revision, session_id in rows:
+        if session_id == own_session:
+            continue
+        try:
+            if frozen_revision(connection, routine_id, revision)["workspace_id"] == workspace_id:
+                return True
+        except RoutineError:
+            return True  # the key matches and we cannot rule out this workspace
+    return False
 
 
 def bind_run(
@@ -160,6 +185,8 @@ def bind_run(
             return existing["run_id"], True
         raise CardRunError("card_held")
 
+    if routine_holds(connection, workspace_id, key):
+        raise CardRunError("card_held")
     live = _live_holder(connection, workspace_id, key)
     if live is not None:
         if kind == "thread" and live["kind"] == "thread" and live["thread_id"] == thread_id:
@@ -192,11 +219,29 @@ def bind_run(
     return run_id, False
 
 
+def end_removed_bot(connection: sqlite3.Connection, bot_id: str, now: str) -> None:
+    """End the Bot's live cards. Forget its episodes except a card's final owner Stop."""
+    connection.execute(
+        "UPDATE card_runs SET state='ended',ended_at=? WHERE bot_id=? AND state='live'",
+        (now, bot_id),
+    )
+    # Rank before filtering so an old Stop cannot outlive a later successful turn.
+    connection.execute(
+        "WITH turns AS (SELECT e.episode_id,e.status,row_number() OVER ("
+        "PARTITION BY e.session_id ORDER BY e.finished_at DESC,e.episode_id DESC) AS recency "
+        "FROM bot_episodes e JOIN card_runs r ON r.session_id=e.session_id "
+        "WHERE e.bot_id=?1 AND r.bot_id=?1 AND r.kind<>'thread') "
+        "DELETE FROM bot_episodes WHERE bot_id=?1 AND episode_id NOT IN ("
+        "SELECT episode_id FROM turns WHERE recency=1 AND status='cancelled')",
+        (bot_id,),
+    )
+
+
 def prune(connection: sqlite3.Connection, workspace_id: str) -> None:
-    """Delete `workspace_id`'s oldest ended rows until it holds at most `MAX_CARD_RUNS`: its
-    ended thread, task and routine rows before its ended check and fix rows, oldest first within
-    each; a live row is never deleted, nor a task, check or fix row of a card that has a Bot copy
-    not yet `former`, nor the newest task row of a card with no `worktree_cards` link at all."""
+    """Trim the workspace toward `MAX_CARD_RUNS`, oldest ended rows first, checks and fixes
+    last. Keep live rows and all task, check and fix rows for a Bot copy not yet `former`.
+    For a card with no `worktree_cards` link, keep the newest `MAX_CARD_STARTS` ended tasks
+    and `MAX_FIXES` ended fixes, plus the newest ended routine and check."""
     connection.row_factory = sqlite3.Row
     (count,) = connection.execute(
         "SELECT count(*) FROM card_runs WHERE workspace_id=?", (workspace_id,)
@@ -207,28 +252,29 @@ def prune(connection: sqlite3.Connection, workspace_id: str) -> None:
     # A card's task, check and fix rows say which sessions reach its Bot copy and which earlier
     # sessions its spawn refuses (`BotCode.card_of`): deleting one would launch such a session
     # outside the card's tree, its transcript naming that tree. They are kept while the card has
-    # a copy not yet `former` (one per card, its worktree counted against the worktree cap until
-    # removed), so besides live rows only the rows of cards with such a copy can hold the
-    # workspace past the cap, and they become prunable once that copy settles `former`.
-    # A vault card has no `worktree_cards` link, so its newest task row is the only record that it
-    # ever started (`CardLine._require_first_start`): deleting it would let a stopped card start by
-    # itself again. Newest is the later `started_at`, then the larger `run_id`, among the ended
-    # rows only: a newer live claim can be deleted by `unclaim`, so it does not free the older
-    # row. Older ended task rows and the card's other kinds stay prunable.
+    # a copy not yet `former`. For a vault card, `CardLine._require_start` counts tasks and
+    # `_require_first_start` counts any non-thread run. Rank ended rows only because a newer
+    # live claim can still be given back by `unclaim`.
     doomed = connection.execute(
-        "SELECT r.run_id FROM card_runs r WHERE r.workspace_id=? AND r.state='ended' "
-        "AND NOT (r.kind IN ('task','check','fix') AND r.card_key IN (SELECT l.card_key "
+        "WITH ended AS (SELECT run_id,bot_id,session_id,card_key,kind,ended_at, "
+        "row_number() OVER (PARTITION BY card_key,kind ORDER BY started_at DESC,run_id DESC) "
+        "AS recency FROM card_runs WHERE workspace_id=? AND state='ended') "
+        "SELECT r.run_id,r.bot_id,r.session_id FROM ended r "
+        "WHERE NOT (r.kind IN ('task','check','fix') AND r.card_key IN (SELECT l.card_key "
         "FROM worktree_cards l JOIN bot_code_copies c ON c.worktree_id=l.worktree_id "
         "WHERE l.vault_id=? AND c.state<>'former')) "
-        "AND NOT (r.kind='task' AND NOT EXISTS (SELECT 1 FROM worktree_cards k "
-        "WHERE k.vault_id=r.workspace_id AND k.card_key=r.card_key) "
-        "AND NOT EXISTS (SELECT 1 FROM card_runs n WHERE n.workspace_id=r.workspace_id "
-        "AND n.card_key=r.card_key AND n.kind='task' AND n.state='ended' "
-        "AND (n.started_at>r.started_at "
-        "OR (n.started_at=r.started_at AND n.run_id>r.run_id)))) "
+        "AND (r.kind='thread' OR r.recency > CASE r.kind "
+        "WHEN 'task' THEN ? WHEN 'fix' THEN ? ELSE 1 END "
+        "OR r.card_key IN (SELECT card_key FROM worktree_cards WHERE vault_id=?)) "
         "ORDER BY r.kind IN ('check','fix'),r.ended_at,r.run_id LIMIT ?",
-        (workspace_id, workspace_id, excess),
+        (workspace_id, workspace_id, MAX_CARD_STARTS, MAX_FIXES, workspace_id, excess),
     ).fetchall()
+    # A removed Bot's Stop belongs to the retained run. Active Bots keep their learning history.
+    connection.executemany(
+        "DELETE FROM bot_episodes WHERE bot_id=?1 AND session_id=?2 "
+        "AND NOT EXISTS (SELECT 1 FROM bots WHERE bot_id=?1)",
+        [(row["bot_id"], row["session_id"]) for row in doomed],
+    )
     connection.executemany(
         "DELETE FROM card_runs WHERE run_id=?", [(row["run_id"],) for row in doomed]
     )
@@ -268,7 +314,9 @@ def bind_routine(
             return existing["run_id"]
         raise CardRunError("card_held")
 
-    if _live_holder(connection, workspace_id, key) is not None:
+    if _live_holder(connection, workspace_id, key) is not None or routine_holds(
+        connection, workspace_id, key, own_session=session_id
+    ):
         raise CardRunError("card_held")
 
     run_id = str(uuid.uuid4())
@@ -313,7 +361,8 @@ def set_live(connection: sqlite3.Connection, run_id: str, live: bool, now: str) 
     holds the same card; an unknown `run_id` is also False."""
     connection.row_factory = sqlite3.Row
     row = connection.execute(
-        "SELECT workspace_id,card_key,state FROM card_runs WHERE run_id=?", (run_id,)
+        "SELECT workspace_id,card_key,state,kind,session_id FROM card_runs WHERE run_id=?",
+        (run_id,),
     ).fetchone()
     if row is None:
         return False
@@ -329,7 +378,12 @@ def set_live(connection: sqlite3.Connection, run_id: str, live: bool, now: str) 
         )
     if row["state"] == "live":
         return True
-    if _live_holder(connection, row["workspace_id"], row["card_key"]) is not None:
+    if _live_holder(connection, row["workspace_id"], row["card_key"]) is not None or routine_holds(
+        connection,
+        row["workspace_id"],
+        row["card_key"],
+        own_session=row["session_id"] if row["kind"] == "routine" else None,
+    ):
         return False
     return (
         connection.execute(

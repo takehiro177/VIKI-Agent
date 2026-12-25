@@ -12,7 +12,7 @@ from typing import Any
 
 import pytest
 
-from tests.persistence.test_storage import _SCOPE, _STAMP, OTHER, SID
+from tests.persistence.test_storage import _SCOPE, _STAMP, OTHER, SID, _upgrade_stopping_at
 from tests.persistence.test_storage_schema46 import _id
 from tests.persistence.test_storage_schema50 import _every_row, _read
 from tests.persistence.test_storage_schema51 import _ITEM
@@ -94,12 +94,12 @@ def _row(**changes: Any) -> tuple[Any, ...]:
 
 
 def _v54_store(tmp_path: Path) -> Path:
-    """A populated v54 store as that build left it: a current store without decision_saved_actions,
-    holding an action's item row, its version set back to 54."""
+    """A populated v54 store with an action's item row and no later tables."""
     state = AppState(tmp_path / "state.json", Prefs())
     state.store.create_codex_session(SID, _SCOPE, "gpt-example", _STAMP, effort="high")
     state.store.bind_codex_thread(SID, OTHER)
     with contextlib.closing(sqlite3.connect(state.database_path)) as connection:
+        connection.execute("DROP TABLE card_approvals")
         connection.execute("DROP TABLE decision_saved_actions")
         # The old write identity is still stored, though the current API no longer sets it.
         connection.execute(
@@ -125,8 +125,8 @@ def _v54_store(tmp_path: Path) -> Path:
     return state.database_path
 
 
-def test_fresh_store_is_55(tmp_path: Path) -> None:
-    assert storage.SCHEMA_VERSION == storage.DECISION_SAVED_SCHEMA_STEP == 55
+def test_fresh_store_has_step_55_saved_actions(tmp_path: Path) -> None:
+    assert storage.SCHEMA_VERSION == 56 and storage.DECISION_SAVED_SCHEMA_STEP == 55
     assert storage.CODEX_VAULT_ACCESS_SCHEMA_STEP == 53
     assert storage.CODEX_VAULT_ACCESS_SCHEMA_STEP in storage._RECOGNISED_VERSIONS
     assert storage.BOT_TAINT_ORIGIN_SCHEMA_STEP == 54
@@ -134,7 +134,7 @@ def test_fresh_store_is_55(tmp_path: Path) -> None:
     assert storage.DECISION_SAVED_SCHEMAS == {"decision_saved_actions": _DDL}
     database = AppState(tmp_path / "state.json", Prefs()).database_path
     with contextlib.closing(sqlite3.connect(database)) as connection:
-        assert connection.execute("PRAGMA user_version").fetchone() == (55,)
+        assert connection.execute("PRAGMA user_version").fetchone() == (56,)
         rows = connection.execute(
             "SELECT type,name,sql FROM sqlite_schema WHERE tbl_name='decision_saved_actions' "
             "ORDER BY type,name"
@@ -158,8 +158,12 @@ def test_v54_store_upgrades_with_backup(tmp_path: Path) -> None:
 
     store = AppState(tmp_path / "state.json", Prefs()).store
     with store._connection() as connection:
-        assert connection.execute("PRAGMA user_version").fetchone() == (55,)
-        assert _every_row(connection) == {**before, "decision_saved_actions": []}
+        assert connection.execute("PRAGMA user_version").fetchone() == (56,)
+        assert _every_row(connection) == {
+            **before,
+            "decision_saved_actions": [],
+            "card_approvals": [],
+        }
     (backup,) = tmp_path.glob("app.sqlite3.v54-backup-*.sqlite3")
     with contextlib.closing(sqlite3.connect(f"{backup.as_uri()}?mode=ro", uri=True)) as saved:
         store._validate(saved, (54,))  # the store's own check, at the version it names
@@ -173,9 +177,10 @@ def test_a_v54_build_refuses_v55_and_restores_from_backup(
 ) -> None:
     """Rollback is the v54 build and the v54 backup: that build refuses the v55 store by its
     header, before SQLite opens it, and leaves it unchanged; the backup opens under it."""
+    store = AppState(tmp_path / "state.json", Prefs()).store
     database = _v54_store(tmp_path)
     before = _read(database)
-    store = AppState(tmp_path / "state.json", Prefs()).store
+    _upgrade_stopping_at(tmp_path, monkeypatch, 55)
     (backup,) = tmp_path.glob("app.sqlite3.v54-backup-*.sqlite3")
     upgraded = database.read_bytes()
 

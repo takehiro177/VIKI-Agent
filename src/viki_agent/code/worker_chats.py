@@ -44,12 +44,14 @@ from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Literal, NamedTuple, Protocol
+from typing import Any, Literal, NamedTuple, Protocol, assert_never
 
 from viki_agent.code.session_roots import RootError
 from viki_agent.code.worktrees import WorktreeView
 from viki_agent.domain import ActiveWorkspace, EffectiveSettings, Workspace
 from viki_agent.drivers.base import StartError
+from viki_agent.drivers.provider import AgentProvider
+from viki_agent.drivers.roster import PROVIDERS, provider
 from viki_agent.messaging.bot_fence import FenceRoots, WriteFence
 from viki_agent.session import WorkerLaunch, now_iso
 from viki_agent.state import Prefs
@@ -73,8 +75,7 @@ MSG_WORKER_UNREADABLE = (
     "This worker chat's worktree or vault can't be read, so it can't start. "
     "Check the worktree in Projects, then send again."
 )
-_MODES = {"ask": "manual", "auto": "auto"}
-_CODEX_MODES = {"ask": "ask", "auto": "auto_review"}
+_CHOICES = ("ask", "auto")  # what **Worker chats** may be set to besides Off
 _COLUMNS = "session_id,parent_session,worktree_id,vault_id,created_at,ended_at,ended_by"
 
 
@@ -242,9 +243,18 @@ class WorkerChats:
         if await self._read(self._not_allowed, caller):
             raise WorkerError("not_allowed")
         agent, choice = await self._start_settings()
-        codex = self._codex if agent == "codex" else None
-        if agent == "codex" and codex is None:
-            raise WorkerError("codex_unavailable")
+        match agent:
+            case "claude":
+                codex = None
+            case "codex":
+                codex = self._codex
+                if codex is None:
+                    raise WorkerError("codex_unavailable")
+            case _:
+                assert_never(agent)
+        modes = provider(agent).worker_modes
+        if modes is None:
+            raise WorkerError("workers_off")
         if await asyncio.to_thread(self._holds):
             raise WorkerError("workers_held")
         tree = await self._read(self._worktrees.view, worktree_id)
@@ -271,7 +281,7 @@ class WorkerChats:
                 await self._recheck_start(agent, choice, admitted)
                 if codex is None:
                     await asyncio.to_thread(
-                        self._state.remember, session_id, new_session=True, mode=_MODES[choice]
+                        self._state.remember, session_id, new_session=True, mode=modes[choice]
                     )
             except Exception as exc:
                 await self._forget(session_id)
@@ -292,7 +302,7 @@ class WorkerChats:
                     # guard even if attachment fails. As for window chats, bind and attach
                     # without yielding or inheriting ordinary Codex Full access.
                     binding = self._store.create_codex_session(
-                        session_id, codex.scope, None, self._now(), mode=_CODEX_MODES[choice]
+                        session_id, codex.scope, None, self._now(), mode=modes[choice]
                     )
                     session = codex.attach(binding)
             except Exception as exc:
@@ -646,24 +656,25 @@ class WorkerChats:
     async def _read_settings(self) -> EffectiveSettings | None:
         return await asyncio.to_thread(self._settings_or_none)
 
-    async def _start_settings(self) -> tuple[str, str]:
+    async def _start_settings(self) -> tuple[AgentProvider, str]:
         settings = await self._read_settings()
         if settings is None:
             raise WorkerError("workers_off")
-        agent = settings.effective.get("chat.worker_agent", "claude")
+        chosen = settings.effective.get("chat.worker_agent", "claude")
+        record = next((row for row in PROVIDERS if row.id == chosen), None)
         choice = str(settings.effective["chat.worker_mode"])
         # Invalid saved enums normally fall back to the default. Do not silently send work
         # to a different provider. An absent key is a legacy Claude Code preference.
         raw = settings.document.values or {}
         if (
-            choice not in _MODES
-            or agent not in ("claude", "codex")
-            or raw.get("chat.worker_agent", agent) != agent
+            choice not in _CHOICES
+            or record is None
+            or raw.get("chat.worker_agent", record.id) != record.id
         ):
             raise WorkerError("workers_off")
-        return str(agent), choice
+        return record.id, choice
 
-    async def _recheck_start(self, agent: str, choice: str, admitted: int | None) -> None:
+    async def _recheck_start(self, agent: AgentProvider, choice: str, admitted: int | None) -> None:
         if await self._start_settings() != (agent, choice):
             raise WorkerError("worker_mode_changed")
         if await asyncio.to_thread(self._holds) or (
@@ -674,7 +685,7 @@ class WorkerChats:
     async def _send_settings(self) -> EffectiveSettings:
         # Follow-ups keep the bound agent, even when the default has since changed.
         settings = await self._read_settings()
-        if settings is None or str(settings.effective["chat.worker_mode"]) not in _MODES:
+        if settings is None or str(settings.effective["chat.worker_mode"]) not in _CHOICES:
             raise WorkerError("workers_off")
         if await asyncio.to_thread(self._holds):
             raise WorkerError("workers_held")

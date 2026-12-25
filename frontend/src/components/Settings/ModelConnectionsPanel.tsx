@@ -16,6 +16,7 @@ import { MagpiePanel } from "./MagpiePanel";
 import "./ModelConnections.css";
 
 type ConnectionSection = "summary" | "native" | "magpie" | "direct";
+const MAX_CONNECTIONS = 8;
 
 const EMPTY: ModelConnectionDraft = {
   name: "",
@@ -88,8 +89,12 @@ export function ModelConnectionsPanel({
         .then((next) => {
           if (!controller.signal.aborted) setListing(next);
         })
-        .catch(() => {
-          if (!controller.signal.aborted) setError({ card: "summary", code: "unavailable" });
+        .catch((error: unknown) => {
+          if (!controller.signal.aborted)
+            setError({
+              card: "summary",
+              code: error instanceof ModelConnectionError ? error.code : "unavailable",
+            });
         });
     return () => {
       alive.current = false;
@@ -112,7 +117,39 @@ export function ModelConnectionsPanel({
   const isMagpie = (connection: ModelConnection) => connection.base_url === MAGPIE_BASE_URL;
   const savedMagpie = listing?.connections.filter(isMagpie) ?? [];
   const duplicate = savedMagpie.some((connection) => connection.model === magpieModel);
-  const capacity = listing !== null && listing.connections.length >= 8;
+  const capacity = listing !== null && listing.connections.length >= MAX_CONNECTIONS;
+  const unreadable = error?.code === "connections_unavailable";
+  const write = async (
+    revision: number,
+    target: ModelConnection | ModelConnectionDraft,
+    apply: (revision: number) => Promise<ModelConnectionsListing>,
+    signal?: AbortSignal,
+  ) => {
+    try {
+      return await apply(revision);
+    } catch (error) {
+      if (!(error instanceof ModelConnectionError) || error.code !== "stale_revision") throw error;
+      if (!alive.current || signal?.aborted) throw error;
+      const next = await api.list(signal);
+      if (!alive.current || signal?.aborted) throw error;
+      if ("id" in target) {
+        const current = next.connections.find((row) => row.id === target.id);
+        if (
+          !current ||
+          !Object.entries(target).every(
+            ([key, value]) => current[key as keyof ModelConnection] === value,
+          )
+        )
+          throw error;
+      } else if (
+        next.connections.length >= MAX_CONNECTIONS ||
+        (target.base_url === MAGPIE_BASE_URL &&
+          next.connections.some((row) => isMagpie(row) && row.model === target.model))
+      )
+        throw error;
+      return apply(next.revision);
+    }
+  };
   function change(patch: Partial<ModelConnectionDraft>) {
     if (error?.card === "direct") setError(null);
     setDraft((current) => ({
@@ -230,7 +267,9 @@ export function ModelConnectionsPanel({
             aria-label={`${t("llm.remove")}: ${connection.name}`}
             onClick={() =>
               void run(card, "remove", async () => {
-                const next = await api.remove(listing.revision, connection.id);
+                const next = await write(listing.revision, connection, (revision) =>
+                  api.remove(revision, connection.id),
+                );
                 if (alive.current) setListing(next);
                 await store.refreshSettings();
               })
@@ -249,8 +288,13 @@ export function ModelConnectionsPanel({
               keyAbort.current = controller;
               setBusy("key");
               setKeyResult(null);
-              void api
-                .updateKey(connection.id, listing.revision, keyEdit.key, controller.signal)
+              void write(
+                listing.revision,
+                connection,
+                (revision) =>
+                  api.updateKey(connection.id, revision, keyEdit.key, controller.signal),
+                controller.signal,
+              )
                 .then(
                   (next) => {
                     if (!alive.current || controller.signal.aborted) return;
@@ -261,6 +305,13 @@ export function ModelConnectionsPanel({
                   (error: unknown) => {
                     if (!alive.current || controller.signal.aborted) return;
                     setKeyEdit({ id: connection.id, key: "" });
+                    if (
+                      error instanceof ModelConnectionError &&
+                      error.code === "connections_unavailable"
+                    ) {
+                      setError({ card: "summary", code: error.code });
+                      return;
+                    }
                     setKeyResult({
                       id: connection.id,
                       error: error instanceof ModelConnectionError ? error.code : "unavailable",
@@ -336,12 +387,18 @@ export function ModelConnectionsPanel({
     );
   }
   function errorNotice(card: ConnectionSection) {
+    if (unreadable)
+      return card === "summary" ? (
+        <p className="settings-error" role="alert">
+          {t("llm.unreadable")}
+        </p>
+      ) : null;
     if (error?.card !== card && !(card === "summary" && settingsUnavailable)) return null;
     return (
       <>
         {error?.card === card && (
           <p className="settings-error" role="alert">
-            {connectionError(error.code)}
+            {card === "summary" && listing === null ? t("llm.failed") : connectionError(error.code)}
           </p>
         )}
         <button
@@ -437,7 +494,7 @@ export function ModelConnectionsPanel({
             </h3>
           </div>
           <MagpiePanel
-            connectionDisabled={disabled || listing === null || capacity}
+            connectionDisabled={disabled || listing === null || capacity || unreadable}
             onConnect={() => {
               setPicker(true);
               setMagpieModels(null);
@@ -445,7 +502,7 @@ export function ModelConnectionsPanel({
               setGatewayKey("");
             }}
           />
-          {picker && (
+          {picker && !unreadable && (
             <form
               className="llm-magpie-picker"
               onSubmit={(event) => {
@@ -461,13 +518,16 @@ export function ModelConnectionsPanel({
                 const api_key = gatewayKey;
                 setGatewayKey("");
                 void run("magpie", "magpie-save", async () => {
-                  const next = await api.save(listing.revision, {
+                  const connection: ModelConnectionDraft = {
                     name: [...`Magpie \u00b7 ${magpieModel}`].slice(0, 80).join(""),
                     base_url: MAGPIE_BASE_URL,
                     api_mode: "anthropic",
                     model: magpieModel,
                     api_key,
-                  });
+                  };
+                  const next = await write(listing.revision, connection, (revision) =>
+                    api.save(revision, connection),
+                  );
                   if (alive.current) {
                     setListing(next);
                     setPicker(false);
@@ -583,10 +643,17 @@ export function ModelConnectionsPanel({
             </form>
           )}
           {capacity && <p className="settings-row-desc">{t("llm.capacity")}</p>}
-          {savedMagpie.map(connectionRow)}
+          {!unreadable && savedMagpie.map(connectionRow)}
           {errorNotice("magpie")}
         </section>
       )}
+      {directCard()}
+    </>
+  );
+
+  function directCard() {
+    if (!api || unreadable) return null;
+    return (
       <section
         className="settings-card llm-direct"
         aria-labelledby={`${id}-direct`}
@@ -623,7 +690,9 @@ export function ModelConnectionsPanel({
               event.preventDefault();
               if (!listing || disabled || capacity) return;
               void run("direct", "save", async () => {
-                const next = await api.save(listing.revision, draft);
+                const next = await write(listing.revision, draft, (revision) =>
+                  api.save(revision, draft),
+                );
                 if (alive.current) {
                   setListing(next);
                   setDraft(EMPTY);
@@ -762,6 +831,6 @@ export function ModelConnectionsPanel({
         </details>
         {errorNotice("direct")}
       </section>
-    </>
-  );
+    );
+  }
 }

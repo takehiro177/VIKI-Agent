@@ -61,6 +61,22 @@ test("status sends a Bearer GET and parses the pack envelope", async () => {
   expect(init.headers).toEqual({ authorization: "Bearer tok" });
 });
 
+test.each([true, false])("installing status preserves installed=%s", async (installed) => {
+  const fetcher = vi
+    .fn<typeof fetch>()
+    .mockResolvedValue(okJson({ pack: { ...GOOD_WIRE, installed } }));
+  const status = await createVoicePackApi("tok", fetcher).status();
+  expect(status.installed).toBe(installed);
+  expect(installedState(status.state, status.installed)).toBe(installed);
+});
+
+test("status refuses a non-boolean installed flag", async () => {
+  const fetcher = vi
+    .fn<typeof fetch>()
+    .mockResolvedValue(okJson({ pack: { ...GOOD_WIRE, installed: "yes" } }));
+  expect(await codeOf(createVoicePackApi("tok", fetcher).status())).toBe("unavailable");
+});
+
 test("status parses null progress, null gpu, null free_bytes, null speed values and no fallbacks", async () => {
   const wire = {
     ...GOOD_WIRE,
@@ -256,6 +272,12 @@ test("openSpeechSettings refuses a false or malformed opened answer", async () =
   expect(await codeOf(createVoicePackApi("tok", falsey).openSpeechSettings())).toBe("unavailable");
   const extra = vi.fn<typeof fetch>().mockResolvedValue(okJson({ opened: true, extra: 1 }));
   expect(await codeOf(createVoicePackApi("tok", extra).openSpeechSettings())).toBe("unavailable");
+});
+
+test("an add-on leaves installed voices available while it downloads", () => {
+  expect(installedState("installing", true)).toBe(true);
+  expect(installedState("installing", false)).toBe(false);
+  expect(installedState("removing", true)).toBe(false);
 });
 
 test("installedState is true once a server exists to talk to, even a failed one", () => {

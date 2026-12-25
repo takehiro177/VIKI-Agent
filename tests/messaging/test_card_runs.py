@@ -10,6 +10,23 @@ from typing import Any, cast
 
 import pytest
 
+from tests.profiles.test_bot_memory import rig as rig
+from tests.profiles.test_profile_launch import setup as setup
+from tests.workspace_code.test_bot_code_create import copies as copies
+from tests.workspace_code.test_card_line import REF, Line
+from tests.workspace_code.test_card_line import line as line
+from tests.workspace_code.test_card_line_keyed import (
+    keyed,
+    keyed_checked,
+    keyed_refused,
+    ran_before,
+    task_rows,
+)
+from tests.workspace_code.test_card_line_plain import NEWER, plain, vault
+from tests.workspace_code.test_worktrees import (
+    _empty_git_environment,  # noqa: F401 (autouse: no developer Git config)
+    needs_git,
+)
 from viki_agent.automation.routines import stamp
 from viki_agent.messaging import card_runs
 from viki_agent.messaging.bot_episodes import Episode, EpisodeStore
@@ -171,7 +188,14 @@ def _many_cards(connection: sqlite3.Connection, bot: dict[str, Any], count: int)
 
 @pytest.mark.parametrize(
     "ref",
-    ["kanban/card.md", "kanban/" + "x" * 190 + ".md"],  # the second is exactly 200 code points
+    [
+        "kanban/card.md",
+        "kanban/ Spec .md",
+        "kanban/Spec.MD",
+        "kanban/Spec.markdown",
+        "kanban/Spec.MarkDown",
+        "kanban/" + "x" * 190 + ".md",  # exactly 200 code points
+    ],
 )
 def test_card_ref_accepts_a_one_level_markdown_card(ref: str) -> None:
     assert card_runs.card_ref(ref) == ref
@@ -564,7 +588,8 @@ def test_bind_run_prunes_the_workspace_after_binding(store: SessionStore) -> Non
                 connection,
                 workspace_id=workspace_id,
                 card_key=f"{i:064x}",
-                kind="routine",
+                kind="thread",
+                thread_id=_id(),
                 state="ended",
                 ended_at=_at(i),
             )
@@ -586,6 +611,63 @@ def test_bind_run_prunes_the_workspace_after_binding(store: SessionStore) -> Non
 
 
 # --- prune ---
+
+
+def _prune_after_other_threads(line: Line) -> None:
+    """The vault fills up with newer thread runs on other cards."""
+    with line.copies.store._connection(write=True) as connection:
+        for i in range(card_runs.MAX_CARD_RUNS):
+            _seed(
+                connection,
+                workspace_id=line.copies.wid,
+                bot_id=line.copies.bot_id,
+                card_key=f"{i:064x}",
+                ref=f"kanban/Other {i}.md",
+                kind="thread",
+                thread_id=_id(),
+                state="ended",
+                started_at=NEWER,
+                ended_at=NEWER,
+            )
+        card_runs.prune(connection, line.copies.wid)
+
+
+@needs_git
+async def test_prune_keeps_a_vault_cards_spent_start_budget(line: Line) -> None:
+    await ran_before(line, "plain")
+    task_rows(line, 6)
+    await keyed(line)  # the eighth task run
+    line.end_runs()
+    assert await keyed_refused(line, "a") == "auto_budget"
+    _prune_after_other_threads(line)
+    assert await keyed_checked(line, "b") == "auto_budget"
+    assert await keyed_refused(line, "b") == "auto_budget"
+
+
+@needs_git
+async def test_prune_counts_a_vault_cards_only_routine_as_a_start(line: Line) -> None:
+    plain(line)
+    vault(line)
+    with line.copies.store._connection(write=True) as connection:
+        _seed(
+            connection,
+            workspace_id=line.copies.wid,
+            bot_id=line.copies.bot_id,
+            card_key=line.key,
+            ref=REF,
+            kind="routine",
+            state="ended",
+            ended_at=_LATER,
+        )
+        # The upgrade approves a card with existing runs.
+        connection.execute(
+            "INSERT OR IGNORE INTO card_approvals VALUES (?,?,?)",
+            (line.copies.wid, line.key, _LATER),
+        )
+    assert await line.checked(auto=True) == "card_started"
+    _prune_after_other_threads(line)
+    assert await line.checked(auto=True) == "card_started"
+    assert await line.refused(auto=True) == "card_started"
 
 
 def test_prune_is_a_noop_under_the_cap(store: SessionStore) -> None:
@@ -622,7 +704,10 @@ def test_prune_deletes_the_oldest_ended_thread_task_and_routine_rows_first(
 ) -> None:
     workspace_id = _id()
     with store._connection(write=True) as connection:
-        oldest = _seed(  # an older task run of the card whose newest task run is `newer_task`
+        # Each card has a former copy, so its history is eligible for pruning.
+        for letter in "ebc":
+            _card_copy(connection, workspace_id, letter * 64, "former")
+        oldest = _seed(
             connection,
             workspace_id=workspace_id,
             card_key="e" * 64,
@@ -687,7 +772,9 @@ def test_prune_deletes_ended_check_and_fix_rows_once_no_others_remain(
 ) -> None:
     workspace_id = _id()
     with store._connection(write=True) as connection:
-        old_task = _seed(  # an older routine run of the card whose newest task run is `live`
+        for letter in "fbd":
+            _card_copy(connection, workspace_id, letter * 64, "former")
+        old_task = _seed(
             connection,
             workspace_id=workspace_id,
             card_key="f" * 64,
@@ -757,7 +844,8 @@ def test_prune_is_scoped_to_its_workspace(store: SessionStore) -> None:
                 connection,
                 workspace_id=workspace_a,
                 card_key=f"{i:064x}",
-                kind="routine",
+                kind="thread",
+                thread_id=_id(),
                 state="ended",
                 ended_at=_at(i),
             )
@@ -890,124 +978,51 @@ def test_prune_keeps_the_task_check_and_fix_rows_of_a_card_whose_copy_is_not_for
     assert len(remaining) == card_runs.MAX_CARD_RUNS
 
 
-def test_prune_keeps_the_newest_task_row_of_a_card_with_no_link(store: SessionStore) -> None:
-    """A vault card has no `worktree_cards` link, so its newest task row is its only record that
-    it ever started: prune keeps it past the cap and deletes the card's older task rows and its
-    other rows, as it deletes every row of a linked card whose copy is `former`. Of two task rows
-    that started together the larger `run_id` is the newer."""
+@pytest.mark.parametrize(("kind", "keep"), [("task", 8), ("routine", 1), ("check", 1), ("fix", 2)])
+def test_prune_keeps_a_vault_cards_newest_ended_runs_by_kind(
+    store: SessionStore, kind: str, keep: int
+) -> None:
+    """A live claim may be given back. Rank the ended runs by start time, then run id."""
     workspace_id = _id()
-    vault_card, linked, tied = "a" * 64, "b" * 64, "c" * 64
     with store._connection(write=True) as connection:
-        _card_copy(connection, workspace_id, linked, "former")
-
-        def ended(i: int, key: str, **row: Any) -> dict[str, Any]:
-            return _seed(
+        # The oldest two starts tie at the cutoff. The lower id ends last.
+        ended = [
+            _seed(
                 connection,
                 workspace_id=workspace_id,
-                card_key=key,
+                run_id=f"{i:036d}",
+                kind=kind,
+                review_key=f"{i:064x}" if kind in ("check", "fix") else None,
                 state="ended",
-                started_at=row.pop("started_at", _at(i)),
-                ended_at=_at(10 + i),
-                **row,
+                started_at=_at(max(i, 1)),
+                ended_at=_at(100 - i),
             )
-
-        old_first = ended(0, vault_card, kind="task")
-        old_second = ended(1, vault_card, kind="task")
-        newest = ended(2, vault_card, kind="task")
-        thread = ended(3, vault_card, kind="thread", thread_id=_id())
-        linked_first = ended(4, linked, kind="task")
-        linked_second = ended(5, linked, kind="task")
-        tied_low = ended(6, tied, kind="task", started_at=_at(6), run_id="0" * 36)
-        tied_high = ended(7, tied, kind="task", started_at=_at(6), run_id="1" * 36)
-        filler = [
+            for i in range(keep + 1)
+        ]
+        live = _seed(
+            connection,
+            workspace_id=workspace_id,
+            kind=kind,
+            review_key="a" * 64 if kind in ("check", "fix") else None,
+            started_at=_at(101),
+        )
+        for i in range(card_runs.MAX_CARD_RUNS - keep - 1):
             _seed(
                 connection,
                 workspace_id=workspace_id,
                 card_key=f"{i:064x}",
-                kind="routine",
+                kind="task",
                 state="ended",
-                ended_at=_at(1000 + i),
-            )
-            for i in range(card_runs.MAX_CARD_RUNS - 2)
-        ]
-        card_runs.prune(connection, workspace_id)
-        remaining = {
-            item["run_id"]
-            for item in connection.execute(
-                "SELECT run_id FROM card_runs WHERE workspace_id=?", (workspace_id,)
-            ).fetchall()
-        }
-    assert newest["run_id"] in remaining
-    assert tied_high["run_id"] in remaining
-    for gone in (old_first, old_second, thread, linked_first, linked_second, tied_low):
-        assert gone["run_id"] not in remaining
-    assert all(item["run_id"] in remaining for item in filler)
-
-
-def test_prune_keeps_a_vault_cards_newest_ended_task_row_while_a_newer_claim_is_live(
-    store: SessionStore,
-) -> None:
-    """A newer live task row (a claim `unclaim` can delete) does not free the older ended one:
-    only a newer ended task row does, so the card keeps a record that it started."""
-    workspace_id = _id()
-    card, freed = "a" * 64, "b" * 64
-    with store._connection(write=True) as connection:
-        kept = _seed(
-            connection,
-            workspace_id=workspace_id,
-            card_key=card,
-            kind="task",
-            state="ended",
-            started_at=_at(-1),
-            ended_at=_at(0),  # earlier than `old`, so prune reaches it first
-        )
-        live = _seed(
-            connection,
-            workspace_id=workspace_id,
-            card_key=card,
-            kind="task",
-            state="live",
-            started_at=_at(2),
-            ended_at=None,
-        )
-        old = _seed(
-            connection,
-            workspace_id=workspace_id,
-            card_key=freed,
-            kind="task",
-            state="ended",
-            started_at=_at(0),
-            ended_at=_at(1),
-        )
-        newer = _seed(
-            connection,
-            workspace_id=workspace_id,
-            card_key=freed,
-            kind="task",
-            state="ended",
-            started_at=_at(2),
-            ended_at=_at(3),
-        )
-        for i in range(card_runs.MAX_CARD_RUNS - 3):
-            _seed(
-                connection,
-                workspace_id=workspace_id,
-                card_key=f"{i + 16:064x}",
-                kind="routine",
-                state="ended",
-                ended_at=_at(1000 + i),
+                ended_at=_at(200 + i),
             )
         card_runs.prune(connection, workspace_id)
         remaining = {
-            item["run_id"]
-            for item in connection.execute(
-                "SELECT run_id FROM card_runs WHERE workspace_id=?", (workspace_id,)
-            ).fetchall()
+            row["run_id"]
+            for row in connection.execute(
+                "SELECT run_id FROM card_runs WHERE card_key=?", ("a" * 64,)
+            )
         }
-    assert kept["run_id"] in remaining
-    assert live["run_id"] in remaining
-    assert newer["run_id"] in remaining
-    assert old["run_id"] not in remaining
+    assert remaining == {row["run_id"] for row in [*ended[1:], live]}
 
 
 # --- bind_routine ---
@@ -1498,6 +1513,46 @@ def _turn_ended(store: SessionStore, bot: dict[str, Any], session_id: str, statu
             False,
         )
     )
+
+
+def test_prune_releases_the_removed_bots_stop_with_its_run(
+    store: SessionStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(card_runs, "MAX_CARD_RUNS", 1)
+    with store._connection(write=True) as connection:
+        old = _bot(connection)
+        workspace = old["workspace_id"]
+        current = _bot(connection, workspace_id=workspace)
+        first = _seed(
+            connection,
+            workspace_id=workspace,
+            bot_id=old["bot_id"],
+            kind="check",
+            review_key="b" * 64,
+        )
+    _turn_ended(store, old, first["session_id"], "cancelled")
+    _turn_ended(store, old, _id(), "cancelled")
+    episodes = EpisodeStore(store)
+    with store._connection(write=True) as connection:
+        card_runs.end_removed_bot(connection, old["bot_id"], _at(3))
+        connection.execute("DELETE FROM bots WHERE bot_id=?", (old["bot_id"],))
+        second = _seed(
+            connection,
+            workspace_id=workspace,
+            bot_id=current["bot_id"],
+            kind="check",
+            review_key="c" * 64,
+            started_at=_at(4),
+        )
+        card_runs.prune(connection, workspace)
+    assert [e.session_id for e in episodes.episodes(old["bot_id"], limit=5)] == [
+        first["session_id"]
+    ]
+    with store._connection(write=True) as connection:
+        assert card_runs.set_live(connection, second["run_id"], False, _at(5))
+        card_runs.prune(connection, workspace)
+        assert connection.execute("SELECT run_id FROM card_runs").fetchone()[0] == second["run_id"]
+    assert episodes.episodes(old["bot_id"], limit=5) == []
 
 
 def test_rows_for_bot_keys_match_exactly(store: SessionStore) -> None:
