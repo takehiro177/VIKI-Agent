@@ -203,6 +203,9 @@ export type ErrorCode =
   | "cli_missing"
   | "not_logged_in"
   | "billing"
+  /** The plan's usage is spent. The rate_limit event just before the turn's end names the reset
+   * when the agent tells it. */
+  | "usage_limit"
   /** The process ended on its own, never a stop-kill and never a failed send. */
   | "crashed"
   /** The app killed the process tree after a Stop could not be delivered or acknowledged. The

@@ -279,9 +279,13 @@ async def test_a_failed_turn_says_why_and_the_chat_goes_on(agent: Agent) -> None
 async def test_a_usage_limit_is_told_apart_with_its_reset_time(agent: Agent) -> None:
     async with chatting(agent, Turn(ends="limit")) as run:
         await run.send("Sum it up")
-        assert (await run.until(TurnDone)).status == "error"
-    limits = [(limit.status, limit.resets_at) for limit in run.of(RateLimit)]
-    assert limits == ([] if "usage limit" in agent.gaps else [("rejected", RESETS_AT)])
+        end = await run.until(TurnDone)
+    (limit,) = run.of(RateLimit)
+    assert end.status == "error" and (limit.status, limit.resets_at) == ("rejected", RESETS_AT)
+    # Told before the end: who waits for a turn's end reads the limit then.
+    assert run.events.index(limit) < run.events.index(end)
+    # An agent that sends an error for the limit names the limit, not a sign-in or a bad request.
+    assert all(error.code == "usage_limit" for error in run.of(Error))
 
 
 async def test_a_crash_ends_the_turn_and_the_chat(agent: Agent) -> None:

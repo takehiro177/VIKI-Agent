@@ -140,6 +140,11 @@ turn and handle pending approvals first. Use plain text for the first message af
 Each agent keeps its own native history. [Bot chats](bots.md#choose-an-agent-for-a-bot)
 keep their original agent. Profile previews and routine runs use Claude Code.
 
+When an agent stops at its usage limit, a card in the chat says when usage resets. Its
+**Continue with Codex** or **Continue with Claude Code** button switches the chat to the other
+agent and, if the message box is empty, adds a short request to continue. Nothing is sent until
+you press **Send**, and VIKI Agent does not continue on its own when usage resets.
+
 ### Send a message
 
 - Type a message and press `Enter`. Use `Shift`+`Enter` for a new line.

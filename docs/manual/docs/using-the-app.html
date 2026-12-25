@@ -117,6 +117,10 @@ Switching agents keeps the permission mode and the same trusted folders. Finish 
 turn and handle pending approvals first. Use plain text for the first message after a switch.
 Each agent keeps its own native history. <a href="bots.html#choose-an-agent-for-a-bot">Bot chats</a>
 keep their original agent. Profile previews and routine runs use Claude Code.</p>
+<p>When an agent stops at its usage limit, a card in the chat says when usage resets. Its
+<strong>Continue with Codex</strong> or <strong>Continue with Claude Code</strong> button switches the chat to the other
+agent and, if the message box is empty, adds a short request to continue. Nothing is sent until
+you press <strong>Send</strong>, and VIKI Agent does not continue on its own when usage resets.</p>
 <h3 id="send-a-message">Send a message</h3>
 <ul>
 <li>Type a message and press <code>Enter</code>. Use <code>Shift</code>+<code>Enter</code> for a new line.</li>
