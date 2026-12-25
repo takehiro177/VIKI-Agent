@@ -122,12 +122,13 @@ export function runSentence(rows: readonly ToolRowView[], running: boolean): str
       clauses.set(key, clause);
     }
     if (words.many === "files") {
-      // Two reads of one file are one file. A Codex patch names up to three files in one row,
-      // and may hold more than it names.
+      // Two reads of one file are one file. Only a Codex patch (an Edit row with no known
+      // path) names several: up to three, cut short with "…" when they are long.
       const path = row.artifactStart?.path;
-      const named = path ? [path] : row.row.rest.split(", ").filter(Boolean);
-      if (named.length >= 3) clause.more = true;
-      for (const file of named.length > 0 ? named : [row.id]) clause.seen.add(file);
+      const patch = !path && row.tool === "Edit";
+      const named = patch ? row.row.rest.split(", ").filter(Boolean) : [path || row.row.rest];
+      if (patch && (named.length >= 3 || row.row.rest.endsWith("…"))) clause.more = true;
+      for (const file of named[0] ? named : [row.id]) clause.seen.add(file);
     } else {
       // Two runs of one command are two commands.
       clause.seen.add(row.id);
