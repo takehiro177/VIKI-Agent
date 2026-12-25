@@ -496,6 +496,12 @@ def test_the_kanban_skill_holds_the_card_format_and_every_seats_rules(
         "quote the owner's words that asked for the card under `## Request`",
         "The Kanban message that starts your run says whether a Checker Bot is seated.",
         "<unverified or blocked, or none>",
+        # who leaves what behind: a code card's end, a review's ask, a chat's held card
+        "A code card's `## Done when` ends at a checked commit on the card's branch: "
+        "Bots never push.",
+        "say under `## Needs you` what the owner should check",
+        "No run watches a card that a plain chat works",
+        "It never leaves it `working`.",
     ):
         assert token in flat, token
     assert "prime directive" not in flat
