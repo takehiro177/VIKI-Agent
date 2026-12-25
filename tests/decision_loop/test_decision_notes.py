@@ -1,49 +1,59 @@
 """The decision notes' reader: which notes of `decisions/` it reads, how often, and what it keeps.
 
-The vault is a scripted double whose `read` counts calls, so the bounds show as numbers.
+The vault is a scripted double whose `read` counts calls, so the bounds show as numbers; the last
+tests read a real folder through `VaultService`.
 """
 
 from __future__ import annotations
 
+import os
+import stat
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
+from pathlib import Path
 from types import SimpleNamespace
-from typing import cast
+from typing import Any, cast
 
 import pytest
 
+from tests.decision_loop.test_detectors import WID, workspaces
 from viki_agent.decision_loop.contracts import DecisionNote, DecisionNotes
 from viki_agent.decision_loop.decision_notes import MAX_NOTES, DecisionNotesReader
-from viki_agent.vaults.vault import NoteEntry, ScanResult, VaultError, VaultService
+from viki_agent.vaults.vault import VaultError, VaultService
 
 WORKSPACE = "5b8f2c1e-3d4a-4e6b-9c7d-0a1b2c3d4e5f"
 CHANGED = datetime(2026, 10, 20, 9, 0, tzinfo=UTC)
 EPOCH = CHANGED.timestamp()
 TEA = "decisions/Tea comes first.md"
 PARTIAL = ("decisions_partial",)
+UNKNOWN = ("decisions_unknown",)
 
 
 @dataclass
 class Vault:
-    """The scan and the reads of one vault: `notes` maps a ref to its frontmatter, `modified` a
-    ref to its change time; a ref in `broken` fails to read."""
+    """The folder's listing and the reads of one vault: `notes` maps a ref to its frontmatter,
+    `modified` a ref to its change time; a ref in `broken` fails to read, and `closed` is what the
+    listing raises."""
 
     notes: dict[str, dict[str, str]] = field(default_factory=dict)
     modified: dict[str, float] = field(default_factory=dict)
     sizes: dict[str, int] = field(default_factory=dict)
     broken: dict[str, Exception] = field(default_factory=dict)
+    closed: Exception | None = None
     reads: list[str] = field(default_factory=list)
 
     def put(self, ref: str, modified: float = EPOCH, **changes: str) -> None:
         self.notes[ref] = {"type": "decision", "status": "proposed", **changes}
         self.modified[ref] = modified
 
-    def scan(self, *, partial: bool = False) -> ScanResult:
-        entries = tuple(
-            NoteEntry(ref, ref, self.sizes.get(ref, 1), modified)
+    def folder_stamp(self, workspace_id: str, folder: str) -> tuple[tuple[Any, ...], ...]:
+        assert (workspace_id, folder) == (WORKSPACE, "decisions")
+        if self.closed is not None:
+            raise self.closed
+        return tuple(
+            row(ref.removeprefix("decisions/"), modified, self.sizes.get(ref, 1))
             for ref, modified in self.modified.items()
         )
-        return ScanResult(entries, partial, ("entry_limit",) if partial else (), 0, 0, 0)
 
     def read(self, workspace_id: str, ref: str) -> object:
         assert workspace_id == WORKSPACE
@@ -51,6 +61,12 @@ class Vault:
         if ref in self.broken:
             raise self.broken[ref]
         return SimpleNamespace(text=sheet(self.notes[ref]))
+
+
+def row(name: str, modified: float, size: int = 1, **facts: int) -> tuple[Any, ...]:
+    """One note as `VaultService.folder_stamp` lists it: a plain file unless `facts` say else."""
+    mode, links = facts.get("mode", stat.S_IFREG), facts.get("links", 1)
+    return (name, 7, mode, links, size, round(modified * 1e9), facts.get("attributes", 0))
 
 
 def sheet(fields: dict[str, str]) -> str:
@@ -75,7 +91,7 @@ def refs(found: DecisionNotes) -> list[str]:
 def test_only_new_or_changed_notes_are_read(vault: Vault, reader: DecisionNotesReader) -> None:
     vault.put(TEA, status="accepted", revisit="2026-11-01")
     vault.put("decisions/b.md", EPOCH + 60)
-    first = reader.read(WORKSPACE, vault.scan())
+    first = reader.read(WORKSPACE)
     assert first == DecisionNotes(
         (
             DecisionNote(
@@ -85,15 +101,15 @@ def test_only_new_or_changed_notes_are_read(vault: Vault, reader: DecisionNotesR
         )
     )
     assert vault.reads == ["decisions/b.md", TEA]  # the newest change first
-    assert reader.read(WORKSPACE, vault.scan()) == first
+    assert reader.read(WORKSPACE) == first
     assert len(vault.reads) == 2  # nothing changed: no read
 
     vault.reads.clear()
     vault.put(TEA, EPOCH + 120, status="proposed")
-    assert reader.read(WORKSPACE, vault.scan()).notes[0].status == "proposed"
+    assert reader.read(WORKSPACE).notes[0].status == "proposed"
     vault.sizes[TEA] = 9  # the same time, another size
     vault.put("decisions/c.md")
-    reader.read(WORKSPACE, vault.scan())
+    reader.read(WORKSPACE)
     assert vault.reads == [TEA, TEA, "decisions/c.md"]
 
 
@@ -105,9 +121,12 @@ def test_a_memo_belongs_to_its_workspace(vault: Vault) -> None:
         return SimpleNamespace(text=sheet(vault.notes[ref]))
 
     vault.put(TEA)
-    reader = DecisionNotesReader(cast(VaultService, SimpleNamespace(read=read)))
+    listed = SimpleNamespace(
+        read=read, folder_stamp=lambda _workspace, folder: vault.folder_stamp(WORKSPACE, folder)
+    )
+    reader = DecisionNotesReader(cast(VaultService, listed))
     for workspace_id in ("w1", "w2", "w1"):
-        assert refs(reader.read(workspace_id, vault.scan())) == [TEA]
+        assert refs(reader.read(workspace_id)) == [TEA]
     assert asked == ["w1", "w2"]
 
 
@@ -117,35 +136,35 @@ def test_only_the_newest_notes_count_past_the_cap(
     assert MAX_NOTES == 512
     for n in range(MAX_NOTES + 1):
         vault.put(f"decisions/n{n:03d}.md", EPOCH + n)
-    found = reader.read(WORKSPACE, vault.scan())  # one call reads them all
+    found = reader.read(WORKSPACE)  # one call reads them all
     assert len(found.notes) == len(vault.reads) == MAX_NOTES
     assert "decisions/n000.md" not in vault.reads  # the oldest
-    assert found.failures == PARTIAL
+    assert found.failures == ()
 
 
-def test_other_folders_suffixes_and_types_are_left_out(
-    vault: Vault, reader: DecisionNotesReader
+def test_notes_of_other_types_and_linked_files_are_left_out(
+    vault: Vault, reader: DecisionNotesReader, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    for ref in (
-        "decisions/old/a.md",
-        "decisions/a.txt",
-        "decisions.md",
-        "notes/decisions.md",
-        "10-projects/decisions/a.md",
-    ):
-        vault.put(ref)
     vault.put("decisions/readme.md", type="note")
     vault.put("decisions/bare.md")
     del vault.notes["decisions/bare.md"]["type"]
     vault.put("decisions/kept.markdown")
-    found = reader.read(WORKSPACE, vault.scan())
+    plain = vault.folder_stamp(WORKSPACE, "decisions")
+    linked = (
+        row("a.md", EPOCH, mode=stat.S_IFLNK),
+        row("b.md", EPOCH, mode=stat.S_IFDIR),
+        row("c.md", EPOCH, links=2),
+        row("d.md", EPOCH, attributes=stat.FILE_ATTRIBUTE_REPARSE_POINT),
+    )
+    monkeypatch.setattr(vault, "folder_stamp", lambda *_: (*linked, *plain))
+    found = reader.read(WORKSPACE)
     assert (refs(found), found.failures) == (["decisions/kept.markdown"], ())
     assert sorted(vault.reads) == [
         "decisions/bare.md",
         "decisions/kept.markdown",
         "decisions/readme.md",
     ]
-    reader.read(WORKSPACE, vault.scan())
+    reader.read(WORKSPACE)
     assert len(vault.reads) == 3  # a note of another type is remembered too
 
 
@@ -157,7 +176,7 @@ def test_one_pair_of_matching_quotes_is_stripped(
         return f"{quote}{value}{quote}"
 
     vault.put(TEA, type=quoted("decision"), status=quoted("accepted"), revisit=quoted("2026-11-01"))
-    assert reader.read(WORKSPACE, vault.scan()).notes == (
+    assert reader.read(WORKSPACE).notes == (
         DecisionNote(TEA, "accepted", date(2026, 11, 1), CHANGED),
     )
 
@@ -176,7 +195,7 @@ def test_a_status_ends_at_its_quote_or_at_a_comment(
     vault: Vault, reader: DecisionNotesReader, written: str, status: str
 ) -> None:
     vault.put(TEA, status=written)
-    assert [note.status for note in reader.read(WORKSPACE, vault.scan()).notes] == [status]
+    assert [note.status for note in reader.read(WORKSPACE).notes] == [status]
 
 
 @pytest.mark.parametrize(
@@ -193,7 +212,7 @@ def test_a_revisit_is_the_day_it_names(
     vault: Vault, reader: DecisionNotesReader, revisit: str
 ) -> None:
     vault.put(TEA, revisit=revisit)
-    (note,) = reader.read(WORKSPACE, vault.scan()).notes
+    (note,) = reader.read(WORKSPACE).notes
     assert note.revisit == date(2026, 11, 1)
 
 
@@ -206,7 +225,7 @@ def test_a_revisit_that_is_not_a_plain_date_is_none(
     vault.put(TEA)
     if revisit is not None:
         vault.notes[TEA]["revisit"] = revisit
-    (note,) = reader.read(WORKSPACE, vault.scan()).notes
+    (note,) = reader.read(WORKSPACE).notes
     assert note.revisit is None
 
 
@@ -214,7 +233,7 @@ def test_an_absent_or_empty_status_is_none(vault: Vault, reader: DecisionNotesRe
     vault.put("decisions/a.md", status="")
     vault.put("decisions/b.md")
     del vault.notes["decisions/b.md"]["status"]
-    found = reader.read(WORKSPACE, vault.scan())
+    found = reader.read(WORKSPACE)
     assert [note.status for note in found.notes] == [None, None]
 
 
@@ -223,16 +242,16 @@ def test_a_failed_read_keeps_what_was_known_and_says_partial(
     vault: Vault, reader: DecisionNotesReader, error: Exception
 ) -> None:
     vault.put(TEA, status="accepted")
-    reader.read(WORKSPACE, vault.scan())
+    reader.read(WORKSPACE)
     vault.put(TEA, EPOCH + 60, status="superseded")
     vault.put("decisions/new.md")
     vault.broken = {TEA: error, "decisions/new.md": error}
-    found = reader.read(WORKSPACE, vault.scan())
+    found = reader.read(WORKSPACE)
     assert [(note.ref, note.status) for note in found.notes] == [(TEA, "accepted")]
     assert found.failures == PARTIAL
 
     vault.broken = {}
-    found = reader.read(WORKSPACE, vault.scan())  # both are tried again
+    found = reader.read(WORKSPACE)  # both are tried again
     assert [(note.ref, note.status) for note in found.notes] == [
         (TEA, "superseded"),
         ("decisions/new.md", "proposed"),
@@ -240,39 +259,54 @@ def test_a_failed_read_keeps_what_was_known_and_says_partial(
     assert found.failures == ()
 
 
-@pytest.mark.parametrize("gone", ["missing_note", "unsafe_path"], ids=["the note", "the folder"])
-def test_a_note_is_forgotten_once_it_is_known_to_be_gone(
-    vault: Vault, reader: DecisionNotesReader, gone: str
+@pytest.mark.parametrize("code", ["note_too_large", "invalid_encoding", "invalid_ref"])
+def test_a_note_no_read_can_open_counts_as_none_until_it_changes(
+    vault: Vault, reader: DecisionNotesReader, code: str
 ) -> None:
     vault.put(TEA)
-    reader.read(WORKSPACE, vault.scan())
-    modified = vault.modified[TEA]
-
-    del vault.modified[TEA]  # the scan misses a note that is still there
-    missed = reader.read(WORKSPACE, vault.scan(partial=True))
-    assert (refs(missed), missed.failures) == ([TEA], PARTIAL)
-    vault.broken = {TEA: VaultError("access_denied")}  # nor does another failure say it is gone
-    assert refs(reader.read(WORKSPACE, vault.scan(partial=True))) == [TEA]
-    vault.broken = {TEA: VaultError(gone)}
-    assert reader.read(WORKSPACE, vault.scan(partial=True)) == DecisionNotes((), PARTIAL)
-
-    vault.broken, vault.modified[TEA], vault.reads[:] = {}, modified, []
-    assert refs(reader.read(WORKSPACE, vault.scan())) == [TEA]
-    del vault.modified[TEA]
-    assert reader.read(WORKSPACE, vault.scan()) == DecisionNotes(())  # no read needed
-    vault.modified[TEA] = modified
-    reader.read(WORKSPACE, vault.scan())
-    assert vault.reads == [TEA, TEA]  # forgotten, so read afresh
+    vault.broken = {TEA: VaultError(code)}
+    for _ in range(2):
+        assert reader.read(WORKSPACE) == DecisionNotes(())
+    assert vault.reads == [TEA]
+    vault.broken = {}
+    vault.put(TEA, EPOCH + 60)
+    assert refs(reader.read(WORKSPACE)) == [TEA]
 
 
-def test_without_a_scan_the_answer_is_what_was_known(
+def test_a_note_that_left_the_folder_is_forgotten(
     vault: Vault, reader: DecisionNotesReader
 ) -> None:
     vault.put(TEA)
-    assert reader.read(WORKSPACE, None) == DecisionNotes((), ("decisions_unknown",))
-    whole = reader.read(WORKSPACE, vault.scan())
-    assert reader.read(WORKSPACE, None) == DecisionNotes(whole.notes, ("decisions_unknown",))
-    assert vault.reads == [TEA]
+    reader.read(WORKSPACE)
+    modified = vault.modified.pop(TEA)
+    assert reader.read(WORKSPACE) == DecisionNotes(())
+    vault.modified[TEA] = modified
+    reader.read(WORKSPACE)
+    assert vault.reads == [TEA, TEA]  # read afresh
+
+
+@pytest.mark.parametrize(
+    "error", [VaultError("target_busy"), VaultError("root_unavailable"), RuntimeError("no store")]
+)
+def test_a_folder_that_cannot_be_listed_leaves_what_was_known(
+    vault: Vault, reader: DecisionNotesReader, error: Exception
+) -> None:
+    vault.closed = error
+    assert reader.read(WORKSPACE) == DecisionNotes((), UNKNOWN)
+    vault.closed = None
+    vault.put(TEA)
+    whole = reader.read(WORKSPACE)
+    vault.closed = error
+    assert reader.read(WORKSPACE) == DecisionNotes(whole.notes, UNKNOWN)
+    vault.closed = None
+    assert (reader.read(WORKSPACE), vault.reads) == (whole, [TEA])
+
+
+def test_a_folder_that_is_gone_holds_no_decision(vault: Vault, reader: DecisionNotesReader) -> None:
+    vault.put(TEA)
+    reader.read(WORKSPACE)
+    vault.closed = VaultError("unsafe_path")
+    assert reader.read(WORKSPACE) == DecisionNotes(())
 
 
 WAITING = "type: decision\nstatus: proposed"
@@ -310,17 +344,46 @@ def test_a_note_whose_frontmatter_names_no_decision_is_left_out(text: str) -> No
 
 
 def read_text(text: str) -> DecisionNotes:
-    vault = SimpleNamespace(read=lambda workspace_id, ref: SimpleNamespace(text=text))
-    scan = ScanResult((NoteEntry(TEA, TEA, 1, EPOCH),), False, (), 0, 0, 0)
-    return DecisionNotesReader(cast(VaultService, vault)).read(WORKSPACE, scan)
+    vault = SimpleNamespace(
+        folder_stamp=lambda *_: (row(TEA.removeprefix("decisions/"), EPOCH),),
+        read=lambda workspace_id, ref: SimpleNamespace(text=text),
+    )
+    return DecisionNotesReader(cast(VaultService, vault)).read(WORKSPACE)
 
 
-@pytest.mark.parametrize("modified", [1e300, float("inf"), float("nan")])
 def test_a_change_time_out_of_range_leaves_the_note_out(
-    vault: Vault, reader: DecisionNotesReader, modified: float
+    vault: Vault, reader: DecisionNotesReader
 ) -> None:
     vault.put(TEA)
-    vault.put("decisions/odd.md", modified)
-    assert reader.read(WORKSPACE, vault.scan()).notes == (
-        DecisionNote(TEA, "proposed", None, CHANGED),
+    vault.put("decisions/odd.md", 1e290)
+    assert reader.read(WORKSPACE).notes == (DecisionNote(TEA, "proposed", None, CHANGED),)
+
+
+def test_the_folder_is_read_whole_however_large_the_vault(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The folder on disk, in a vault whose own scan has no time left: every plain note in it
+    counts, and nothing else does."""
+    folder = tmp_path / "vault" / "decisions"
+    (folder / "old").mkdir(parents=True)
+    kept = (folder / "Tea comes first.md", folder / "\u304a\u8336\u304c\u5148.markdown")
+    for path in (*kept, folder / "old" / "a.md", folder / "a.txt", tmp_path / "vault" / "b.md"):
+        path.write_text(sheet({"type": "decision", "status": "proposed"}), encoding="utf-8")
+    os.link(kept[0], folder / "second name.md")  # now two names for one file: neither counts
+    service = VaultService(workspaces(tmp_path / "vault"))
+    reader = DecisionNotesReader(service)
+    monkeypatch.setattr("viki_agent.vaults.vault.time.monotonic", lambda: float("inf"))
+    assert service.scan(WID).entries == ()
+    assert refs(reader.read(WID)) == [f"decisions/{kept[1].name}"]
+    (folder / "second name.md").unlink()
+    found = reader.read(WID)
+    assert (sorted(refs(found)), found.failures) == (
+        sorted(f"decisions/{path.name}" for path in kept),
+        (),
     )
+
+
+def test_a_vault_without_the_folder_has_no_decisions(tmp_path: Path) -> None:
+    (tmp_path / "vault").mkdir()
+    reader = DecisionNotesReader(VaultService(workspaces(tmp_path / "vault")))
+    assert reader.read(WID) == DecisionNotes(())

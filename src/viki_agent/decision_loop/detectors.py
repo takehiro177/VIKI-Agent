@@ -119,8 +119,8 @@ class Observation:
     failed) and whether the vault is ordinary, for the engine to run while Vault health is on.
     Both are None otherwise. `decisions` is the vault's decision notes
     (`DecisionNotesReader.read`) once that read has run; `gather`, given a `decision_notes` reader,
-    leaves it as `read_decisions` in the same way, over the shared scan and whatever the vault's
-    policy, for the engine to run while Decisions is on. `code` is the engine's code-folder read
+    leaves it as `read_decisions` in the same way, whatever the vault's policy, for the engine to
+    run while Decisions is on. `code` is the engine's code-folder read
     (`CodeHost.read`); `gather` leaves it None. `checks` is the engine's saved-check read
     (`CheckHost.read`); `gather` leaves it None. `inbox_listed` is the vault's `00-inbox` captures
     as (ref, modified stamp) pairs, the population and stamps `CaptureService.list` shows: `gather`
@@ -169,7 +169,7 @@ def gather(
     *,
     catalog: Callable[[str], NativeAssetCatalog] | None = None,
     look: Callable[[str, ScanResult | None, bool], contracts.VaultLook] | None = None,
-    decision_notes: Callable[[str, ScanResult | None], contracts.DecisionNotes] | None = None,
+    decision_notes: Callable[[str], contracts.DecisionNotes] | None = None,
 ) -> Observation:
     """This cycle's `Observation`. Blocking reads go only through `reader` (`read_vault_facts`,
     then one `reader.scan` shared by `read_goals` and the vault-change read it leaves to run,
@@ -192,8 +192,9 @@ def gather(
     `Observation.read_look`, that read over the shared scan (None when it failed) and whether the
     policy is "ordinary" (the memory part), for the cycle to run in a worker thread.
     `decision_notes` (`DecisionNotesReader.read`) is left the same way, as
-    `Observation.read_decisions`, over the shared scan. A vault cycle whose shared scan succeeded
-    also lists the inbox from it (`Observation.inbox_listed`), which costs no read."""
+    `Observation.read_decisions`; it lists its folder itself, so it needs no scan. A vault cycle
+    whose shared scan succeeded also lists the inbox from it (`Observation.inbox_listed`), which
+    costs no read."""
     try:
         active = workspaces.resolve_active()
         scope = active.workspace.workspace_id
@@ -247,7 +248,7 @@ def gather(
         if look is not None:
             pending_look = functools.partial(look, scope, scan, policy == "ordinary")
         if decision_notes is not None:
-            pending_decisions = functools.partial(decision_notes, scope, scan)
+            pending_decisions = functools.partial(decision_notes, scope)
         try:
             approvals = tuple(decisions.inbox()["items"])
         except Exception:  # any failure leaves the count unknown, never the cycle failed

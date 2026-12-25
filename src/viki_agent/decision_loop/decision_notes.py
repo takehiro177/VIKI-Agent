@@ -1,50 +1,52 @@
 """The recorded decisions of one vault: the notes directly in its `decisions/` folder.
 
-`DecisionNotesReader.read` starts from the vault's scan, so listing costs nothing: it takes the
-note files directly in the folder, newest change first (ties by ref), at most `MAX_NOTES`. A note is
-read once, through `VaultService.read`, and what that told (`Seen`) is remembered per workspace
-while the file's change time and size stay the same, so only new and changed notes cost a read.
+`DecisionNotesReader.read` lists that folder itself (`VaultService.folder_stamp`: file facts, no
+text), so a vault too large to scan in its time still shows every decision. It takes the plain note
+files, newest change first (ties by ref), at most `MAX_NOTES`. A note is read once, through
+`VaultService.read`, and what that told (`Seen`) is remembered per workspace while the file stays as
+it was listed, so only new and changed notes cost a read. One that no read can open (`_NEVER`)
+counts as no decision until its file changes. A change time a `datetime` cannot hold leaves the note
+out.
 
-The answer is all that is remembered. A note whose read failed, one that a partial scan missed and,
-with no scan, the whole folder therefore stay as they were last known. A whole scan forgets the
-notes it does not list. A partial one, which is all that some vaults ever get (one linked file is
-enough), has each such note read again, and forgotten once the vault says it is not there. A change
-time a `datetime` cannot hold leaves the note out.
+The answer is what the folder holds now, without the notes that left it. A note whose read failed
+stays as it was last known and is tried again the next time. A folder that is missing, or a link,
+holds none; with one that cannot be listed the answer is all that was last known.
 
-`read` never raises. `failures` is `decisions_unknown` without a scan, and `decisions_partial` when
-the scan was partial, the folder holds more than `MAX_NOTES` notes or a read failed. The memory
-lives as long as the reader.
+`read` never raises. `failures` is `decisions_unknown` when the folder could not be listed, and
+`decisions_partial` when a read failed. The memory lives as long as the reader.
 """
 
 from __future__ import annotations
 
 import re
+import stat
 from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import date, datetime
 from itertools import islice
-from pathlib import PurePosixPath
 
 from viki_agent.decision_loop.contracts import DecisionNote, DecisionNotes
 from viki_agent.decision_loop.memory_drift import _changed
-from viki_agent.vaults.vault import NOTE_SUFFIXES, ScanResult, VaultError, VaultService
+from viki_agent.vaults.vault import VaultError, VaultService
 
 MAX_NOTES = 512
 
-_FOLDER = "decisions/"
+_FOLDER = "decisions"
+_NEVER = ("note_too_large", "invalid_encoding", "invalid_ref")
 _FIELDS = ("type", "status", "revisit")
 _FRONTMATTER_LINES = 256
 # A day, with or without a time after it: Obsidian has a property type for each.
 _DAY = re.compile(r"(\d{4}-\d{2}-\d{2})(?:[T ].*)?", re.ASCII)
 
+type _Row = tuple[str, int, int, int, int, int, int]  # one of `VaultService.folder_stamp`
+
 
 @dataclass(frozen=True)
 class Seen:
-    """What reading one note told, valid while its file stays the same: the decision it records,
-    None for any other note."""
+    """What reading one note told, valid while its `row` of the listing stays the same: the
+    decision it records, None for any other note."""
 
-    modified: float
-    bytes: int
+    row: _Row
     note: DecisionNote | None
 
 
@@ -53,57 +55,51 @@ class DecisionNotesReader:
         self._reader = reader
         self._seen: dict[str, dict[str, Seen]] = {}
 
-    def read(self, workspace_id: str, scan: ScanResult | None) -> DecisionNotes:
-        """What is known of the vault's decisions after this scan, newest change first."""
+    def read(self, workspace_id: str) -> DecisionNotes:
+        """What is known of the vault's decisions now, newest change first."""
         seen = self._seen.get(workspace_id, {})
-        if scan is None:
-            return DecisionNotes(_notes(seen.values()), ("decisions_unknown",))
-        listed = {
-            entry.ref: (entry, changed)
-            for entry in scan.entries
-            if _in_folder(entry.ref) and (changed := _changed(entry.modified)) is not None
-        }
-        partial = scan.partial or len(listed) > MAX_NOTES
-        # A new map, stored whole at the end: the read of a halted cycle may still be running.
-        known = {
-            ref: told
-            for ref, told in seen.items()
-            if ref in listed or (scan.partial and not self._gone(workspace_id, ref))
-        }
-        newest = sorted(listed.values(), key=lambda pair: (-pair[0].modified, pair[0].ref))
-        for entry, changed in newest[:MAX_NOTES]:
-            told = known.get(entry.ref)
-            if told is None or (told.modified, told.bytes) != (entry.modified, entry.bytes):
-                try:
-                    text = self._reader.read(workspace_id, entry.ref).text
-                except Exception:  # a VaultError or anything else: the cycle goes on
-                    partial = True
-                    continue
-                note = _decision(entry.ref, text, changed)
-                known[entry.ref] = Seen(entry.modified, entry.bytes, note)
-        self._seen[workspace_id] = known
-        return DecisionNotes(_notes(known.values()), ("decisions_partial",) if partial else ())
-
-    def _gone(self, workspace_id: str, ref: str) -> bool:
         try:
-            self._reader.read(workspace_id, ref)
+            rows = self._reader.folder_stamp(workspace_id, _FOLDER)
         except Exception as error:
-            # `unsafe_path`: the whole folder is gone, or a link now stands in its place.
-            return isinstance(error, VaultError) and error.code in ("missing_note", "unsafe_path")
-        return False
+            if not isinstance(error, VaultError) or error.code != "unsafe_path":
+                return DecisionNotes(_notes(seen.values()), ("decisions_unknown",))
+            rows = ()  # no such folder, or a link in its place
+        failures: tuple[str, ...] = ()
+        # A new map, stored whole at the end: the read of a halted cycle may still be running.
+        known: dict[str, Seen] = {}
+        for ref, row, changed in _newest(rows):
+            told = seen.get(ref)
+            if told is None or told.row != row:
+                try:
+                    note = _decision(ref, self._reader.read(workspace_id, ref).text, changed)
+                    told = Seen(row, note)
+                except Exception as error:  # a VaultError or anything else: the cycle goes on
+                    if isinstance(error, VaultError) and error.code in _NEVER:
+                        told = Seen(row, None)
+                    else:
+                        failures = ("decisions_partial",)
+            if told is not None:
+                known[ref] = told
+        self._seen[workspace_id] = known
+        return DecisionNotes(_notes(known.values()), failures)
+
+
+def _newest(rows: Iterable[_Row]) -> list[tuple[str, _Row, datetime]]:
+    """The plain files among `rows` (no link, no second name), newest change first, at most
+    `MAX_NOTES`: each one's ref, its row and when it changed."""
+    listed: list[tuple[str, _Row, datetime]] = []
+    for row in rows:
+        name, _, mode, links, _, modified, attributes = row
+        linked = attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT or links != 1
+        changed = _changed(modified / 1e9)
+        if stat.S_ISREG(mode) and not linked and changed is not None:
+            listed.append((f"{_FOLDER}/{name}", row, changed))
+    return sorted(listed, key=lambda one: (-one[1][5], one[0]))[:MAX_NOTES]
 
 
 def _notes(seen: Iterable[Seen]) -> tuple[DecisionNote, ...]:
     notes = [told.note for told in seen if told.note is not None]
     return tuple(sorted(notes, key=lambda note: (-note.changed.timestamp(), note.ref)))
-
-
-def _in_folder(ref: str) -> bool:
-    return (
-        ref.startswith(_FOLDER)
-        and ref.count("/") == 1
-        and PurePosixPath(ref).suffix.casefold() in NOTE_SUFFIXES
-    )
 
 
 def _decision(ref: str, text: str, changed: datetime) -> DecisionNote | None:

@@ -710,14 +710,14 @@ def test_gather_leaves_the_vault_look_to_the_cycle(
 
 
 def test_gather_leaves_the_decision_notes_to_the_cycle(tmp_path: Path) -> None:
-    """`gather` binds the decision reader to the vault and the shared scan (None when it failed),
-    whatever the policy, and calls none of it."""
+    """`gather` binds the decision reader to the vault, whatever its policy and also when the
+    shared scan failed, and calls none of it."""
     vault = tmp_path / "vault"
     write(vault / "decisions" / "a.md", "body\n")
-    calls: list[tuple[str, ScanResult | None]] = []
+    calls: list[str] = []
 
-    def spy(scope: str, scan: ScanResult | None) -> contracts.DecisionNotes:
-        calls.append((scope, scan))
+    def spy(scope: str) -> contracts.DecisionNotes:
+        calls.append(scope)
         return _DECISIONS
 
     owner = workspaces(vault)
@@ -727,14 +727,12 @@ def test_gather_leaves_the_decision_notes_to_the_cycle(tmp_path: Path) -> None:
     obs = gather(owner, VaultService(owner), decisions, None, TODAY, decision_notes=spy)
     assert (obs.decisions, calls) == (None, [])  # nothing ran inside gather
     assert obs.read_decisions is not None and obs.read_decisions() is _DECISIONS
-    ((scope, scan),) = calls
-    assert scope == WID and scan is not None
-    assert [entry.ref for entry in scan.entries] == ["decisions/a.md"]
+    assert calls == [WID]
 
     broken = cast(VaultService, BrokenReader())
     failed = gather(owner, broken, decisions, None, TODAY, decision_notes=spy)
     assert failed.read_decisions is not None and failed.read_decisions() is _DECISIONS
-    assert calls[-1] == (WID, None)
+    assert calls == [WID, WID]
     assert gather(owner, VaultService(owner), decisions, None, TODAY).read_decisions is None
 
     chat_only = workspaces(vault, kind="vault", chat_only=True)
