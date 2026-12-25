@@ -1287,6 +1287,68 @@ async def test_codex_bot_judges_a_typed_line_whole(
     assert len([e for e in events if isinstance(e, Error)]) == stopped
 
 
+@pytest.mark.parametrize("ended", [False, True])
+async def test_codex_bot_judges_a_line_typed_over_two_turns(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, ended: bool
+) -> None:
+    driver = _bot(tmp_path, thread_id=THREAD)
+    stops: list[object] = []
+    monkeypatch.setattr(driver, "_stop_unreviewed", stops.append)
+
+    async def typed(turn_id: str, text: str) -> None:
+        driver._turn = codex_driver._Turn(id=turn_id)
+        params = {"threadId": THREAD, "turnId": turn_id, "itemId": "c", "stdin": text}
+        judged = driver._notification(_TERMINAL, params)
+        assert judged is not None
+        await judged
+
+    await typed("first", "git")
+    if ended:  # the program's own end arrives under the turn that started it
+        item = {"id": "c", "type": "commandExecution", "status": "completed"}
+        driver._turn = codex_driver._Turn(id="second")
+        done = {"threadId": THREAD, "turnId": "first", "item": item}
+        assert driver._notification("item/completed", done) is None
+    await typed("second", " push\n")
+    assert len(stops) == (not ended)
+
+
+async def test_codex_bot_stops_past_its_limit_of_unfinished_lines(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    driver = _bot(tmp_path, thread_id=THREAD)
+    turn = driver._turn = codex_driver._Turn(id=TURN)
+    stops: list[object] = []
+    monkeypatch.setattr(driver, "_stop_unreviewed", stops.append)
+    for number in range(codex_driver._MAX_TYPED_PROGRAMS):
+        await driver._typed_text(turn, str(number), "y")
+    assert stops == []
+    await driver._typed_text(turn, "one more", "y")
+    assert stops == [turn]
+
+
+async def test_a_folder_replaced_during_the_last_check_declines_an_allowed_command(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(CodexRPC, "active", True)
+    guard = _fence(tmp_path)
+    folder = [1]
+    checks: list[str] = []
+
+    async def check(command: str, cwd: str, **_: object) -> None:
+        checks.append(command)
+        if len(checks) == 2:  # after Allow
+            folder[0] = 2
+
+    driver = _bot(
+        tmp_path, mode="ask", guard=guard, thread_id=THREAD, emit=lambda e: _allow(driver, e)
+    )
+    monkeypatch.setattr(guard, "check_command", check)
+    monkeypatch.setattr(driver, "_command_in_scope", AsyncMock(side_effect=lambda _: folder[0]))
+    async with asyncio.timeout(HANG_GUARD_S):
+        assert await _answer(driver, tmp_path, "git status") == "decline"
+    assert len(checks) == 2
+
+
 @pytest.mark.parametrize("when", ["before", "checking", "asking"])
 @pytest.mark.parametrize("mode", ["full_access", "ask"])
 async def test_codex_edits_that_change_after_they_were_shown_are_declined(

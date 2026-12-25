@@ -98,6 +98,7 @@ _SHELL_OPTIONS = {
 }
 # Codex shows this in place of a command it cannot write out.
 _UNWRITABLE = "<command included NUL byte>"
+_MAX_TYPED_PROGRAMS = 64  # with an unfinished input line at once
 # The end of a typed line. A line break after a shell's continuation mark joins two lines.
 _TYPED_LINE_END = re.compile(r"(?<![\\`^\r\n])[\r\n]+")
 # Match the composer's isSkillName. Only spaces and tabs can join adjacent skills.
@@ -475,7 +476,6 @@ class _Turn:
     refusals: int = 0
     refusal_reasons: dict[str, str] = field(default_factory=dict)
     command_output: dict[str, str] = field(default_factory=dict)
-    typed: dict[str, str] = field(default_factory=dict)  # each program's unfinished input line
     reasoning: dict[str, _Reasoning] = field(default_factory=dict)
     finalized: set[str] = field(default_factory=set)
     usage: Usage = field(default_factory=Usage)
@@ -564,6 +564,8 @@ class CodexDriver:
         self._additional = tuple(Path(p) for p in additional_roots)
         self._review_roots = () if self._full else (cwd, *self._additional)
         self._command_approvals: dict[int | str, _CommandApproval] = {}
+        # Each running program's unfinished input line. A program can outlive its turn.
+        self._typed: dict[str, str] = {}
         self._preparing: _Turn | None = None
         self._turn: _Turn | None = None
         self._last_turn_id = ""
@@ -1364,11 +1366,6 @@ class CodexDriver:
             )
             async with asyncio.timeout(APPROVAL_TIMEOUT_S):
                 allow = await approval.answer
-            if allow and (
-                await self._command_in_scope(cwd) != folder
-                or not self._approval_active(request_id, approval)
-            ):
-                return {"decision": "decline"}
             if allow and self._checked:
                 # A web read could have marked the session while the card was open.
                 reason = await self._command_reason(command, cwd)
@@ -1376,6 +1373,12 @@ class CodexDriver:
                     return {"decision": "decline"}
                 if reason is not None:
                     return self._refuse(approval, reason)
+            # Last, so that a folder replaced while the card or the check was open declines.
+            if allow and (
+                await self._command_in_scope(cwd) != folder
+                or not self._approval_active(request_id, approval)
+            ):
+                return {"decision": "decline"}
             event = RequestAnswered
             return self._accept(approval) if allow else {"decision": "decline"}
         except TimeoutError, SendError:
@@ -1426,11 +1429,13 @@ class CodexDriver:
     async def _typed_text(self, turn: _Turn, item_id: str, text: str) -> None:
         """Judge the text alone, then as part of the line it goes on with."""
         await self._observed_command(turn, text, typed=True)
-        line = turn.typed.pop(item_id, "") + text
+        line = self._typed.pop(item_id, "") + text
         if line != text and not turn.stopping:
             await self._observed_command(turn, line, typed=True)
         if rest := _TYPED_LINE_END.split(line)[-1]:
-            turn.typed[item_id] = rest
+            self._typed[item_id] = rest
+            if len(self._typed) > _MAX_TYPED_PROGRAMS:
+                self._stop_unreviewed(turn)
 
     def _notification(self, method: str, data: Object) -> Awaitable[None] | None:
         turn = self._turn
@@ -1451,6 +1456,8 @@ class CodexDriver:
         if method == "thread/tokenUsage/updated":
             self._token_usage(data)
             return
+        if method == "item/completed":  # of any turn: a program can end after its own
+            self._typed.pop(_identifier(_object(data.get("item")).get("id")), None)
         if turn is None:
             return
         if method in ("turn/started", "turn/completed"):
@@ -1522,7 +1529,6 @@ class CodexDriver:
             ):
                 self._stop_unreviewed(turn)
             turn.edits.pop(block_id, None)
-            turn.typed.pop(block_id, None)
             for request_id, approval in tuple(self._command_approvals.items()):
                 if (
                     approval.turn is turn
