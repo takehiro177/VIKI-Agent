@@ -50,6 +50,7 @@ it("says why each card needs the user, since when, and which chat its run worked
       sessionId: "s-3",
     },
     { ref: "review", title: "Card review", why: "review" },
+    { ref: "start", title: "Card start", why: "start" },
     {
       ref: "stopped",
       title: "Card stopped",
@@ -58,7 +59,6 @@ it("says why each card needs the user, since when, and which chat its run worked
       sessionId: "s-1",
     },
     { ref: "asking", title: "Card asking", why: "asking", sessionId: "s-2" },
-    { ref: "start", title: "Card start", why: "start" },
   ]);
 });
 
@@ -66,4 +66,15 @@ it("lists a card in two lists once", () => {
   const twice = card("a", "blocked");
   const needs = cardNeeds(set({ cards: [twice], stopped: [twice] }), new Map(), new Map(), [twice]);
   expect(needs.map((need) => [need.ref, need.why])).toEqual([["a", "blocked"]]);
+});
+
+it("a card that waits for its first Start says so, also after a run of it ended", () => {
+  const ended = card("a", "todo");
+  const needs = cardNeeds(
+    set({ stopped: [ended] }),
+    new Map([["a", run("2026-12-25T10:00:00.000Z", "s-1")]]),
+    new Map(),
+    [ended],
+  );
+  expect(needs.map((need) => [need.ref, need.why])).toEqual([["a", "start"]]);
 });

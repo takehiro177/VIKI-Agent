@@ -26,10 +26,11 @@ export function cardNeeds(
     const at = waitingSince.get(card.ref);
     add(card, card.status === "review" ? "review" : "blocked", at === undefined ? NaN : at * 1000);
   }
+  // Before the stopped ones, as Kanban lists them: a card can wait for Start after a run ended.
+  for (const card of starts) add(card, "start", NaN);
   for (const card of set.stopped) {
     add(card, "stopped", Date.parse(runs.get(card.ref)?.run.ended_at ?? ""));
   }
   for (const card of set.asking) add(card, "asking", NaN);
-  for (const card of starts) add(card, "start", NaN);
   return [...needs.values()];
 }

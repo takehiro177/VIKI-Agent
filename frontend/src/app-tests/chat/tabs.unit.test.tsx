@@ -269,6 +269,28 @@ test("All's close item closes chats' tabs, and keeps the one in front and one wi
   expect(socket.sent.filter((frame) => frame.type === "session.close")).toEqual([]);
 });
 
+test("All's close item keeps the tab of a chat whose fork has unsent text", async () => {
+  mount({ rest: listing([...IDS, D]) });
+  await openTabs([...IDS, D]);
+  fireEvent.click(document.querySelector(`[data-session-id="${B}"] .sess-menu`) as HTMLElement);
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Fork" }));
+  fireEvent.change(screen.getByRole("textbox", { name: "Message" }), {
+    target: { value: "not sent yet" },
+  });
+  await act(async () => {
+    fireEvent.click(document.getElementById(`session-tab-${D}`) as HTMLElement);
+  });
+
+  fireEvent.click(screen.getByRole("button", { name: "All 4 tabs" }));
+  const close = await screen.findByRole("menuitem", { name: "Close the 2 with nothing new" });
+  await act(async () => {
+    fireEvent.click(close);
+  });
+
+  expect(tabIdsShown()).toEqual([B, D]);
+  expect(selectedTab()).toBe(D);
+});
+
 test("after a reload, All's close item still keeps the tab of a chat with unsent text or a file", async () => {
   const durable = fakeDurable();
   mount({ rest: listing([...IDS, D]), durable });

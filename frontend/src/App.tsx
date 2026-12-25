@@ -4726,16 +4726,20 @@ export function App({
     if (selected !== null && closing.includes(selected)) closeChatTab(selected);
   }
   /** The tabs among `ids` that "Close the N with nothing new" may close: chats with nothing unsent
-   * in their message box. Never a draft's, a file's, a terminal's or a thread's tab. A box this
-   * window has not loaded is read first, since it can hold text from before a restart. */
+   * in their message box or their fork's. Never a draft's, a file's, a terminal's or a thread's
+   * tab. A box this window has not loaded is read first, since it can hold text from before a
+   * restart. */
   async function closableTabs(ids: readonly string[]): Promise<string[]> {
-    const chats = ids.filter(
-      (id) =>
+    const chats = ids.filter((id) => {
+      const fork = forks.editors.get(id);
+      return (
         isChatTab(id) &&
         !panes.layout.drafts?.[id] &&
         !fileOf(panes.layout.files, id) &&
-        !excerptsByEditor[id]?.length,
-    );
+        !excerptsByEditor[id]?.length &&
+        !(fork !== undefined && hasForkContent(fork))
+      );
+    });
     const empty = await Promise.all(
       chats.map(async (id) => {
         const editor = editors.getSnapshot().editors[id];
