@@ -19,7 +19,14 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 
 from viki_agent.api_json import unique_object
-from viki_agent.app.settings import RETIRED_KEYS, _FieldError, _validate_change
+from viki_agent.app.diagnostics import is_credential_key
+from viki_agent.app.settings import (
+    RETIRED_KEYS,
+    SAFETY_KEYS,
+    SettingsConflict,
+    _FieldError,
+    _validate_change,
+)
 from viki_agent.domain import EffectiveSettings, SettingsDocument, SettingSpec
 from viki_agent.llm.connections import PREFIX
 
@@ -56,6 +63,7 @@ class ImportChange:
     current: object
     incoming: object
     action: str  # apply | unchanged | unknown_key | invalid_value | conflict
+    safety: bool
 
 
 @dataclass(frozen=True)
@@ -151,6 +159,8 @@ def _normalised(key: str, value: object) -> object:
     The Claude accounts and their picks name this machine's folders and decide which account
     a chat bills too, so they are excluded as well.
     """
+    if is_credential_key(key):
+        raise _Invalid
     try:
         normalised = _validate_change(key, value)
     except _FieldError:
@@ -182,7 +192,9 @@ class ImportService:
         self._patch = patch
         self._clock = clock
         self._cache: dict[str, tuple[float, ImportPreview, dict[str, object]]] = {}
-        # Every request runs on its own worker thread; the cache is the only shared state.
+        # An Apply can still be writing after its window gives up waiting. Only one
+        # request may use a preview at a time, even if the two selections differ.
+        self._applying: set[str] = set()
         self._lock = threading.Lock()
 
     def preview(self, kind: str, content: str) -> ImportPreview:
@@ -263,6 +275,15 @@ class ImportService:
         for key, incoming in values.items():
             if key in RETIRED_KEYS:
                 continue  # an older export's retired key: ignored, never a row
+            # Keep both local and imported connection data out of the preview altogether.
+            if is_credential_key(key):
+                if key not in self._specs:
+                    unknown_count += 1
+                    if unknown_count > MAX_UNBOUNDED_ROWS:
+                        truncated = True
+                        continue
+                changes.append(ImportChange(key, None, None, "invalid_value", False))
+                continue
             if key in _EXECUTABLE_NAMES or _looks_executable(incoming):
                 if len(executable) < MAX_UNBOUNDED_ROWS:
                     executable.append({"key": key, "reason": "disabled"})
@@ -273,23 +294,33 @@ class ImportService:
             if spec is None:
                 unknown_count += 1
                 if unknown_count <= MAX_UNBOUNDED_ROWS:
-                    changes.append(ImportChange(key, current.get(key), incoming, "unknown_key"))
+                    changes.append(
+                        ImportChange(key, current.get(key), incoming, "unknown_key", False)
+                    )
                 else:
                     truncated = True
                 continue
             try:
                 incoming = _normalised(key, incoming)
             except _Invalid:
-                changes.append(ImportChange(key, current.get(key), incoming, "invalid_value"))
+                changes.append(
+                    ImportChange(
+                        key, current.get(key), incoming, "invalid_value", key in SAFETY_KEYS
+                    )
+                )
                 continue
             current_value = current.get(key, spec.default)
             if current_value == incoming:
-                changes.append(ImportChange(key, current_value, incoming, "unchanged"))
+                changes.append(
+                    ImportChange(key, current_value, incoming, "unchanged", key in SAFETY_KEYS)
+                )
                 continue
             if current_value != spec.default:
-                changes.append(ImportChange(key, current_value, incoming, "conflict"))
+                changes.append(
+                    ImportChange(key, current_value, incoming, "conflict", key in SAFETY_KEYS)
+                )
                 continue
-            changes.append(ImportChange(key, current_value, incoming, "apply"))
+            changes.append(ImportChange(key, current_value, incoming, "apply", key in SAFETY_KEYS))
             apply_values[key] = incoming
         return changes, executable, apply_values, truncated
 
@@ -335,15 +366,39 @@ class ImportService:
         with self._lock:
             self._evict_expired()
             entry = self._cache.get(preview_id)
-        if entry is None:
-            raise ImportServiceError("preview_expired", "The preview expired; run it again.")
+            if entry is None or preview_id in self._applying:
+                raise ImportServiceError("preview_expired", "The preview expired; run it again.")
+            self._applying.add(preview_id)
         _, preview, apply_values = entry
+        committed = False
+        try:
+            result = self._apply_selected(
+                preview, apply_values, command_id, expected_revision, keys
+            )
+            committed = True
+            return result
+        finally:
+            # Keep the lock out of the settings write. A failed attempt can be retried
+            # while still cached. A successful attempt consumes its preview.
+            with self._lock:
+                if committed:
+                    self._cache.pop(preview_id, None)
+                self._applying.discard(preview_id)
+
+    def _apply_selected(
+        self,
+        preview: ImportPreview,
+        apply_values: Mapping[str, object],
+        command_id: str,
+        expected_revision: int,
+        keys: Sequence[str],
+    ) -> tuple[EffectiveSettings, bool]:
         if not preview.supported:
             raise ImportServiceError(
                 "unsupported_format", "This export was written by a newer version."
             )
-        # Eligibility was reviewed against this exact revision. The patch's transactional CAS
-        # still checks for later writes; a caller cannot rebase this cached selection onto one.
+        # The caller must present the reviewed revision. Only this service can retry an
+        # unrelated settings change, once, against the revision the store reported.
         if expected_revision != preview.settings_revision:
             raise ImportServiceError("preview_expired", "The preview expired; run it again.")
         for key in keys:
@@ -352,11 +407,29 @@ class ImportService:
                     "invalid_selection", 'Only rows marked "apply" can be selected.'
                 )
         changes = {key: apply_values[key] for key in keys}
-        result = self._patch(command_id, expected_revision, changes)
-        # Single-use once it actually applies: a second apply must re-preview, never replay the
-        # same cached selection against a settings document that has since moved on.
-        with self._lock:
-            self._cache.pop(preview_id, None)
+        try:
+            result = self._patch(command_id, expected_revision, changes)
+        except SettingsConflict as conflict:
+            document = conflict.current.document
+            # The immutable preview already holds the value shown for each selected row.
+            if document.read_only or document.values is None:
+                raise ImportServiceError(
+                    "preview_expired", "The preview expired; run it again."
+                ) from None
+            for change in preview.changes:
+                if change.key not in changes:
+                    continue
+                actual = document.values.get(change.key, self._specs[change.key].default)
+                if type(actual) is not type(change.current) or actual != change.current:
+                    raise ImportServiceError(
+                        "preview_expired", "The preview expired; run it again."
+                    ) from None
+            try:
+                result = self._patch(command_id, document.revision, changes)
+            except SettingsConflict:
+                raise ImportServiceError(
+                    "preview_expired", "The preview expired; run it again."
+                ) from None
         return result
 
     def _evict_expired(self) -> None:

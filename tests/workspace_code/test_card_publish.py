@@ -13,9 +13,11 @@ from __future__ import annotations
 import asyncio
 import dataclasses
 import logging
+import os
 import re
 import uuid
 from collections.abc import Awaitable, Callable, Iterator
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -41,7 +43,7 @@ from viki_agent.code.code_files import CodeError
 from viki_agent.code.code_health import Base
 from viki_agent.code.code_integration import CodeIntegration, PushResult
 from viki_agent.code.issues import GhCli
-from viki_agent.code.pr_actions import PullActions
+from viki_agent.code.pr_actions import Created, PullActions
 from viki_agent.code.pulls import PullReader
 from viki_agent.storage import StateError
 
@@ -236,11 +238,22 @@ class Rig:
             )
         return run_id
 
-    def check(self, *, state: str = "ended", turn: bool = True, session_id: str = CHECK) -> str:
+    def check(
+        self,
+        *,
+        state: str = "ended",
+        turn: bool = True,
+        session_id: str = CHECK,
+        text: str = "Verdict: PASS",
+        started_at: str = STAMP,
+    ) -> str:
         """A check of the card claimed (its head noted) and, with `turn`, a turn done: its id."""
-        run_id = self.run_row("check", session_id, state=state)
+        run_id = self.run_row("check", session_id, state=state, started_at=started_at)
         self.publisher.note_check(VAULT, REF, run_id, session_id)
         if turn:
+            write(self.vault / REF, f"{card()}\n## Check\n{text}\n")
+            modified = datetime.fromisoformat(STAMP).timestamp()
+            os.utime(self.vault / REF, (modified, modified))
             self.publisher.observe(session_id, _turn_done("success"))
         return run_id
 
@@ -846,6 +859,56 @@ async def test_auto_publish(rig: Rig) -> None:
     assert rig.publisher.published_cards() == frozenset({KEY})
     # Marked: the same check never publishes by itself again.
     assert await rig.refused(auto=True) == "auto_done"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Verdict: FAIL",
+        "No verdict written.",
+        "Verdict: PASS\nMore work needed.",
+        "Verdict: PASS\n## Round 2\nVerdict: FAIL",
+        "~~~\nVerdict: PASS\n~~~",
+    ],
+)
+async def test_automatic_publish_requires_a_passing_check(rig: Rig, text: str) -> None:
+    rig.check(text=text)
+    _published(rig)
+    assert await rig.refused(auto=True) == "auto_unchecked"
+    rig.nothing_left()
+
+
+async def test_auto_publish_counts_a_pass_within_999_ms_of_the_start(rig: Rig) -> None:
+    rig.check(started_at="2026-12-05T00:00:00.999Z")
+    _published(rig)
+    assert (await rig.publish(auto=True)).number == 41
+
+
+async def test_auto_publish_refuses_a_pass_one_second_before_the_start(rig: Rig) -> None:
+    rig.check(started_at="2026-12-05T00:00:01.000Z")
+    _published(rig)
+    assert await rig.refused(auto=True) == "auto_unchecked"
+    rig.nothing_left()
+
+
+async def test_auto_publish_checks_for_a_live_run_just_before_creating_the_draft(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rig.check()
+    rig.answer(_out([]))
+    created = []
+
+    async def create_card(*_args: Any, before_create: Callable[[], None] | None = None) -> Created:
+        rig.run_row("fix", NEXT, state="live")
+        if before_create is not None:
+            await asyncio.to_thread(before_create)
+        created.append(41)
+        return Created(41, f"{PULL}/41")
+
+    monkeypatch.setattr(rig.actions, "create_card", create_card)
+    assert await rig.refused(auto=True) == "card_busy"
+    assert created == [] and rig.publisher.published_cards() == frozenset()
+    assert [argv[:2] for argv in rig.argvs()] == [["pr", "list"]]
 
 
 @pytest.mark.parametrize("auto", [False, True], ids=["manual", "auto"])

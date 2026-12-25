@@ -11,7 +11,7 @@ import copy
 import json
 from collections import deque
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Literal
 
 MAX_REPLAY_EVENTS = 2_000
 MAX_REPLAY_BYTES = 8 << 20
@@ -83,14 +83,18 @@ class StreamState:
             "background": 0,  # the last background.changed count, and 0 after session.closed
         }
 
-    def can_keep_card(self, envelope: dict[str, Any]) -> bool:
+    def card_refusal(self, envelope: dict[str, Any]) -> Literal["oversize", "full"] | None:
         item = self._item(envelope)
         old = self.cards.get(item["data"]["tool_use_id"])
         size = encoded_size(item)
-        return (
-            len(self.cards) + (old is None) <= MAX_CARDS
-            and self.card_bytes - (old.size if old else 0) + size <= MAX_CARD_BYTES
-        )
+        if size > MAX_CARD_BYTES:
+            return "oversize"
+        if (
+            len(self.cards) + (old is None) > MAX_CARDS
+            or self.card_bytes - (old.size if old else 0) + size > MAX_CARD_BYTES
+        ):
+            return "full"
+        return None
 
     @staticmethod
     def _item(envelope: dict[str, Any]) -> dict[str, Any]:

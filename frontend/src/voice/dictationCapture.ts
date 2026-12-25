@@ -1,4 +1,4 @@
-import type { CaptureFactory, CaptureHandle, Microphone } from "./dictationTypes";
+import type { CaptureFactory, CaptureHandle, CaptureOptions, Microphone } from "./dictationTypes";
 import { MICROPHONE_KEY } from "./dictationTypes";
 
 const FLUSH_WAIT_MS = 200;
@@ -20,12 +20,35 @@ function openStream(deviceId: string | null): Promise<MediaStream> {
   });
 }
 
-export const startCapture: CaptureFactory = async ({ deviceId, workletUrl, onAudio, onEnded }) => {
-  let usedId = deviceId;
+// Some browsers leave resume pending until another gesture. Stop must be able to
+// release the microphone without waiting for that gesture or a worklet download.
+async function prepare(context: AudioContext, { signal, workletUrl }: CaptureOptions) {
+  const load = async () => {
+    if (context.state === "suspended") await context.resume();
+    signal?.throwIfAborted();
+    await context.audioWorklet.addModule(workletUrl);
+  };
+  if (!signal) return load();
+  let interrupt!: () => void;
+  const cancelled = new Promise<never>((_resolve, reject) => {
+    interrupt = () => reject(signal.reason);
+    signal.addEventListener("abort", interrupt, { once: true });
+  });
+  try {
+    await Promise.race([load(), cancelled]);
+  } finally {
+    signal.removeEventListener("abort", interrupt);
+  }
+}
+
+export const startCapture: CaptureFactory = async (options) => {
+  options.signal?.throwIfAborted();
+  let usedId = options.deviceId;
   let stream: MediaStream;
   try {
     stream = await openStream(usedId);
   } catch (error) {
+    options.signal?.throwIfAborted();
     const name = errorName(error);
     if (!usedId || (name !== "OverconstrainedError" && name !== "NotFoundError")) throw error;
     // The saved microphone is gone: forget it and use the system default.
@@ -36,14 +59,25 @@ export const startCapture: CaptureFactory = async ({ deviceId, workletUrl, onAud
 
   let context: AudioContext | null = null;
   try {
+    // getUserMedia cannot be cancelled. A late grant still belongs to this capture.
+    options.signal?.throwIfAborted();
     context = new AudioContext({ sampleRate: 16000 });
-    await context.audioWorklet.addModule(workletUrl);
+    await prepare(context, options);
+    options.signal?.throwIfAborted();
+    return connectCapture(context, stream, usedId, options);
   } catch (error) {
     for (const track of stream.getTracks()) track.stop();
-    await context?.close().catch(() => undefined);
+    void context?.close().catch(() => undefined);
     throw error;
   }
+};
 
+function connectCapture(
+  context: AudioContext,
+  stream: MediaStream,
+  usedId: string | null,
+  { onAudio, onEnded }: CaptureOptions,
+): CaptureHandle {
   const source = context.createMediaStreamSource(stream);
   const node = new AudioWorkletNode(context, "viki-dictation");
   let stopping = false;
@@ -84,15 +118,14 @@ export const startCapture: CaptureFactory = async ({ deviceId, workletUrl, onAud
     await context.close().catch(() => undefined);
   };
 
-  const handle: CaptureHandle = {
+  return {
     deviceId: usedId,
     stop() {
       stopped ??= stop();
       return stopped;
     },
   };
-  return handle;
-};
+}
 
 export async function microphones(): Promise<Microphone[]> {
   const devices = await navigator.mediaDevices.enumerateDevices();

@@ -102,10 +102,18 @@ export const catalog = defineCatalog({
 
     "onboarding.open.path_label": "Vault folder",
     "onboarding.open.submit": "Open",
+    "onboarding.open.stalled":
+      "This folder has an unfinished vault creation. Cancel it to open the folder. VIKI Agent removes its starter files only if you haven’t changed or added anything.",
+    "onboarding.open.cancel_stalled": "Cancel the unfinished creation",
+    "onboarding.open.released": "Creation cancelled. Opening the folder…",
+    "onboarding.open.confirm_recreated": "Use this folder instead",
+    "onboarding.open.protected": "This folder is protected.",
+    "onboarding.open.ordinary": "This folder is registered as an ordinary vault.",
     "onboarding.open.registered_readonly": "This folder is registered as read-only.",
 
     "onboarding.select.selecting": "Selecting…",
-    "onboarding.select.restart_required": "Switching vaults…",
+    "onboarding.select.restart_required":
+      "Selection saved. The change takes effect when VIKI Agent restarts.",
     "onboarding.select.failed_registered":
       "The vault is registered. Select it in Settings › Vault to try again.",
     "onboarding.select.go_to_workspaces": "Go to the Vault page",

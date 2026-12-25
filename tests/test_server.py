@@ -866,8 +866,7 @@ def test_writer_closes_the_socket_on_an_unsendable_envelope(tmp_path: Path) -> N
 
 
 def test_auth_timeout_defaults_to_five_seconds() -> None:
-    """AGENTS.md's 5 s auth default (hard rule 7) is pinned here: AUTH_TIMEOUT_S=60 would still
-    pass check.py without this."""
+    """Keep the first message deadline within the five seconds allowed by hard rule 7."""
     assert server.AUTH_TIMEOUT_S == 5.0
 
 

@@ -362,6 +362,13 @@ test("Natural voice is checked once the pack engine is chosen", () => {
   ).toBe("true");
 });
 
+test("Natural voice stays on the menu during an add-on download", () => {
+  renderMenu({ engine: "pack", pack: pack({ state: "installing", installed: true }) });
+  openMenu();
+  expect(screen.getByRole("menuitemradio", { name: "Natural voice" })).toBeTruthy();
+  expect(screen.queryByRole("menuitem", { name: "Natural voices…" })).toBeNull();
+});
+
 test("Natural voice stays off the menu before the pack is installed", () => {
   renderMenu({ engine: "system", pack: pack({ state: "not_installed" }) });
   openMenu();

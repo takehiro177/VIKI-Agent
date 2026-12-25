@@ -31,7 +31,7 @@ import { playVoicebox, prepareReadAloud, readAloudParse } from "../../voice/read
 import { speakable } from "../../voice/readAloudText";
 import { type VoiceboxSettings, voiceboxProblem } from "../../voice/voiceboxApi";
 import type { VoiceboxFeed } from "../../voice/voiceboxFeed";
-import { installedState, VoicePackContext } from "../../voice/voicePackApi";
+import { packFilesInstalled, VoicePackContext } from "../../voice/voicePackApi";
 import { Spinner } from "../Loading/Loading";
 import { MarkdownParserContext } from "./markdownParser";
 import "./ReadAloud.css";
@@ -176,7 +176,7 @@ export function useReadAloudReply(turn: Turn): ReadAloudReply {
       .then((packStatus) => {
         if (!mounted.current || requestId.current !== request) return;
         setPackOffer(
-          !installedState(packStatus.state) &&
+          !packFilesInstalled(packStatus) &&
             !(packStatus.state === "unsupported" && packStatus.reason === "platform"),
         );
       })

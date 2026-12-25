@@ -1,4 +1,3 @@
-/** Native folder selection. Only a new folder's single name is editable. */
 import { type KeyboardEvent, type ReactElement, useState } from "react";
 import { ShellApiError } from "../../clients/app/shellApi";
 import { errorText, t } from "../../i18n/t";
@@ -46,7 +45,7 @@ export function PathForm({
   const picker = useFolderPicker();
   const [picking, setPicking] = useState(false);
   const [pickError, setPickError] = useState<string | null>(null);
-  const showBrowse = browse && picker !== null;
+  const canBrowse = browse && picker?.status.available === true;
 
   async function handleBrowse(): Promise<void> {
     if (picker === null || picking || disabled) return;
@@ -79,18 +78,18 @@ export function PathForm({
       autoComplete="off"
       maxLength={4096}
       value={value}
-      readOnly={browse}
-      placeholder={browse ? "Choose a folder" : undefined}
+      readOnly={canBrowse}
+      placeholder={canBrowse ? "Choose a folder" : undefined}
       title={browse ? value : undefined}
       disabled={disabled}
       aria-invalid={error !== undefined}
       {...(describedBy !== undefined ? { "aria-describedby": describedBy } : {})}
-      onChange={browse ? undefined : (event) => onChange(event.target.value)}
+      onChange={canBrowse ? undefined : (event) => onChange(event.target.value)}
       onBlur={onBlur}
       onKeyDown={(event) => {
         if (event.key !== "Enter" || isComposingKeydown(event)) return;
         event.preventDefault();
-        if (showBrowse && !value) void handleBrowse();
+        if (canBrowse && !value) void handleBrowse();
         else onEnter();
       }}
     />
@@ -98,7 +97,7 @@ export function PathForm({
   return (
     <div className="path-form-field">
       {!externalLabel && <label htmlFor={id}>{label}</label>}
-      {showBrowse ? (
+      {canBrowse ? (
         <div className="path-picker">
           {input}
           <button

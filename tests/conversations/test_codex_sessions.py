@@ -51,7 +51,7 @@ from viki_agent.events import Event, ModelOption, SessionStarted, TextDone, Turn
 from viki_agent.messaging.bot_usage import BotUsage
 from viki_agent.profiles.profile_launch import ProfileLaunchService
 from viki_agent.server import create_app
-from viki_agent.storage import StateError
+from viki_agent.storage import CodexSessionRow, StateError
 from viki_agent.turn_input import TurnInput
 
 from replay import expect
@@ -932,6 +932,120 @@ async def test_codex_titles_use_bound_native_previews_and_keep_them_on_a_miss(
         assert method == "thread/list"
         assert set(params["sourceKinds"]) == {"appServer", "cli", "vscode"}
         assert not params.get("useStateDbOnly")
+
+
+async def test_codex_titles_survive_more_than_one_native_page(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    threads = [{"id": ident(), "name": f"Chat {i}", "preview": f"Prompt {i}"} for i in range(120)]
+    bindings = [
+        CodexSessionRow(
+            session_id=ident(),
+            scope="scope",
+            rooted=False,
+            created_at="2000-01-01",
+            thread_id=thread["id"],
+        )
+        for thread in threads
+    ]
+    monkeypatch.setattr(codex, "find_cli", lambda: tmp_path / "codex.exe")
+    spawner = _spawn(
+        monkeypatch,
+        [
+            *_hello(tmp_path),
+            _call(2, "thread/list"),
+            _reply(2, {"data": threads[:100], "nextCursor": "older"}),
+            _call(3, "thread/list"),
+            _reply(3, {"data": threads[100:], "nextCursor": "unbound"}),
+        ],
+        tmp_path,
+    )
+    rows = await CodexConversations(tmp_path / "data").listing(bindings)
+    assert [row.title for row in rows] == [thread["name"] for thread in threads]
+    assert [row.first_prompt for row in rows] == [thread["preview"] for thread in threads]
+    (child,) = spawner.children
+    assert child.released
+    pages = child.process.replayer.seen[2:]
+    assert [page["params"].get("cursor") for page in pages] == [None, "older"]
+
+
+@pytest.mark.parametrize("timeout", [False, True])
+async def test_codex_keeps_titles_read_before_the_page_or_time_limit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, timeout: bool
+) -> None:
+    service = CodexConversations(tmp_path)
+    bindings = [
+        CodexSessionRow(
+            session_id=ident(), scope="scope", rooted=False, created_at="2000-01-01", thread_id=key
+        )
+        for key in (NATIVE_ID, ident())
+    ]
+    calls = 0
+
+    async def read(method: str, params: dict[str, Any]) -> dict:
+        nonlocal calls
+        assert method == "thread/list"
+        assert params.get("cursor") == (str(calls) if calls else None)
+        calls += 1
+        assert calls <= 41
+        if timeout and calls > 1:
+            await asyncio.Event().wait()
+        data = [{"id": NATIVE_ID, "name": "First chat"}] if calls == 1 else []
+        return {"data": data, "nextCursor": str(calls)}
+
+    monkeypatch.setattr(service, "_read", read)
+    if timeout:
+        monkeypatch.setattr(codex, "_LIST_TOTAL_S", 0)
+    async with asyncio.timeout(HANG_GUARD_S):
+        rows = await service.listing(bindings)
+    assert [row.title for row in rows] == ["First chat", "Codex chat"]
+    assert calls == (2 if timeout else 41)
+
+
+async def test_two_codex_chats_opening_together_both_get_history(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    service = CodexConversations(tmp_path)
+    started = asyncio.Event()
+    release = asyncio.Event()
+    other = ident()
+
+    async def read(method: str, params: dict[str, Any]) -> dict:
+        assert method == "thread/turns/list"
+        thread = params["threadId"]
+        if thread == NATIVE_ID:
+            started.set()
+            await release.wait()
+        else:
+            assert release.is_set()
+        item = {"type": "agentMessage", "id": "a", "text": thread}
+        return {"data": [{"id": TURN, "status": "completed", "items": [item]}]}
+
+    monkeypatch.setattr(service, "_read", read)
+    async with asyncio.timeout(HANG_GUARD_S):
+        first = asyncio.create_task(service.page(NATIVE_ID, ident(), before_uuid=None, until=None))
+        await started.wait()
+        asyncio.get_running_loop().call_soon(release.set)
+        second = await service.page(other, ident(), before_uuid=None, until=None)
+        pages = [await first, second]
+    assert [page.status for page in pages] == ["complete", "complete"]
+    assert [e.text for page in pages for e in page.events if isinstance(e, TextDone)] == [
+        NATIVE_ID,
+        other,
+    ]
+
+
+async def test_codex_reports_busy_when_the_history_wait_expires(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    service = CodexConversations(tmp_path)
+    read = AsyncMock(return_value={"data": []})
+    monkeypatch.setattr(service, "_read", read)
+    monkeypatch.setattr(codex, "HISTORY_WAIT_S", 0)
+    async with service._history:
+        page = await service.page(NATIVE_ID, ident(), before_uuid=None, until=None)
+        assert page.status == "busy"
+        read.assert_not_awaited()
 
 
 async def test_overlapping_codex_titles_share_one_lookup(

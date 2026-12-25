@@ -101,6 +101,19 @@ async def test_a_manager_that_was_stopped_can_be_started_again() -> None:
     await manager.stop()
 
 
+async def test_sixteen_ordinary_windows_fill_the_limit(caplog: pytest.LogCaptureFixture) -> None:
+    spawn = Spawner()
+    manager = _manager(spawn, [])
+    try:
+        for _ in range(16):
+            assert await manager.open()
+        assert not await manager.open()
+        assert len(spawn.windows) == manager.admitted_count == 16
+        assert caplog.messages.count("window limit reached") == 1
+    finally:
+        await manager.stop()
+
+
 @pytest.mark.parametrize("outcome", ["opened", "failed", "stopped", "late", "cancelled"])
 async def test_requested_open_acknowledges_only_admission_and_captures_reply(outcome) -> None:
     reply, replacement = Mock(), Mock()

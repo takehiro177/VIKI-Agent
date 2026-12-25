@@ -20,7 +20,7 @@ from viki_agent.app.settings import McpOff
 from viki_agent.automation.routines import parse_stamp, stamp
 from viki_agent.messaging import bot_episodes, bot_learning
 from viki_agent.messaging.bot_episodes import Episode, EpisodeRecorder, EpisodeStore, SessionInfo
-from viki_agent.messaging.bot_fence import MSG_CARD_RUN, MSG_MCP_ALL
+from viki_agent.messaging.bot_fence import MSG_CARD_RUN, MSG_MCP_ALL, MSG_TAINTED
 from viki_agent.messaging.bot_learning import (
     MAX_IMPORT_FILES,
     BotLearning,
@@ -99,6 +99,40 @@ async def test_a_watched_turn_becomes_one_episode_and_web_tools_taint_it(
     assert store.untaint(task)
     assert not store.tainted(task)
     assert len(store.episodes(bot["bot_id"], limit=10)) == 2
+
+
+@pytest.mark.parametrize(("tool", "source"), [("WebSearch", "web"), ("MCP", "mcp")])
+async def test_codex_bot_tools_mark_only_the_session_without_an_episode(
+    service: BotService, tool: str, source: str
+) -> None:
+    bot = _bot(service)
+    sid = _owned_chat(service, bot)
+    ordinary = _owned_chat(service, bot, memory=False)
+    claude = _owned_chat(service, bot)
+    with service.store._connection(write=True) as connection:
+        connection.execute(
+            "UPDATE session_profile_bindings SET runtime='codex' WHERE session_id IN (?,?)",
+            (sid, ordinary),
+        )
+    tasks: set[asyncio.Task[Any]] = set()
+    store = EpisodeStore(service.store)
+    recorder = EpisodeRecorder(store, tasks=tasks, now=lambda: NOW)
+    for session in (ordinary, sid, claude):
+        recorder.observe(session, _envelope("turn.started"))
+        recorder.observe(session, _envelope("tool.started", tool=tool))
+    await asyncio.gather(*tasks)
+    assert store.tainted(sid)
+    assert not store.tainted(ordinary) and not store.tainted(claude)
+    assert store.tainted_sessions(bot["bot_id"])[0]["sources"] == source
+    recorder.observe(sid, _envelope("turn.done", status="success"))
+    recorder.observe(sid, _envelope("turn.started"))
+    recorder.observe(sid, _envelope("tool.started", tool="WebFetch"))
+    recorder.observe(sid, _envelope("session.closed", reason="requested"))
+    await asyncio.gather(*tasks)
+    assert store.tainted_sessions(bot["bot_id"])[0]["sources"] == (
+        "web,mcp" if source == "mcp" else "web"
+    )
+    assert store.episodes(bot["bot_id"], limit=10, include_tainted=True) == []
 
 
 async def test_a_turn_cut_by_a_requested_close_is_one_cancelled_episode(
@@ -266,7 +300,7 @@ def test_taint_reaches_every_member_of_a_bot_thread(service: BotService) -> None
     store.mark_tainted(first, info, "web", stamp(NOW))
     assert store.tainted(second) and not store.tainted(alone)
     assert store.tainted_sessions(bot["bot_id"]) == [
-        {"session_id": first, "sources": "web,mcp", "tainted_at": stamp(NOW)}
+        {"session_id": first, "sources": "web,mcp", "tainted_at": stamp(NOW), "removed_bot": False}
     ]
     # Clearing a peer's own row changes nothing while the thread still carries taint.
     assert not store.untaint(second) and store.tainted(second)
@@ -296,16 +330,17 @@ def test_clearing_the_marked_session_frees_its_peers_episodes(service: BotServic
     assert [e.session_id for e in store.episodes(bot["bot_id"], limit=10)] == [second]
 
 
-def test_removing_a_bot_drops_what_it_learned_from(service: BotService) -> None:
+def test_removing_a_bot_drops_its_episodes_but_keeps_its_marks(service: BotService) -> None:
     bot = _bot(service)
     session = _owned_chat(service, bot)
     store = EpisodeStore(service.store)
     info = store.session(session)
     assert info is not None
     store.mark_tainted(session, info, "web", stamp(NOW))
+    _turn(store, bot["bot_id"], session, "success", 1)
     service.remove(bot["bot_id"], bot["state_revision"])
-    with service.store._connection() as connection:
-        assert connection.execute("SELECT count(*) FROM bot_session_taint").fetchone() == (0,)
+    assert store.episodes(bot["bot_id"], limit=10, include_tainted=True) == []
+    assert store.tainted(session)
 
 
 # --- recall
@@ -570,7 +605,9 @@ class _Bots:
         return {"bot_id": bot_id, "workspace_id": self.workspace_id, "profile": None}
 
 
-def _learning(harness: Harness, tmp_path: Path) -> BotLearning:
+def _learning(
+    harness: Harness, tmp_path: Path, *, tasks: set[asyncio.Task[Any]] | None = None
+) -> BotLearning:
     harness.spaces.spaces[harness.wid].persistent = True
     return BotLearning(
         harness.store,
@@ -579,7 +616,7 @@ def _learning(harness: Harness, tmp_path: Path) -> BotLearning:
         harness.service,
         harness.vault,
         tmp_path / "data",
-        tasks=set(),
+        tasks=tasks if tasks is not None else set(),
         now=lambda: datetime.fromtimestamp(NOON / 1e9, UTC),  # the memory service's clock
     )
 
@@ -597,6 +634,53 @@ def _with_app_records(harness: Harness, tmp_path: Path) -> BotLearning:
 
 def _hook_input(tool: str) -> HookInput:
     return cast(HookInput, {"hook_event_name": "PreToolUse", "tool_name": tool, "tool_input": {}})
+
+
+@pytest.mark.parametrize("tool", ["mcp__notes__read", "ReadMcpResourceTool"])
+@pytest.mark.parametrize("off", [False, True])
+async def test_only_mcp_calls_the_gate_passes_mark_the_session(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tool: str, off: bool
+) -> None:
+    harness = _harness(tmp_path, "ordinary")
+    tasks: set[asyncio.Task[Any]] = set()
+    learning = _learning(harness, tmp_path, tasks=tasks)
+    info = SessionInfo(BOT, harness.wid, "main")
+    monkeypatch.setattr(learning.episodes, "session", lambda _: info)
+    fence = learning.fence(
+        SESSION, mcp_off=lambda _: McpOff(all=off, names=frozenset()), own=lambda _: frozenset()
+    )
+    assert fence is not None
+    learning.observe(SESSION, _envelope("turn.started"))
+    learning.observe(SESSION, _envelope("tool.started", tool=tool))
+    decision = await fence.gate(_hook_input(tool), "tool", cast(HookContext, {"signal": None}))
+    assert bool(decision) is off
+    learning.observe(SESSION, _envelope("turn.done", status="success"))
+    await asyncio.gather(*tasks)
+    assert learning.episodes.tainted(SESSION) is not off
+    (episode,) = learning.episodes.episodes(BOT, limit=10, include_tainted=True)
+    assert episode.tools == 1 and episode.tainted is not off
+
+
+async def test_a_new_fence_reads_a_mark_from_an_earlier_process(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    harness = _harness(tmp_path, "ordinary")
+    info = SessionInfo(BOT, harness.wid, "main")
+    _learning(harness, tmp_path).episodes.mark_tainted(SESSION, info, "web", stamp(NOW))
+    resumed = _learning(harness, tmp_path)
+    monkeypatch.setattr(resumed.episodes, "session", lambda _: info)
+    fence = resumed.fence(
+        SESSION, mcp_off=lambda _: McpOff(all=False, names=frozenset()), own=lambda _: frozenset()
+    )
+    assert fence is not None
+    call = cast(
+        HookInput,
+        {"tool_name": "Write", "tool_input": {"file_path": str(harness.root / "CLAUDE.md")}},
+    )
+    answer = cast(
+        dict[str, Any], await fence.fence(call, "new", cast(HookContext, {"signal": None}))
+    )
+    assert answer["hookSpecificOutput"]["permissionDecisionReason"] == MSG_TAINTED
 
 
 async def test_the_fence_gates_mcp_by_the_sessions_bot_and_its_own_servers(
@@ -672,6 +756,14 @@ async def test_a_session_with_a_task_row_gets_the_card_run_fence(
     denied = cast(dict[str, Any], await fence.fence(call, "t2", context))
     assert denied["hookSpecificOutput"]["permissionDecisionReason"] == MSG_CARD_RUN
     assert not learning.episodes.tainted(SESSION)  # the fence marked nothing
+    other = str(uuid.uuid4())
+    elsewhere = SessionInfo(BOT, str(uuid.uuid4()), "main")
+    learning.episodes.mark_tainted(str(uuid.uuid4()), elsewhere, "web", stamp(NOW))
+    assert not fence.is_tainted()
+    learning.episodes.mark_tainted(other, info, "web", stamp(NOW))
+    marked = cast(dict[str, Any], await fence.fence(call, "t3", context))
+    assert marked["hookSpecificOutput"]["permissionDecisionReason"] == MSG_TAINTED
+    assert learning.untaint(other) and not fence.is_tainted()
 
 
 def test_a_session_whose_own_servers_cannot_be_read_gets_no_fence(
@@ -775,9 +867,12 @@ async def _apply_outside_vault(tmp_path: Path, policy: str) -> None:
     assert "Quoting a paper" in learning.recall_text(harness.wid, BOT, SESSION)
     (record,) = learning.records(harness.wid)
     assert record.fields.id == result_id(proposal_id) and record.state == "active"
-    assert any(learning.data_dir.rglob(f"{record.fields.id}.md"))
+    path = next(learning.data_dir.rglob(f"{record.fields.id}.md"))
+    original = path.read_bytes()
     await learning.undo(proposal_id)
     assert learning.records(harness.wid)[0].state == "retired"
+    path.write_bytes(original)
+    assert learning.records(harness.wid)[0].state == "pending"
     assert "Quoting a paper" not in learning.recall_text(harness.wid, BOT, SESSION)
     assert tree(harness.root) == before
 

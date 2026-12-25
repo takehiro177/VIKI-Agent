@@ -16,11 +16,12 @@ from viki_agent.turn_input import TurnInput
 
 @dataclass(frozen=True)
 class PermissionAnswer:
-    """The user's reply to a permission or plan card: Allow once / Approve (True) or Deny /
-    Keep planning (False)."""
+    """Allow once / Approve (True) or Deny / Keep planning (False).
+    An automatic refusal can carry its own explanation for the agent."""
 
     allow: bool
     stop_at_draft: bool = False  # set only by TaskRunner, for a routine that stops at a draft
+    message: str = ""
 
 
 @dataclass(frozen=True)

@@ -212,6 +212,138 @@ test("failed direct discovery keeps the unsaved Magpie gateway key", async () =>
   );
 });
 
+test("unreadable saved connections explain how to reset without a reload or add form", async () => {
+  const api = fakeApi();
+  vi.mocked(api.list).mockRejectedValue(new ModelConnectionError("connections_unavailable"));
+  await showModels(api);
+  expect(screen.getByRole("alert").textContent).toBe(
+    "Saved model connections can't be opened on this computer, for example because they were made on another computer or account. To start again, reset Settings in Data › Reset: that removes the saved connections and their keys.",
+  );
+  expect(screen.queryByText("Add connection")).toBeNull();
+  expect(screen.queryByLabelText("Connection name")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Reload connections" })).toBeNull();
+  expect(api.list).toHaveBeenCalledOnce();
+});
+
+function fullListing(): ModelConnectionsListing {
+  const direct = saved.connections[0];
+  if (!direct) throw new Error("missing direct connection");
+  return {
+    ...empty,
+    connections: Array.from({ length: 8 }, (_, index) => {
+      const connectionId = `00000000-0000-4000-8000-${String(index).padStart(12, "0")}`;
+      return {
+        ...direct,
+        id: connectionId,
+        name: `Direct ${index}`,
+        model_ref: `viki-llm/${connectionId}/example/model`,
+      };
+    }),
+  };
+}
+
+function addDirect() {
+  expandAddConnection();
+  fireEvent.change(screen.getByLabelText("Connection name"), { target: { value: "Second" } });
+  fireEvent.click(screen.getByRole("button", { name: "Local server" }));
+  fireEvent.change(screen.getByLabelText("Model ID"), { target: { value: "m" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save connection" }));
+}
+
+function renewKey() {
+  fireEvent.click(screen.getByRole("button", { name: "Update API key: My local model" }));
+  fireEvent.change(screen.getByLabelText("New API key: My local model"), {
+    target: { value: "synthetic-key" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Save API key" }));
+}
+
+test.each(["remove", "save", "updateKey"] as const)(
+  "%s refreshes the listing once after a layout save",
+  async (method) => {
+    const api = fakeApi();
+    vi.mocked(api.list).mockResolvedValueOnce(saved);
+    const { store } = await showModels(api, settingsFixture({}, { revision: saved.revision }));
+    const current = store.getSnapshot().settings;
+    if (!current) throw new Error("missing settings");
+    act(() =>
+      store.adoptSettings({
+        ...current,
+        revision: current.revision + 1,
+        values: { ...current.values, "layout.panes": "x" },
+      }),
+    );
+    vi.mocked(api.list).mockResolvedValue({
+      ...saved,
+      revision: current.revision + 1,
+      connections: saved.connections.map((row) => ({ ...row })),
+    });
+    vi.mocked(api[method]).mockRejectedValueOnce(new ModelConnectionError("stale_revision"));
+    if (method === "save") addDirect();
+    else if (method === "remove")
+      fireEvent.click(screen.getByRole("button", { name: "Remove connection: My local model" }));
+    else renewKey();
+    await act(async () => {});
+    expect(api.list).toHaveBeenCalledTimes(2);
+    const calls = vi.mocked(api[method]).mock.calls;
+    expect(calls.map((args) => args[method === "updateKey" ? 1 : 0])).toEqual([1, 2]);
+    if (method === "updateKey")
+      expect(api.updateKey).toHaveBeenLastCalledWith(
+        id,
+        2,
+        "synthetic-key",
+        expect.any(AbortSignal),
+      );
+    expect(screen.queryByRole("alert")).toBeNull();
+  },
+);
+
+test.each(["missing", "changed", "full", "second conflict"])(
+  "a stale connection write stops at a %s listing",
+  async (reason) => {
+    const api = fakeApi();
+    const connections =
+      reason === "missing"
+        ? []
+        : reason === "full"
+          ? fullListing().connections
+          : saved.connections.map((row) => ({ ...row, is_default: reason === "changed" }));
+    vi.mocked(api.list)
+      .mockResolvedValueOnce(saved)
+      .mockResolvedValue({ ...saved, revision: 2, connections });
+    const method = reason === "full" ? "save" : "remove";
+    vi.mocked(api[method]).mockRejectedValue(new ModelConnectionError("stale_revision"));
+    await showModels(api);
+    if (method === "save") addDirect();
+    else fireEvent.click(screen.getByRole("button", { name: "Remove connection: My local model" }));
+    await act(async () => {});
+    expect(screen.getByRole("alert").textContent).toContain("Settings changed");
+    expect(api.list).toHaveBeenCalledTimes(2);
+    expect(api[method]).toHaveBeenCalledTimes(reason === "second conflict" ? 2 : 1);
+  },
+);
+
+test("key renewal does not retry after the endpoint changed", async () => {
+  const api = fakeApi();
+  vi.mocked(api.list)
+    .mockResolvedValueOnce(saved)
+    .mockResolvedValue({
+      ...saved,
+      revision: 2,
+      connections: saved.connections.map((row) => ({
+        ...row,
+        base_url: "https://models.example/v1",
+      })),
+    });
+  vi.mocked(api.updateKey).mockRejectedValueOnce(new ModelConnectionError("stale_revision"));
+  await showModels(api);
+  renewKey();
+  await act(async () => {});
+  expect(screen.getByRole("alert").textContent).toContain("Settings changed");
+  expect(api.updateKey).toHaveBeenCalledOnce();
+  expect((screen.getByLabelText("New API key: My local model") as HTMLInputElement).value).toBe("");
+});
+
 test("a failed listing explains the unavailable default and can be reloaded there", async () => {
   const api = { ...withMagpie(), list: vi.fn(async () => saved) };
   api.list.mockRejectedValueOnce(new ModelConnectionError("unavailable"));
@@ -406,23 +538,11 @@ test("an existing managed Responses route is kept as Magpie and duplicate select
 test.each(["read-only", "capacity", "loading"])(
   "Magpie selection respects %s fences",
   async (kind) => {
-    const direct = saved.connections[0];
-    if (!direct) throw new Error("missing direct connection");
-    const listing = {
-      ...empty,
-      connections: Array.from({ length: 8 }, (_, index) => {
-        const connectionId = `00000000-0000-4000-8000-${String(index).padStart(12, "0")}`;
-        return {
-          ...direct,
-          id: connectionId,
-          name: `Direct ${index}`,
-          model_ref: `viki-llm/${connectionId}/example/model`,
-        };
-      }),
-    };
     const api = {
       ...withMagpie(),
-      list: vi.fn<ModelConnectionsApi["list"]>(async () => (kind === "capacity" ? listing : empty)),
+      list: vi.fn<ModelConnectionsApi["list"]>(async () =>
+        kind === "capacity" ? fullListing() : empty,
+      ),
     };
     if (kind === "loading") api.list.mockImplementation(() => new Promise(() => {}));
     await showModels(api, settingsFixture({}, { read_only: kind === "read-only" }));
