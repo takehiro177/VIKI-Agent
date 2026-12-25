@@ -1340,8 +1340,9 @@ async def test_codex_bot_input_reported_after_its_program_ended_uses_no_limit(
     assert stops == []
     assert len(driver._typed) == len(driver._ended) == codex_driver._MAX_ENDED_PROGRAMS
     # Late input is still judged as one line.
-    await driver._typed_text(turn, str(number), "\ngit")
-    await driver._typed_text(turn, str(number), " push\n")
+    last = next(reversed(driver._ended))
+    await driver._typed_text(turn, last, "\ngit")
+    await driver._typed_text(turn, last, " push\n")
     assert stops == [turn]
 
 
