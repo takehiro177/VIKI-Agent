@@ -587,6 +587,7 @@ class ItemRecord:
     answers_json: str | None
     state_hash: str | None
     body: ItemBody
+    updated_at: str | None = None
 
 
 @dataclass(frozen=True)

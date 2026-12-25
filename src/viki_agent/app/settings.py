@@ -21,6 +21,7 @@ from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
+from viki_agent.decision_loop.state import is_inline_tag_rule
 from viki_agent.domain import SETTINGS_VERSION as SETTINGS_VERSION
 from viki_agent.domain import EffectiveSettings, SettingsDocument, SettingSource, SettingSpec
 from viki_agent.drivers.claude.control import EFFORTS, PERMISSION_MODES
@@ -919,16 +920,10 @@ def _never_send_folder(entry: str) -> bool:
     return all(segment and segment != ".." for segment in segments)
 
 
-def _never_send_tag(entry: str) -> bool:
-    """A "#" followed by a non-empty tag with no whitespace."""
-    tag = entry.removeprefix("#")
-    return tag != entry and tag != "" and not any(ch.isspace() for ch in tag)
-
-
 def _never_send_list(text: str) -> str:
     """The canonical JSON of a `decision.never_send` value: a JSON array of at most
     `_NEVER_SEND_ENTRIES` strings, each 1 to `_NEVER_SEND_CHARS` characters, a folder or a tag
-    (`_never_send_folder`/`_never_send_tag`), with no control characters. Duplicates are dropped
+    (`_never_send_folder`/`is_inline_tag_rule`), with no control characters. Duplicates are dropped
     and order is kept. Raises `_FieldError` otherwise."""
     try:
         parsed = json.loads(text, parse_constant=_refuse_constant)
@@ -943,7 +938,7 @@ def _never_send_list(text: str) -> str:
             not isinstance(entry, str)
             or not 1 <= len(entry) <= _NEVER_SEND_CHARS
             or any(unicodedata.category(ch) == "Cc" for ch in entry)
-            or not (_never_send_folder(entry) or _never_send_tag(entry))
+            or not (_never_send_folder(entry) or is_inline_tag_rule(entry))
         ):
             raise _FieldError("not_allowed")
         if entry not in seen:

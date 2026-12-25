@@ -7,14 +7,18 @@ there."""
 from __future__ import annotations
 
 import unicodedata
+from dataclasses import replace
 from datetime import UTC, datetime
 from typing import Any
 
 import pytest
 
+from tests.decision_loop.test_engine import CHAT, SCOPE, Rig, rig, suggesting
 from viki_agent.decision_loop import contracts, improve, words
 from viki_agent.decision_loop.detectors import Observation
 from viki_agent.decision_loop.state import History, Now, Owner, build_state, state_text
+
+__all__ = ["rig"]
 
 WID = "ws-1"
 SESSION = "fe07f4bf-5447-4a8d-9d58-b68385409b99"
@@ -368,3 +372,26 @@ def test_a_suggestion_state_holds_no_skill_title_or_used_name() -> None:
         assert (one.state, one.state_hash) == (two.state, two.state_hash), level
         sent = (contracts.canonical_json(one.state) + state_text(one.state)).casefold()
         assert [secret for secret in secrets if secret.casefold() in sent] == [], level
+
+
+async def test_a_suggestion_brightens_the_launcher_only_on_its_first_turn(rig: Rig) -> None:  # noqa: F811
+    shown = suggesting(used=())
+    assert shown.page is not None
+    running = replace(shown, page=replace(shown.page, suggest=None))
+    key = contracts.item_key("skill_suggest", CHAT)
+    rig.observation = shown
+    await rig.engine.recheck()
+    first = rig.agenda.item(SCOPE, key)
+    assert first is not None and first.state == "open" and first.level == "list"
+    glow = rig.engine.glow
+    assert glow > 0
+    for _ in range(3):
+        rig.observation = running
+        await rig.engine.recheck()
+        missing = rig.agenda.item(SCOPE, key)
+        assert missing is not None and missing.state == "stale"
+        rig.observation = shown
+        await rig.engine.recheck()
+        back = rig.agenda.item(SCOPE, key)
+        assert back is not None and back.state == "open"
+        assert rig.engine.glow == glow

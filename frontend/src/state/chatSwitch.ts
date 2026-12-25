@@ -68,7 +68,8 @@ export async function confirmMode(viki: Viki, id: string, mode: string): Promise
       if (
         !current?.synced ||
         current.closed ||
-        current.error ||
+        // Status retains the previous error. A new event gets its own object, even for the same message.
+        (current.error && current.error !== before.error) ||
         current.generation !== before.generation ||
         current.requestId !== before.requestId
       )
@@ -157,12 +158,17 @@ export function useChatSwitch(viki: Viki, editors: EditorStore, durable: Durable
     const view = () => viki.store.getSnapshot().sessions[targetId];
     const stillHere = () => {
       const live = viki.store.getSnapshot().sessions[id];
+      if (!current() || !live || live.generation !== source.generation || !canChangeAgent(live))
+        return false;
+      // Status and rate updates advance the sequence without changing the conversation.
+      if (live.turns === source.turns) return true;
+      const last = live.turns.at(-1);
+      const before = source.turns.at(-1);
       return (
-        current() &&
-        live?.generation === source.generation &&
-        live?.seq === source.seq &&
-        live.synced &&
-        !live.closed
+        live.turns.length === source.turns.length &&
+        last?.id === before?.id &&
+        last?.status === before?.status &&
+        JSON.stringify(chatHandoff(live, request.sourceAgent)) === JSON.stringify(earlier)
       );
     };
     setSwitching((previous) => new Set(previous).add(id));

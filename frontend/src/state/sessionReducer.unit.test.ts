@@ -1144,3 +1144,32 @@ test("a Codex mode change retires the previous process details", () => {
   expect(changed.mode).toBe("full_access");
   expect(changed.info).toBeNull();
 });
+
+test("a dropped steer names its chat provider during replay", () => {
+  const events = [
+    ...userTurn,
+    { type: "steer.ended", data: { steer_id: "s1", outcome: "dropped" } },
+  ];
+  const previous = { ...emptyView(SID), provider: "codex" as const, generation: GENERATION };
+  const notice = (view: SessionView) =>
+    view.turns.at(-1)?.blocks.find((block) => block.kind === "notice")?.detail;
+  const live = notice(run(events, previous));
+  expect(live).toContain("didn't reach Codex");
+  expect(notice(applySnapshot(previous, snapshotOf(events)))).toBe(live);
+  const fresh = { info: { provider: "codex" } };
+  expect(notice(applySnapshot(emptyView(SID), snapshotOf(events, fresh)))).toBe(live);
+  expect(notice(applySnapshot(previous, snapshotOf(events, {}, "new")))).toContain("Claude Code");
+});
+
+test.each([{}, { agent: null }, { agent: 7 }, { agent: "" }, { agent: "reviewer" }])(
+  "only a named subagent keeps its permission after turn.done (%j)",
+  (fields) => {
+    const { agent: _, ...data } = permissionItem.data;
+    const view = run([
+      ...userTurn,
+      { type: "permission.requested", data: { ...data, ...fields } },
+      { type: "turn.done", data: { status: "success", usage, context_percent: null } },
+    ]);
+    expect(view.cards).toHaveLength("agent" in fields && fields.agent === "reviewer" ? 1 : 0);
+  },
+);

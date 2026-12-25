@@ -999,7 +999,9 @@ test(
     await chooseCodex();
     const lookup = durable.getDraftCommand.bind(durable);
     vi.spyOn(durable, "getDraftCommand").mockImplementationOnce(async (id, revision) => {
-      socket.receive(frame(EDIT_TURN, 1, "status", { state: "idle", mode: "plan" }));
+      socket.receive(
+        frame(EDIT_TURN, 1, "user.message", { text: "Sent elsewhere", command: "", at: "" }),
+      );
       return lookup(id, revision);
     });
     fireEvent.change(message(), { target: { value: "Keep these words" } });

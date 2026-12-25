@@ -1,7 +1,7 @@
 """Ideas: the digest an idea run reads, the check of its reply, and the items an idea makes.
 
-`build_digest` turns the picture into the fixed text an idea run is handed. It lists every line by
-its kind and flag words only, the types of the items already open, and at most `MAX_UNSERVED`
+`build_digest` turns the picture into the fixed text an idea run is handed. It lists unheld lines
+by their kind and flag words, the types of the items already open, and at most `MAX_UNSERVED`
 lines that nothing fits, each with code fact sentences. It never holds chat text, a title, a ref,
 a path, a session id or a folder name: a line's key, title and worktree name stay out. Text other
 people wrote reaches it only as a card's question: its first line, control and bidi characters
@@ -166,14 +166,16 @@ def build_digest(
     held: Callable[[PictureLine], bool],
     now: datetime,
 ) -> Digest:
-    """The digest of `picture` at `now`. A listed line is unserved when no candidate in `served`
-    names it for its flag (`overlap.serves`), its `since` is known and at least `IDEA_WAIT` old,
-    and `held(line)` is false (Never send, or an idea run already tried it); the first
+    """The digest of `picture` at `now` omits lines that `held` marks (Never send or already
+    tried). A listed line is unserved when no candidate in `served` names it for its flag
+    (`overlap.serves`) and its `since` is known and at least `IDEA_WAIT` old. The first
     `MAX_UNSERVED` such lines in picture order are the targets. `open_types` holds the type of
     each open item; only registered names are counted. Deterministic; a digest that would pass
     `MAX_DIGEST` characters is built again with no line and no open type, so it has no target."""
     cands = list(served)
-    lines = [line for line in picture.lines if (line.kind, line.flag) in FLAG_WORDS][:MAX_LINES]
+    lines = [
+        line for line in picture.lines if (line.kind, line.flag) in FLAG_WORDS and not held(line)
+    ][:MAX_LINES]
     numbered = [(f"L{index}", line) for index, line in enumerate(lines, 1)]
     unserved = [
         (line_id, line)
@@ -181,7 +183,6 @@ def build_digest(
         if line.since is not None
         and now - line.since >= IDEA_WAIT
         and not overlap.serves(cands, line.kind, line.key, line.flag)
-        and not held(line)
     ][:MAX_UNSERVED]
     digest = _digest(picture.counts, numbered, _open_words(open_types), unserved, now)
     if len(digest.text) > MAX_DIGEST:

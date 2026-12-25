@@ -621,7 +621,9 @@ Decision model, never the notes or the chat.
 edited, never the chat&#x27;s text.</div></li>
 <li><strong class="label-term">Held notes</strong><div class="label-body">the message leaves out a note under a <strong>Never send</strong> folder. With every such
 note held back, no second look starts.</div></li>
-<li><strong class="label-term">Tags</strong><div class="label-body">a <strong>Never send</strong> tag is not judged for these notes.</div></li>
+<li><strong class="label-term">Tags</strong><div class="label-body">with a tag on <strong>Never send</strong>, VIKI reads each of these notes and leaves out one that
+has the tag, in its properties or its text, or that it can&#x27;t read. With no note left, no second
+look starts.</div></li>
 <li><strong class="label-term">Vaults kept in Git</strong><div class="label-body">the chat reads <code>git status</code> and <code>git diff</code>, which can show changes under
 a held folder.</div></li>
 </ul>
@@ -737,10 +739,13 @@ item changes.</li>
 your settings again. It waits if you turn off or pause <strong>Proactive VIKI</strong> or close the last
 app window.</li>
 </ul>
-<p>Decision uses <strong>Start Bots&#x27; work</strong> to start a Bot&#x27;s tested routine.
-<a href="security.html#the-card-starter">Kanban</a> can start cards separately.
-<a href="security.html#the-checker-launcher">Checker</a> can check a card in review and send it back
-after a FAIL. In projects with <strong>Bots work on their own</strong> enabled, VIKI can also
+<p>Under Decision, VIKI starts a Bot only through its own tested routine, under <strong>Start Bots&#x27;
+work</strong>. Outside Decision, the <a href="security.html#the-card-starter">card starter</a> can run two cards at
+once, and the <a href="security.html#the-checker-launcher">Checker launcher</a> starts the Checker on a card
+set to review and the card&#x27;s Bot after a FAIL. A vault card waits for your first <strong>Start</strong>,
+even if a chat or a Bot wrote it. A run from a routine you turned on, or from Decision, counts
+as that Start. Ops, checks and fixes need that approval too, unless the card already has a
+project worktree to use. In projects with <strong>Bots work on their own</strong> enabled, VIKI can also
 <a href="security.html#pull-request-writes-from-the-window">push the checked commit and open a draft pull request</a>.
 You decide when to merge.</p>
 <p><strong>Stop all</strong> interrupts cards that started automatically and holds new automatic card
@@ -811,13 +816,16 @@ of these hold:</p>
 <li>that seat has exactly one enabled routine set to <strong>Only when a card is waiting</strong>, tested at its
 current version.</li>
 </ul>
-<p>Then <strong>Allowed</strong> starts one run per counted card, the oldest change first, up to <strong>Tasks at once
-per Bot</strong> and the day&#x27;s limit; <strong>Ask first</strong>&#x27;s <strong>Start</strong> starts one run per waiting <code>todo</code> card of
-the seat, up to the same two limits.</p>
+<p><strong>Allowed</strong> needs no earlier <strong>Start</strong> on Kanban. Its run counts as the card&#x27;s first
+<strong>Start</strong>. VIKI starts one run per counted card, the oldest change first, up to <strong>Tasks
+at once per Bot</strong> and the day&#x27;s limit.</p>
+<p>With <strong>Ask first</strong>, choosing <strong>Start</strong> in Decision can run the seat&#x27;s waiting <code>todo</code> cards
+once, up to the same limits. That run counts as each card&#x27;s first <strong>Start</strong> too.</p>
 <ul class="label-list">
 <li><strong class="label-term">Your cards</strong><div class="label-body">a card counts as yours when it last changed outside every routine run and every
-chat VIKI started. A card written during one gets <strong>Start</strong> instead, unless
-<strong>Let seats hand work to each other</strong> is on (off by default).</div></li>
+chat VIKI started. A card written during one can get a <strong>Start</strong> offer. <strong>Let seats hand
+work to each other</strong> lets VIKI include such cards in automatic runs.
+That setting starts off.</div></li>
 <li><strong class="label-term">After a run</strong><div class="label-body">VIKI starts the seat again once every run it started together has ended, and only
 when one of its cards that is not <code>todo</code> changed during those runs, or when you add or change one
 of its <code>todo</code> cards.</div></li>

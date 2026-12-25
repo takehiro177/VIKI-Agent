@@ -2051,6 +2051,30 @@ def test_decision_never_send_canonicalizes_drops_duplicates_and_keeps_order(
     assert reset.effective["decision.never_send"] == "[]"
 
 
+def test_a_stored_tag_that_no_longer_reads_keeps_decision_from_sending(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    with sqlite_connection(store) as connection:
+        connection.execute(
+            "INSERT INTO settings (scope,version,revision,document,updated_at) "
+            "VALUES ('app',?,?,?,?)",
+            (
+                settings_module.SETTINGS_VERSION,
+                1,
+                json.dumps({"decision.never_send": '["#work.team","#private"]'}),
+                "2026-01-01T00:00:00.000Z",
+            ),
+        )
+        connection.commit()
+    assert _service(store).read().effective["decision.never_send"] == "!unreadable"
+
+
+def test_decision_never_send_accepts_a_symbol_tag(tmp_path: Path) -> None:
+    service = _service(_store(tmp_path))
+    entries = ["#" + chr(0x1F4CC), "#work" + chr(0x1F4CC) + "/notes"]
+    saved, _ = service.patch(ident(), 0, {"decision.never_send": json.dumps(entries)})
+    assert json.loads(str(saved.effective["decision.never_send"])) == entries
+
+
 def test_decision_never_send_keeps_non_ascii_entries_literal(tmp_path: Path) -> None:
     # Unlike voice.read_aloud_voices (an opaque browser id, kept as sent), a folder/tag name is
     # human text: NFC applies, but canonical JSON is not ASCII-escaped, so it stays readable.
@@ -2071,6 +2095,9 @@ def test_decision_never_send_keeps_non_ascii_entries_literal(tmp_path: Path) -> 
         ('["a/../b/"]', "not_allowed"),  # ".." segment
         ('["#"]', "not_allowed"),  # empty tag
         ('["# health"]', "not_allowed"),  # whitespace in the tag
+        ('["#health "]', "not_allowed"),
+        ('["#1984"]', "not_allowed"),  # a bare number is an issue reference
+        ('["#work.team"]', "not_allowed"),  # inline tags stop at a full stop
         ('["a\\u0007/"]', "not_allowed"),  # a control character once JSON-decoded
         (json.dumps([f"f{index}/" for index in range(33)]), "not_allowed"),  # 33 entries
         (json.dumps(["a" * 128 + "/"]), "not_allowed"),  # 129-character entry

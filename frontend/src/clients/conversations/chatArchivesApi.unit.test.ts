@@ -35,6 +35,22 @@ test("archive client unwraps a saved archive and sends only the archive route", 
   expect(request).toHaveBeenCalledTimes(3);
 });
 
+test.each([
+  ["capacity", "capacity"],
+  ["overloaded", "archive_unavailable"],
+])("a 429 archive save distinguishes %s", async (code, expected) => {
+  const api = createChatArchivesApi("secret", async () =>
+    Response.json({ error: { code, message: "Server detail" } }, { status: 429 }),
+  );
+  await expect(api.save(id, parseReadOnlyArchive(wire))).rejects.toThrow(expected);
+});
+
+test("only removing a saved copy treats 404 as success", async () => {
+  const api = createChatArchivesApi("secret", async () => new Response(null, { status: 404 }));
+  await expect(api.get(id)).rejects.toThrow("archive_unavailable");
+  await expect(api.remove(id)).resolves.toBeUndefined();
+});
+
 test("archive save failure is not retried and does not dispatch a session", async () => {
   const request = vi.fn(async () => new Response(null, { status: 409 }));
   await expect(

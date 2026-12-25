@@ -1655,14 +1655,14 @@ def _code_look_body(candidate: Candidate, *, model: bool) -> ItemBody:
     return render(candidate, _outcome(reason=reason), answers, mission=None, grants=_GRANTS)
 
 
-def test_a_code_look_words_its_folder_and_opens_it_in_code() -> None:
+def test_a_code_look_names_its_folder_and_opens_the_project() -> None:
     for model in (False, True):
         named = _code_look_body(_code_look(folder="Notes"), model=model)
         _assert_valid_body(named)
         assert named.what == "Notes has uncommitted changes, untouched for a day or more."
         assert named.why == _CODE_LOOK_WHY
         (action,) = named.actions
-        assert (action.type, action.label, action.primary) == ("open_code", "Open in Code", True)
+        assert (action.type, action.label, action.primary) == ("open_code", "Open project", True)
         assert action.workspace_id == "ws-code"
         assert named.evidence == ()
 
@@ -1694,11 +1694,11 @@ def test_a_code_look_offers_take_a_look_on_ask_first() -> None:
 
     code = _code_look(folder="Notes")
     assert labels(code, "ask") == [
-        ("open_code", "Open in Code", True),
+        ("open_code", "Open project", True),
         ("start_prepare", "Take a look", False),
     ]
-    assert labels(code, "allowed") == [("open_code", "Open in Code", True)]
-    assert labels(code, "off") == [("open_code", "Open in Code", True)]
+    assert labels(code, "allowed") == [("open_code", "Open project", True)]
+    assert labels(code, "off") == [("open_code", "Open project", True)]
     due = _candidate("tasks_due", related_ref="tasks.md", facts={"workspace_id": "ws-1"})
     assert ("start_prepare", "Prepare a plan", False) in labels(due, "ask")
 
@@ -1708,7 +1708,7 @@ def test_a_code_look_offers_take_a_look_on_ask_first() -> None:
 _CHECK_WHY_WAITING = (
     "VIKI can run the saved checks you have run there before and report how they went."
 )
-_CHECK_WHY = "The project page's Checks tab shows their output."
+_CHECK_WHY = "Open a worktree's page in Projects, then its Checks tab, to see their output."
 _CHECK_WHAT = {
     "waiting": "{} moved to a new commit that its saved checks have not run on.",
     "running": "{}'s saved checks are running on its new commit.",
@@ -1724,6 +1724,18 @@ def _check_body(
     outcome = _outcome(work=work, reason="model:scored" if model else "rules:checks_not_run")
     answers = _RICH_MODEL_ANSWERS if model else {}
     return render(candidate, outcome, answers, mission=None, grants={"run": run})
+
+
+def test_failed_checks_open_the_project_and_point_to_the_worktree_checks_tab() -> None:
+    body = _check_body(_saved_check(folder="Notes", phase="failed"), model=False)
+    (action,) = body.actions
+    assert ACTION_LABELS["open_code"] == "Open project"
+    assert (action.type, action.label, action.workspace_id) == (
+        "open_code",
+        "Open project",
+        "ws-code",
+    )
+    assert body.why == _CHECK_WHY
 
 
 def test_a_saved_check_item_words_each_phase_and_its_actions() -> None:
@@ -1764,7 +1776,7 @@ def test_a_saved_check_item_offers_run_checks_only_for_a_waiting_folder_on_ask_f
         )
         return [(a.type, a.label, a.primary, a.workspace_id) for a in body.actions]
 
-    open_code = ("open_code", "Open in Code", True, "ws-code")
+    open_code = ("open_code", "Open project", True, "ws-code")
     assert actions("waiting", work="run", run="ask") == [
         open_code,
         ("run_checks", "Run checks", False, "ws-code"),

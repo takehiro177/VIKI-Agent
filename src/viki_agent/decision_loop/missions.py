@@ -25,9 +25,9 @@ chat's title, the kinds of finding `leave_out` lists, and the notes the item's e
 that are vault notes: an exact str that `safe_ref` takes, with a note suffix and no control,
 line or paragraph separator, lone surrogate or trailing "…" (`second_looks.admitted`), each
 once and in order, at most `MAX_SECOND_LOOK_REFS` and `MAX_SECOND_LOOK_REF_BYTES` UTF-8 bytes in
-all, less each one under a Never send folder as `start` reads the settings (a list that cannot
-be trusted holds back every one); no other item text. A Never send tag is not judged: the item
-holds no note's tags.
+all. At start, Never send folders remove matching notes. With tag rules, the vault reader
+checks the remaining notes for frontmatter and inline tags. Matching or unreadable notes stay
+out of the brief, and an unusable list holds back every note.
 
 A project plan is an item of a `PROJECT_PLANS` type (`stalled_project`, `overdue_tasks`), started
 only for work `prepare`. Its grant is `grant_project_plan` and its daily limit
@@ -180,6 +180,7 @@ from anyio.to_thread import run_sync
 
 from viki_agent import protection
 from viki_agent.api_json import unique_object
+from viki_agent.automation.brief import _with_inline_tags, tags_of
 from viki_agent.automation.routines import parse_stamp
 from viki_agent.conversations.drafts import require_private_store
 from viki_agent.decision_loop import action_registry
@@ -216,11 +217,12 @@ from viki_agent.decision_loop.contracts import (
     _canonical_uuid,
 )
 from viki_agent.decision_loop.second_looks import admitted, kind_of
-from viki_agent.decision_loop.state import _rules, _under
+from viki_agent.decision_loop.state import _held, _Rules, _rules, _under
 from viki_agent.decision_loop.wire import MAX_STARTED, MISSION_WORK
 from viki_agent.domain import SCRATCH_WORKSPACE_ID
 from viki_agent.events import ErrorCode, TurnStatus
 from viki_agent.storage import SessionStore, StateError
+from viki_agent.vaults.vault import VaultError, VaultService
 
 log = logging.getLogger(__name__)
 
@@ -405,6 +407,7 @@ def brief(
     leave_out: Sequence[str] = (),
     *,
     held: Sequence[tuple[str, ...]] = (),
+    allowed_notes: frozenset[str] | None = None,
 ) -> str:
     """The one message a mission's chat gets: the goal is the item's "what", the evidence its
     first `BRIEF_EVIDENCE` labels, each on its own line, and the deadline `deadline` in local
@@ -414,8 +417,9 @@ def brief(
     item's text reaches the brief. A second look's are fixed around its
     trigger and chat title, its evidence is its vault notes (`_notes`) less those under a Never
     send folder of `held`, and its how line names the kinds in `leave_out`. A project plan's are
-    fixed for its type and its evidence is its vault notes, held ones left out too. The how line
-    of a plan (`prepare`) ends with `_FOLLOW_DECISIONS`, but for a look's and a second look's."""
+    fixed for its type and its evidence is its vault notes, held ones left out too. When given,
+    `allowed_notes` narrows either list to notes that passed the tag check. The how line of a plan
+    (`prepare`) ends with `_FOLLOW_DECISIONS`, but for a look's and a second look's."""
     if item.candidate in PROJECT_PLANS:
         goal, labels = _PLAN_GOAL[item.candidate], _notes(item, held)
         how, done = _PLAN_HOW[item.candidate], _PLAN_DONE[item.candidate]
@@ -429,6 +433,8 @@ def brief(
         labels = [label for label in map(_line, (e.label for e in item.body.evidence)) if label]
     if work == "prepare" and item.candidate not in (*LOOK_MISSIONS, *SECOND_LOOKS):
         how += _FOLLOW_DECISIONS
+    if allowed_notes is not None and item.candidate in _FOUND:
+        labels = [label for label in labels if label in allowed_notes]
     evidence = "".join(f"\n- {label}" for label in labels[:BRIEF_EVIDENCE]) or " none"
     when = "none" if deadline is None else deadline.astimezone().strftime("%Y-%m-%d %H:%M")
     return (
@@ -793,12 +799,14 @@ class MissionService:
         *,
         wall: Callable[[], datetime],
         roots: Callable[[str, str], Awaitable[bool]] | None = None,
+        reader: VaultService | None = None,
     ) -> None:
         self.store = store
         self._host = host
         self._read_settings = read_settings
         self._wall = wall
         self._roots = roots
+        self._reader = reader
         self._lock = asyncio.Lock()
         self._watched: dict[str, _Watch] = {}
         # Looks the user turned down (Keep planning) whose chats are still open, watched for an
@@ -1257,6 +1265,20 @@ class MissionService:
             log.warning("decision mission root not recorded: %s", type(exc).__name__)
             return False
 
+    def _allowed_notes(self, scope: str, notes: list[str], rules: _Rules) -> frozenset[str]:
+        """Read each named note once, off the event loop, when Never send names tags."""
+        if self._reader is None:
+            return frozenset()
+        allowed: set[str] = set()
+        for ref in notes:
+            try:
+                note = self._reader.read(scope, ref)
+            except VaultError:
+                continue
+            if not _held(rules, ref, _with_inline_tags(tags_of(note), note.text), ""):
+                allowed.add(ref)
+        return frozenset(allowed)
+
     async def start(
         self,
         scope: str,
@@ -1295,14 +1317,13 @@ class MissionService:
         saved = action_registry.is_saved_name(item.candidate)
         if scope == SCRATCH_WORKSPACE_ID:
             raise MissionError("no_folder")
-        settings = await run_sync(self._read_settings)
-        rules = _rules(settings.never_send, settings.never_send_invalid)
-        # A list that cannot be trusted holds every note back, as a Never send folder "/" would.
-        # A tag rule is not judged here: the item carries no note's tags.
-        held = ((),) if rules is None else rules.folders
-        spec = mission_spec(item, work, deadline, leave_out, held=held)
-        title, text, folder = spec.title, spec.brief, spec.folder
         async with self._lock:
+            settings = await run_sync(self._read_settings)
+            rules = _rules(settings.never_send, settings.never_send_invalid)
+            # An unusable list holds every note back, as a Never send folder "/" would.
+            held = ((),) if rules is None else rules.folders
+            spec = mission_spec(item, work, deadline, leave_out, held=held)
+            title, text, folder = spec.title, spec.brief, spec.folder
             now = self._wall()
             if not _granted(settings, getattr(settings, spec.grant), by_owner, now):
                 raise MissionError("off")
@@ -1333,6 +1354,11 @@ class MissionService:
             notes = _notes(item, held)
             if not notes and (plan or (second and _notes(item))):
                 raise MissionError("no_work")
+            if (second or plan) and notes and rules is not None and rules.tags:
+                allowed = await run_sync(self._allowed_notes, scope, notes, rules)
+                if not allowed:
+                    raise MissionError("no_work")
+                text = brief(item, work, deadline, leave_out, held=held, allowed_notes=allowed)
             mission = MissionRecord(
                 mission_id=str(uuid.uuid4()),
                 scope=scope,

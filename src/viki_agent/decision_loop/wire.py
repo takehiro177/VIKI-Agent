@@ -2275,7 +2275,7 @@ def _example_items() -> tuple[ItemRecord, ...]:
             (
                 ActionSpec(
                     "open_code",
-                    "Open in Code",
+                    "Open project",
                     True,
                     workspace_id="e84e8a26-0fb1-43b5-8e8b-57f98ba18a62",
                 ),
@@ -2438,7 +2438,7 @@ def _example_items() -> tuple[ItemRecord, ...]:
             "2026-10-21T08:05:00.000Z",
             (),
             (
-                ActionSpec("open_code", "Open in Code", True, workspace_id=_EXAMPLE_CHECK_FOLDER),
+                ActionSpec("open_code", "Open project", True, workspace_id=_EXAMPLE_CHECK_FOLDER),
                 ActionSpec("run_checks", "Run checks", False, workspace_id=_EXAMPLE_CHECK_FOLDER),
             ),
         ),
@@ -2453,12 +2453,12 @@ def _example_items() -> tuple[ItemRecord, ...]:
             "inform",
             "list",
             "garden-api's saved checks are running on its new commit.",
-            "The project page's Checks tab shows their output.",
+            "Open a worktree's page in Projects, then its Checks tab, to see their output.",
             "2026-10-21T08:10:00.000Z",
             (),
             (
                 ActionSpec(
-                    "open_code", "Open in Code", True, workspace_id=_EXAMPLE_CHECK_FOLDER_RUNNING
+                    "open_code", "Open project", True, workspace_id=_EXAMPLE_CHECK_FOLDER_RUNNING
                 ),
                 ActionSpec(
                     "stop_checks", "Stop", False, workspace_id=_EXAMPLE_CHECK_FOLDER_RUNNING
@@ -3021,7 +3021,7 @@ def example_views() -> dict[str, dict[str, Any]]:
                 "Water the beds on a timer",
                 datetime(2026, 12, 9, 10, 5, tzinfo=UTC),
                 "github",
-                ActionSpec("open_code", "Open in Code", False, workspace_id=_EXAMPLE_SCOPE),
+                ActionSpec("open_code", "Open project", False, workspace_id=_EXAMPLE_SCOPE),
                 worktree="garden-plan",
                 count=1,
                 total=4,
@@ -3034,7 +3034,7 @@ def example_views() -> dict[str, dict[str, Any]]:
                 "seed-order",
                 datetime(2026, 12, 9, 7, 0, tzinfo=UTC),
                 "git",
-                ActionSpec("open_code", "Open in Code", False, workspace_id=_EXAMPLE_SCOPE),
+                ActionSpec("open_code", "Open project", False, workspace_id=_EXAMPLE_SCOPE),
                 count=3,
             ),
             PictureLine(

@@ -15,6 +15,7 @@ model connections.
 | Situation | What to expect |
 |---|---|
 | You have sent messages in 4,096 chats in one vault | VIKI Agent keeps the latest send record for each chat. If these records fill the history, sending stops. Open **Data locations** in the app menu and reset **Send history** to send again. |
+| Resetting the scratch folder | Wait for chat-only chats to finish starting before you reset the folder. A reset can remove files a new chat just created. |
 | Signing in on Linux when neither `xdg-terminal-exec` nor `x-terminal-emulator` is installed | VIKI Agent can't open a sign-in console. Run `claude auth login` in a terminal instead. |
 | VIKI Agent opened from Finder, the Dock or a desktop menu (macOS or Linux) | It adds `~/.local/bin`, `/opt/homebrew/bin`, `/opt/homebrew/sbin` and `/usr/local/bin` to its PATH when they exist and are not on it. It does not run your shell, so a folder that only your shell's startup files add, such as a version manager's, is missing for saved checks and for Claude Code's MCP servers and hooks. Start VIKI Agent from a terminal to keep that PATH. |
 | Claude Code is installed, or moved, while VIKI Agent is open | VIKI Agent keeps using what it found at launch. Restart it to find the new installation. |
@@ -56,6 +57,9 @@ vaults, and opening the app data with an older build.
 | Situation | What to expect |
 |---|---|
 | A vault folder inside a cloud-synced folder | Windows refuses the OneDrive folders only. macOS refuses iCloud Drive (`~/Library/Mobile Documents`) and `~/Library/CloudStorage`, and the rest of `~/Library` as a system folder. Linux refuses no folder by name for being cloud-synced. Keep the vault outside any synced folder. |
+| Moving or renaming a vault folder on the same drive | VIKI Agent can recognize the same vault at its new location. Chats, unsent drafts, send history, attachments and routines from the old location stay linked to the old path. Move the folder back to see them again. |
+| Moving a protected vault to another drive | VIKI Agent treats the copy on the other drive as a new folder. Open it again and protect it there. |
+| A protected vault in the Windows Recycle Bin | VIKI Agent still sees the vault in its new location. Restore the vault if you want to keep it. |
 | Long paths on Windows with long paths disabled | VIKI Agent refuses to save, move or rename a note if the full path would exceed 259 UTF-16 units or a new folder path would exceed 247. Backups list entries that would exceed the limit at the destination as `too_long` and skip them. |
 | Direct note Save or note actions in a vault on another drive, such as a network drive (macOS or Linux) | The vault stays read-only. |
 | Direct note Save or note actions in a vault on a drive that isn't NTFS, such as an exFAT USB drive (Windows) | The vault stays read-only. The app says the vault's drive doesn't support saving notes. |
@@ -67,7 +71,9 @@ vaults, and opening the app data with an older build.
 | A vault whose Git configuration includes another file, names a network path, or whose repository lists object alternates | The status bar's Git chip shows Git as unknown, and a note's history is empty. |
 | An Ordinary vault whose `AGENTS.md` or `CLAUDE.md` comes to hold the same text as a protected vault's file of that name | Saving that text in **Settings › Instructions and Persona** is refused. Another program's edit, a protected vault's file that changed since VIKI Agent last read it, or a vault made protected later can still bring the files into line; VIKI Agent then refuses every save to this vault. Change the file outside VIKI Agent so the two differ. |
 | A **Start with VIKI** vault whose `.claude/settings.json` denies `Edit(_raw/**)` | Claude Code applies that rule to new files too, so /learn and the researcher can't save originals into `_raw/`. Delete that line from the vault's `.claude/settings.json`. `_raw/` stays create-only through the first prime directive in the vault's `AGENTS.md`. |
-| Updating VIKI Agent | An upgrade that changes the database format leaves one verified copy of the original database beside it, even if the upgrade crosses several versions. VIKI Agent keeps these copies. |
+| Updating VIKI Agent | A database format change leaves one verified copy of the original database beside it, even across several versions in one upgrade. VIKI Agent keeps these `app.sqlite3.v<N>-backup-<id>.sqlite3` files. |
+| The first start after updating from 0.2.0 | Upgrading a large database can take a minute before the window appears. Wait for the upgrade to finish. |
+| Restarting after a database write was interrupted | VIKI Agent may copy and check the database before opening the window. This can take a few seconds for a large database. |
 | Opening the app data with an older build | The older build refuses it. Rolling back to the copy made before the update loses what the app stored after it, such as saved settings. See [Rolling back after an upgrade](security.md#rolling-back-after-an-upgrade). |
 
 ## Projects
@@ -80,6 +86,8 @@ These rows cover saving and Git in projects, managing folders and previews, and 
 |---|---|
 | A project on another drive, such as a network drive (macOS or Linux) | It is not supported for Save, commit, integrate, push and worktrees. |
 | A project that contains your Claude Code home folder | VIKI Agent refuses to add it. Choose a folder outside the Claude Code home that does not contain it. |
+| A branch that pushes to a different remote from the one it fetches from | VIKI Agent can't push that branch. Use a terminal if you need different remotes. |
+| A large Git history | Reading the full history can take several seconds or time out. VIKI Agent reads the commits directly, without Git's commit graph cache. |
 | A project on a drive that isn't NTFS (Windows) | It is not supported for Save, commit, integrate, push and worktrees. |
 | A save that collides with another program's write (macOS or Linux) | With no file lock from the OS, the save keeps that program's version and says the file changed elsewhere. |
 | Another program keeps the file open for writing during a save | On macOS or Linux, with no file lock from the OS, that program can lose its own later write. On Windows, the save is refused with "Another app is using this file." instead. |
@@ -93,8 +101,7 @@ These rows cover saving and Git in projects, managing folders and previews, and 
 
 | Situation | What to expect |
 |---|---|
-| Removing a project that still has a worktree | VIKI Agent refuses until every worktree under it is removed on the project page first. |
-| Removing a project while its preview is running | The preview keeps running, and the project page can no longer list or stop it. It stops when VIKI Agent closes. Stop a folder's preview before you remove the folder. |
+| Removing a project with work still in progress | Stop its previews, checks and terminals and remove its worktrees before you remove the project. |
 | Turning off **Share with vault chats** on a project's **Settings** tab while a chat is using it | The open chat keeps the projects it started with until its process stops. The change applies to chats started afterwards. |
 | The folder picker (**Browse…**) is left open | On Windows it has no timeout, so closing VIKI Agent waits until the picker closes. Off Windows, the picker program is stopped after 600 seconds. |
 
@@ -104,6 +111,7 @@ These rows cover saving and Git in projects, managing folders and previews, and 
 |---|---|
 | Inspecting a chat's worktree in the right sidebar's **Files** tab | The tab browses the chat's project folder, not its worktree, so the worktree's files can differ. Its changes are on the worktree's page in **Projects**. |
 | Restoring an archived worktree | A restored file comes back with the line endings a checkout writes. So a file whose endings differed from that comes back converted. |
+| A worktree archive made by another copy of VIKI Agent | If the copies use separate data folders, this copy can remove the archive during cleanup once it is 90 days old. |
 | `git push --mirror` on a trusted project | It also sends `refs/viki/archive/*`, worktree cleanup's archive refs, to the remote. |
 | An editor or dev server has an idle worktree's folder open | Watching the folder for changes does not keep it from cleanup. Only a process whose working folder or an open file is inside the worktree does. |
 | Worktree cleanup can't tell whether a program is using an idle worktree | It keeps the worktree, and the **Worktrees** tab says "A program has a file or folder open inside it." |
@@ -112,6 +120,7 @@ These rows cover saving and Git in projects, managing folders and previews, and 
 | A card's **Start** | It takes longer while the worktree is made. It waits up to 10 seconds for VIKI Agent's other work in that folder. VIKI Agent keeps at most 32 worktrees, so a 33rd worktree is refused until you remove one in the **Worktrees** tab. |
 | Git settings of a folder that has had a Bot worktree change | Any change does it. This includes an ordinary `git push -u`, a branch that sets upstream tracking, a changed remote or `git config` for your name or e-mail, run by you or by Claude Code in the worktree. VIKI Agent's own Git actions on that folder and its worktrees refuse until you undo the change or select **Confirm the current settings** in the **Worktrees** tab. The check goes on after the last Bot worktree is removed, until you remove the folder from the list. See [Bot worktrees](security.md#bot-worktrees) for the limits that remain. |
 | Git identity after a project has had a Bot worktree | Opening the trust or policy page keeps the saved root commits and Git directory. VIKI Agent skips the Git commands that would refresh them because the worktree shares the project's Git settings. |
+| A Bot runs a PowerShell command that starts with a cast or an array expression | The push guard also refuses some ordinary expressions, including `[void]$list.Add('x')`, `[string[]]$names = 'a','b'` and `@(1,2)[0]`. The refusal explains what to change. |
 | A Bot whose project's hooks folder holds a subfolder or a hard-linked file (the layout of husky 5 to 8) | A card's **Start** in that project makes no worktree and answers "VIKI Agent can't read this folder's Git settings safely." Change the hooks layout. |
 | A released Bot worktree cleanup can't handle safely | It stays on disk, marked **Released** in the **Worktrees** tab, and counts toward the 32-worktree limit until you remove it. This happens, for example, with a submodule, a switched branch, a merge in progress, or a changed file under a Git filter other than Git LFS. See [Worktree cleanup](using-the-app.md#worktree-cleanup) to remove one. |
 | A Bot worktree in a folder whose Git filter rewrites files on checkout (not Git LFS) | The project page can list unchanged files as changed, and **Remove** then reports changes. Running `git status` in the worktree yourself clears it. |
@@ -147,7 +156,7 @@ These rows cover the chats, runs, drafts and items VIKI starts or offers on its 
 
 | Situation | What to expect |
 |---|---|
-| Letting VIKI prepare drafts, start chats or start Bots | Under Decision, VIKI starts a Bot only through its own tested routine, under **Start Bots' work**. [Kanban](security.md#the-card-starter) can start up to two cards at once with Decision off. A vault card waits for your first **Start**, even if a chat or a Bot wrote it. A run from a routine you turned on, or from Decision, counts as that Start. Automatic code card starts require **Bots work on their own** in a trusted project. [Checker](security.md#the-checker-launcher) can send failed work back to its author. Apart from the notice of a Bot whose delivery you turned on, VIKI does not message other chats or people or send to your phone. |
+| Letting VIKI prepare drafts, start chats or start Bots | Under Decision, VIKI starts a Bot only through its own tested routine, under **Start Bots' work**. Outside Decision, the [card starter](security.md#the-card-starter) can run two cards at once, with Decision off too. A vault card waits for your first **Start**, even if a chat or a Bot wrote it. A run from a routine you turned on, or from Decision, counts as that Start. Automatic code card starts require **Bots work on their own** in a trusted project. Ops, [Checker and fixes](security.md#the-checker-launcher) need that first Start too unless the card has a project worktree to use. Checker can send failed work back to its author. Apart from the notice of a Bot whose delivery you turned on, VIKI does not message other chats or people or send to your phone. |
 | Right after VIKI Agent starts | VIKI starts no chat, Bot run or inbox suggestion run of its own until Claude Code first reports your plan use. This applies whatever **Pause automatic starts at Claude plan usage** says. Your own starts and saved checks are not held. |
 | After **Stop all** | VIKI starts no chat or Bot run of its own for one check interval. What still waits starts at the check after that. |
 | A chat VIKI started that finished without your answer | VIKI closes it once it finishes, fails or reaches its time limit while you have answered none of its cards. It closes even while you are looking at it. Select it in your session list to reopen it from its transcript. |
@@ -179,11 +188,10 @@ like this:
 | A Bot task thread beyond the newest 50 | It opens with its Bot's header when the chat's saved Bot identity names that Bot. In a vault whose policy is not **Ordinary** it still opens as a profile chat, and for a Bot with more than 50 threads a routine run's chat opens with the header reading **Task thread**. |
 | A Bot pins a model connection and the connection is removed or unreadable | Its Claude Code chats that use the connection refuse to start. Routine runs use the native default. Codex Bot chats use their own model settings. |
 | A Codex Bot reports that MCP servers must be off | Codex reported a server for the Bot's thread. Review VIKI's Codex profile settings or [choose Claude Code for a new Bot chat](bots.md#choose-an-agent-for-a-bot). |
-| Cards in a vault synced from another computer | VIKI tells your cards from a Bot's by the card file's change time, which a sync can move. So it may offer **Start** where it would have started a Bot, or start one for a card a Bot wrote. |
-| A `todo` card synced in after a Bot's run with an older file time | It gets no start or **Start** offer until it changes again. |
-| **Stop** on a Bot run VIKI just started | While Claude Code is still starting, **Stop** can miss the run. Press it again once the run's session shows. |
+| Cards in a vault synced from another computer | The card starter remembers your approval for a path in this vault on this computer. A new card synced to a path you already approved keeps that approval. A card at a new path needs its own **Start**. Decision uses file times to pick a seat's routine. A sync can change whether it offers the routine or starts one on a card. |
+| A `todo` card synced in with a file time before a Bot's last run | Decision can miss the card when deciding whether to start or offer the seat's routine. Edit the card again or choose **Start** on Kanban. |
 | Stopping a Bot run VIKI started | With **Start Bots' work** set to **Allowed**, VIKI starts that seat again on its own only once you add or change one of its `todo` cards. **Run now** and the routine's own times still run it. The Checker launcher is a separate path: it can also start that seat's Bot again, with a failed review sent back to it (see [A team using Kanban](bots.md#a-team-using-kanban)). |
-| A Bot session in the vault read web or MCP content and you have not cleared it, while the vault holds Kanban's Checker seat | Each check or send-back the Checker launcher starts is marked the same way, even though it read nothing itself. It also adds its own entry under the Checker's or the reviewed seat's **Sessions that read web or MCP content**. The vault keeps starting marked runs until every listed session there is cleared. |
+| A Bot session in the vault read web or MCP content and you have not cleared it, while the vault holds Kanban's Checker seat | Each check or send-back the Checker launcher starts is marked the same way, even though it read nothing itself. It also adds its own entry under the Checker's or the reviewed seat's **Sessions with writing restrictions**. The vault keeps starting marked runs until every listed session there is cleared. |
 | A team with thousands of Bot runs and chats VIKI started | A `todo` card older than the newest 5,000 of them counts as possibly a Bot's. A card a Bot wrote during its run counts the same way. |
 | A card whose `title:` text has a comma, colon or quote, or whose tags are listed on the lines below `tags:` | VIKI reads only simple front matter, so such a card can be left unread. VIKI does not count an unread card, and a routine set to **Only when a card is waiting** runs its time as usual. Put the title in the card's `# ` heading and keep `tags:` on one line, as `/kanban` and the card template do. |
 | Cards kept in a folder other than `kanban/` | They don't show or count until you move them into `kanban/`, or ask a chat in that vault to. |
@@ -223,7 +231,8 @@ like this:
 | A long or corrected chat | Each later reply that edits notes can get its own second look, up to **Daily limit: second looks VIKI starts**. Set **Take a second look at my work** to **Ask first** or **Off** to stop them. |
 | A second look with **Never send** folders | Its message leaves out the notes under a held folder. No second look starts when every note it would name is held, though its item can still show. |
 | A second look in a vault kept in Git | The chat reads `git status` and `git diff`, which can show changes under a held folder. |
-| A second look with a **Never send** tag | The tag is not judged there. |
+| A second look with a **Never send** tag | VIKI reads each note the reply edited. Its message leaves out a note with a held tag, in its properties or its text, and a note VIKI can't read. No second look starts when no note is left. |
+| A **Never send** list saved by an older version | It can hold a tag VIKI can't use, such as `#work.team` or `#1984`. VIKI then sends nothing to the Decision model until you remove or replace the marked entries and select **Save the list**. |
 | A second look or a project plan you leave unanswered | Its chat stays open until you answer the plan or select **Stop**. While it is open, VIKI starts no other chat of its own. Your own start can still use the second place. |
 | A second look or a project plan that keeps failing | Each failed start shows a **Report** that notifies you, up to that kind's daily limit. Set its grant to **Ask first** or **Off** to stop them. |
 | Stopping second looks or project plans | **Learning** counts a stopped one as started only, not as turned down. So stopping them does not pause that kind. Set its grant to **Ask first** or **Off**. |
@@ -233,7 +242,7 @@ like this:
 | A vault VIKI cannot list in full, such as one with more than 5,000 notes | VIKI cannot tell when a project last changed, so it starts no plan for a stalled project there. |
 | More than eight active projects | VIKI reads the eight active projects whose overview note changed most recently. So an older stalled project may get no plan. |
 | Overdue tasks in more than three projects | VIKI looks at the three most overdue tasks it finds, so it checks at most three projects' tasks at a time. The others come up once those tasks are ticked or given new dates. |
-| A note or task line in a project that **Never send** holds back by a tag | VIKI can still start a plan for that project. Its chat can read that note, as your own chat can. **Never send** holds the plan back only for a held folder inside the project or a held task VIKI lists. |
+| A **Never send** tag on a project note | A tag in the project overview holds back the offer to plan that project. A tag on a different note can escape that check if VIKI does not list the note. A plan chat can read notes in the project. To hold back the whole project, add its folder to **Never send**. |
 | Several stalled projects or sets of overdue tasks at once | VIKI starts one chat of its own at a time, in any vault. The next comes at a later check, once you answer or stop the first. |
 
 ### Message drafts
@@ -323,7 +332,10 @@ These rows cover VIKI Agent's own window and installing an unsigned build.
 | Situation | What to expect |
 |---|---|
 | Opening a code preview from VIKI Agent's own window | Code previews open in Edge, Chrome or Chromium. Without one of those installed, Preview reports that the browser is missing. |
-| Spellcheck in VIKI Agent's own window | Spellcheck works only on macOS, using the system spellchecker. Windows and Linux show no corrections there. |
+| Starting VIKI Agent when another copy is running | A second launch asks the running copy to open a window. If that copy is an older version, quit it before starting the new one. |
+| Running on macOS | The full test suites run on Windows and Linux. The release workflow starts the compiled app on macOS for a smoke test. We have not tested installing the disk image on a Mac. |
+| A window stops drawing and shows **Reload window** | Reload to open the app again. Saved drafts and chats remain available. A change that had yet to finish saving can be lost. |
+| Spellcheck in VIKI Agent's own window | Spellcheck works only on macOS, using the system checker. Windows and Linux show no corrections there. |
 | Opening VIKI Agent's own window on desktop Linux | Electron's sandbox needs its helper binary owned by root at mode 4755. After `npm --prefix desktop ci`, run once: `sudo chown root:root desktop/node_modules/electron/dist/chrome-sandbox` and `sudo chmod 4755 desktop/node_modules/electron/dist/chrome-sandbox`. |
 | Installing an unsigned build on Windows | SmartScreen shows **More info**, then **Run anyway**. |
 | Installing an unsigned build on macOS | Open System Settings › Privacy & Security and choose **Open Anyway**. macOS asks for keychain access again after each new unsigned build. |
