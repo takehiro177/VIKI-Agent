@@ -36,6 +36,89 @@ test("a bare autolink with no label still shows the refused URL", () => {
   expect(container.textContent).toContain("javascript:alert(1)");
 });
 
+test("a link naming another site shows its destination beside the label and in its title", () => {
+  const label = "https://github.com/anthropics/claude-code";
+  const href = "https://evil.example/phish";
+  const onOpenUrl = vi.fn();
+  const { getByRole } = render(
+    <Markdown text={`[${label}](${href} "More info")`} onOpenUrl={onOpenUrl} />,
+  );
+  const link = getByRole("link", { name: label });
+  fireEvent.click(link);
+  expect(onOpenUrl).toHaveBeenCalledExactlyOnceWith(href);
+  expect(link.title).toBe(href);
+  expect(link.nextElementSibling?.textContent).toBe(" (evil.example)");
+});
+
+test.each([
+  ["entity in scheme", "[x](&#106;avascript:alert(1))", "javascript:alert(1)"],
+  ["tab in scheme", "[x](java\tscript:alert(1))", "script:alert(1)"],
+  ["space in host", "[x](<https://a b>)", "https://a"],
+  ["http without slashes", "[x](http:evil.example)", "http:evil.example"],
+  ["reference", "[x][r]\n\n[r]: javascript:alert(1)", "javascript:alert(1)"],
+  ["note without a handler", "[x](viki-note:abc)", "viki-note:abc"],
+  ["editor", "[x](vscode://file/c:/windows/system32/cmd.exe)", "vscode://file/c:/"],
+  ["backslash in host", "[x](https://good.example\\@evil.example/)", "evil.example/"],
+  [
+    "user name",
+    "[x](https://good.example@other.example.org/)",
+    "https://good.example@other.example.org/",
+  ],
+])("%s keeps the address visible as text", (_case, text, address) => {
+  const { container } = render(<Markdown text={text} onOpenUrl={vi.fn()} />);
+  expect(container.querySelector("a")).toBeNull();
+  expect(container.textContent).toContain(address);
+});
+
+test("an image link shows its destination after the bracketed alt text", () => {
+  const { container, getByRole } = render(
+    <Markdown text="[![alt](https://x/y.png)](https://evil.example)" onOpenUrl={vi.fn()} />,
+  );
+  const link = getByRole("link", { name: "[alt]" });
+  expect(container.querySelector("img")).toBeNull();
+  expect(link.title).toBe("https://evil.example");
+  expect(link.nextElementSibling?.textContent).toBe(" (evil.example)");
+});
+
+test.each([
+  ["docs", "https://a.example/x"],
+  ["A.EXAMPLE", "http://a.example"],
+  ["email", "mailto:reader@example.com"],
+])("a plain or matching label %s needs only the address in the title", (label, href) => {
+  const { container, getByRole } = render(
+    <Markdown text={`[${label}](${href})`} onOpenUrl={vi.fn()} />,
+  );
+  expect(getByRole("link").title).toBe(href);
+  expect(container.textContent).toBe(label);
+});
+
+test("a long address shortens only the title", () => {
+  const href = `https://a.example/${"x".repeat(200)}`;
+  const { getByRole } = render(<Markdown text={`[docs](${href})`} onOpenUrl={vi.fn()} />);
+  const link = getByRole("link");
+  expect(link.title).toBe(`${href.slice(0, 199)}…`);
+  expect(link.getAttribute("href")).toBe(href);
+});
+
+test("a footnote keeps its number, source and return mark without fragment addresses", () => {
+  const { container } = render(
+    <Markdown text={"The claim holds.[^1]\n\n[^1]: Source: the 2024 study."} onOpenUrl={vi.fn()} />,
+  );
+  expect(container.querySelector("sup")?.textContent).toBe("1");
+  expect(container.textContent).toContain("Source: the 2024 study.");
+  expect(container.textContent).toContain("↩");
+  expect(container.textContent).not.toContain("#user-content");
+  expect(container.querySelector("a")).toBeNull();
+});
+
+test("an in-page link beside a task list shows just the label", () => {
+  const { container } = render(
+    <Markdown text={"[jump](#section)\n\n- [ ] todo\n- [x] done"} onOpenUrl={vi.fn()} />,
+  );
+  expect(container.querySelector("p")?.textContent).toBe("jump");
+  expect(container.querySelector("a")).toBeNull();
+});
+
 test("an uppercase scheme is a real link, because the server opens one", () => {
   // This side always lowercased before checking; open.url did not, so `HTTPS://x` was drawn as
   // a live link and then silently dropped on click. The server now folds the same way.

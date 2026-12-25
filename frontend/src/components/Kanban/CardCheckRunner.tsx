@@ -7,7 +7,8 @@
  * (App's claim, then task thread). Nothing starts while the window is offline or while no Bot in
  * that read holds the `checker` seat (`teamRoster`), a send-back included.
  *
- * Each tried `(ref, review key, kind)` is remembered for the window's life in a module-level map
+ * Checks also include the Checker id so a replacement can take up an unfinished handoff.
+ * Each attempt is remembered for the window's life in a module-level map
  * keyed by the `botsApi` object (as `state/vaultOverview.ts` keys its memory by api), so a
  * remount does not ask again. A `busy` answer is dropped from it instead and tried again on the
  * next read (a new listing) or `CHECK_RETRY_MS` later on the same read while that read is still
@@ -34,7 +35,7 @@ import { handoffKeyText } from "./kanbanBody";
 import { type KanbanListing, kanbanLanes } from "./kanbanCards";
 import { type UseKanbanReadOptions, useKanbanRead } from "./useKanbanRead";
 
-export type CheckLaunchResult = "started" | "busy" | "refused" | "failed";
+export type CheckLaunchResult = "started" | "busy" | "unapproved" | "refused" | "failed";
 
 /** `held` is a busy answer that holds for every card (`auto_held`): it is kept like `busy` and
  * also stops the publishes for that listing. */
@@ -51,6 +52,8 @@ export interface CardCheckRunnerProps {
   /** Bumped by the caller for each `kanban.changed` frame naming this workspace. */
   changes: number;
   online: boolean;
+  /** An unapproved check or fix waits here for the owner's Start, with no retry timer. */
+  awaitingStart?: ReadonlySet<string> | undefined;
   /** Claims the action's run, then starts its task thread; `signal` aborts once this unmounts. */
   launch: (action: CheckAction, signal: AbortSignal) => Promise<CheckLaunchResult>;
   /** Absent: no card is published by itself. */
@@ -76,11 +79,10 @@ function triedFor(botsApi: object): Set<string> {
   return tried;
 }
 
-function attemptId(
-  workspaceId: string,
-  action: Pick<CheckAction | PublishAction, "ref" | "reviewKey" | "kind">,
-): string {
-  return JSON.stringify([workspaceId, action.ref, action.reviewKey, action.kind]);
+function attemptId(workspaceId: string, action: CheckAction | PublishAction): string {
+  const key = [workspaceId, action.ref, action.reviewKey, action.kind];
+  if (action.kind === "check") key.push(action.bot.bot_id);
+  return JSON.stringify(key);
 }
 
 export function CardCheckRunner({
@@ -89,6 +91,7 @@ export function CardCheckRunner({
   botsApi,
   changes,
   online,
+  awaitingStart,
   launch,
   publish,
 }: CardCheckRunnerProps): null {
@@ -206,6 +209,7 @@ export function CardCheckRunner({
     const tried = triedFor(botsApi);
     const { listing } = ready;
     const action = actions.find((candidate) => {
+      if (candidate.kind !== "publish" && awaitingStart?.has(candidate.ref)) return false;
       if (candidate.kind === "publish" && held.current === listing) return false;
       const id = attemptId(workspaceId, candidate);
       return !tried.has(id) && busy.current.get(id) !== listing;
@@ -215,7 +219,7 @@ export function CardCheckRunner({
     tried.add(id);
     inFlight.current = true;
     void (async () => {
-      let result: PublishLaunchResult;
+      let result: PublishLaunchResult | CheckLaunchResult;
       try {
         if (action.kind === "publish") {
           const publishLaunch = publishLaunchRef.current;
@@ -238,6 +242,10 @@ export function CardCheckRunner({
           }, CHECK_RETRY_MS);
           retry.current = { timer, listing };
         }
+      } else if (result === "unapproved") {
+        // Wait for a new read after the owner's Start. The handoff itself may be unchanged.
+        tried.delete(id);
+        busy.current.set(id, listing);
       } else busy.current.delete(id);
       if (!signal.aborted) setSettled((count) => count + 1);
     })();

@@ -104,9 +104,11 @@ function dictation() {
           fallback: null,
         }),
       ),
-    heard: () => message({ type: "heard", capture_id: id(), segment: 0 }),
-    final: (text: string) => message({ type: "final", capture_id: id(), segment: 0, text }),
+    heard: (segment = 0) => message({ type: "heard", capture_id: id(), segment }),
+    final: (text: string, segment = 0) =>
+      message({ type: "final", capture_id: id(), segment, text }),
     done: () => message({ type: "done", capture_id: id() }),
+    failed: () => message({ type: "error", code: "worker_crashed", capture_id: id() }),
   };
 }
 
@@ -174,6 +176,22 @@ test("the server's heard tells the bridge it is transcribing, and the words that
   await settled();
   expect(t.onSend).toHaveBeenCalledWith("buy milk");
   expect(t.events()).toEqual(["captureDone", "sendAccepted"]);
+});
+
+test("a long sentence sends once with all its segments after the speaker pauses", async () => {
+  const t = await mount(true);
+  await t.capturing();
+  act(() => t.final("buy milk"));
+  await settled();
+  expect(t.log).not.toContain(`end ${t.id()}`);
+  expect(t.onSend).not.toHaveBeenCalled();
+  act(() => t.heard(1));
+  act(() => t.final("and eggs", 1));
+  await settled();
+  expect(t.log).toContain(`end ${t.id()}`);
+  act(() => t.done());
+  await settled();
+  expect(t.onSend).toHaveBeenCalledExactlyOnceWith("buy milk and eggs");
 });
 
 test("a mic press while the loop is not listening interrupts it instead of opening a capture", async () => {
@@ -360,4 +378,29 @@ test("the loop's automatic Send carries the spoken-answer request; a typed Send 
   expect(t.onSend).toHaveBeenCalledTimes(2);
   expect(t.onSend).toHaveBeenLastCalledWith("and eggs");
   expect(t.phase()).toBe("thinking");
+});
+
+test("a silent tail at the segment boundary finishes the words already spoken", async () => {
+  const t = await mount(true);
+  await t.capturing();
+  act(() => t.final("full sentence", 0));
+  act(() => t.heard(1));
+  act(() => t.final("", 1));
+  await settled();
+  expect(t.log).toContain(`end ${t.id()}`);
+  act(() => t.done());
+  await settled();
+  expect(t.onSend).toHaveBeenCalledExactlyOnceWith("full sentence");
+});
+
+test("a failed continuation keeps the prefix in the draft without sending it", async () => {
+  const t = await mount(true);
+  await t.capturing();
+  act(() => t.final("prefix", 0));
+  act(() => t.heard(1));
+  act(() => t.failed());
+  await settled();
+  expect(t.onSend).not.toHaveBeenCalled();
+  expect(t.box.value).toBe("prefix");
+  expect(t.events()).toEqual(["captureDone", "sendRefused"]);
 });

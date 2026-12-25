@@ -9,22 +9,26 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import hashlib
 import uuid
 from collections.abc import AsyncIterator
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any, cast
+from typing import Any, Literal, cast
 
 import httpx
 import pytest
 
+from tests.profiles.test_profile_document import document
 from tests.profiles.test_profile_launch_api import AUTH, BASE, WRITE, Rig
 from viki_agent import server
 from viki_agent.automation.kanban import card_key
 from viki_agent.automation.tasks import Attempt, TaskRunner
 from viki_agent.decision_loop.engine import DecisionLoopEngine
+from viki_agent.messaging.bot_episodes import Episode, EpisodeStore
 from viki_agent.messaging.bot_runtime import BotRuntime
 from viki_agent.messaging.card_run_watch import CardRunWatch
+from viki_agent.profiles.service import ProfileService
 from viki_agent.session import SessionActor, SessionManager
 
 HANG_GUARD_S = 30.0  # a guard on writes that land in milliseconds, not a work bound
@@ -115,13 +119,13 @@ class Stack:
             self.client = client
             yield
 
-    async def create(self) -> dict[str, Any]:
+    async def create(self, *, profile_id: str | None = None) -> dict[str, Any]:
         response = await self.client.post(
             "/api/v2/bots",
             headers=WRITE,
             json={
                 "bot_id": _id(),
-                "profile_id": self.rig.profile_id,
+                "profile_id": profile_id or self.rig.profile_id,
                 "workspace_id": self.rig.workspace_id,
                 "expected_profile_revision": 1,
             },
@@ -129,10 +133,10 @@ class Stack:
         assert response.status_code == 201, response.text
         return response.json()["bot"]
 
-    def chat(self, thread_id: str | None = None) -> str:
+    def chat(self, thread_id: str | None = None, *, session_id: str | None = None) -> str:
         """A chat bound to the rig's profile and vault; with `thread_id`, a member of that
         stored Bot thread."""
-        session_id = _id()
+        session_id = session_id or _id()
         with self.store._connection(write=True) as connection:
             connection.execute(
                 "INSERT INTO session_profile_bindings (session_id,command_id,request_hash,"
@@ -165,6 +169,13 @@ class Stack:
                     "INSERT INTO bot_thread_sessions VALUES (?,?)", (thread_id, session_id)
                 )
         return session_id
+
+    def approve(self, ref: str = REF) -> None:
+        wid = self.rig.workspace_id
+        with self.store._connection(write=True) as connection:
+            connection.execute(
+                "INSERT INTO card_approvals VALUES (?,?,?)", (wid, card_key(wid, ref), STAMP)
+            )
 
     async def card_run(self, bot: dict[str, Any], **body: Any) -> httpx.Response:
         return await self.client.post(
@@ -226,12 +237,149 @@ def _code(response: httpx.Response) -> tuple[int, str]:
     return response.status_code, response.json()["error"]["code"]
 
 
+@pytest.mark.parametrize("kind", ["check", "fix"])
+async def test_vault_reviews_wait_for_the_owners_start(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
+    stack = Stack(tmp_path, monkeypatch)
+    async with stack.serving():
+        bot = await stack.create()
+        stack.approve("kanban/other.md")
+        key = "a" * 64
+        if kind == "fix":
+            with stack.store._connection(write=True) as connection:
+                wid = stack.rig.workspace_id
+                connection.execute(
+                    "INSERT INTO card_runs VALUES (?,?,?,?,NULL,?,?,'check',?,'ended',?,?)",
+                    (_id(), wid, bot["bot_id"], _id(), card_key(wid, REF), REF, key, STAMP, STAMP),
+                )
+        before = stack.kinds()
+        session_id = _id()
+        refused = await stack.card_run(bot, session_id=session_id, kind=kind, review_key=key)
+        assert refused.status_code == 409, refused.text
+        assert _code(refused) == (409, "auto_unapproved")
+        assert stack.kinds() == before and stack.notified == []
+        stack.approve()
+        accepted = await stack.card_run(bot, session_id=session_id, kind=kind, review_key=key)
+        assert accepted.status_code == 201, accepted.text
+        assert stack.run(accepted.json()["run_id"]) == (kind, "live", 1)
+
+
+@pytest.mark.parametrize("reset", [False, True])
+@pytest.mark.parametrize("outcome", [None, "error", "cancelled"])
+async def test_replacement_checker_can_finish_an_unanswered_review_once(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    reset: bool,
+    outcome: Literal["error", "cancelled"] | None,
+) -> None:
+    stack = Stack(tmp_path, monkeypatch)
+    worker_profile = stack.rig.profile_id
+    profile = document()
+    profile["identity"]["name"] = "Checker"
+    stack.rig.profile_id = _id()
+    ProfileService(stack.store).create(stack.rig.profile_id, _id(), profile)
+    handoff = "- 2026-11-29 · research · review · ready"
+    earlier = "- 2026-11-28 · writer · working · draft"
+    key = hashlib.sha256(f"{handoff}\n{earlier}".encode()).hexdigest()
+    source = (
+        f"---\nstatus: review\n---\n## Handoff\n  {handoff}  \n"
+        f"- 2026-11-28 · checker · review · wait\n- Note\n{earlier}\n## Check\n"
+    )
+    path = stack.rig.vault / REF
+    path.parent.mkdir()
+    path.write_text(source, encoding="utf-8")
+    async with stack.serving():
+        bot = await stack.create()
+        stack.approve()
+        sid = _id()
+        response = await stack.card_run(bot, session_id=sid, kind="check", review_key=key)
+        assert response.status_code == 201
+        old_run = response.json()["run_id"]
+        if outcome is not None:
+            stack.chat(session_id=sid)
+            await stack.finish(sid)
+            EpisodeStore(stack.store).record(
+                Episode(
+                    _id(),
+                    stack.rig.workspace_id,
+                    bot["bot_id"],
+                    sid,
+                    "task",
+                    STAMP,
+                    STAMP,
+                    outcome,
+                    False,
+                    0,
+                    (),
+                    False,
+                )
+            )
+        if reset:
+            removed = await stack.client.post(
+                "/api/v2/bots/reset", headers=WRITE, json={"workspace_id": stack.rig.workspace_id}
+            )
+        else:
+            removed = await stack.client.request(
+                "DELETE",
+                f"/api/v2/bots/{bot['bot_id']}",
+                headers=WRITE,
+                json={"expected_state_revision": bot["state_revision"]},
+            )
+        assert removed.status_code == 200
+        assert stack.run(old_run) == ("check", "ended", 0)
+        replacement = await stack.create()
+
+        async def claim(session: str) -> httpx.Response:
+            return await stack.card_run(
+                replacement, session_id=session, kind="check", review_key=key
+            )
+
+        if outcome == "cancelled":
+            assert _code(await claim(_id())) == (409, "checked")
+            assert stack.kinds() == ["check"]
+            return
+        worker = await stack.create(profile_id=worker_profile)
+        wrong_seat = await stack.card_run(worker, session_id=_id(), kind="check", review_key=key)
+        assert _code(wrong_seat) == (409, "checked")
+        assert _code(await claim(sid)) == (400, "invalid_input")
+        for changed in (
+            source + "Verdict: PASS\n",
+            source + "Verdict: FAIL\n",
+            source.replace("ready", "different"),
+            source.replace("status: review", "status: done"),
+        ):
+            path.write_text(changed, encoding="utf-8")
+            assert _code(await claim(_id())) == (409, "checked")
+        path.write_text(source, encoding="utf-8")
+        with stack.store._connection(write=True) as connection:
+            connection.execute("DELETE FROM card_approvals")
+        assert _code(await claim(_id())) == (409, "auto_unapproved")
+        with stack.store._connection() as connection:
+            assert connection.execute("SELECT run_id,review_key FROM card_runs").fetchall() == [
+                (old_run, key)
+            ]
+        stack.approve()
+        session = _id()
+        fresh = await claim(session)
+        assert fresh.status_code == 201, fresh.text
+        assert (await claim(session)).json() == {"run_id": fresh.json()["run_id"], "replayed": True}
+        assert _code(await claim(_id())) == (409, "card_held")
+        await stack.finish(session)
+        assert _code(await claim(_id())) == (409, "checked")
+        assert stack.run(old_run) == ("check", "ended", 0)
+        assert stack.kinds() == ["check", "check"]
+        fixed = await stack.card_run(worker, session_id=_id(), kind="fix", review_key=key)
+        assert fixed.status_code == 201
+
+
 async def test_check_and_fix_claims_wait_out_decisions_hold_and_claim_once_it_lifts(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     stack = Stack(tmp_path, monkeypatch)
     async with stack.serving():
         bot = await stack.create()
+        stack.approve()
         checker = _id()
 
         async def claim(kind: str, session_id: str) -> httpx.Response:
@@ -371,6 +519,7 @@ async def test_a_fresh_task_bind_is_watched_as_claimed_and_a_replayed_one_is_not
             bot, session_id=member, ref="kanban/other.md", kind="thread", thread_id=thread_id
         )
         assert threaded.status_code == 201, threaded.text
+        stack.approve("kanban/third.md")
         checked = await stack.card_run(
             bot, session_id=claimed, ref="kanban/third.md", kind="check", review_key="a" * 64
         )
@@ -423,6 +572,7 @@ async def test_claims_check_then_send_back_until_the_card_is_capped(
     stack = Stack(tmp_path, monkeypatch)
     async with stack.serving():
         bot = await stack.create()
+        stack.approve()
 
         async def claim(kind: str, key: str) -> tuple[httpx.Response, str]:
             session_id = _id()

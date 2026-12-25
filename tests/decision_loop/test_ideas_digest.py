@@ -348,13 +348,31 @@ def test_a_served_line_is_not_unserved_but_another_fact_of_its_chat_is_no_serve(
     assert list(other.ids) == ["L1"]
 
 
-def test_a_held_line_is_listed_but_never_a_target_and_gives_no_excerpt() -> None:
+def test_a_held_card_is_absent_from_the_listing_targets_and_excerpts() -> None:
+    card = line(
+        "card",
+        CARD_REF,
+        "question",
+        timedelta(hours=5),
+        detail="Which bed gets the tomatoes?",
+        count=2,
+        total=7,
+        action=ActionSpec("open_note", "Open note", False, workspace_id=SCOPE, ref=CARD_REF),
+    )
+    counts = {"cards": 1}
+    digest = ideas.build_digest(picture(card, counts=counts), [], [], lambda _: True, NOW)
+    assert digest.ids == {} and digest.excerpts == ()
+    assert "What VIKI sees:\n- none\n" in digest.text
+    assert digest == ideas.build_digest(picture(counts=counts), [], [], never, NOW)
+
+
+def test_only_visible_lines_are_numbered_and_get_fact_ids() -> None:
     card = line("card", "held", "question", timedelta(days=1), detail="HELD-QUESTION")
     chat = line("chat", "c", "waiting", timedelta(hours=1))
     digest = ideas.build_digest(picture(card, chat), [], [], lambda one: one.key == "held", NOW)
-    assert list(digest.ids) == ["L2"]
-    assert "- L1 card asking you a question" in digest.text
-    assert "HELD-QUESTION" not in digest.text
+    assert digest == ideas.build_digest(picture(chat), [], [], never, NOW)
+    assert digest.ids == {"L1": chat}
+    assert "F1.1" in digest.facts["L1"]
 
 
 def test_a_line_with_an_unknown_kind_or_flag_is_left_out() -> None:

@@ -6,9 +6,9 @@ WARNING and answers `{"ok": true}`. With a `Voicebox`, `GET /api/v2/voice/voiceb
 its status and `POST /api/v2/voice/voicebox/speech` synthesizes speech (ADR-047). With a
 `DictationSetup`, `GET /api/v2/voice/setup` reads its status, `POST /api/v2/voice/setup/install`
 installs one in-app dictation model (`{"model": id}`), and `POST /api/v2/voice/setup/cancel`
-cancels it. Each service call runs in a shielded task of its own: a client that leaves does not
-cancel an engine close halfway. Every answer carries `Cache-Control: no-store`, and a refusal
-holds a fixed message, never an exception's text.
+cancels it. Each service call runs in a task of its own. A client that leaves cancels speech,
+while other operations, including engine close, finish. Every answer carries
+`Cache-Control: no-store`, and a refusal holds a fixed message, never an exception's text.
 """
 
 from __future__ import annotations
@@ -111,6 +111,11 @@ def _refusal(code: str) -> Response:
     return json_response({"error": {"code": code, "message": _MESSAGES[code]}}, _STATUS[code])
 
 
+async def _disconnected(request: Request) -> None:
+    while (await request.receive())["type"] != "http.disconnect":
+        await asyncio.sleep(0)
+
+
 def _text(value: object) -> bool:
     return (
         isinstance(value, str)
@@ -143,8 +148,9 @@ _INSTALL_BODY = {"model": _in_app_model}
 # route below, since it does not call a same-named method on the pack itself.
 _PACK_ACTIONS = ("check", "install", "repair", "cancel", "remove", "retry")
 # The pack states voicebox.warm() is allowed to run in (VoicePack.status()'s "state", once
-# installed): a server that is stopped, mid-start or already ready. Everything else (not yet
-# installed, installing, removing, unsupported, failed) is left alone.
+# installed): a server that is stopped, mid-start or already ready. An install that adds to a
+# working pack counts too. Everything else (not yet installed, removing, unsupported, failed) is
+# left alone.
 _WARM_STATES = frozenset({"stopped", "starting", "ready"})
 
 
@@ -183,7 +189,7 @@ def voice_routes(
         return json_response({"ok": True})
 
     async def admitted(
-        request: Request, perform: Perform, post: bool, limiter: anyio.CapacityLimiter
+        request: Request, perform: Perform, post: bool, limiter: anyio.CapacityLimiter, shield: bool
     ) -> Response:
         origin = request.headers.get("origin")
         if origin not in origins and (post or origin is not None):
@@ -204,7 +210,7 @@ def voice_routes(
 
         worker.add_done_callback(done)
         try:
-            return await asyncio.shield(worker)
+            return await (asyncio.shield(worker) if shield else worker)
         except CodeError as error:
             # Only the query and body checks raise it here, and both fault the client's request.
             return _refusal(error.code if error.code in _STATUS else "invalid_body")
@@ -213,11 +219,16 @@ def voice_routes(
             return _refusal("unavailable")
 
     def route(
-        path: str, perform: Perform, method: str, *, limiter: anyio.CapacityLimiter = capacity
+        path: str,
+        perform: Perform,
+        method: str,
+        *,
+        limiter: anyio.CapacityLimiter = capacity,
+        shield: bool = True,
     ) -> Route:
         async def handler(request: Request) -> Response:
             if authorized(request):
-                response = await admitted(request, perform, method == "POST", limiter)
+                response = await admitted(request, perform, method == "POST", limiter, shield)
             else:
                 response = _refusal("unauthorized")
             response.headers["Cache-Control"] = "no-store"
@@ -250,11 +261,22 @@ def voice_routes(
         async def voicebox_speech(request: Request) -> Response:
             _query(request, frozenset(), frozenset())
             body = await _body(request, _SPEECH_BODY, limit=MAX_SPEECH_BODY_BYTES)
+            speech = asyncio.create_task(box.speech(body["text"], body["language"]))
+            disconnected = asyncio.create_task(_disconnected(request))
             try:
-                wav = await box.speech(body["text"], body["language"])
+                done, _ = await asyncio.wait(
+                    (speech, disconnected), return_when=asyncio.FIRST_COMPLETED
+                )
+                if disconnected in done:
+                    return _refusal("unavailable")
+                wav = speech.result()
             except VoiceboxError as error:
                 _LOGGER.warning("voice speech refused: %s", error.code)
                 return _refusal(error.code)
+            finally:
+                speech.cancel()
+                disconnected.cancel()
+                await asyncio.gather(speech, disconnected, return_exceptions=True)
             return Response(wav, media_type="audio/wav")
 
         routes.append(
@@ -266,6 +288,7 @@ def voice_routes(
                 voicebox_speech,
                 "POST",
                 limiter=voicebox_capacity,
+                shield=False,
             )
         )
     if pack is not None:
@@ -298,7 +321,8 @@ def voice_routes(
             live = warm_task is not None and not warm_task.done()
             if voicebox is not None and not live and voicebox.engine() == "pack":
                 status = await natural.status()
-                if status["state"] in _WARM_STATES:
+                adding = status["state"] == "installing" and status.get("installed") is True
+                if status["state"] in _WARM_STATES or adding:
 
                     async def run_warm() -> None:
                         assert voicebox is not None

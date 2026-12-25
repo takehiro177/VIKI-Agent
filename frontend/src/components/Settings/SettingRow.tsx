@@ -29,6 +29,7 @@ import { type ReactElement, useId, useState } from "react";
 import type { Applies, KeySpec, SettingSource } from "../../clients/app/shellApi";
 import { t, tf } from "../../i18n/t";
 import { Check, Spinner } from "../Loading/Loading";
+import { useFolderPicker } from "../Onboarding/FolderPicker";
 import { PathForm } from "../Onboarding/PathForm";
 import { keyDesc, keyLabel, valueLabel } from "./pages";
 
@@ -100,6 +101,7 @@ export function SettingRow({
   const descId = `${base}-desc`;
   const errorId = `${base}-error`;
   const readOnly = readOnlyNoticeId !== null;
+  const picker = useFolderPicker();
   const desc = keyDesc(settingKey);
   const resetUnsetId = `${base}-reset-reason`;
   // The read-only notice speaks for the whole page; otherwise the reset button's own sentence does.
@@ -175,7 +177,14 @@ export function SettingRow({
           onChange={(event) => send(event.target.checked)}
         />
       );
-    if (settingKey === "code.work_home" && !readOnly)
+    // Save a native choice immediately. When typing, keep the ordinary text draft through
+    // Enter or blur, even if the picker becomes available in the middle of the edit.
+    if (
+      settingKey === "code.work_home" &&
+      !readOnly &&
+      picker?.status.available &&
+      draft === committed
+    )
       return (
         <PathForm
           id={controlId}

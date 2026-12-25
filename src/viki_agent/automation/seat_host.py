@@ -245,22 +245,21 @@ class SeatHost:
         return bound, routines.max_tasks()
 
     async def stop(self, routine_id: str) -> bool:
-        """Interrupt the routine's open decision run, if its chat is busy; false when nothing
-        was interrupted."""
-        return await self._interrupt(await run_sync(self._open_sessions, routine_id)) > 0
+        """Stop the routine's starting and busy decision runs. False when none was stopped."""
+        return await self._stop(routine_id) > 0
 
     async def stop_all(self) -> int:
-        """Interrupt every open decision run as `stop` does; answer how many."""
-        return await self._interrupt(await run_sync(self._open_sessions, None))
+        """Stop every open decision run as `stop` does; answer how many."""
+        return await self._stop(None)
 
-    def _open_sessions(self, routine_id: str | None) -> list[str]:
+    def _open_sessions(self, routine_id: str | None) -> list[tuple[str, str]]:
         tasks = self.runner.store
         require_private_store(tasks.store)
         with tasks.store._connection() as connection:
             return [
-                session_id
-                for (session_id,) in connection.execute(
-                    "SELECT a.session_id "
+                (attempt_id, session_id)
+                for attempt_id, session_id in connection.execute(
+                    "SELECT a.attempt_id,a.session_id "
                     + _ATTEMPTS
                     + "WHERE o.kind='decision' AND a.state<>'done' "
                     + "AND (?1 IS NULL OR o.routine_id=?1)",
@@ -268,10 +267,23 @@ class SeatHost:
                 )
             ]
 
-    async def _interrupt(self, session_ids: list[str]) -> int:
-        """Interrupt each busy chat among `session_ids`; count the interrupts that held."""
-        interrupted = 0
-        for session_id in session_ids:
+    def _stop_starting(self, routine_id: str | None) -> int:
+        return self.runner.request_stop(
+            attempt.attempt_id
+            for attempt in self.runner._attempts.values()
+            if attempt.kind == "decision"
+            and (routine_id is None or attempt.routine_id == routine_id)
+        )
+
+    async def _stop(self, routine_id: str | None) -> int:
+        # A driver can finish opening during either wait. Mark registered starts now, then
+        # catch any claim that registered while we waited for admission, before the store read.
+        stopped = self._stop_starting(routine_id)
+        async with self.runner._admission_lock:
+            stopped += self._stop_starting(routine_id)
+            runs = await run_sync(self._open_sessions, routine_id)
+            stopped += self.runner.request_stop(attempt_id for attempt_id, _ in runs)
+        for _, session_id in runs:
             session = self.manager.get(session_id)
             if session is None or not session.busy:
                 continue
@@ -280,8 +292,8 @@ class SeatHost:
             except Exception:
                 log.warning("seat run interrupt failed")
                 continue
-            interrupted += 1
-        return interrupted
+            stopped += 1
+        return stopped
 
 
 def _bounds(day: str) -> tuple[str, str]:

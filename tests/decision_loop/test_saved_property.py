@@ -760,6 +760,7 @@ DECISION_KEYS = (
     "decision.watch.routines",
     "decision.watch.improve",
     "decision.watch.kanban",
+    "decision.watch.decisions",
     "decision.watch.vault_health",
     "decision.watch.messaging",
     "decision.watch.pulls",

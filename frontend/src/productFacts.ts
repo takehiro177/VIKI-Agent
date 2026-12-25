@@ -7,7 +7,7 @@
 
 /** Settings > Diagnostics > About, first line: what the product is. */
 export const PRODUCT_LINE =
-  "VIKI Agent runs Claude Code or Codex in a local window for your notes and code. Replies come from the model you select and can be wrong.";
+  "VIKI Agent is the Decision Engine for an autonomous software factory, using Claude Code or Codex. Replies come from the model you select and can be wrong.";
 
 /** Settings > Diagnostics > About, second line: who makes it. */
 export const NOT_AFFILIATED = "VIKI Agent is independent of Anthropic and OpenAI.";
@@ -58,7 +58,7 @@ export const DATA_FLOWS: readonly DataFlow[] = [
   },
   {
     label: "Projects",
-    fact: "Push sends a reviewed commit to the folder's own Git remote when you select it. Checks and previews run the commands you type.",
+    fact: "Push sends the reviewed commit to the project's Git remote. VIKI Agent uses the GitHub CLI (gh), signed in as you, to read issues, pull requests, comments and checks. You can create a draft pull request, mark it ready or merge it. With “Bots work on their own” enabled, VIKI Agent can automatically push a Bot's branch and open a draft pull request after the Checker approves the card. Programs you run in checks, previews and terminals can access the network.",
   },
   {
     label: "Links",

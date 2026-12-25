@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import uuid
 from pathlib import Path
 from typing import Any
 
@@ -28,6 +29,68 @@ def app(connections: Connections, gateway: Gateway) -> Starlette:
             origins=frozenset({BASE}),
         )
     )
+
+
+def test_connection_writes_survive_layout_saves(tmp_path: Path) -> None:
+    settings, connections = service(tmp_path)
+    path = "/api/v2/llm/connections"
+    with TestClient(app(connections, Gateway()), base_url=BASE) as client:
+        revision = client.get(path, headers=AUTH).json()["revision"]
+        settings.patch(str(uuid.uuid4()), revision, {"layout.panes": '{"v":1}'})
+        added = client.post(
+            path, headers=AUTH, json={"expected_revision": revision, "connection": FORM}
+        )
+        assert added.status_code == 200
+        row = added.json()["connections"][0]
+        revision = added.json()["revision"]
+        settings.patch(str(uuid.uuid4()), revision, {"layout.panes": '{"v":2}'})
+        target = path + "/" + row["id"]
+        renewed = client.patch(
+            target, headers=AUTH, json={"expected_revision": revision, "api_key": "synthetic-new"}
+        )
+        assert renewed.status_code == 200
+        assert connections.resolve(row["model_ref"]).api_key == "synthetic-new"
+        revision = renewed.json()["revision"]
+        settings.patch(str(uuid.uuid4()), revision, {"layout.panes": '{"v":3}'})
+        removed = client.request(
+            "DELETE", target, headers=AUTH, json={"expected_revision": revision}
+        )
+        assert removed.status_code == 200 and removed.json()["connections"] == []
+
+
+@pytest.mark.parametrize("changed", ["key", "chat.default_model", "chat.default_agent"])
+def test_connection_writes_refuse_changes_since_listing(tmp_path: Path, changed: str) -> None:
+    settings, connections = service(tmp_path)
+    row = parse_connection(FORM)
+    connections.write(0, [row])
+    path = "/api/v2/llm/connections"
+    with TestClient(app(connections, Gateway()), base_url=BASE) as client:
+        revision = client.get(path, headers=AUTH).json()["revision"]
+        if changed == "key":
+            row = parse_connection({**FORM, "api_key": "synthetic-other"}, connection_id=row.id)
+            connections.write(revision, [row])
+        else:
+            value = row.ref if changed == "chat.default_model" else "codex"
+            settings.patch(str(uuid.uuid4()), revision, {changed: value})
+        result = client.request(
+            "DELETE", path + "/" + row.id, headers=AUTH, json={"expected_revision": revision}
+        )
+        assert result.status_code == 409 and result.json()["error"]["code"] == "stale_revision"
+        assert connections.resolve(row.ref) == row
+
+
+def test_only_the_last_32_listed_revisions_can_be_reused(tmp_path: Path) -> None:
+    settings, connections = service(tmp_path)
+    path = "/api/v2/llm/connections"
+    with TestClient(app(connections, Gateway()), base_url=BASE) as client:
+        for n in range(33):
+            revision = client.get(path, headers=AUTH).json()["revision"]
+            settings.patch(str(uuid.uuid4()), revision, {"layout.panes": json.dumps({"v": n})})
+        for revision, status in [(0, 409), (1, 200)]:
+            result = client.post(
+                path, headers=AUTH, json={"expected_revision": revision, "connection": FORM}
+            )
+            assert result.status_code == status
 
 
 def test_key_renewal_preserves_identity_seals_key_and_keeps_active_snapshot(tmp_path: Path) -> None:

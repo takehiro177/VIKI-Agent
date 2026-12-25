@@ -40,6 +40,7 @@ const sum = (a: number | null | undefined, b: number | null | undefined): number
 function letter(base: Side | undefined, work: Side | undefined): BranchRow["letter"] {
   if (work?.change === "deleted") return "D";
   if (base?.change === "added") return "A";
+  if (base?.change === "deleted" && work) return "M";
   return LETTER[(work ?? base)?.change ?? "modified"];
 }
 

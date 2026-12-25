@@ -6,10 +6,8 @@
  * `../DecisionRow.tsx`'s header says this kit does); `SetupRows.tsx` instead defaults its rows
  * open.
  *
- * `values` (the settings document's effective values; kept fresh by the caller's own settings
- * subscription once `patch` resolves, so every change below that goes through `patch` needs no
- * `onRefresh`) drives every control. Unmute (`api.preference`, not `patch`) always refreshes,
- * since `page.muted` is its only source.
+ * The settings subscription keeps `values` fresh after a patch. Chats and runs also refreshes
+ * the page, as does Unmute, since `page.muted` is its only source.
  *
  * `Choice` takes `disabled`, but jsdom still fires a disabled radio's `onChange` on a synthetic
  * `fireEvent.click` (it does not replay a real browser's click-suppression for a disabled
@@ -105,6 +103,13 @@ export const WATCH_ITEMS: readonly WatchItem[] = [
     description: "Cards that need attention or could move to a Bot.",
   },
   {
+    key: "decision.watch.decisions",
+    id: "watch-decisions",
+    label: "Decisions",
+    group: "vault",
+    description: "Decisions that wait for your answer or are due a second look.",
+  },
+  {
     key: "decision.watch.vault_health",
     id: "watch-vault-health",
     label: "Vault health",
@@ -169,13 +174,14 @@ const WATCH_GROUPS: ReadonlyArray<{ group: WatchGroup; title: Key }> = [
 
 type CadenceValue = "change" | "5m" | "15m";
 
-/** "What VIKI watches": eleven switches, ten on by default (Pull requests is off by default), so a
- * missing or non-boolean value in `values` reads as the default. None of these keys are mirrored in
- * `page`, so a successful change needs no `onRefresh`. */
+/** "What VIKI watches": twelve switches, eleven on by default (Pull requests is off by default),
+ * so a missing or non-boolean value in `values` reads as the default. None of these keys are
+ * mirrored in `page`, so a successful change needs no `onRefresh`. */
 export function WatchRow({
   values,
   writable,
   patch,
+  onRefresh,
   open: openProp,
   onToggle: onToggleProp,
 }: DecisionRowsProps) {
@@ -189,6 +195,7 @@ export function WatchRow({
     setError(null);
     try {
       await patch(changes);
+      if ("decision.watch.chats" in changes) onRefresh();
     } catch {
       setError(SAVE_ERROR);
     } finally {

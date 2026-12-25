@@ -376,3 +376,7 @@ html[data-motion="reduce"] .card-target {
     border-color: Highlight;
   }
 }
+
+.codex-notify {
+  overflow-wrap: anywhere;
+}

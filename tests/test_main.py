@@ -184,6 +184,7 @@ def _fresh_root_handlers() -> Any:
     added, or it leaks into every later test in the session."""
     root = logging.getLogger()
     before = list(root.handlers)
+    level = root.level
     try:
         yield
     finally:
@@ -191,6 +192,7 @@ def _fresh_root_handlers() -> Any:
             if handler not in before:
                 root.removeHandler(handler)
                 handler.close()
+        root.setLevel(level)
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="MessageBoxW is Windows-only")
@@ -607,6 +609,17 @@ def test_configure_logging_creates_the_data_directory_private_under_a_desktop_um
 
     assert stat.S_IMODE(data_dir.stat().st_mode) == 0o700
     protection.require_private_directory(data_dir)  # raises if it is not
+
+
+def test_logging_sets_the_root_and_each_new_handler_to_warning(tmp_path: Path) -> None:
+    root = logging.getLogger()
+    before = list(root.handlers)
+    with _fresh_root_handlers():
+        root.setLevel(logging.DEBUG)
+        launcher._configure_logging(tmp_path)
+        assert root.level == logging.WARNING
+        added = [handler for handler in root.handlers if handler not in before]
+        assert added and all(handler.level == logging.WARNING for handler in added)
 
 
 def test_the_log_file_rotates_instead_of_growing_for_ever(tmp_path: Path) -> None:
@@ -1251,6 +1264,38 @@ def test_the_last_window_closing_closes_sessions_with_a_grace_then_stops_the_ser
     assert graces == [launcher.WINDOW_GRACE_S]
     assert closed == [True]
     assert uvi.should_exit is True
+
+
+@pytest.mark.parametrize("recovery", [False, True])
+def test_last_window_closes_admission_before_server_exit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, recovery: bool
+) -> None:
+    cfg = _cfg(tmp_path)
+    calls = _reaching_the_server(monkeypatch, cfg)
+    if recovery:
+        cfg.data_dir.mkdir()
+        (cfg.data_dir / "app.sqlite3").write_bytes(b"not a database")
+    children, _ = _fake_edge(monkeypatch)
+    assert launcher.main([]) == 0
+    windows = calls["create_recovery_app" if recovery else "create_app"]["windows"]
+    closing_at_exit: list[bool] = []
+
+    def request_exit(server: FakeServer, value: bool) -> None:
+        if value:
+            closing_at_exit.append(windows.closing)
+
+    monkeypatch.setattr(FakeServer, "should_exit", property(fset=request_exit), raising=False)
+
+    async def drain() -> None:
+        try:
+            await windows._on_last_closed()
+            assert closing_at_exit == [True]
+            assert not await windows.open()
+        finally:
+            await windows.stop()
+
+    asyncio.run(drain())
+    assert not children
 
 
 def test_a_close_that_fails_still_stops_the_server(
@@ -1912,11 +1957,12 @@ def test_build_services_wires_defaults_and_the_spawn_gate(
     readiness = launcher.Readiness(config=cfg, launch_id="launch", git_available=lambda: False)
     launch_env = {"ANTHROPIC_CONFIG_DIR": str(tmp_path / "anthropic")}
     defaults_envs: list[Mapping[str, str]] = []
+    provider = Prefs()
 
     def defaults(home: Path, vault: Path | None, *, env: Mapping[str, str]) -> Prefs:
         assert (home, vault) == (cfg.claude_home, cfg.vault)
         defaults_envs.append(env)
-        return Prefs()
+        return provider
 
     monkeypatch.setattr(launcher, "user_defaults", defaults)
 
@@ -1937,6 +1983,8 @@ def test_build_services_wires_defaults_and_the_spawn_gate(
     # A committed chat default reaches the session defaults without a restart.
     services.settings.patch(str(uuid.uuid4()), 0, {"chat.default_effort": "low"})
     assert state.defaults.effort == "low"
+    provider = Prefs(mode="plan")
+    assert state.launch_prefs("new") == Prefs(mode="plan", effort="low")
 
     # The same assembly with the one fact that closes the spawn gate: no argv, no version probe.
     blocked = launcher.Readiness(

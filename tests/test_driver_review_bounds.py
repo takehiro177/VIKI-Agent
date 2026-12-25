@@ -247,7 +247,7 @@ def test_long_routing_prefixes_keep_the_exact_suppression_and_release_grammar(
 ) -> None:
     mapper = Mapper(vault="synthetic", mode="auto")
     _start(mapper, "message")
-    common = "\u25b8 routing: Explore \u2192 [opus[1m]] (" + "x" * (32 << 10)
+    common = "▸ routing: Explore → [opus[1m]] (".ljust(4095, "x")
     assert _delta(mapper, common) == []
     suffix = ")\n" if valid_route else "!\n"
     assert _delta(mapper, suffix) == (

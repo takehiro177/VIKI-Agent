@@ -53,6 +53,8 @@ from viki_agent.persistence.bot_schemas import (
     BOT_USAGE_INDEXES,
     BOT_USAGE_SCHEMA_STEP,
     BOT_USAGE_SCHEMAS,
+    CARD_APPROVAL_SCHEMA,
+    CARD_APPROVAL_SCHEMA_STEP,
     CARD_RUN_INDEXES,
     CARD_RUN_SCHEMAS,
     INHERITED_ONLY_COLUMN,
@@ -693,7 +695,7 @@ WORKER_INDEXES = {
 DECISION_ACTIONS_SCHEMA_STEP = 51
 CODEX_SESSIONS_SCHEMA_STEP = 52
 CODEX_VAULT_ACCESS_SCHEMA_STEP = 53
-SCHEMA_VERSION = DECISION_SAVED_SCHEMA_STEP
+SCHEMA_VERSION = CARD_APPROVAL_SCHEMA_STEP
 _CODEX_SESSION_SCHEMA = """CREATE TABLE codex_sessions (
     session_id TEXT PRIMARY KEY NOT NULL REFERENCES sessions(session_id),
     scope TEXT NOT NULL,
@@ -787,6 +789,7 @@ _RECOGNISED_VERSIONS = (
     CODEX_SESSIONS_SCHEMA_STEP,
     CODEX_VAULT_ACCESS_SCHEMA_STEP,
     BOT_TAINT_ORIGIN_SCHEMA_STEP,
+    DECISION_SAVED_SCHEMA_STEP,
     SCHEMA_VERSION,
 )
 _APPROVAL_FIELDS = (
@@ -1692,6 +1695,9 @@ class SessionStore:
                 ("table", name, name, sql) for name, sql in DECISION_SAVED_SCHEMAS.items()
             )
             expected.sort(key=lambda value: value[1])
+        if version >= CARD_APPROVAL_SCHEMA_STEP:
+            expected.append(("table", "card_approvals", "card_approvals", CARD_APPROVAL_SCHEMA))
+            expected.sort(key=lambda value: value[1])
         if (
             identity != APPLICATION_ID
             or version not in versions
@@ -1877,6 +1883,7 @@ class SessionStore:
             connection.execute(_CODEX_SESSION_SCHEMA_V53)
             for sql in DECISION_SAVED_SCHEMAS.values():
                 connection.execute(sql)
+            connection.execute(CARD_APPROVAL_SCHEMA)
             connection.executemany(
                 "INSERT INTO sessions (session_id, mode, effort, model) VALUES (?, ?, ?, ?)",
                 [(sid, row["mode"], row["effort"], row["model"]) for sid, row in records.items()],
@@ -2424,6 +2431,25 @@ class SessionStore:
             for sql in DECISION_SAVED_SCHEMAS.values():
                 connection.execute(sql)
             target, added = DECISION_SAVED_SCHEMA_STEP, tuple(DECISION_SAVED_SCHEMAS)
+        elif version == DECISION_SAVED_SCHEMA_STEP:
+            # Step 56 keeps cards with run history approved. Count every table in the validated
+            # v55 schema before seeding, including the runs that supply the first start times.
+            for (table,) in connection.execute(
+                "SELECT name FROM sqlite_schema WHERE type='table' AND name NOT GLOB 'sqlite_*'"
+            ):
+                if table not in counts:
+                    sql = f"SELECT count(*) FROM {table}"
+                    counts[table] = connection.execute(sql).fetchone()[0]
+            counts["card_approvals"] = connection.execute(
+                "SELECT count(*) FROM (SELECT DISTINCT workspace_id,card_key FROM card_runs)"
+            ).fetchone()[0]
+            connection.execute(CARD_APPROVAL_SCHEMA)
+            connection.execute(
+                "INSERT INTO card_approvals (workspace_id,card_key,approved_at) "
+                "SELECT workspace_id,card_key,min(started_at) FROM card_runs "
+                "GROUP BY workspace_id,card_key"
+            )
+            target, added = CARD_APPROVAL_SCHEMA_STEP, ()
         else:
             connection.execute(
                 "ALTER TABLE session_profile_bindings ADD COLUMN " + LAUNCH_ORIGIN_COLUMN
@@ -3236,6 +3262,8 @@ class SessionStore:
         scope: str,
         session_id: str,
         guard: Callable[[dict[str, Any] | None], None],
+        *,
+        label_only: bool = False,
     ) -> bool:
         """Delete one label if `guard`, shown the current row or None, does not raise.
 
@@ -3244,6 +3272,16 @@ class SessionStore:
         """
         with self._connection(write=True) as connection:
             guard(self._get_session_metadata(connection, scope, session_id))
+            deleted = (
+                connection.execute(
+                    "DELETE FROM session_metadata WHERE scope=? AND session_id=?",
+                    (scope, session_id),
+                ).rowcount
+                == 1
+            )
+            if label_only:
+                # Quiet cleanup of an archive mark does not release the chat's copies or threads.
+                return deleted
             copies = connection.execute(
                 "SELECT c.worktree_id,w.canonical_key FROM bot_code_copies c "
                 "JOIN session_profile_bindings b ON b.session_id=c.session_id "
@@ -3285,13 +3323,7 @@ class SessionStore:
                 )
                 connection.execute("DELETE FROM bot_threads WHERE thread_id=?", (thread_id,))
             keep_peer_marks(connection, marks)
-            return (
-                connection.execute(
-                    "DELETE FROM session_metadata WHERE scope=? AND session_id=?",
-                    (scope, session_id),
-                ).rowcount
-                == 1
-            )
+            return deleted
 
     @staticmethod
     def _get_command(
@@ -3812,6 +3844,9 @@ class SessionStore:
                     "DELETE FROM inbox_suggestions WHERE workspace_id=?", (workspace_id,)
                 )
                 connection.execute("DELETE FROM card_runs WHERE workspace_id=?", (workspace_id,))
+                connection.execute(
+                    "DELETE FROM card_approvals WHERE workspace_id=?", (workspace_id,)
+                )
                 # A card link goes with its vault, and with the folder its tree belongs to.
                 connection.execute(
                     "DELETE FROM worktree_cards WHERE vault_id=? OR worktree_id IN "

@@ -19,7 +19,8 @@ profile it changed (`managed`). The window lists it with the holds, under
 `notices` in the order added, until it sends `{"decision": "dismiss"}`; a notice outlives its chat
 and has no deadline. Past `MAX_NOTICES` the oldest one that is not `routine_added` is dropped, so
 other changes don't push off the card that pauses an added routine; the oldest `routine_added` goes
-only when every older notice is one. `{"decision": "stop"}` on a
+only when every older notice is one, and that routine then needs Apply to turn on or to change its
+work (`dropped`). `{"decision": "stop"}` on a
 notice marks its routine stopped (`stopped`), idempotently and until the app restarts, whether or
 not the notice is later dismissed: the agent surface then lets no chat test or turn on that routine
 by itself, which Pause alone can't do for a routine that is not on yet. A notice whose summary has
@@ -144,6 +145,8 @@ class AgentChanges:
         # (session id, operation, target) of every `record`, never trimmed: what `made` reads.
         self._made: set[tuple[str, str, str]] = set()
         self._notices: deque[dict[str, Any]] = deque()
+        # Routine ids whose notice the cap removed before the owner dismissed it.
+        self._dropped: set[str] = set()
         # The routine ids the window stopped from a notice; never trimmed, like `_made`.
         self._stopped: set[str] = set()
         self.seq = 0
@@ -168,7 +171,10 @@ class AgentChanges:
         with self._lock:
             if len(self._notices) >= MAX_NOTICES:
                 others = (row for row in self._notices if row["kind"] != "routine_added")
-                self._notices.remove(next(others, self._notices[0]))
+                gone = next(others, self._notices[0])
+                self._notices.remove(gone)
+                if gone["kind"] == "routine_added":
+                    self._dropped.add(gone["summary"]["routine_id"])
             change_id = str(uuid.uuid4())
             self._notices.append(
                 {
@@ -180,6 +186,11 @@ class AgentChanges:
             )
             self.seq += 1
             return change_id
+
+    def dropped(self, routine_id: str) -> bool:
+        """Whether the cap removed this routine's notice before the owner dismissed it."""
+        with self._lock:
+            return routine_id in self._dropped
 
     def stopped(self, routine_id: str) -> bool:
         """Whether the window stopped `routine_id` from its notice since launch."""

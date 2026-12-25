@@ -1,4 +1,4 @@
-"""Bot episodes: one row per finished turn of a Bot-bound session, and each session's taint.
+"""Bot episodes: one row per finished Claude Code Bot turn, and each Bot session's taint.
 
 An episode names its Bot, vault, session and kind (`main`, `task`, `bot_thread` or `routine`, as
 Bot usage names them), when the turn started and ended, how it ended, how many tools it started,
@@ -6,8 +6,8 @@ the lessons recalled into its session (`bot_recall`), whether it was tainted, an
 run has read it. It holds no text: the turn itself stays in Claude Code's transcript, which a
 learning run reads, bounded, only while it runs (`bot_excerpts`).
 
-`EpisodeRecorder` folds the session envelopes of the sessions it watches (each Bot session is
-watched from its spawn, `BotLearning.fence`) and writes a row when a turn ends, in a worker thread.
+`EpisodeRecorder` watches Claude Code Bot sessions from spawn (`BotLearning.fence`) and writes
+a row when a turn ends, in a worker thread. For Codex Bots it records only web and MCP marks.
 A turn the owner cuts by closing its session (`session.closed` with reason `requested`) is written
 as `cancelled`, since its `turn.done` may never arrive. `EpisodeStore` is the SQL; its methods
 block. `owner_stopped` reads from those rows which card-run sessions the owner stopped.
@@ -20,7 +20,7 @@ import logging
 import sqlite3
 import threading
 import uuid
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Coroutine, Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
@@ -95,14 +95,23 @@ class EpisodeStore:
     def __init__(self, store: SessionStore) -> None:
         self.store = store
 
-    def session(self, session_id: str) -> SessionInfo | None:
+    def session(self, session_id: str, *, codex_only: bool = False) -> SessionInfo | None:
+        query = _SESSION + (" AND b.runtime='codex'" if codex_only else "")
         with self.store._connection() as connection:
-            row = connection.execute(_SESSION, (session_id,)).fetchone()
+            row = connection.execute(query, (session_id,)).fetchone()
         return None if row is None else SessionInfo(row[0], row[1], row[2])
 
-    def tainted(self, session_id: str) -> bool:
+    def tainted(self, session_id: str, *, for_write: bool = False) -> bool:
+        query = _TAINTED
+        if for_write:
+            # A card may have changed since its claim. Check current marks without making a
+            # new mark of the session's own or excluding local work from learning.
+            query += (
+                " OR EXISTS (SELECT 1 FROM card_runs r JOIN bot_session_taint t "
+                "ON t.workspace_id=r.workspace_id WHERE r.session_id=?1)"
+            )
         with self.store._connection() as connection:
-            return bool(connection.execute(_TAINTED, (session_id,)).fetchone()[0])
+            return bool(connection.execute(query, (session_id,)).fetchone()[0])
 
     def mark_tainted(self, session_id: str, info: SessionInfo, source: str, now: str) -> None:
         if source not in SOURCES:
@@ -144,14 +153,22 @@ class EpisodeStore:
                     )
         return removed == 1
 
-    def tainted_sessions(self, bot_id: str, limit: int = 50) -> list[dict[str, str]]:
+    def tainted_sessions(self, bot_id: str, limit: int = 50) -> list[dict[str, str | bool]]:
+        """Show a removed Bot's marks on every remaining Bot in its workspace."""
         with self.store._connection() as connection:
             rows = connection.execute(
-                "SELECT session_id,sources,tainted_at FROM bot_session_taint WHERE bot_id=? "
-                "ORDER BY tainted_at DESC,session_id LIMIT ?",
+                "SELECT t.session_id,t.sources,t.tainted_at,owner.bot_id IS NULL "
+                "FROM bots viewer JOIN bot_session_taint t ON t.workspace_id=viewer.workspace_id "
+                "LEFT JOIN bots owner ON owner.bot_id=t.bot_id "
+                "AND owner.workspace_id=t.workspace_id "
+                "WHERE viewer.bot_id=? AND (t.bot_id=viewer.bot_id OR owner.bot_id IS NULL) "
+                "ORDER BY t.tainted_at DESC,t.session_id LIMIT ?",
                 (bot_id, limit),
             ).fetchall()
-        return [{"session_id": r[0], "sources": r[1], "tainted_at": r[2]} for r in rows]
+        return [
+            {"session_id": sid, "sources": sources, "tainted_at": at, "removed_bot": bool(removed)}
+            for sid, sources, at, removed in rows
+        ]
 
     def record(self, episode: Episode) -> None:
         """Insert one episode, count each recalled lesson as used, and keep the Bot's newest
@@ -318,6 +335,7 @@ class EpisodeRecorder:
         self._tasks = tasks
         self._now = now
         self._live: dict[str, _Live] = {}
+        self._codex: dict[str, asyncio.Task[SessionInfo | None]] = {}
         self._lock = threading.Lock()
 
     def watch(self, session_id: str, info: SessionInfo, lessons: tuple[str, ...]) -> None:
@@ -334,6 +352,53 @@ class EpisodeRecorder:
             live = self._live.get(session_id)
             return None if live is None else live.info
 
+    def mark(self, session_id: str, info: SessionInfo, source: str) -> None:
+        """Blocks. Store a source seen by the Claude Code hooks or a Codex Bot."""
+        self._store.mark_tainted(session_id, info, source, stamp(self._now()))
+
+    def _track[T](self, work: Coroutine[Any, Any, T]) -> asyncio.Task[T]:
+        task = asyncio.create_task(work)
+        self._tasks.add(task)
+        task.add_done_callback(self._tasks.discard)
+        return task
+
+    async def _codex_session(self, session_id: str) -> SessionInfo | None:
+        try:
+            return await run_sync(lambda: self._store.session(session_id, codex_only=True))
+        except Exception as error:
+            log.warning("Bot session lookup failed: %s", type(error).__name__)
+            # A failed lookup can be tried again next turn.
+            if self._codex.get(session_id) is asyncio.current_task():
+                del self._codex[session_id]
+            return None
+
+    def _observe_codex(self, session_id: str, kind: object, tool: object) -> None:
+        """Look up an unwatched session once, off the loop. Keep the lookup until close, even
+        for ordinary chats. A tool can arrive before it finishes or just before a close."""
+        if kind == "session.closed":
+            self._codex.pop(session_id, None)
+            return
+        lookup = self._codex.get(session_id)
+        if lookup is None:
+            if kind == "turn.started":
+                self._codex[session_id] = self._track(self._codex_session(session_id))
+            return
+        if kind != "tool.started":
+            return
+        source = "mcp" if tool == "MCP" else taint_source(tool)
+        if source is None:
+            return
+
+        async def record() -> None:
+            info = await lookup
+            if info is not None:
+                try:
+                    await run_sync(self.mark, session_id, info, source)
+                except Exception as error:
+                    log.warning("Bot taint was not stored: %s", type(error).__name__)
+
+        self._track(record())
+
     def observe(self, session_id: str, envelope: dict[str, Any]) -> None:
         try:
             self._observe(session_id, envelope)
@@ -342,11 +407,12 @@ class EpisodeRecorder:
 
     def _observe(self, session_id: str, envelope: dict[str, Any]) -> None:
         kind = envelope.get("type")
+        data = envelope.get("data") or {}
         with self._lock:
             live = self._live.get(session_id)
             if live is None:
+                self._observe_codex(session_id, kind, data.get("tool"))
                 return
-            data = envelope.get("data") or {}
             if kind == "session.closed":
                 del self._live[session_id]
                 # A close the owner asked for cuts the turn that was running: its `turn.done` may
@@ -362,7 +428,9 @@ class EpisodeRecorder:
                 if kind == "tool.started" and live.started_at is not None:
                     live.tools += 1
                     source = taint_source(data.get("tool"))
-                    if source is not None:
+                    # Claude Code announces MCP calls before the gate decides. The gate
+                    # records the calls it passes, including resource tools.
+                    if source == "web":
                         live.sources.add(source)
                         live.tainted = True
                     return
@@ -405,6 +473,4 @@ class EpisodeRecorder:
             except Exception as error:
                 log.warning("Bot episode write failed: %s", type(error).__name__)
 
-        task = asyncio.get_running_loop().create_task(run())
-        self._tasks.add(task)
-        task.add_done_callback(self._tasks.discard)
+        self._track(run())

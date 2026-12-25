@@ -333,6 +333,69 @@ test("a worklet that fails to load releases the microphone", async () => {
   expect(world.log).toEqual(["track.stop", "ctx.close"]);
 });
 
+test.each(["source", "processor", "connection"])(
+  "a failed %s after loading the worklet releases every track and closes the context",
+  async (step) => {
+    const tracks = [new FakeTrack(world.log), new FakeTrack(world.log)];
+    install(async () => ({ getTracks: () => tracks }));
+    class Context extends FakeContext {
+      override createMediaStreamSource() {
+        if (step === "source") throw new Error(step);
+        return super.createMediaStreamSource();
+      }
+      override close() {
+        world.log.push("ctx.close");
+        return Promise.reject(new Error("closing"));
+      }
+    }
+    class Node extends FakeNode {
+      constructor() {
+        super(null, "");
+        if (step === "processor") throw new Error(step);
+      }
+      override connect() {
+        throw new Error(step);
+      }
+    }
+    vi.stubGlobal("AudioContext", Context);
+    vi.stubGlobal("AudioWorkletNode", Node);
+    await expect(startCapture(options())).rejects.toThrow(step);
+    expect(world.modules).toEqual(["/assets/captureWorklet.js"]);
+    expect(world.log).toEqual(["track.stop", "track.stop", "ctx.close"]);
+  },
+);
+
+test("a suspended context resumes before the worklet loads", async () => {
+  class Suspended extends FakeContext {
+    state = "suspended";
+    async resume() {
+      await Promise.resolve();
+      this.state = "running";
+    }
+    override audioWorklet = {
+      addModule: async () => {
+        world.log.push(this.state);
+      },
+    };
+  }
+  vi.stubGlobal("AudioContext", Suspended);
+  const handle = await startCapture(options());
+  expect(world.log).toEqual(["running"]);
+  await handle.stop();
+});
+
+test("a rejected resume releases the microphone", async () => {
+  class Suspended extends FakeContext {
+    state = "suspended";
+    async resume() {
+      throw new Error("resume failed");
+    }
+  }
+  vi.stubGlobal("AudioContext", Suspended);
+  await expect(startCapture(options())).rejects.toThrow("resume failed");
+  expect(world.log).toEqual(["track.stop", "ctx.close"]);
+});
+
 test("microphones lists audio inputs only", async () => {
   install(undefined, [
     { kind: "audioinput", deviceId: "a", label: "Desk", groupId: "g" },
@@ -378,4 +441,50 @@ test("the worklet registers viki-dictation, posts batches and answers flush", as
   expect(processor.port.postMessage.mock.calls.map(([message]) => message)).toEqual([
     { flushed: true },
   ]);
+});
+
+test.each(["resume", "worklet"])(
+  "stopping during %s releases the microphone even if startup never settles",
+  async (stage) => {
+    const abort = new AbortController();
+    let resume!: () => void;
+    const suspended = new Promise<void>((resolve) => {
+      resume = resolve;
+    });
+    const entered = vi.fn(() => suspended);
+    class Suspended extends FakeContext {
+      state = stage === "resume" ? "suspended" : "running";
+      resume = entered;
+      override audioWorklet = { addModule: entered };
+    }
+    vi.stubGlobal("AudioContext", Suspended);
+    const pending = startCapture(options({ signal: abort.signal }));
+    await vi.waitFor(() => expect(entered).toHaveBeenCalledTimes(1));
+    const rejected = expect(pending).rejects.toMatchObject({ name: "AbortError" });
+    abort.abort();
+    await rejected;
+    expect(world.log).toEqual(["track.stop", "ctx.close"]);
+    resume();
+    await Promise.resolve();
+    expect(world.nodes).toEqual([]);
+    expect(world.log).toEqual(["track.stop", "ctx.close"]);
+  },
+);
+
+test("a microphone granted after cancellation is stopped without opening a context", async () => {
+  const abort = new AbortController();
+  const track = new FakeTrack(world.log);
+  let grant!: () => void;
+  install(
+    () =>
+      new Promise((resolve) => {
+        grant = () => resolve({ getTracks: () => [track] });
+      }),
+  );
+  const pending = startCapture(options({ signal: abort.signal }));
+  abort.abort();
+  grant();
+  await expect(pending).rejects.toMatchObject({ name: "AbortError" });
+  expect(world.log).toEqual(["track.stop"]);
+  expect(world.contexts).toEqual([]);
 });

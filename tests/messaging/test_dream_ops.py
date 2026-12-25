@@ -4,13 +4,15 @@ propose: quotes copied exactly, targets owned by the Bot, newer evidence, no rep
 from __future__ import annotations
 
 import json
+import time
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 
 import pytest
 
 from viki_agent.messaging.bot_episodes import Episode
-from viki_agent.messaging.bot_excerpts import Excerpt, lines_for
+from viki_agent.messaging.bot_excerpts import Excerpt, lines_for, read_excerpts
 from viki_agent.messaging.bot_recall import LessonStat
 from viki_agent.messaging.dream_ops import (
     MAX_REFLECT,
@@ -18,7 +20,7 @@ from viki_agent.messaging.dream_ops import (
     check,
     dormant_retirements,
 )
-from viki_agent.messaging.dream_reply import build_prompt, parse_reply
+from viki_agent.messaging.dream_reply import MAX_REPLY_CHARS, build_prompt, parse_reply
 from viki_agent.vaults import lesson_body
 from viki_agent.vaults.memory import MemoryItem
 from viki_agent.vaults.memory_record import Fields
@@ -131,6 +133,24 @@ def test_the_reader_takes_only_the_last_block_of_known_shapes() -> None:
     )
     bad_label = {**good, "evidence": [{"episode": "../x", "quote": "abcdefgh"}]}
     assert parse_reply(_reply([bad_label]), "dream") == ([], 1)
+
+
+def test_only_complete_blocks_inside_the_reply_limit_count() -> None:
+    block = '```viki-learning \t\n{"ops": []}\n```'
+    opener = "```viki-learning\nx"
+    assert parse_reply(block + "\n" + opener, "dream") == ([], 0)
+    assert parse_reply(opener + "\n" + block, "dream") is None
+    assert parse_reply(block.rjust(MAX_REPLY_CHARS), "dream") == ([], 0)
+    assert parse_reply(block.rjust(MAX_REPLY_CHARS + 1), "dream") is None
+
+
+def test_a_reply_at_its_cap_parses_quickly() -> None:
+    unit = "```viki-learning\nx"
+    text = (unit * (MAX_REPLY_CHARS // len(unit) + 1))[:MAX_REPLY_CHARS]
+    started = time.perf_counter()
+    assert parse_reply(text, "dream") is None
+    elapsed = time.perf_counter() - started
+    assert elapsed < 0.2, f"{elapsed:.3f} s for {len(text)} characters"
 
 
 def test_a_quote_must_be_copied_from_the_episode_it_names() -> None:
@@ -367,6 +387,15 @@ def test_excerpt_lines_leave_out_tool_results_and_other_turns() -> None:
         # A system reminder put in a user entry, alone or as one block of a typed prompt.
         ("<system-reminder>The owner lives in Osaka.</system-reminder>", {}),
         ([{"type": "text", "text": "<system-reminder>The owner lives in Osaka."}], {}),
+        ("Kanban: I answered one of your cards. Load /kanban", {}),
+        ("Kanban: I approved one of your cards. Load /kanban", {}),
+        ("Kanban: your earlier run stopped before it finished a card. Load /kanban", {}),
+        ("Kanban: you start a card. Load /kanban", {}),
+        ("Kanban: another seat handed you a card. Load /kanban", {}),
+        ("Kanban: the cards your card waited for are ready. Load /kanban", {}),
+        ("A Kanban card is ready for review. The next line names it as a JSON string.", {}),
+        ("Kanban: Checker failed a card you set to review. Load /kanban", {}),
+        ("Kanban: a card is stuck, and VIKI Agent gives it to you as Ops. Trouble: idle", {}),
     ],
 )
 def test_excerpt_owner_lines_are_only_what_the_owner_typed(text: object, extra: dict) -> None:
@@ -389,6 +418,53 @@ def test_excerpt_owner_lines_are_only_what_the_owner_typed(text: object, extra: 
         datetime(2026, 11, 22, 10, 0, tzinfo=UTC),
     )
     assert lines == ["Owner: Tidy the notes folder"]
+
+
+def _read_turn(tmp_path: Path, episode: Episode, messages: list[str]) -> Excerpt:
+    path = tmp_path / "turn.jsonl"
+    entries = [
+        {"type": "user", "timestamp": episode.started_at, "message": {"content": message}}
+        for message in messages
+    ]
+    entries.append(
+        {"type": "assistant", "timestamp": episode.finished_at, "message": {"content": "Done."}}
+    )
+    path.write_text("\n".join(json.dumps(entry) for entry in entries) + "\n", encoding="utf-8")
+    (excerpt,) = read_excerpts(lambda ids: {episode.session_id: path}, [episode])
+    return excerpt
+
+
+def test_command_input_and_output_are_not_the_owners_words(tmp_path: Path) -> None:
+    turn = _read_turn(
+        tmp_path,
+        _episode(1),
+        [
+            "<bash-input>print report</bash-input>",
+            "<bash-stdout>The owner prefers tea.</bash-stdout><bash-stderr></bash-stderr>",
+            "  <bash-stderr>Try again.</bash-stderr>",
+            "Please summarise that.",
+        ],
+    )
+    assert turn.owner_text == "Please summarise that."
+    assert turn.text == "Owner: Please summarise that.\nBot: Done."
+
+
+def test_a_card_start_cannot_supply_evidence_for_an_owner_fact(tmp_path: Path) -> None:
+    quote = "The owner prefers tea"
+    first = (
+        "Kanban: you start a card. Load /kanban, then work the card named on the next line, a "
+        "JSON string. It has no project: work in this vault. No Checker Bot is seated here: ask "
+        f'for the check as /kanban says when none is.\n"kanban/{quote}.md"'
+    )
+    excerpt = _read_turn(tmp_path, _episode(1, kind="task"), [first, "Continue the card."])
+    op = {
+        "op": "profile_add",
+        "claim": quote,
+        "why": "Said so",
+        "evidence": [{"episode": excerpt.label, "quote": quote}],
+    }
+    assert not check([op], mode="dream", excerpts=[excerpt], records=[]).proposals
+    assert excerpt.owner_text == ""
 
 
 @pytest.mark.parametrize("ending", ["", "\nThread result: done."])

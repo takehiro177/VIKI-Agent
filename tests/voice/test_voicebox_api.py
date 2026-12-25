@@ -5,8 +5,10 @@ from __future__ import annotations
 
 import asyncio
 import json
+import threading
 from pathlib import Path
 from typing import Any, cast
+from unittest.mock import AsyncMock
 
 import httpx
 import pytest
@@ -16,6 +18,8 @@ from starlette.testclient import TestClient
 from starlette.websockets import WebSocket
 
 from tests.test_server import BEARER, ORIGIN, running
+from tests.voice.test_voicebox import SETTINGS, FakeRequest
+from tests.voice.test_voicebox import WAV as VALID_WAV
 from viki_agent.voice.voice_api import MAX_VOICE_REQUESTS, voice_routes
 from viki_agent.voice.voice_service import VoiceService
 from viki_agent.voice.voicebox import Voicebox
@@ -61,7 +65,9 @@ async def refuse_auth(websocket: WebSocket) -> bool:
     return False
 
 
-def build(voicebox: FakeVoicebox, workers: set[asyncio.Task[Any]] | None = None) -> Starlette:
+def build(
+    voicebox: FakeVoicebox | Voicebox, workers: set[asyncio.Task[Any]] | None = None
+) -> Starlette:
     def authorized(request: Request) -> bool:
         return request.headers.get("authorization") == BEARER["authorization"]
 
@@ -126,6 +132,49 @@ def test_speech_returns_wav() -> None:
     assert response.content == WAV
     assert response.headers["cache-control"] == "no-store"
     assert voicebox.calls == [("hello", "ja")]
+
+
+@pytest.mark.parametrize("stop", ["disconnect", "cancel"])
+async def test_stopping_speech_releases_the_next_request(stop: str) -> None:
+    hold = threading.Event()
+    fake = FakeRequest({"/generate/stream": (200, VALID_WAV)}, hold=hold)
+    workers: set[asyncio.Task[Any]] = set()
+    app = build(Voicebox(lambda: SETTINGS, request=fake), workers)
+    headers = {**BEARER, "origin": ORIGIN, "content-type": JSON}
+    scope = {
+        "type": "http",
+        "method": "POST",
+        "path": SPEECH_PATH,
+        "query_string": b"",
+        "headers": [(k.encode(), v.encode()) for k, v in headers.items()],
+    }
+    messages: asyncio.Queue[dict[str, Any]] = asyncio.Queue()
+    messages.put_nowait({"type": "http.request", "body": b'{"text":"First","language":"en"}'})
+    send = AsyncMock()
+    first = asyncio.create_task(app(scope, messages.get, send))
+    try:
+        assert await asyncio.to_thread(fake.entered.wait, HANG_GUARD_S)
+        if stop == "disconnect":
+            messages.put_nowait({"type": "http.disconnect"})
+        else:
+            first.cancel()
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://test"
+        ) as client:
+            async with asyncio.timeout(2):
+                response = await client.post(
+                    SPEECH_PATH, json={"text": "Next", "language": "en"}, headers=headers
+                )
+            assert response.content == VALID_WAV
+            assert fake.log == [("enter", "First"), ("enter", "Next"), ("exit", "Next")]
+    finally:
+        hold.set()
+        await asyncio.gather(first, *workers, return_exceptions=True)
+    assert workers == set()
+    if stop == "disconnect":
+        assert send.await_args_list[0].args[0]["status"] == 503
+    else:
+        assert first.cancelled()
 
 
 def _sized_body(total_bytes: int) -> bytes:

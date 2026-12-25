@@ -42,13 +42,12 @@ import {
   attemptId,
   isLiveAutoClaim,
   type KeptStart,
-  nameOf,
   type StartAction,
   type StartMessage,
   startActions,
   stateText,
 } from "./cardStarts";
-import { cardWaits, handOffSeat, handoffKeyText } from "./kanbanBody";
+import { cardsByName, cardWaits, handOffSeat, handoffKeyText } from "./kanbanBody";
 import { cardRuns, type KanbanListing, kanbanLanes } from "./kanbanCards";
 import { type UseKanbanReadOptions, useKanbanRead } from "./useKanbanRead";
 import { useStartKeys } from "./useStartKeys";
@@ -72,6 +71,8 @@ export interface CardStartRunnerProps {
   autoIds: ReadonlySet<string>;
   /** Whether this vault is switched to Bots work on their own: plain cards start only then. */
   autoVault?: boolean;
+  /** Vault cards whose last automatic claim or dry run asked for the owner's Start. */
+  awaitingStart?: ReadonlySet<string> | undefined;
   /** Claims `action`'s run for `sessionId` (with `auto: true`), then starts its task thread under
    * that id; `signal` aborts once this unmounts. `sessionId` is fresh for a card's first try (the
    * keyed session of `action.startKey` when it has one) and the same one again for a retry after
@@ -121,6 +122,7 @@ export function CardStartRunner({
   online,
   autoIds,
   autoVault,
+  awaitingStart,
   launch,
 }: CardStartRunnerProps): null {
   const { state, bots, projects } = useKanbanRead({ api, workspaceId, botsApi, changes, online });
@@ -169,9 +171,7 @@ export function CardStartRunner({
     const texts = new Set<string>();
     const sessionFor: { ref: string; text: string }[] = [];
     if (!ready || !lanes) return { texts, sessionFor };
-    const cards = new Map(
-      lanes.flatMap((lane) => lane.cards).map((card) => [nameOf(card.ref), card]),
-    );
+    const cards = cardsByName(lanes.flatMap((lane) => lane.cards));
     for (const card of lanes.find((lane) => lane.id === "todo")?.cards ?? []) {
       const read = ready.bodies.get(card.ref);
       if (!read) continue;
@@ -235,6 +235,7 @@ export function CardStartRunner({
       sessions: derived,
       autoIds,
       autoVault,
+      awaitingStart,
       skip,
       kept,
     }).find(

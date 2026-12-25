@@ -10,7 +10,9 @@ its title.
 Chat times are monotonic floats on the clock the chat watch and `PresenceTracker.seen_at` share;
 `wall` and `mono` are the same instant on the wall and monotonic clocks, so the wall time of a
 monotonic `t` is `wall - (mono - t)`. The readings' times (`Health.dirty_since`,
-`TerminalFacts.since`) are on that monotonic clock too.
+`TerminalFacts.since`) are on that monotonic clock too. These line times use whole seconds.
+The engine supplies a steady `line_wall` for this conversion so drift of less than a second
+keeps the same `since` even at a second boundary.
 
 Counts are of entities, not of lines: `chats` counts every chat the watch holds except the ones
 left out (read-only and VIKI's own), `terminals` the open terminals, `pulls` the open pull
@@ -301,6 +303,7 @@ def build_picture(
     links: WorktreeLinks,
     readings: Readings | None = None,
     plan: Mapping[str, object] | None = None,
+    line_wall: datetime | None = None,
 ) -> Picture:
     """The picture at `wall` (`mono` on the monotonic clock). `opened_at(id)` is when the owner
     last had that chat in focus; `focused_chat` the one in focus now; `own` the ids of VIKI's own
@@ -310,12 +313,13 @@ def build_picture(
     `watch_chats`, pull requests `readings.pulls_on`. Never raises on a missing part."""
     read = readings or Readings()
     kept = [c for c in chats if not c.read_only and c.session_id not in own] if watch_chats else []
-    chat_lines = _chat_lines(kept, wall, mono, opened_at, focused_chat, links)
-    terminal_lines = _terminal_lines(read, links, wall, mono) if watch_chats else []
+    line_wall = wall if line_wall is None else line_wall
+    chat_lines = _chat_lines(kept, line_wall, mono, opened_at, focused_chat, links)
+    terminal_lines = _terminal_lines(read, links, line_wall, mono) if watch_chats else []
     limit_lines = _limit_lines(plan, wall)
     card_lines, card_count = _card_lines(obs, scope, read.cards) if watch_kanban else ([], 0)
     pull_lines = _pull_lines(links, read)
-    worktree_lines = _worktree_lines(links, read, wall, mono)
+    worktree_lines = _worktree_lines(links, read, line_wall, mono)
     check_lines, check_count = _check_lines(obs)
     task_lines, task_count = _task_lines(obs, scope, today) if watch_tasks else ([], 0)
     counts = {
@@ -353,7 +357,11 @@ def _action(action_type: str, **ids: str | None) -> ActionSpec:
 
 
 def _wall(wall: datetime, mono: float, t: float | None) -> datetime | None:
-    return None if t is None else wall - timedelta(seconds=mono - t)
+    if t is None:
+        return None
+    # Use the same rounding as the engine's clock origin, even at a second boundary.
+    origin = wall - timedelta(seconds=mono)
+    return (origin + timedelta(seconds=t)).replace(microsecond=0)
 
 
 def _chat_flag(

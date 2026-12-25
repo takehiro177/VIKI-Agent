@@ -35,6 +35,7 @@ export interface ConfirmDialogProps {
   body: string;
   sections?: readonly ConfirmSection[] | undefined;
   confirmLabel: string;
+  cancelLabel?: string;
   destructive?: boolean | undefined;
   irreversible?: boolean | undefined;
   busy?: boolean | undefined;
@@ -49,6 +50,7 @@ export function ConfirmDialog({
   body,
   sections,
   confirmLabel,
+  cancelLabel,
   destructive,
   irreversible,
   busy,
@@ -126,7 +128,7 @@ export function ConfirmDialog({
           {confirmLabel}
         </button>
         <button type="button" className="btn alt sm" ref={cancelRef} onClick={onCancel}>
-          {t("common.button.cancel")}
+          {cancelLabel ?? t("common.button.cancel")}
         </button>
       </div>
     </div>

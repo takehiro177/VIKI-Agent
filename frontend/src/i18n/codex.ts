@@ -24,6 +24,8 @@ export const catalog = defineCatalog({
     "codex.account.signed_out": "Signed out",
     "codex.account.ready": "Ready",
     "codex.account.unavailable": "Unavailable",
+    "codex.account.notify":
+      "Codex can't start: its settings file in VIKI Agent's data folder names a program to run after each turn. Remove the notify line from {path}, then try again.",
     "codex.account.browser":
       "Finish signing in in your browser. VIKI Agent is checking for completion.",
     "codex.account.error.check": "Couldn't check Codex. Try again when the CLI is available.",

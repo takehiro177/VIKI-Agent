@@ -188,6 +188,7 @@ def data_dir(env: Mapping[str, str]) -> Path:
 
 def admit_data_dir(own: Path, env: Mapping[str, str]) -> Path:
     """Admit a chosen state path before either ordinary or fallback logging can write there."""
+    own = Path(os.path.abspath(own))
     home = Path.home()
     configured, invalid = _claude_home(env)
     homes = (home / record.home for record in PROVIDERS)

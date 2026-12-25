@@ -97,6 +97,25 @@ describe("botLearningApi", () => {
     });
   });
 
+  it("keeps the removed Bot marker only when the server confirms it", async () => {
+    const tainted_sessions = [true, false, "false", undefined].map((removed_bot, i) => ({
+      session_id: `s${i}`,
+      sources: "web",
+      tainted_at: STAMP,
+      removed_bot,
+    }));
+    const value = await createBotLearningApi(
+      "tok",
+      respond(200, { ...OVERVIEW, tainted_sessions }),
+    ).overview(BOT);
+    expect(value.tainted_sessions.map((item) => item.removed_bot)).toEqual([
+      true,
+      false,
+      false,
+      false,
+    ]);
+  });
+
   it("reads an overview with the bearer token and keeps only the fields the page shows", async () => {
     const fetchImpl = respond(200, OVERVIEW);
     const value = await createBotLearningApi("tok", fetchImpl).overview(BOT);

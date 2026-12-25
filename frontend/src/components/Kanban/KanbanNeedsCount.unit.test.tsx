@@ -97,6 +97,50 @@ function fixtureApi() {
 }
 
 describe("KanbanNeedsCount", () => {
+  it("keeps the badge and Kanban view in agreement when a working card ages by a day", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      const start = MODIFIED_S * 1000;
+      vi.setSystemTime(start);
+      const api = fixtureApi();
+      api.entries.mockResolvedValue({
+        entries: [{ ref: "kanban/stopped.md", modified: MODIFIED_S }],
+        partial: false,
+        partial_reasons: [],
+      });
+      const onCount = vi.fn();
+      render(
+        <KanbanNeedsCount
+          api={api}
+          workspaceId={WS}
+          bots={[]}
+          changes={0}
+          online
+          onCount={onCount}
+        />,
+      );
+      await waitFor(() => expect(onCount).toHaveBeenLastCalledWith(0));
+      vi.setSystemTime(start + 86_400_000);
+      const view = render(
+        <KanbanView
+          api={api}
+          workspaceId={WS}
+          onOpenNote={vi.fn()}
+          readiness="unknown"
+          onOpenSeat={vi.fn()}
+          changes={0}
+          online
+        />,
+      );
+      await view.findByText("Stopped moving");
+      expect(onCount).toHaveBeenLastCalledWith(
+        view.container.querySelectorAll("article.kanban-needs-item").length,
+      );
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("shares card titles from the existing pass and clears them on unmount", async () => {
     const api = fixtureApi();
     api.metadata.mockImplementation(async (_, refs) =>

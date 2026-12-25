@@ -55,7 +55,7 @@ def between_chats_routes(
         try:
             # A caller that goes away does not cancel the scan or free its permit early.
             result = await asyncio.shield(task)
-        except OSError:
+        except OSError, ValueError:
             return failure("unavailable", "Between chats is unavailable.", 503)
         return json_response(result)
 

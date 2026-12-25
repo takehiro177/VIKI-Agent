@@ -1,6 +1,6 @@
 """VIKI's chats (missions), beside test_missions.py: a quiet end frees its chat's process,
 outside the lock; VIKI's own starts take one of the two places at most; a second look's
-brief names no note under a Never send folder; a failed second look or project plan
+brief omits notes held by Never send folders or tags; a failed second look or project plan
 reports its failure; an open plan holds VIKI's next one after its item is gone; and the
 user's Stop holds an item against VIKI's own restarts. Every chat is a
 `FakeHost`/`FakeActor`; no session, process or network starts."""
@@ -43,6 +43,7 @@ from tests.decision_loop.test_missions import (
     tool_card,
     uid,
 )
+from tests.decision_loop.test_vault_watch import service, spy_reads, write
 from viki_agent.decision_loop.agenda import CLOSED_KEEP_DAYS, DecisionAgenda
 from viki_agent.decision_loop.contracts import MISSION_MINUTES, ItemRecord, MissionRecord
 from viki_agent.events import Error, Event, RequestAnswered, SessionClosed, Status
@@ -312,12 +313,32 @@ async def test_never_send_is_read_again_at_each_start(store: SessionStore) -> No
     assert len(rows(store)) == 1
 
 
-async def test_a_never_send_tag_does_not_hold_a_second_look_back(store: SessionStore) -> None:
-    """The item holds no note's tags, so a tag rule cannot be judged here: the notes are named,
-    as ADR-069 records for the tags VIKI does not see."""
-    rig = Rig(store, {"decision.never_send": '["#private"]'})
-    mission = await rig.service.start(SCOPE, second_look(), "prepare", by_owner=False)
+@pytest.mark.parametrize("by_owner", [False, True])
+async def test_a_second_look_checks_the_notes_tags_at_start(
+    store: SessionStore, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, by_owner: bool
+) -> None:
+    root = tmp_path / "vault"
+    inline, tagged = "notes/inline.md", "notes/tagged.md"
+    missing, unknown = "notes/missing.md", "notes/unknown.md"
+    write(root / NOTE, "An ordinary note.\n")
+    write(root / inline, "A note.\n\n#private\n")
+    write(root / tagged, '---\ntags: ["Private/plans"]\n---\nA plan.\n')
+    write(root / unknown, "---\ntags: [c++]\n---\nA note.\n")
+    reader = service(root)
+    reads = spy_reads(reader, monkeypatch)
+    rig = Rig(store, {"decision.never_send": '["#private", "held/"]'}, reader=reader)
+    record = second_look(refs=(inline, tagged, missing, unknown, NOTE, NOTE, "held/other.md"))
+    mission = await rig.service.start(SCOPE, record, "prepare", by_owner=by_owner)
     assert bullets(mission.brief) == [NOTE]
+    assert rig.actor(mission).sent == [mission.brief]
+    assert reads == [inline, tagged, missing, unknown, NOTE]
+
+
+async def test_never_send_tags_hold_notes_when_no_reader_is_available(store: SessionStore) -> None:
+    rig = Rig(store, {"decision.never_send": '["#private"]'})
+    for record in (second_look(), project_plan()):
+        await refused("no_work", rig.service.start(SCOPE, record, "prepare", by_owner=False))
+    assert rig.host.calls == [] and rows(store) == []
 
 
 async def test_an_unusable_never_send_list_holds_every_second_look_and_plan(

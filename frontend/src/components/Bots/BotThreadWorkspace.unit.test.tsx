@@ -1229,6 +1229,32 @@ test("@ suggestions keep typing in the editor and route a selection to its membe
   expect(store.send).toHaveBeenCalledWith("thread", "Review code", "checker", []);
 });
 
+test("a full address to the longer name sends just its message", async () => {
+  const members = [member("dev", "Dev"), member("lead", "Dev Lead")];
+  const { store } = await renderThread(baseThread({ members, draft: "@Dev Lead review this" }));
+  fireEvent.keyDown(screen.getByRole("textbox"), { key: "Enter" });
+  expect(store.send).toHaveBeenCalledWith("thread", "review this", "lead", []);
+});
+
+test("picking a recipient clears an ambiguous address and keeps the message", async () => {
+  const members = [member("dev", "Dev"), member("one", "Dev Lead"), member("two", "Dev Lead")];
+  const thread = baseThread({ members, draft: "@Dev Lead review this" });
+  const { store, props, rerender } = await renderThread(thread);
+  fireEvent.click(screen.getByRole("button", { name: "To @Dev" }));
+  const [, second] = screen.getAllByRole("option", { name: "Dev Lead" });
+  if (!second) throw new Error("Missing recipient");
+  fireEvent.click(second);
+  expect(store.edit).toHaveBeenCalledWith("thread", "review this");
+  rerender(
+    <BotThreadPane
+      {...props}
+      snapshot={{ ...props.snapshot, threads: [{ ...thread, draft: "review this" }] }}
+    />,
+  );
+  fireEvent.keyDown(screen.getByRole("textbox"), { key: "Enter" });
+  expect(store.send).toHaveBeenCalledWith("thread", "review this", "two", []);
+});
+
 test("a pasted @ address routes the message without the prefix, and an unknown Bot never falls through", async () => {
   const members = [member("chief", "Chief"), member("checker", "Checker")];
   const { store } = await renderThread(baseThread({ members, draft: "@Checker verify" }));
@@ -1238,6 +1264,47 @@ test("a pasted @ address routes the message without the prefix, and an unknown B
   const unknown = await renderThread(baseThread({ members, draft: "@Unknown verify" }));
   fireEvent.keyDown(screen.getByRole("textbox"), { key: "Enter" });
   expect(unknown.store.send).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "To @Chief" }));
+  fireEvent.click(screen.getByRole("option", { name: "Checker" }));
+  expect(unknown.store.edit).toHaveBeenCalledWith("thread", "verify");
+});
+
+test.each(["@Chief needs help", "please ask @Chief"])(
+  "a chosen recipient keeps the rest of the message intact (%s)",
+  async (body) => {
+    const members = [member("chief", "Chief"), member("checker", "Checker")];
+    const thread = baseThread({ members, draft: `@Unknown ${body}` });
+    const { store, props, rerender } = await renderThread(thread);
+    const chip = screen.getByRole("button", { name: "To @Chief" });
+    if (screen.queryByRole("listbox")) fireEvent.click(chip);
+    fireEvent.click(chip);
+    fireEvent.click(screen.getByRole("option", { name: "Checker" }));
+    const draft = vi.mocked(store.edit).mock.calls.at(-1)?.[1] ?? thread.draft;
+    const snapshot = { ...props.snapshot, threads: [{ ...thread, draft }] };
+    rerender(<BotThreadPane {...props} snapshot={snapshot} />);
+    expect(screen.getByRole("button", { name: "To @Checker" })).toBeTruthy();
+    rerender(<BotThreadPane {...props} front={false} snapshot={snapshot} />);
+    rerender(<BotThreadPane {...props} front snapshot={snapshot} />);
+    expect(screen.getByRole("button", { name: "To @Checker" })).toBeTruthy();
+    fireEvent.keyDown(screen.getByRole("textbox"), { key: "Enter" });
+    expect(store.send).toHaveBeenCalledExactlyOnceWith("thread", body, "checker", []);
+  },
+);
+
+test("a chosen short name cannot absorb the first word of the draft after switching panes", async () => {
+  const members = [member("chief", "Chief"), member("dev", "Dev"), member("lead", "Dev Lead")];
+  const body = "Lead this review with @Chief";
+  const thread = baseThread({ members, draft: "@Unknown Lead this review with @Chief" });
+  const { store, props, rerender } = await renderThread(thread);
+  fireEvent.click(screen.getByRole("button", { name: "To @Chief" }));
+  fireEvent.click(screen.getByRole("option", { name: "Dev" }));
+  const draft = vi.mocked(store.edit).mock.calls.at(-1)?.[1] ?? thread.draft;
+  const snapshot = { ...props.snapshot, threads: [{ ...thread, draft }] };
+  rerender(<BotThreadPane {...props} front={false} snapshot={snapshot} />);
+  rerender(<BotThreadPane {...props} front snapshot={snapshot} />);
+  expect(screen.getByRole("button", { name: "To @Dev" })).toBeTruthy();
+  fireEvent.keyDown(screen.getByRole("textbox"), { key: "Enter" });
+  expect(store.send).toHaveBeenCalledExactlyOnceWith("thread", body, "dev", []);
 });
 
 test("@ shows available Bots and adds a new participant only on explicit selection", async () => {

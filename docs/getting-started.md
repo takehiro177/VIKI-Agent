@@ -75,9 +75,17 @@ These builds are unsigned. See
 [Known issues](known-issues.md#viki-agents-own-window-and-installers) for the steps Windows and
 macOS ask for on first open.
 
-Check a downloaded installer against the checksums published beside it on the same release, with
-`sha256sum -c SHA256SUMS-linux.txt` or `shasum -a 256 -c SHA256SUMS-macos.txt`. On Windows, use
-PowerShell's `Get-FileHash`.
+### Check an installer
+
+Download the checksum file for your system from the same release. Run the command in the
+folder that holds both files.
+
+- On Windows, run `Get-FileHash .\viki-agent-windows-x64-setup.exe` in PowerShell and compare
+  the hash with the one in `SHA256SUMS-windows.txt`.
+- On macOS, the checksum file lists both the disk image and the ZIP archive. To check just the
+  disk image, run `grep -F viki-agent-macos-arm64.dmg SHA256SUMS-macos.txt | shasum -a 256 -c -`.
+  To check the archive, replace `.dmg` with `.zip`.
+- On Linux, run `sha256sum -c SHA256SUMS-linux.txt`.
 
 ### Update the released app
 
@@ -134,8 +142,8 @@ contribute notes and coordinate Bot runs.
 
 A new vault can start from either of these:
 
-- **Start with VIKI (recommended):** adds folders, note templates, empty memory, Kanban, agents
-  and skills.
+- **Start with VIKI (recommended):** adds folders, note templates, a place for
+  [decisions](using-the-app.md#keep-a-decision), empty memory, Kanban, agents and skills.
 - **Blank folder:** holds only a welcome note, and `.viki/vault.json` too if you tick
   **Write portable metadata**.
 
@@ -289,5 +297,5 @@ The result lands in `dist/desktop/`:
 These builds are unsigned. [Known issues](known-issues.md) lists what Windows and macOS ask when
 you open one.
 
-Check an installer against its checksums with `sha256sum -c SHA256SUMS-linux.txt` or
-`shasum -a 256 -c SHA256SUMS-macos.txt`. On Windows, use PowerShell's `Get-FileHash`.
+To [check an installer](#check-an-installer) you built, run the command for your system in
+`dist/desktop/` using the checksum file from that build.

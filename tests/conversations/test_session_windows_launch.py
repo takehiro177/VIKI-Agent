@@ -111,26 +111,37 @@ async def test_no_target_callback_refuses_without_using_ordinary_argv() -> None:
     await manager.stop()
 
 
-async def test_target_cap_counts_pending_and_keeps_ordinary_open_behavior() -> None:
+async def test_target_and_ordinary_opens_share_the_limit_including_pending_spawns() -> None:
     spawn, closed = Spawner(), []
     manager = manager_for(spawn, closed)
     pending: list[asyncio.Task[bool]] = []
     try:
         await manager.start()
         spawn.defer = True
-        pending = [asyncio.create_task(manager.open(SESSION_ID)) for _ in range(7)]
+        pending = [asyncio.create_task(manager.open(SESSION_ID)) for _ in range(15)]
         await settle()
-        assert manager.count == 1 and manager.admitted_count == 8
+        assert manager.count == 1 and manager.admitted_count == 16
         assert not await manager.open(SESSION_ID)
-        assert len(spawn.calls) == 8
+        assert not await manager.open()
+        assert len(spawn.calls) == 16
         spawn.resume.set()
         assert all(await asyncio.gather(*pending))
-        assert await manager.open()  # the single-instance signal retains its existing behavior
-        assert manager.count == manager.admitted_count == 9
+        assert manager.count == manager.admitted_count == 16
+        assert not await manager.open()
         assert not await manager.open(SESSION_ID)
     finally:
         await manager.stop()
         await asyncio.gather(*pending, return_exceptions=True)
+
+
+async def test_concurrent_targeted_opens_count_each_window_once() -> None:
+    manager = manager_for(Spawner(), [])
+    try:
+        opened = await asyncio.gather(*(manager.open(SESSION_ID) for _ in range(16)))
+        assert all(opened)
+        assert manager.count == manager.admitted_count == 16
+    finally:
+        await manager.stop()
 
 
 @pytest.mark.parametrize("outcome", ["opened", "failed", "cancelled"])

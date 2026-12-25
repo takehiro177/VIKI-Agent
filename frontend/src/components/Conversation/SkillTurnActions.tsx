@@ -13,6 +13,7 @@
  */
 import { type ReactElement, useMemo, useState } from "react";
 import { type DecisionLoopApi, DecisionLoopApiError } from "../../clients/decisionLoop/types";
+import { t } from "../../i18n/t";
 import type { SessionRow } from "../../protocol";
 import type { QuestionProposalItem } from "../../state/decisionsApi";
 import {
@@ -39,8 +40,9 @@ export interface SkillTurnActionsProps {
   /** True once the user dismissed this session's hint (Not now) or already acted on it (Make). */
   hintsOff: boolean;
   onHintsOff: () => void;
-  /** Puts `text` in the message box; the user's own Send decides whether it goes anywhere. */
-  onDraft: (text: string) => void;
+  /** Puts `text` in the message box; the user's own Send decides whether it goes anywhere.
+   * False when the box took nothing. */
+  onDraft: (text: string) => Promise<boolean>;
   /** Opens Approvals on the given proposal; null for a replay, which has no fresh item to show. */
   onOpenProposal: (item: SkillProposalItem | null) => void;
   /** True while the hint line has moved into the launcher (Proactive VIKI on, not paused, and
@@ -85,6 +87,7 @@ export function SkillTurnActions({
   const [status, setStatus] = useState<ProposeStatus>("idle");
   const [result, setResult] = useState<CreatedSkillProposal | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
+  const [draftRefused, setDraftRefused] = useState(false);
 
   const [questionStatus, setQuestionStatus] = useState<ProposeStatus>("idle");
   const [questionResult, setQuestionResult] = useState<QuestionProposalItem | null>(null);
@@ -97,9 +100,10 @@ export function SkillTurnActions({
 
   if (turn.status !== "success") return null;
 
-  function make(): void {
-    onDraft(draftPrompt(turn, hint));
-    onHintsOff();
+  async function make(): Promise<void> {
+    setDraftRefused(false);
+    if (await onDraft(draftPrompt(turn, hint))) onHintsOff();
+    else setDraftRefused(true);
   }
 
   async function propose(): Promise<void> {
@@ -137,9 +141,10 @@ export function SkillTurnActions({
 
   return (
     <>
-      <button type="button" onClick={make}>
+      <button type="button" onClick={() => void make()}>
         Make this a skill
       </button>
+      {draftRefused ? <span role="status">{t("pulls.draft_busy")}</span> : null}
       {block && status !== "done" ? (
         <button type="button" onClick={() => void propose()} disabled={status === "proposing"}>
           {status === "proposing" ? "Proposing…" : "Propose this skill"}

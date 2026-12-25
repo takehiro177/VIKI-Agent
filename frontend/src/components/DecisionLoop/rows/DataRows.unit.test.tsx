@@ -403,6 +403,67 @@ test("range controls both charts and topic buttons filter the browser", async ()
   expect(api.requests.some((request) => request.method === "dataRecords")).toBe(true);
 });
 
+test.each(["open", "closed", "calls"] as const)(
+  "delete all includes remaining %s history when decisions and reports are gone",
+  async (remaining) => {
+    const { api } = props();
+    const data = summary(api);
+    data.decisions.decisions = 0;
+    data.decisions.reports = 0;
+    data.suggestions.open = remaining === "open" ? 1 : 0;
+    data.suggestions.closed = remaining === "closed" ? 1 : 0;
+    data.calls.count = remaining === "calls" ? 1 : 0;
+    fireEvent.click(screen.getByRole("button", { name: "Data" }));
+    const button = await screen.findByRole("button", { name: t("decision_page.data.all.button") });
+    expect(button.hasAttribute("disabled")).toBe(false);
+    fireEvent.click(button);
+    const dialog = within(screen.getByRole("alertdialog"));
+    expect(dialog.getByText(t("decision_page.data.all.remove.suggestions"))).toBeTruthy();
+    expect(dialog.getByText(t("decision_page.data.all.remove.calls"))).toBeTruthy();
+  },
+);
+
+test("a saved action selected in the table is named in both the filter and delete confirmation", async () => {
+  const { api } = props();
+  const topic = "act_check_ci";
+  summary(api).topics = [{ topic, held: 1, shown: 4, reports: 0, useful: 1, wrong: 0 }];
+  api.dataRecords = vi.fn(async () => api.data.data_decisions);
+  fireEvent.click(screen.getByRole("button", { name: "Data" }));
+  const table = await screen.findByRole("table", { name: t("decision_page.data.topics.title") });
+  fireEvent.click(within(table).getByRole("button", { name: topicLabel(topic) }));
+  await screen.findByText(/decisions match/);
+  expect(api.dataRecords).toHaveBeenLastCalledWith(
+    expect.objectContaining({ topic }),
+    expect.anything(),
+  );
+  const select = screen.getByRole("combobox", { name: "Topic" }) as HTMLSelectElement;
+  expect(select.value).toBe(topic);
+  expect(select.selectedOptions[0]?.textContent).toBe(topicLabel(topic));
+  fireEvent.click(screen.getByRole("button", { name: /Delete all .* matching/ }));
+  expect(within(screen.getByRole("alertdialog")).getByText("Topic: Check ci")).toBeTruthy();
+});
+
+test("the two proposal meters have distinct names and keys even at zero", async () => {
+  const { api } = props();
+  summary(api).proposals.wordings = 0;
+  summary(api).proposals.changes = 0;
+  const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+  try {
+    fireEvent.click(screen.getByRole("button", { name: "Data" }));
+    const card = await screen.findByRole("article", {
+      name: t("decision_page.data.kind.proposals.name"),
+    });
+    expect(
+      within(card)
+        .getAllByRole("meter")
+        .map((meter) => meter.getAttribute("aria-label")),
+    ).toEqual(["0 proposed wordings", "0 proposed vault changes"]);
+    expect(errors.mock.calls.flat().join(" ")).not.toContain("same key");
+  } finally {
+    errors.mockRestore();
+  }
+});
+
 test("delete all confirms exact count and sections, then deletes, reloads and refreshes", async () => {
   const { api, onRefresh } = props();
   api.deleteEpisodes = vi.fn(async () => ({ deleted: 23 }));
@@ -453,6 +514,9 @@ test.each([
     const { api, rerender } = props({ page: { data: { episodes: pageCount } } as PageView });
     api.data.data_summary.decisions.decisions = summaryCount;
     api.data.data_summary.decisions.reports = 0;
+    api.data.data_summary.suggestions.open = 0;
+    api.data.data_summary.suggestions.closed = 0;
+    api.data.data_summary.calls.count = 0;
     rerender(
       <DataRow
         page={{ data: { episodes: pageCount } } as PageView}
@@ -496,6 +560,9 @@ test("delete all stays open on failure and is disabled when read-only or empty",
   const emptyApi = createFakeDecisionLoopApi();
   emptyApi.data.data_summary.decisions.decisions = 0;
   emptyApi.data.data_summary.decisions.reports = 0;
+  emptyApi.data.data_summary.suggestions.open = 0;
+  emptyApi.data.data_summary.suggestions.closed = 0;
+  emptyApi.data.data_summary.calls.count = 0;
   rerender(
     <DataRow
       page={{ data: { episodes: 23 } } as PageView}

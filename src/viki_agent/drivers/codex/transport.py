@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import asyncio
+import importlib.metadata
 import json
 import os
 import platform
 import re
 import sys
+import tomllib
 from collections.abc import Awaitable, Callable
 from contextlib import suppress
 from pathlib import Path
@@ -44,10 +46,20 @@ Failure = Literal["closed", "timeout", "protocol", "refused", "missing", "incomp
 class CodexRPCError(Exception):
     """A safe failure. Codex error data, stderr and request bodies do not travel with it."""
 
-    def __init__(self, reason: Failure, *, code: int | None = None) -> None:
-        super().__init__(_FAULT_MESSAGES[reason])
+    def __init__(
+        self, reason: Failure, *, code: int | None = None, notify_path: Path | None = None
+    ) -> None:
+        message = _FAULT_MESSAGES[reason]
+        if notify_path is not None:
+            message = (
+                "Codex can't start: its settings file in VIKI Agent's data folder names a program "
+                f"to run after each turn. Remove the notify line from {notify_path}, "
+                "then try again."
+            )
+        super().__init__(message)
         self.reason: Failure = reason
         self.code = code
+        self.notify_path = notify_path
 
 
 def find_cli() -> Path | None:
@@ -90,6 +102,14 @@ def _private_environment(home: Path) -> dict[str, str]:
         protection.require_private_directory(home)
     except OSError, protection.ProtectionError:
         raise CodexRPCError("profile") from None
+    config = home / "config.toml"
+    try:
+        notify = tomllib.loads(config.read_text(encoding="utf-8")).get("notify")
+    except OSError, ValueError:
+        pass  # Leave missing, unreadable or invalid settings to Codex.
+    else:
+        if isinstance(notify, (list, str)) and notify:
+            raise CodexRPCError("profile", notify_path=config)
     # Login and sessions share a CLI-owned profile. An outer Codex session or API route
     # must not supply this process's account, endpoints or provider settings.
     env = {
@@ -123,6 +143,7 @@ class CodexRPC:
         on_notification: Notification | None = None,
         on_request: Request | None = None,
         on_exit: Callable[[], None] | None = None,
+        frame_limit: int | None = None,
     ) -> None:
         self._exe = exe
         self._cwd = cwd
@@ -130,6 +151,8 @@ class CodexRPC:
         self._on_notification = on_notification
         self._on_request = on_request
         self._on_exit = on_exit
+        # Only what Codex sends. Frames written to it stay under MAX_FRAME.
+        self._frame_limit = MAX_FRAME if frame_limit is None else frame_limit
         self._child: winproc.Child | None = None
         self._reader: asyncio.Task[None] | None = None
         self._reaper: asyncio.Task[None] | None = None
@@ -160,6 +183,10 @@ class CodexRPC:
         async with self._spawn_lock:
             if self._child is not None or self._closing:
                 raise CodexRPCError("closed")
+            try:
+                version = await asyncio.to_thread(importlib.metadata.version, "viki-agent")
+            except importlib.metadata.PackageNotFoundError:
+                version = "0.0.0"
             env = await asyncio.to_thread(_private_environment, self._home)
             if self._closing:
                 raise CodexRPCError("closed")
@@ -175,7 +202,7 @@ class CodexRPC:
             self._reader = asyncio.create_task(self._read(child))
         try:
             params: Object = {
-                "clientInfo": {"name": "viki-agent", "title": "VIKI Agent", "version": "0.2.0"}
+                "clientInfo": {"name": "viki-agent", "title": "VIKI Agent", "version": version}
             }
             result = await self.call("initialize", params)
             user_agent = result.get("userAgent")
@@ -244,7 +271,7 @@ class CodexRPC:
                 self._child.process.stdin.close()
 
     async def _dispatch(self, line: bytes) -> None:
-        if len(line) > MAX_FRAME:
+        if len(line) > self._frame_limit:
             raise CodexRPCError("protocol")
         if not line.strip():
             return
@@ -317,7 +344,7 @@ class CodexRPC:
                         partial.clear()
                     await self._dispatch(line)
                 partial.extend(lines[-1])
-                if len(partial) > MAX_FRAME:
+                if len(partial) > self._frame_limit:
                     raise CodexRPCError("protocol")
                 await asyncio.sleep(0)  # Let Stop and window events run between buffered chunks.
         except CodexRPCError as exc:

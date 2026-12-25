@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import asyncio
+import importlib.metadata
 import sys
 import threading
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from unittest.mock import AsyncMock
 
@@ -24,6 +25,7 @@ from viki_agent.drivers.base import (
 from viki_agent.drivers.codex import driver as codex_driver
 from viki_agent.drivers.codex.driver import CodexDriver, history_events
 from viki_agent.drivers.codex.transport import (
+    CHUNK,
     MIN_VERSION,
     CodexRPC,
     CodexRPCError,
@@ -36,6 +38,7 @@ from viki_agent.events import (
     Error,
     Event,
     PermissionRequested,
+    RateLimit,
     RequestAnswered,
     RequestCancelled,
     SteerEnded,
@@ -337,6 +340,7 @@ async def test_native_codex_permissions_on_start_resume_and_turn(
             assert request["approvalPolicy"] == policy
             assert request["approvalsReviewer"] == reviewer
         config = launch["config"]
+        assert config["notify"] == []
         assert "mcp_servers" not in config
         if mode == "full_access":
             assert "sandbox_workspace_write" not in config and "windows" not in config
@@ -463,6 +467,7 @@ async def test_codex_bot_keeps_its_prompt_and_permissions_on_start_resume_and_tu
         assert request["approvalPolicy"] == policy and request["approvalsReviewer"] == reviewer
         assert "model" not in request
     config = launch["config"]
+    assert config["notify"] == []
     assert config["project_doc_max_bytes"] == 0
     assert config["projects"][str(tmp_path)] == {"trust_level": "untrusted"}
     if full:
@@ -603,6 +608,7 @@ async def test_codex_worker_uses_only_its_worktree_on_start_resume_and_turn(
     assert "AGENTS.md" in guidance and "worktree" in guidance
     assert "push" in guidance and "publish" in guidance
     config = launch["config"]
+    assert config["notify"] == []
     assert "project_doc_max_bytes" not in config
     assert config["projects"][str(tmp_path)] == {"trust_level": "untrusted"}
     assert config["sandbox_workspace_write"] == {
@@ -769,9 +775,17 @@ async def test_codex_worker_cannot_send_before_resume_checks_finish(
             await asyncio.wait_for(opening, HANG_GUARD_S)
 
 
-@pytest.mark.parametrize("mode,expire", [("ask", False), ("auto_review", False), ("ask", True)])
+@pytest.mark.parametrize(
+    "mode,expire,already_ready",
+    [
+        pytest.param("ask", False, False, id="ask-False"),
+        pytest.param("auto_review", False, False, id="auto_review-False"),
+        pytest.param("ask", True, False, id="ask-True"),
+        pytest.param("ask", True, True, id="ask-True-ready"),
+    ],
+)
 async def test_codex_worker_blocks_push_and_github_writes_before_showing_command_cards(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: str, expire: bool
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: str, expire: bool, already_ready: bool
 ) -> None:
     report = {
         **_start_result(tmp_path, WORKSPACE),
@@ -813,6 +827,17 @@ async def test_codex_worker_blocks_push_and_github_writes_before_showing_command
     monkeypatch.setattr(codex_driver, "push_reason", guard)
     if expire:
         monkeypatch.setattr(codex_driver, "_WORKER_GUARD_DEADLINE_S", 0)
+    if already_ready:
+        # The executor can finish before the await suspends. Model that order
+        # deterministically, so the timeout callback has not run yet.
+        to_thread = asyncio.to_thread
+
+        async def completed(fn: Callable[..., object], *args: object, **kwargs: object) -> object:
+            if fn is guard:
+                return fn(*args, **kwargs)
+            return await to_thread(fn, *args, **kwargs)
+
+        monkeypatch.setattr(asyncio, "to_thread", completed)
     cards: list[PermissionRequested] = []
     done = asyncio.Event()
 
@@ -898,6 +923,48 @@ def test_reviewed_edits_are_bounded_by_native_roots_on_every_platform(tmp_path: 
             )
             is None
         )
+
+
+@pytest.mark.parametrize("method", ["turn/started", "turn/completed"])
+async def test_codex_ignores_other_turns_and_stops_the_running_turn(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, method: str
+) -> None:
+    spawner = _spawn(
+        monkeypatch,
+        [
+            *_setup(tmp_path),
+            _call(4, "thread/start"),
+            _reply(4, _start_result(tmp_path)),
+            _call(5, "turn/start"),
+            _notify("turn/started", threadId=THREAD, turn={"id": TURN}),
+            _notify(method, threadId=THREAD, turn={"id": "other", "status": "completed"}),
+            _reply(5, {"turn": {"id": TURN}}),
+            _call(6, "turn/interrupt"),
+            _notify("turn/completed", threadId=THREAD, turn={"id": TURN, "status": "interrupted"}),
+            _reply(6, {}),
+        ],
+        tmp_path,
+    )
+    events: list[Event] = []
+    driver = CodexDriver(
+        tmp_path / "codex.exe",
+        tmp_path,
+        home=tmp_path / "data" / "codex",
+        model=None,
+        thread_id=None,
+        save_thread=lambda _: None,
+        emit=events.append,
+    )
+    try:
+        await driver.open()
+        await driver.send("long task")
+        assert not any(isinstance(event, TurnDone) for event in events)
+        assert driver.busy
+        await driver.interrupt()
+        assert [event.status for event in events if isinstance(event, TurnDone)] == ["cancelled"]
+        assert spawner.children[0].process.replayer.seen[-1]["params"]["turnId"] == TURN
+    finally:
+        await driver.close()
 
 
 async def test_codex_streams_before_turn_start_reply_and_scopes_the_next_model(
@@ -1125,11 +1192,12 @@ async def test_codex_shows_file_targets_and_native_limit_error(
         await driver.send("Update the note")
     finally:
         await driver.close()
-    start, done, turn, error = events
+    start, done, limit, turn, error = events
     assert isinstance(start, ToolStarted) and start.row.rest == "note.md"
     assert (
         isinstance(done, ToolDone) and done.is_error and done.preview == "update note.md\nsynthetic"
     )
+    assert limit == _UNKNOWN
     assert isinstance(turn, TurnDone) and turn.status == "error"
     assert (
         isinstance(error, Error)
@@ -1268,6 +1336,144 @@ async def test_codex_refuses_to_resume_protected_vault_with_wider_permissions(
     assert spawner.children[0].released
 
 
+def _window(used: object, minutes: object, resets: object) -> Frame:
+    return {"usedPercent": used, "windowDurationMins": minutes, "resetsAt": resets}
+
+
+def _limits(primary: object = None, secondary: object = None) -> Entry:
+    limits = {"limitId": "codex", "primary": primary, "secondary": secondary}
+    return _notify("account/rateLimits/updated", rateLimits=limits)
+
+
+_HOUR, _WEEK = 1_900_000_000, 1_900_400_000
+_SPENT_HOUR = _window(100, 300, _HOUR)
+_SPENT_WEEK = _window(100, 10080, _WEEK)
+_BY_HOUR = RateLimit(status="rejected", kind="five_hour", resets_at=_HOUR)
+_BY_WEEK = RateLimit(status="rejected", kind="seven_day", resets_at=_WEEK)
+_UNKNOWN = RateLimit(status="rejected")
+_LIMIT = "usageLimitExceeded"
+
+
+async def _turns(
+    monkeypatch: pytest.MonkeyPatch, root: Path, *turns: tuple[list[Entry], str, object]
+) -> list[list[Event]]:
+    """Each turn's events. A turn is what Codex says before its end, the status, the reason."""
+    script = [*_setup(root), _call(4, "thread/start"), _reply(4, _start_result(root))]
+    for number, (before, status, reason) in enumerate(turns):
+        native = f"turn-{number}"
+        end: Frame = {"id": native, "status": status}
+        if reason:
+            end["error"] = {"codexErrorInfo": reason, "message": "raw provider detail"}
+        script += [
+            _call(5 + number, "turn/start"),
+            _notify("turn/started", threadId=THREAD, turn={"id": native}),
+            *before,
+            _notify("turn/completed", threadId=THREAD, turn=end),
+            _limits(_SPENT_WEEK),  # no turn runs: ignored
+            _reply(5 + number, {"turn": {"id": native}}),
+        ]
+    _spawn(monkeypatch, script, root)
+    events: list[Event] = []
+    driver = CodexDriver(
+        root / "codex.exe",
+        root,
+        home=root / "data" / "codex",
+        model=None,
+        thread_id=None,
+        save_thread=lambda _: None,
+        emit=events.append,
+    )
+    told: list[list[Event]] = []
+    try:
+        await driver.open()
+        for _ in turns:
+            events.clear()
+            await driver.send("Sum it up")
+            told.append(list(events))
+    finally:
+        await driver.close()
+    return told
+
+
+@pytest.mark.parametrize(
+    "before,limit",
+    [
+        pytest.param([_limits(_SPENT_HOUR, _window(40, 10080, _WEEK))], _BY_HOUR, id="5-hour"),
+        pytest.param([_limits(_window(40, 300, _HOUR), _SPENT_WEEK)], _BY_WEEK, id="weekly"),
+        pytest.param([_limits(_SPENT_HOUR, _SPENT_WEEK)], _BY_WEEK, id="both"),
+        pytest.param([_limits(_window(97, 300, _HOUR))], _UNKNOWN, id="neither"),
+        pytest.param([_limits()], _UNKNOWN, id="null"),
+        pytest.param([_limits(_SPENT_WEEK), _limits(_SPENT_HOUR)], _BY_WEEK, id="two messages"),
+        pytest.param(
+            [
+                _notify("account/rateLimits/updated"),
+                _notify("account/rateLimits/updated", rateLimits=[]),
+                _limits("full", [100]),
+                _limits(_window("100", 300, _HOUR), _window(True, 10080, _WEEK)),
+                _limits({"usedPercent": None}),
+            ],
+            _UNKNOWN,
+            id="malformed windows",
+        ),
+        pytest.param(
+            [
+                _limits(_window(100, "300", "soon"), _window(100, [300], True)),
+                _limits(_window(100, 60, -1), _window(100, {}, 10**18)),
+            ],
+            _UNKNOWN,
+            id="malformed duration and reset",
+        ),
+        pytest.param(
+            [_limits(_window(101, 300, 1.5))],
+            RateLimit(status="rejected", kind="five_hour"),
+            id="unknown reset",
+        ),
+    ],
+)
+async def test_codex_tells_the_spent_window_before_a_usage_limit_ends_the_turn(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, before: list[Entry], limit: RateLimit
+) -> None:
+    ((told, end, error),) = await _turns(monkeypatch, tmp_path, (before, "failed", _LIMIT))
+    assert told == limit
+    assert isinstance(end, TurnDone) and end.status == "error"
+    assert error == Error(
+        code="usage_limit",
+        message="This Codex account has reached its usage limit.",
+        recoverable=False,
+    )
+
+
+@pytest.mark.parametrize(
+    "status,reason",
+    [
+        ("failed", {"responseTooManyFailedAttempts": {"httpStatusCode": 429}}),
+        ("failed", "rateLimitExceeded"),
+        ("completed", ""),
+        ("interrupted", ""),
+    ],
+)
+async def test_codex_tells_no_limit_unless_the_usage_limit_failed_the_turn(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, status: str, reason: object
+) -> None:
+    (events,) = await _turns(monkeypatch, tmp_path, ([_limits(_SPENT_HOUR)], status, reason))
+    assert not [event for event in events if isinstance(event, RateLimit)]
+    assert [event.code for event in events if isinstance(event, Error)] == (
+        ["bad_request"] if status == "failed" else []
+    )
+
+
+async def test_codex_forgets_the_spent_window_with_its_turn(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    first, second = await _turns(
+        monkeypatch,
+        tmp_path,
+        ([_limits(_SPENT_HOUR)], "failed", _LIMIT),
+        ([], "failed", _LIMIT),
+    )
+    assert first[0] == _BY_HOUR and second[0] == _UNKNOWN
+
+
 async def test_codex_steers_the_current_turn_even_when_completion_beats_the_receipt(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
@@ -1280,7 +1486,12 @@ async def test_codex_steers_the_current_turn_even_when_completion_beats_the_rece
         _call(6, "turn/steer"),
         out({"id": 6, "error": {"code": -32602, "message": "refused"}}),
         _call(7, "turn/steer"),
-        _notify("turn/completed", threadId=THREAD, turn={"id": TURN, "status": "completed"}),
+        _limits(_SPENT_HOUR),
+        _notify(
+            "turn/completed",
+            threadId=THREAD,
+            turn={"id": TURN, "status": "failed", "error": {"codexErrorInfo": _LIMIT}},
+        ),
         _reply(7, {"turnId": TURN}),
     ]
     spawner = _spawn(monkeypatch, script, tmp_path)
@@ -1302,8 +1513,9 @@ async def test_codex_steers_the_current_turn_even_when_completion_beats_the_rece
             await driver.steer(TurnInput("Rejected"), "first")
         assert driver.busy and driver.alive
         await driver.steer(TurnInput("Check the dates too"), "second")
-        assert events[-2] == SteerEnded(steer_id="second", outcome="started")
-        assert isinstance(events[-1], TurnDone)
+        steered, limit, end, error = events[-4:]
+        assert steered == SteerEnded(steer_id="second", outcome="started") and limit == _BY_HOUR
+        assert isinstance(end, TurnDone) and isinstance(error, Error)
         assert not driver.busy
         with pytest.raises(SteerRefused):
             await driver.steer(TurnInput("Too late"), "third")
@@ -1691,8 +1903,30 @@ async def test_codex_rpc_filters_account_and_walks_cli_catalog(
     finally:
         await rpc.close()
     seen = spawner.children[0].process.replayer.seen
+    assert seen[0]["params"]["clientInfo"]["version"] == importlib.metadata.version("viki-agent")
     assert seen[2]["params"] == {"refreshToken": False}
     assert seen[-1]["params"]["cursor"] == "more"
+
+
+@pytest.mark.parametrize("installed", ["1.2.3", None])
+async def test_codex_reports_the_package_version_or_a_source_checkout(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, installed: str | None
+) -> None:
+    def version(name: str) -> str:
+        assert name == "viki-agent"
+        if installed is None:
+            raise importlib.metadata.PackageNotFoundError(name)
+        return installed
+
+    monkeypatch.setattr(importlib.metadata, "version", version)
+    spawner = _spawn(monkeypatch, _hello(tmp_path), tmp_path)
+    rpc = CodexRPC(tmp_path / "codex.exe", tmp_path / "data", home=tmp_path / "data" / "codex")
+    try:
+        await rpc.open()
+    finally:
+        await rpc.close()
+    request = spawner.children[0].process.replayer.seen[0]
+    assert request["params"]["clientInfo"]["version"] == (installed or "0.0.0")
 
 
 async def test_codex_rpc_rejects_older_cli(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
@@ -1731,6 +1965,90 @@ async def test_codex_rpc_bad_line_retires_process_without_frame_in_error(
     child = spawner.children[0]
     assert child.released
     assert child.process.stdout.at_eof() and child.process.stderr.at_eof()
+
+
+# The smaller frame arrives in one chunk with its newline, the larger one over several chunks.
+@pytest.mark.parametrize("size", [8 * 1024, 4 * CHUNK])
+@pytest.mark.parametrize("larger", [False, True], ids=["default", "larger"])
+async def test_codex_rpc_frame_limit_is_per_instance_and_bounds_only_reads(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, size: int, larger: bool
+) -> None:
+    monkeypatch.setattr("viki_agent.drivers.codex.transport.MAX_FRAME", size // 2)
+    script = [*_hello(tmp_path), _call(2, "account/read"), _reply(2, {"text": "x" * size})]
+    _spawn(monkeypatch, script, tmp_path)
+    rpc = CodexRPC(
+        tmp_path / "codex.exe",
+        tmp_path / "data",
+        home=tmp_path / "data" / "codex",
+        frame_limit=2 * size if larger else None,
+    )
+    await rpc.open()
+    try:
+        if not larger:
+            with pytest.raises(CodexRPCError) as raised:
+                await rpc.call("account/read")
+            assert raised.value.reason == "protocol"
+            return
+        assert await rpc.call("account/read") == {"text": "x" * size}
+        with pytest.raises(CodexRPCError) as raised:
+            await rpc.call("account/read", {"text": "x" * size})
+        assert raised.value.reason == "protocol" and rpc.active  # Refused before it was sent.
+    finally:
+        await rpc.close()
+
+
+@pytest.mark.parametrize("value", ['["example", "--done"]', '"example"'])
+async def test_codex_refuses_a_notify_program_before_start(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, value: str
+) -> None:
+    result = {**_start_result(tmp_path, WORKSPACE), "approvalPolicy": "on-request"}
+    spawner = _spawn(
+        monkeypatch,
+        [
+            *_setup(tmp_path),
+            _call(4, "thread/start"),
+            _reply(4, result),
+            _call(5, "mcpServerStatus/list"),
+            _reply(5, {"data": [], "nextCursor": None}),
+        ],
+        tmp_path,
+    )
+    home = tmp_path / "data" / "codex"
+    protection.create_private_directory(home)
+    config = home / "config.toml"
+    contents = f"notify = {value}\n"
+    config.write_text(contents, encoding="utf-8")
+    driver = _worker(tmp_path)
+    try:
+        with pytest.raises(StartError) as raised:
+            await driver.open()
+        assert raised.value.code == "bad_request"
+        assert raised.value.message == (
+            "Codex can't start: its settings file in VIKI Agent's data folder names a program "
+            f"to run after each turn. Remove the notify line from {config}, then try again."
+        )
+        assert spawner.children == []
+        assert config.read_text(encoding="utf-8") == contents
+    finally:
+        await driver.close()
+
+
+@pytest.mark.parametrize(
+    "contents", [b"notify = []", b'notify = ""', b'[other]\nnotify = ["example"]', b"[", b"\xff"]
+)
+async def test_codex_leaves_other_settings_to_the_cli(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, contents: bytes
+) -> None:
+    _spawn(monkeypatch, _hello(tmp_path), tmp_path)
+    home = tmp_path / "data" / "codex"
+    protection.create_private_directory(home)
+    (home / "config.toml").write_bytes(contents)
+    rpc = CodexRPC(tmp_path / "codex.exe", tmp_path / "data", home=home)
+    try:
+        await rpc.open()
+        assert rpc.active
+    finally:
+        await rpc.close()
 
 
 async def test_codex_rpc_refuses_a_profile_that_is_not_a_directory(

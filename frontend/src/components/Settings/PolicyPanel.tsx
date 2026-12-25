@@ -10,7 +10,7 @@
  * The only mutation this panel can cause is the policy transition itself, gated on
  * every `acknowledgements_required` item and the backend's own `admissible` verdict.
  */
-import { useEffect, useState } from "react";
+import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import type {
   InstructionFile,
   PolicyInspection,
@@ -154,7 +154,8 @@ export function PolicyPanel({
   onChanged,
   workspaces,
 }: PolicyPanelProps) {
-  const [inspection, setInspection] = useState<PolicyInspection | null>(seeded ?? null);
+  const matchingSeed = seeded?.workspace_id === workspaceId ? seeded : undefined;
+  const [inspection, setInspection] = useState<PolicyInspection | null>(matchingSeed ?? null);
   const [loadError, setLoadError] = useState<ShellApiError | null>(null);
   const [target, setTarget] = useState<PolicyKind | null>(null);
   const [checked, setChecked] = useState<ReadonlySet<string>>(new Set());
@@ -165,58 +166,69 @@ export function PolicyPanel({
   // an apply resolves, without waiting on the caller to re-pass a refreshed `workspaces` listing.
   const [applyNoteWrite, setApplyNoteWrite] = useState<boolean | null>(null);
 
-  function reload(): void {
+  const generation = useRef(0);
+  const applying = useRef(false);
+  const [refreshing, setRefreshing] = useState(false);
+
+  const reload = useCallback(() => {
     if (api === null) return;
+    const mine = ++generation.current;
+    applying.current = false;
+    setSubmitting(false);
     setLoadError(null);
+    setTarget(null);
+    setChecked(new Set());
+    setRefreshing(true);
     api.policy(workspaceId).then(
-      (value) => setInspection(value),
+      (value) => {
+        if (generation.current !== mine) return;
+        if (value.workspace_id === workspaceId) setInspection(value);
+        else setLoadError(new ShellApiError(0, "invalid_response"));
+        setRefreshing(false);
+      },
       (error: unknown) => {
+        if (generation.current !== mine) return;
         setLoadError(error instanceof ShellApiError ? error : new ShellApiError(0, "unavailable"));
+        setRefreshing(false);
       },
     );
-  }
+  }, [api, workspaceId]);
 
-  useEffect(() => {
+  // Clear choices before the new folder can receive input. Retire pending loads and
+  // submissions even if the panel switches away and then back to the same workspace.
+  useLayoutEffect(() => {
+    generation.current++;
+    applying.current = false;
+    setSubmitting(false);
+    setRefreshing(false);
     setApplyNoteWrite(null);
-    if (seeded !== undefined) {
-      setInspection(seeded);
-      setLoadError(null);
-      return;
-    }
-    if (api === null) return;
+    setTarget(null);
+    setChecked(new Set());
     setLoadError(null);
-    // Inlined rather than calling `reload` (a fresh function identity every render, which would
-    // make the effect fire every render if listed as its dependency): re-fetches only when the
-    // caller points the panel at a different workspace or api instance. `seeded` is compared by
-    // reference deliberately, since a caller that wants a fresh render passes a fresh object.
-    api.policy(workspaceId).then(
-      (value) => setInspection(value),
-      (error: unknown) => {
-        setLoadError(error instanceof ShellApiError ? error : new ShellApiError(0, "unavailable"));
-      },
-    );
-  }, [api, workspaceId, seeded]);
+    setSubmitError(null);
+    setInspection(matchingSeed ?? null);
+    if (matchingSeed === undefined) reload();
+    return () => {
+      generation.current++;
+    };
+  }, [reload, matchingSeed]);
 
-  if (inspection === null) {
-    if (loadError !== null)
-      return (
+  // Keep a failed refresh visible even when the last inspection is still on screen.
+  // A retry must get a new inspection before the user can make another choice.
+  const loadFailure =
+    loadError === null ? null : (
+      <>
         <p className="settings-error" role="alert">
           {errorText(loadError)}
         </p>
-      );
-    return <Loading className="policy-loading">{t("common.state.loading")}</Loading>;
+        <button type="button" className="btn alt sm" onClick={reload}>
+          {t("common.button.retry")}
+        </button>
+      </>
+    );
+  if (inspection === null) {
+    return loadFailure ?? <Loading className="policy-loading">{t("common.state.loading")}</Loading>;
   }
-
-  // A refetch after a successful apply (or a Retry click) can fail even though the panel already
-  // has a document on screen: the error must stay visible, not just gate the very first render,
-  // or a stale policy_revision sits there silently and the next Apply comes back stale_revision
-  // for no reason the user can see.
-  const staleLoadError =
-    loadError !== null ? (
-      <p className="settings-error" role="alert">
-        {errorText(loadError)}
-      </p>
-    ) : null;
 
   const isCode = workspaces?.find((row) => row.workspace_id === workspaceId)?.kind === "code";
   // `mcp_json` (`.mcp.json` only — `.claude/` is the separate `claude_dir` marker) applies to
@@ -229,6 +241,15 @@ export function PolicyPanel({
     : TRANSITIONS[inspection.policy];
   const required = inspection.acknowledgements_required;
   const allChecked = required.every((item) => checked.has(item));
+  const editable =
+    api !== null && inspection.workspace_id === workspaceId && !refreshing && loadError === null;
+  const canApply =
+    editable &&
+    !submitting &&
+    allChecked &&
+    target !== null &&
+    targets.includes(target) &&
+    targetAdmissible(target, inspection.admissible).ok;
 
   function toggleAck(item: string): void {
     setChecked((previous) => {
@@ -240,14 +261,17 @@ export function PolicyPanel({
   }
 
   function chooseTarget(kind: PolicyKind, enabled: boolean): void {
-    if (!enabled) return;
+    if (!enabled || !editable || applying.current) return;
     setTarget(kind);
     setChecked(new Set());
     setSubmitError(null);
   }
 
   async function apply(): Promise<void> {
-    if (api === null || inspection === null || target === null || !allChecked || submitting) return;
+    if (api === null || inspection === null || target === null || !canApply || applying.current)
+      return;
+    const mine = generation.current;
+    applying.current = true;
     setSubmitting(true);
     setSubmitError(null);
     try {
@@ -257,22 +281,54 @@ export function PolicyPanel({
         inspection.policy_revision,
         target,
         [...checked],
+        ...(inspection.digest === undefined ? [] : [inspection.digest]),
       );
+      // The change is made, so its owner hears of it even when this panel is closed by now.
+      onChanged?.();
+      if (generation.current !== mine) return;
       setApplyNoteWrite(result.note_write);
       setTarget(null);
       setChecked(new Set());
       reload();
-      onChanged?.();
     } catch (error) {
-      setSubmitError(error instanceof ShellApiError ? error : new ShellApiError(0, "unavailable"));
+      if (generation.current !== mine) return;
+      const failure = error instanceof ShellApiError ? error : new ShellApiError(0, "unavailable");
+      setSubmitError(failure);
+      if (failure.code === "stale_inspection") reload();
     } finally {
-      setSubmitting(false);
+      if (generation.current === mine) {
+        applying.current = false;
+        setSubmitting(false);
+      }
     }
   }
 
   return (
     <div className="policy-panel">
-      {staleLoadError}
+      {loadFailure}
+      {submitError !== null ? (
+        <p className="settings-error" role="alert">
+          {submitError.code === "acknowledgement_required" &&
+          Array.isArray(submitError.extra.required)
+            ? tf("error.acknowledgement_required", {
+                required: submitError.extra.required.map(ackItemLabel).join(", "),
+              })
+            : errorText(submitError)}
+          {submitError.code === "stale_revision" && loadError === null ? (
+            <button
+              type="button"
+              className="btn alt sm"
+              onClick={() => {
+                setSubmitError(null);
+                reload();
+              }}
+            >
+              {t("common.button.retry")}
+            </button>
+          ) : null}
+        </p>
+      ) : null}
+
       <ul className="policy-markers">
         {markerKeys.map((key) => {
           const present = inspection.markers[key] === true;
@@ -383,14 +439,18 @@ export function PolicyPanel({
               const { ok, reason } = targetAdmissible(kind, inspection.admissible);
               const reasonId = `policy-target-reason-${workspaceId}-${kind}`;
               const reasonText =
-                reason === null ? null : t(`workspaces.admissible.${reason}` as Key);
+                reason === null
+                  ? null
+                  : reason === "protected_overlap"
+                    ? t("error.protected_overlap")
+                    : t(`workspaces.admissible.${reason}` as Key);
               return (
                 <span key={kind}>
                   <button
                     type="button"
                     className="btn alt sm"
                     aria-pressed={target === kind}
-                    aria-disabled={!ok}
+                    aria-disabled={!ok || !editable || submitting}
                     aria-describedby={ok || reasonText === null ? undefined : reasonId}
                     title={ok ? undefined : (reasonText ?? undefined)}
                     onClick={() => chooseTarget(kind, ok)}
@@ -418,6 +478,7 @@ export function PolicyPanel({
                   <input
                     type="checkbox"
                     checked={checked.has(item)}
+                    disabled={submitting || !editable}
                     onChange={() => toggleAck(item)}
                   />
                   {t(`workspaces.ack.${item}` as Key)}
@@ -426,30 +487,14 @@ export function PolicyPanel({
               <button
                 type="button"
                 className="btn go sm"
-                aria-disabled={!allChecked || submitting}
+                aria-disabled={!canApply}
                 onClick={() => {
-                  if (allChecked && !submitting) void apply();
+                  if (canApply) void apply();
                 }}
               >
                 {t("common.button.apply")}
               </button>
             </div>
-          ) : null}
-
-          {submitError !== null ? (
-            <p className="settings-error" role="alert">
-              {submitError.code === "acknowledgement_required" &&
-              Array.isArray(submitError.extra.required)
-                ? tf("error.acknowledgement_required", {
-                    required: submitError.extra.required.map(ackItemLabel).join(", "),
-                  })
-                : errorText(submitError)}
-              {submitError.code === "stale_revision" ? (
-                <button type="button" className="btn alt sm" onClick={reload}>
-                  {t("common.button.retry")}
-                </button>
-              ) : null}
-            </p>
           ) : null}
         </fieldset>
       )}

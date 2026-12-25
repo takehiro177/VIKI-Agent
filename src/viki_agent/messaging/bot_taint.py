@@ -5,10 +5,12 @@ their results are text nobody here wrote, and it can carry instructions. "Any MC
 Claude Code's built-in `ListMcpResourcesTool` and `ReadMcpResourceTool`, which return MCP server
 text too but, unlike a server's own tools, carry no `mcp__` prefix. Taint is kept per
 session (`bot_session_taint`), reaches every member of the Bot thread a session takes part in,
-and only the owner clears it. The write fence (`bot_fence`) refuses a marked session's writes to
+and survives Bot removal until the owner clears it or removes the workspace.
+The write fence (`bot_fence`) refuses a marked session's writes to
 instruction, skill and memory files. Shell commands can fetch the web too. Bash is unchecked.
 
 Task, check and fix claims inherit the vault's existing marks before the first file-tool call.
+The fence also checks the vault's current marks at each write by a session with a card run.
 The inherited mark still guards writes. For learning, an app card run's own use of web or MCP
 tools excludes it, while an inherited mark alone does not. For other sessions, including Bot
 threads, a mark still excludes their turns from reflect and dream (`bot_episodes`).

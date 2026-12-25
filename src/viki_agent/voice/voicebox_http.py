@@ -5,8 +5,10 @@ from __future__ import annotations
 import http.client  # noqa: TID251 -- loopback-only Voicebox calls (ADR-047)
 import re
 import socket
+import threading
 import time
 from collections.abc import Buffer
+from contextlib import suppress
 
 DEFAULT_URL = "http://127.0.0.1:17493"
 
@@ -84,6 +86,35 @@ def loopback(url: object) -> tuple[str, int] | None:
     return ("::1" if host == "[::1]" else host, port)
 
 
+class Abort:
+    """Interrupt one HTTP call, even if the caller left during connect."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._socket: socket.socket | None = None
+        self._fired = False
+
+    def bind(self, sock: socket.socket) -> None:
+        with self._lock:
+            if not self._fired:
+                self._socket = sock
+                return
+        self._shutdown(sock)
+        raise VoiceboxError("voicebox_unreachable")
+
+    def fire(self) -> None:
+        with self._lock:
+            self._fired = True
+            sock, self._socket = self._socket, None
+        if sock is not None:
+            self._shutdown(sock)
+
+    @staticmethod
+    def _shutdown(sock: socket.socket) -> None:
+        with suppress(OSError):
+            sock.shutdown(socket.SHUT_RDWR)
+
+
 class _DeadlineSocket(socket.socket):
     """A socket whose every receive ends by one absolute `deadline` (time.monotonic()).
 
@@ -111,6 +142,7 @@ def request(
     limit: int,
     *,
     connect_timeout: float = CONNECT_TIMEOUT_S,
+    abort: Abort | None = None,
 ) -> tuple[int, bytes]:
     """One loopback HTTP call on its own connection, bounded to `limit` response bytes; every
     receive ends by one deadline, `timeout` after the call starts. `connect_timeout` bounds only
@@ -131,6 +163,8 @@ def request(
         sock.deadline = deadline
         sock.settimeout(timeout)  # bounds the request's send; each receive narrows it
         connection.sock = sock
+        if abort is not None:
+            abort.bind(sock)
         connection.request(method, path, body=body, headers=headers)
         response = connection.getresponse()
         # read1, not read(amt) or readinto(): on a chunked body with chunk size -1, read(amt)

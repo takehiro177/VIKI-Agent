@@ -64,7 +64,7 @@ STEER = "22222222-2222-4222-8222-222222222222"
 RESETS_AT = 1_800_000_000
 LATE = out({"type": "fake.sleep", "s": SOON_S})
 
-Gap = Literal["record", "failure reason", "usage limit", "copy"]
+Gap = Literal["record", "failure reason", "copy"]
 Heard = Literal["prompt", "answer", "stop", "model", "chat", "folder"]
 
 
@@ -340,7 +340,6 @@ class CodexAgent(Agent):
     mode = "ask"
     offers = frozenset({InventoryDriver, SteerDriver})
     gaps = {
-        "usage limit": "the driver names the limit in its message only, with no reset time",
         "copy": "the app copies only Claude Code chats",
     }
     gone = SendError
@@ -461,8 +460,8 @@ class CodexAgent(Agent):
         begins.append(tell("turn/started", turn={"id": native}))
         begun = {"result": {"turn": {"id": native}}}
         yield from self._call("turn/start", *begins, begun, threadId=THREAD)
-        if number > 1:  # an earlier turn's end, told again, must not end this one
-            yield tell("turn/completed", turn={"id": f"turn-{number - 1}", "status": "completed"})
+        for earlier in range(1, number):  # an old end, told again, must not end this one
+            yield tell("turn/completed", turn={"id": f"turn-{earlier}", "status": "completed"})
         yield tell("item/agentMessage/delta", turnId=native, itemId=message, delta=turn.says)
         if turn.asks is not None:
             request = {
@@ -501,6 +500,11 @@ class CodexAgent(Agent):
             }
             error = {"codexErrorInfo": reasons[turn.ends], "message": "raw provider detail"}
             end |= {"status": "failed", "error": error}
+        if turn.ends == "limit":  # Codex names no thread here: its process serves one chat
+            primary = {"usedPercent": 100, "windowDurationMins": 300, "resetsAt": RESETS_AT}
+            week = {"usedPercent": 40, "windowDurationMins": 10080, "resetsAt": RESETS_AT + 400_000}
+            limits = {"limitId": "codex", "primary": primary, "secondary": week}
+            yield out({"method": "account/rateLimits/updated", "params": {"rateLimits": limits}})
         yield tell("turn/completed", turn=end)
 
 

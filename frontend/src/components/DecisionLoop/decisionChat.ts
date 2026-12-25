@@ -46,6 +46,11 @@ const TOPICS: Readonly<Record<string, { words: RegExp; candidates: DecisionCandi
       "seat_report",
     ],
   },
+  "decision.watch.decisions": {
+    // "Decision" alone is the page and the engine.
+    words: /\b(decisions|(recorded|proposed) decision|decision notes?)\b/,
+    candidates: ["decision_notes"],
+  },
   "decision.watch.vault_health": {
     words: /\b(vault health|recovery)\b/,
     candidates: ["vault_recovery", "memory_drift"],

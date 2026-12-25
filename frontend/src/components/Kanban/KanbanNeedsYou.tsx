@@ -20,6 +20,9 @@ export interface NeedsYouItem {
   read: CardRead | null;
   /** Only a run for this exact handoff can supply a current verdict. */
   review?: ReturnType<typeof reviewAssessment>;
+  reviewUnapproved?: boolean;
+  /** The lane's Start control and refusal for a card waiting on its owner's first Start. */
+  start?: ReactNode;
   /** The card's owner tag(s), already rendered (BotTag or plain text), exactly as lanes show them. */
   ownerTags: ReactNode;
   /** The Bot the owner's answer will wake, for the reply/review hint; null when none resolves. */
@@ -59,6 +62,7 @@ export interface KanbanNeedsYouProps {
     review: number;
     stopped?: number;
     asking?: number;
+    starts?: number;
   } | null;
   /** Card bodies are still being read: an item with no `read` is not yet known to be unreadable. */
   reading: boolean;
@@ -334,13 +338,17 @@ function NeedsYouArticle({
       ? tf("kanban.needs.reply_hint", { bot: ownerBotName })
       : t("kanban.needs.reply_hint_plain");
   const done = read?.body.done ?? null;
-  const reason = isReview ? reviewReason(item) : null;
+  const reason = item.reviewUnapproved
+    ? t("kanban.needs.review_unapproved")
+    : isReview
+      ? reviewReason(item)
+      : null;
   const showRequest = reason !== null && ownerBotName !== null && !item.review?.eligible;
   const what = read?.body.what;
   const now = read?.body.now;
   const stage: NeedsStage = isReview
     ? "review"
-    : stopped || asking
+    : stopped || asking || item.start
       ? card.status === "working"
         ? "working"
         : "todo"
@@ -600,6 +608,10 @@ function NeedsYouArticle({
           <p className="kanban-needs-question">
             {tf("kanban.needs.asking_question", { bot: asking.botName })}
           </p>
+        ) : item.start ? (
+          what && what !== card.title ? (
+            <p>{what}</p>
+          ) : null
         ) : read ? (
           <>
             {what && what !== card.title && what !== question ? <p>{what}</p> : null}
@@ -636,6 +648,8 @@ function NeedsYouArticle({
             </button>
           </div>
         ) : null
+      ) : item.start ? (
+        <div className="kanban-needs-actions">{item.start}</div>
       ) : read ? (
         stopped ? (
           stoppedActionsBlock()
@@ -716,7 +730,12 @@ export function KanbanNeedsYou({
       <h2 id={headingId}>
         {counts
           ? tf("kanban.needs.title_count", {
-              count: counts.blocked + counts.review + (stoppedCount ?? 0) + (counts.asking ?? 0),
+              count:
+                counts.blocked +
+                counts.review +
+                (stoppedCount ?? 0) +
+                (counts.asking ?? 0) +
+                (counts.starts ?? 0),
             })
           : t("kanban.needs.title")}
         {counts ? (
@@ -732,6 +751,9 @@ export function KanbanNeedsYou({
                   : "kanban.needs.summary_stopped",
               counts,
             )}
+            {counts.starts
+              ? ` · ${tf("kanban.needs.waiting_start", { count: counts.starts })}`
+              : null}
           </span>
         ) : null}
       </h2>

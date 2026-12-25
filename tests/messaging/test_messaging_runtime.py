@@ -376,7 +376,8 @@ async def test_failed_native_cleanup_requires_restart_and_prevents_reenable(
             await value.runtime.set_enabled("slack", False)
         assert await take(driver.answers) == ("card", PermissionAnswer(False))
         assert channel.closed and actor in bot._owned
-        assert value.rig.manager.get(actor.session_id) is actor and driver.alive
+        # The close had committed, so the failed interrupt still ends the process.
+        assert value.rig.manager.get(actor.session_id) is None and not driver.alive
         assert value.runtime.status()["slack"] == {
             "configured": True,
             "state": "stopped",
@@ -388,8 +389,6 @@ async def test_failed_native_cleanup_requires_restart_and_prevents_reenable(
         assert len(value.factories["slack"].channels) == 1 and value.rig.created.empty()
         assert value.rig.manager.get(sibling.session_id) is sibling and other_driver.alive
         assert value.rig.manager.get(local.session_id) is local and local.live
-        driver.ask("late")
-        assert await take(driver.answers) == ("late", PermissionAnswer(False))
     finally:
         monkeypatch.setattr(driver, "interrupt", original)
         with suppress(MessagingError):

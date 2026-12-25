@@ -1,16 +1,17 @@
 # Welcome to VIKI Agent
 
-VIKI Agent runs Claude Code or Codex in a local window for your notes and code. Replies come from the model you select and can be wrong.
+VIKI Agent is the Decision Engine for an autonomous software factory, using Claude Code or Codex. Replies come from the model you select and can be wrong.
 
 ## What VIKI Agent is
 
-Use your Markdown vault to record what you know, what you decided and why. For example,
-your team decided to keep identical rows because they can represent separate orders.
+The app runs on your computer. Your organization keeps what it knows, what it decided and why in one Markdown vault. For
+example, it decided to keep identical rows because they can represent separate orders.
 With that note, Claude Code or Codex can explain why a retry should resume after the
 last saved row. Discarding matching rows could lose a valid order.
 
-Under **Decision**, select **Turn proactive VIKI on**.
-VIKI can suggest a next step or, with your permission, prepare a plan for an overdue task.
+The **Decision Engine** works out what should happen next and tells you why. Under
+**Decision**, select **Turn proactive VIKI on** and choose what it may start. Bots take cards
+to a checked result and bring back the questions only a person can settle.
 
 Start a chat in a vault, a trusted project or worktree, or without a folder. Choose your
 agent beside the message box. VIKI Agent uses the installed CLI for that agent. Choose
@@ -60,6 +61,7 @@ Not sure what to ask? Start with one of these, in your own words:
 
 - "Give me a short tour of this vault: its main folders and what they hold."
 - "Find the decision we made about retries. Why did we choose it, and which notes explain it?"
+- "We decided to release on Tuesdays, because support is short-staffed on Mondays. Record it so nobody has to ask again."
 - "Draft a note about today's meeting, and show it to me before you save it."
 - In a project: "Explain how this project is organized, then suggest one small improvement."
 - "Plan how to tidy up my notes folder, and wait for my go-ahead before changing anything."

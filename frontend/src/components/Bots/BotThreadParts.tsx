@@ -115,21 +115,28 @@ export function botMention<Member extends ThreadBot>(text: string, bots: readonl
           (bot) =>
             prefix.startsWith(bot.name.toLowerCase()) && /\s/u.test(prefix.charAt(bot.name.length)),
         );
-  const target = exact.length === 1 ? exact[0] : undefined;
-  const term = at < 0 ? prefix : text.slice(text.lastIndexOf("@") + 1).toLowerCase();
+  const longest = Math.max(0, ...exact.map((bot) => bot.name.length));
+  const best = exact.filter((bot) => bot.name.length === longest);
+  const target = best.length === 1 ? best[0] : undefined;
+  const body = longest ? query.slice(longest + 1).trimStart() : text;
+  // A trailing mention in the message cannot consume an unresolved address at the front.
+  const term = prefix ?? (at < 0 ? null : text.slice(text.lastIndexOf("@") + 1).toLowerCase());
   const matches =
     term === null || target ? [] : bots.filter((bot) => bot.name.toLowerCase().startsWith(term));
+  // A manual pick replaces an unknown address, keeping the words typed after it.
+  const rest =
+    prefix === null
+      ? at < 0
+        ? text
+        : text.slice(0, text.lastIndexOf("@"))
+      : matches.length
+        ? ""
+        : query.replace(/^@\S*\s*/u, "");
   return {
     target,
     matches,
-    body: target ? query.slice(target.name.length + 1).trimStart() : text,
+    body,
     incomplete: prefix !== null && !target,
-    rest: target
-      ? query.slice(target.name.length + 1).trimStart()
-      : prefix !== null
-        ? ""
-        : at < 0
-          ? text
-          : text.slice(0, text.lastIndexOf("@")),
+    rest: longest ? body : rest,
   };
 }

@@ -788,3 +788,12 @@ def test_a_spawned_claude_inherits_claude_config_dir(tmp_path: Path) -> None:
 
     assert env["CLAUDE_CONFIG_DIR"] == home
     assert "CLAUDE_CODE_X" not in env
+
+
+def test_relative_data_folder_stays_bound_to_the_launch_folder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    data = config.data_dir({"VIKI_DATA_DIR": "cache/../data", "LOCALAPPDATA": str(tmp_path)})
+    monkeypatch.chdir(tmp_path.parent)
+    assert data == tmp_path / "data"

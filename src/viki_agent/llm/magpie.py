@@ -165,12 +165,14 @@ def _runtime_binary(path: Path, expected: tuple[str, int]) -> None:
             raise MagpieError("runtime_unavailable")
 
 
-def materialize(source: Path, root: Path) -> Path:
+def materialize(source: Path, root: Path, *, verified: bool = False) -> Path:
     """Create the original executable from an installed gzip without replacing existing files."""
     if source.name != "magpie.gz":
         return source
     try:
-        verified_bundle(source)
+        if not verified:
+            verified_bundle(source)
+        _private_directory(root)
         arch = _arch()
         expected = PINNED[f"{sys.platform}/{arch}"]
         runtime = root / "runtime"
@@ -220,7 +222,7 @@ def _environment(root: Path, key: str) -> dict[str, str]:
         protection.require_private_file(settings)
     env = {
         name: value
-        for name, value in os.environ.items()
+        for name, value in winproc.scrub_env(os.environ).items()
         if not name.upper().startswith(("MAGPIE_", "VIKI_"))
     }
     env.update(
@@ -256,6 +258,70 @@ def _ports_free() -> None:
                 probe.bind(("127.0.0.1", port))
             except OSError:
                 raise MagpieError("port_in_use") from None
+
+
+def _linux_owned(child: winproc.Child, port: int, proc: Path) -> bool:
+    """Match this service's listening sockets to descriptors in the launched group."""
+    listeners: set[str] = set()
+    # Linux represents each 32-bit word in host byte order. The supported Linux
+    # builds are little-endian. Include wildcard and IPv4-mapped loopback binds.
+    local = {"0100007F", "00000000", "0000000000000000FFFF00000100007F", "0" * 32}
+    for name in ("tcp", "tcp6"):
+        with (proc / "net" / name).open("r", encoding="ascii") as table:
+            next(table, None)
+            for row in table:
+                fields = row.split()
+                if len(fields) < 10:
+                    return False
+                address, _, number = fields[1].partition(":")
+                if fields[3] == "0A" and address in local and int(number, 16) == port:
+                    if fields[9] == "0" or not fields[9].isdigit():
+                        return False
+                    listeners.add(f"socket:[{fields[9]}]")
+    if not listeners:
+        return False
+    for member in proc.iterdir():
+        if not member.name.isdecimal() or not child.job.holds(int(member.name)):
+            continue
+        for fd in (member / "fd").iterdir():
+            listeners.discard(os.readlink(fd))
+            if not listeners:
+                return True
+    return False
+
+
+def _listeners_owned(child: winproc.Child, port: int) -> bool:
+    """Only use the local dashboard once its two endpoints belong to the launched Job."""
+    if port not in (WEB_PORT, GATEWAY_PORT) or child.process.returncode is not None:
+        return False
+    try:
+        if sys.platform == "linux":
+            return _linux_owned(child, port, Path("/proc"))
+        if sys.platform == "win32":
+            owners = winproc.tcp_listeners(port)
+        elif sys.platform == "darwin":
+            try:
+                result = winproc.run(
+                    ["/usr/sbin/lsof", "-nP", "-a", f"-iTCP:{port}", "-sTCP:LISTEN", "-t"],
+                    cwd="/",
+                    timeout=2,
+                    env={"LC_ALL": "C"},
+                )
+            except Exception:
+                # The listing tool can be missing, denied or time out.
+                return False
+            if result.returncode:
+                return False
+            owners = frozenset(int(row) for row in result.stdout.splitlines())
+        else:
+            return False
+        return bool(owners) and all(child.job.holds(pid) for pid in owners)
+    except OSError, ValueError:
+        return False
+
+
+def _endpoints_ready(child: winproc.Child) -> bool:
+    return _listeners_owned(child, WEB_PORT) and _listeners_owned(child, GATEWAY_PORT)
 
 
 def _identity(pid: int) -> str | None:
@@ -405,12 +471,15 @@ class Magpie:
             binary = await asyncio.to_thread(verified_bundle, bundle_path())
             self._available = True
             await self._reap()
-            await asyncio.to_thread(_ports_free)
             try:
+                binary = await asyncio.to_thread(materialize, binary, self.root, verified=True)
+                self._key = secrets.token_hex(32)
                 env = await asyncio.to_thread(_environment, self.root, self._key)
-                binary = await asyncio.to_thread(materialize, binary, self.root)
             except OSError, protection.ProtectionError:
                 raise MagpieError("data_unavailable") from None
+            if self._closing:
+                raise MagpieError("unavailable")
+            await asyncio.to_thread(_ports_free)
             child = None
             try:
                 if self._closing:
@@ -491,6 +560,7 @@ class Magpie:
                 await self._reap()
 
     async def _ready(self, child: winproc.Child) -> None:
+        unverified = False
         try:
             async with (
                 asyncio.timeout(STARTUP_S),
@@ -503,6 +573,16 @@ class Magpie:
                         async with client.stream("GET", root) as response:
                             if response.status_code != 401:
                                 raise MagpieError("unexpected_dashboard")
+                        # The port reservation ended before spawn. A 401 alone is
+                        # insufficient to identify either of the new listeners.
+                        unverified = True
+                        if not await asyncio.to_thread(_endpoints_ready, child):
+                            await asyncio.sleep(POLL_S)
+                            continue
+                        if self._closing or child.process.returncode is not None:
+                            break
+                        unverified = False
+                        client.cookies.clear()
                         async with client.stream("GET", self._url()) as response:
                             if (
                                 response.status_code != 303
@@ -527,7 +607,7 @@ class Magpie:
             # Its output goes to the null device, so the exit code is all a failed start leaves.
             logger.warning("magpie exited during start (%s)", child.process.returncode)
             raise MagpieError("exited")
-        raise MagpieError("not_ready")
+        raise MagpieError("listener_unverified" if unverified else "not_ready")
 
     async def _watch(self, child: winproc.Child) -> None:
         try:

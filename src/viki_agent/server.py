@@ -9,10 +9,12 @@ bounded snapshot, subscribes, then acknowledges synchronization without an inter
 Session events identify actor generation and subscription request; history has its own request
 correlation. Mutations require the current actor generation and a command ID. Approval choices
 also bind the captured runtime, request and turn. No disconnected mutation queue is replayed.
-Socket receipts describe local invocation only; durable turn acceptance is the separate
-command_api.py / command_runtime.py service, not a guarantee of native pickup.
+Socket receipts describe local invocation only. Each connection keeps up to 1,024 commands,
+evicting the oldest answered ones first. A retransmit after eviction is dispatched again.
+Durable turn acceptance is the separate command_api.py / command_runtime.py service.
 
-Connection slots include authentication. Per-connection and application task limits bound
+Window slots are reserved after authentication. Pending handshakes have a separate limit
+shared with voice. Per-connection and application task limits bound
 admitted work; overflow or a failed/slow writer forces resynchronization. A history page the
 catalog could not produce — busy, unreadable, missing under a session that should have a
 transcript, or past its serialized response budget — returns a correlated error instead of
@@ -36,6 +38,7 @@ import contextlib
 import dataclasses
 import functools
 import hashlib
+import itertools
 import json
 import logging
 import re
@@ -43,6 +46,7 @@ import secrets
 import time
 import unicodedata
 import uuid
+from collections import OrderedDict
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
@@ -79,7 +83,7 @@ from viki_agent.app.settings import McpOff, SettingsError, SettingsService
 from viki_agent.app.settings_api import settings_routes
 from viki_agent.app.workspace_api import workspace_routes
 from viki_agent.automation.folder_changes import notes_changed
-from viki_agent.automation.kanban import KANBAN_FOLDER, waiting_cards
+from viki_agent.automation.kanban import KANBAN_FOLDER, card_key, waiting_cards
 from viki_agent.automation.routines import RoutineService, stamp
 from viki_agent.automation.routines_api import routine_routes
 from viki_agent.automation.scheduler import Clock, Scheduler, SystemClock
@@ -93,7 +97,7 @@ from viki_agent.catalog import (
     project_dir,
 )
 from viki_agent.code.bot_code import BotCode
-from viki_agent.code.card_line import CardLine
+from viki_agent.code.card_line import CardLine, card_auto_approved
 from viki_agent.code.card_line_api import card_line_routes
 from viki_agent.code.card_publish import CardPublish
 from viki_agent.code.check_runs import CheckRunner
@@ -181,6 +185,7 @@ from viki_agent.decision_loop.contracts import (
     WorkerChat,
     parse_settings,
 )
+from viki_agent.decision_loop.decision_notes import DecisionNotesReader
 from viki_agent.decision_loop.engine import DecisionLoopEngine
 from viki_agent.decision_loop.idea_runs import IdeaRuns
 from viki_agent.decision_loop.inbox_host import SuggestionHost
@@ -302,7 +307,7 @@ from viki_agent.voice.voice_engine import WORKER as VOICE_WORKER
 from viki_agent.voice.voice_pack_service import VoicePack
 from viki_agent.voice.voice_service import VoiceService
 from viki_agent.voice.voicebox import Voicebox
-from viki_agent.window import Spawn, WindowManager
+from viki_agent.window import MAX_WINDOWS, Spawn, WindowManager
 from viki_agent.window_host import (
     UPDATE_EVERY_S,
     UPDATE_FIRST_S,
@@ -348,7 +353,8 @@ ASSET_POLL_S = 3600.0
 WS_MAX_SIZE = 1 << 20  # bytes; given to uvicorn as ws_max_size
 PROTOCOL_MISMATCH = 4406
 RESYNC_REQUIRED = 4410
-MAX_SOCKET_CONNECTIONS = 8
+MAX_SOCKET_CONNECTIONS = MAX_WINDOWS
+MAX_PENDING_SOCKETS = 16
 MAX_SOCKET_COMMANDS = 32
 # In-flight `session.open` and `history.more` tasks per socket, checked against this alone and
 # left out of MAX_SOCKET_COMMANDS and MAX_APP_SOCKET_COMMANDS: on each connect a window
@@ -361,6 +367,7 @@ MAX_SOCKET_RECEIPTS = 1024
 MAX_OUTBOUND_BYTES = 4 << 20
 MAX_HISTORY_BYTES = HISTORY_PAGE_BYTES
 MAX_CODEX_BINDINGS = 4096
+RAILS_WAIT_S = 20.0
 SOCKET_WRITE_TIMEOUT_S = 5.0
 # Every bounded vault-lease wait: the vault clients abort at 15 s, so a lease refused at
 # 10 s reaches the user as a typed `vault_locked`, not a timeout over a write that may land.
@@ -1011,6 +1018,8 @@ def create_app(
     learning_tasks: set[asyncio.Task[Any]] = set()
     opening: set[asyncio.Task[None]] = set()  # every socket's MAX_SOCKET_OPENS tasks, also here
     socket_slots = anyio.CapacityLimiter(MAX_SOCKET_CONNECTIONS)
+    pending: OrderedDict[int, anyio.CancelScope] = OrderedDict()
+    socket_ids = itertools.count()
     draft_workers: set[asyncio.Task[Any]] = set()
     command_workers: set[asyncio.Task[Any]] = set()
     approval_workers: set[asyncio.Task[Any]] = set()
@@ -1112,7 +1121,7 @@ def create_app(
 
     def attended() -> bool:
         # A routine runs only while a window is open; a test app without windows is attended.
-        return windows is None or windows.count > 0
+        return windows is None or (windows.count > 0 and not windows.closing)
 
     routines = RoutineService(
         manager.app_state.store, profiles, settings, workspaces, now=clock.wall
@@ -1232,8 +1241,8 @@ def create_app(
         before its first message) ends unless its session starts a turn within `CLAIM_START_S`,
         as a claim does; a thread bind and a replayed bind are not timed. A check or fix claim,
         the window Checker launcher's automatic start, waits out Stop all and the plan pause
-        (`auto_held` while Decision's `starts_held` holds), as a card's automatic Start does; a
-        thread bind attaches a run that already started."""
+        (`auto_held` while Decision's `starts_held` holds). Without a bound project copy, it
+        needs the owner's Start (`auto_unapproved`). A thread bind attaches an existing run."""
         if card_watch is None:
             raise BotError("not_found")
         watch, kind, now = card_watch, raw["kind"], stamp(clock.wall())
@@ -1247,6 +1256,13 @@ def create_app(
             # `starts_held` reads the settings on the calling thread, so in this worker thread.
             if claimed and engine is not None and engine.starts_held():
                 raise card_runs.CardRunError("auto_held")
+            replace_run = (
+                card_claims.unanswered_check(
+                    manager.app_state.store, reader, bot_id, raw["ref"], raw["review_key"]
+                )
+                if kind == "check" and workspaces is not None
+                else None
+            )
             with manager.app_state.store._connection(write=True) as connection:
                 if claimed:
                     run_id, replayed = card_claims.claim_run(
@@ -1257,6 +1273,7 @@ def create_app(
                         kind=kind,
                         review_key=raw["review_key"],
                         now=now,
+                        replace_run=replace_run,
                     )
                 else:
                     run_id, replayed = card_runs.bind_run(
@@ -1273,6 +1290,10 @@ def create_app(
                 row = connection.execute(
                     "SELECT workspace_id FROM bots WHERE bot_id=?", (bot_id,)
                 ).fetchone()
+                if claimed and not card_auto_approved(
+                    connection, row[0], card_key(row[0], raw["ref"]), copy_at=now
+                ):
+                    raise card_runs.CardRunError("auto_unapproved")
             # Committed, and before the window gets the answer that starts the Checker's thread:
             # the head noted is the one the check starts from. A replay notes nothing again.
             if kind == "check" and not replayed and card_publisher is not None:
@@ -1920,20 +1941,25 @@ def create_app(
                         listing, state="partial", reason="scan_budget", omitted=1
                     )
         if bots is not None:
-            owners = await storage_call(bots.session_owners)
-            listing = dataclasses.replace(
-                listing,
-                sessions=[
-                    dataclasses.replace(
-                        row,
-                        bot=owner is not None,
-                        bot_id=owner[0] if owner else None,
-                        bot_role=owner[1] if owner else None,
-                    )
-                    for row in listing.sessions
-                    for owner in [owners.get(row.session_id)]
-                ],
-            )
+            try:
+                owners = await storage_call(bots.session_owners)
+            except StateError:
+                if listing.state == "ready":
+                    listing = dataclasses.replace(listing, state="error", reason="read_failed")
+            else:
+                listing = dataclasses.replace(
+                    listing,
+                    sessions=[
+                        dataclasses.replace(
+                            row,
+                            bot=owner is not None,
+                            bot_id=owner[0] if owner else None,
+                            bot_role=owner[1] if owner else None,
+                        )
+                        for row in listing.sessions
+                        for owner in [owners.get(row.session_id)]
+                    ],
+                )
         return Response(
             _dumps(dataclasses.asdict(listing)), status_code=200, media_type="application/json"
         )
@@ -1972,22 +1998,43 @@ def create_app(
         body = dataclasses.asdict(dataclasses.replace(result, request_id=request_id))
         return Response(_dumps(body), status_code=200, media_type="application/json")
 
-    async def rails_route(request: Request) -> Response:
-        """GET /api/rails → the Rails dataclass as JSON, read in a thread (it runs git)."""
-        if not _bearer_ok(request, token):
-            return _unauthorized()
+    rails_inflight: asyncio.Task[bytes] | None = None
+    rails_last: bytes | None = None
 
+    def read_rails() -> bytes:
         # project_dir resolves symlinks on macOS and Linux, so it runs in the thread too.
-        def read() -> rails.Rails:
-            return rails.rails_read(vault, project_dir(config.claude_home, vault))
-
-        data = await asyncio.to_thread(read)
+        data = rails.rails_read(vault, project_dir(config.claude_home, vault))
         payload = dataclasses.asdict(data)
         if data.counts_state == "unknown":
             payload.pop("counts_state")
         if data.changes is None:
             payload.pop("changes")  # absent, not null: the frozen wire shape has no such key
-        body = _dumps(payload)
+        return _dumps(payload).encode()
+
+    def rails_finished(task: asyncio.Task[bytes]) -> None:
+        # Keep a late answer and observe any exception even if every poll has timed out.
+        nonlocal rails_inflight, rails_last
+        rails_inflight = None
+        if not task.cancelled() and task.exception() is None:
+            rails_last = task.result()
+
+    async def rails_route(request: Request) -> Response:
+        """GET /api/rails shares one vault walk across windows."""
+        nonlocal rails_inflight
+        if not _bearer_ok(request, token):
+            return _unauthorized()
+        if rails_inflight is None:
+            rails_inflight = asyncio.create_task(asyncio.to_thread(read_rails))
+            rails_inflight.add_done_callback(rails_finished)
+        task = rails_inflight
+        # wait leaves the shared read running on timeout or disconnect. A TimeoutError
+        # from the read itself still belongs to the caller, like any other read failure.
+        done, _ = await asyncio.wait((task,), timeout=RAILS_WAIT_S)
+        body = task.result() if done else rails_last
+        if body is None:
+            return Response(
+                _dumps({"error": "unavailable"}), status_code=503, media_type="application/json"
+            )
         return Response(body, status_code=200, media_type="application/json")
 
     def launch_root(workspace_service: WorkspaceService) -> Path:
@@ -2077,7 +2124,7 @@ def create_app(
                 ):
                     raise StartError("bad_request", MSG_WORKERS_UNAVAILABLE)
                 worker_chats.check_codex(worker, mode)
-            protected = [w for w in workspace_service.list() if w.policy == "protected"]
+            places = workspace_service.protected_places()
             pins: list[tuple[object, ...]] = []
             admitted: list[Path] = []
             worktree_ids: list[str] = []
@@ -2104,10 +2151,17 @@ def create_app(
                     raise StartError(
                         "bad_request", "This Codex chat's folder is no longer trusted."
                     )
-                for other in protected:
-                    vault_path = Path(other.root.display)
-                    if path.is_relative_to(vault_path) or vault_path.is_relative_to(path):
-                        raise StartError("bad_request", "The folder overlaps a protected vault.")
+                try:
+                    workspace_service.refuse_protected_overlap(
+                        folder.key, physical_id=folder.physical_id, search=path, places=places
+                    )
+                except WorkspaceError as exc:
+                    raise StartError(
+                        "bad_request",
+                        exc.message
+                        if exc.code == "protected_unresolved"
+                        else "The folder overlaps a protected vault.",
+                    ) from None
                 created = None
                 if tree_id is not None:
                     tree = store.get_worktree(tree_id)
@@ -2382,15 +2436,15 @@ def create_app(
         return True
 
     async def ws_endpoint(websocket: WebSocket) -> None:
+        await websocket.accept()
+        if not await _authenticate(websocket):
+            return
         try:
             socket_slots.acquire_nowait()
         except anyio.WouldBlock:
             await websocket.close(code=1013)
             return
         try:
-            await websocket.accept()
-            if not await _authenticate(websocket):
-                return
             await connected_socket(websocket)
         finally:
             socket_slots.release()
@@ -2405,7 +2459,7 @@ def create_app(
         subscriptions: dict[str, str] = {}
         local_tasks: set[asyncio.Task[None]] = set()
         open_tasks: set[asyncio.Task[None]] = set()
-        receipts: dict[str, tuple[str, Envelope | None]] = {}
+        receipts: OrderedDict[str, tuple[str, Envelope | None]] = OrderedDict()
 
         def require_resync() -> None:
             nonlocal queued_bytes, overflow
@@ -2419,23 +2473,25 @@ def create_app(
                     queued_bytes -= item[1]
             queue.put_nowait(None)
 
-        def enqueue(envelope: Envelope) -> None:
+        def enqueue_encoded(encoded: str, size: int) -> None:
             nonlocal queued_bytes
-            if closed or overflow:
-                return
-            try:
-                encoded = _dumps(envelope)
-                size = len(encoded.encode("utf-8"))
-            except TypeError, ValueError, RecursionError:
-                # Subscriber callbacks must not unwind the provider's emitter. A broken
-                # frame closes this view; another view and the actor retain their ownership.
-                require_resync()
-                return
             if queued_bytes + size > MAX_OUTBOUND_BYTES:
                 require_resync()
                 return
             queued_bytes += size
             queue.put_nowait((encoded, size))
+
+        def enqueue(envelope: Envelope) -> None:
+            if closed or overflow:
+                return
+            try:
+                encoded = _dumps(envelope)
+            except TypeError, ValueError, RecursionError:
+                # Subscriber callbacks must not unwind the provider's emitter. A broken
+                # frame closes this view; another view and the actor retain their ownership.
+                require_resync()
+                return
+            enqueue_encoded(encoded, len(encoded))  # _dumps emits ASCII only
 
         enqueue(hub.snapshot())
         unsub_vault = hub.subscribe(enqueue)
@@ -2626,25 +2682,42 @@ def create_app(
                 # `busy` is a wait, not a failure; a reader that names its failure logged it.
                 if error and error != "busy" and not page.failure:
                     _log_history_error(error)
+                del page
             except Exception as exc:
                 _log_history_error(type(exc).__name__)
                 data = {"events": [], "next_before_uuid": None, "error": "unavailable"}
-            if (
-                closed
-                or manager.get(actor.session_id) is not actor
-                or subscriptions.get(actor.session_id) != subscription
-            ):
-                return
-            enqueue(
-                {
-                    "v": 2,
-                    "type": "history.page",
-                    "session_id": actor.session_id,
-                    "generation": actor.generation,
-                    "request_id": msg["request_id"],
-                    "data": data,
-                }
-            )
+            try:
+                encoded = _dumps(
+                    {
+                        "v": 2,
+                        "type": "history.page",
+                        "session_id": actor.session_id,
+                        "generation": actor.generation,
+                        "request_id": msg["request_id"],
+                        "data": data,
+                    }
+                )
+                del data  # keep only the encoded page while waiting for the writer
+                size = len(encoded)
+                with anyio.fail_after(SOCKET_WRITE_TIMEOUT_S):
+                    while True:
+                        if (
+                            closed
+                            or overflow
+                            or manager.get(actor.session_id) is not actor
+                            or subscriptions.get(actor.session_id) != subscription
+                        ):
+                            return
+                        if size > MAX_OUTBOUND_BYTES:
+                            require_resync()
+                            return
+                        if queued_bytes + size <= MAX_OUTBOUND_BYTES:
+                            enqueue_encoded(encoded, size)
+                            return
+                        space_available.clear()
+                        await space_available.wait()
+            except TimeoutError, TypeError, ValueError, RecursionError:
+                require_resync()
 
         async def answer_card(msg: dict[str, Any], kind: str, generation: str) -> Envelope:
             """Record the user's choice, deliver it once, and report what the ledger holds.
@@ -2895,9 +2968,15 @@ def create_app(
                         else:
                             enqueue(receipt(msg, "unknown", "in_progress"))
                         continue
-                    if len(receipts) >= MAX_SOCKET_RECEIPTS:
-                        await websocket.close(code=RESYNC_REQUIRED)
-                        break
+                    while len(receipts) >= MAX_SOCKET_RECEIPTS:
+                        answered = next(
+                            (key for key, (_, reply) in receipts.items() if reply is not None),
+                            None,
+                        )
+                        if answered is None:
+                            await websocket.close(code=RESYNC_REQUIRED)
+                            return
+                        del receipts[answered]
                     receipts[command_id] = (fingerprint, None)
                 # A connect's burst of opens and first history asks passes MAX_SOCKET_COMMANDS
                 # once many chats run, so both have their own bound (MAX_SOCKET_OPENS).
@@ -2939,10 +3018,25 @@ def create_app(
                 await writer_task
 
     async def _authenticate(websocket: WebSocket) -> bool:
-        try:
-            with anyio.fail_after(auth_timeout_s):
-                message = await websocket.receive()
-        except TimeoutError:
+        # Make room for a new handshake without taking a slot from an authenticated window.
+        if len(pending) >= MAX_PENDING_SOCKETS:
+            _, oldest = pending.popitem(last=False)
+            oldest.cancel()
+        socket_id = next(socket_ids)
+        message = None
+        with anyio.CancelScope() as waiting:
+            pending[socket_id] = waiting
+            try:
+                with anyio.fail_after(auth_timeout_s):
+                    message = await websocket.receive()
+            except TimeoutError:
+                pass
+            finally:
+                pending.pop(socket_id, None)
+        if waiting.cancel_called:
+            await websocket.close(code=1013, reason="try again")
+            return False
+        if message is None:
             await websocket.close(code=UNAUTHORIZED)
             return False
         if message["type"] == "websocket.disconnect":
@@ -3345,7 +3439,9 @@ def create_app(
     )
     routes.extend(
         session_metadata_routes(
-            SessionMetadataService(manager.app_state.store, scope),
+            SessionMetadataService(
+                manager.app_state.store, scope, transcript_exists=catalog.has_transcript_for_cleanup
+            ),
             authorized=authorized,
             origins=origins,
             workers=metadata_workers,
@@ -3820,6 +3916,9 @@ def create_app(
         previews = PreviewService(
             manager.app_state.store, workspaces, session_roots, preview_windows
         )
+        workspaces.add_live_check("preview", previews.in_workspace)
+        workspaces.add_live_check("check", check_runner.in_workspace)
+        workspaces.add_live_check("terminal", terminals.in_workspace)
         routes.extend(
             preview_routes(previews, authorized=authorized, origins=origins, workers=vault_workers)
         )
@@ -4138,6 +4237,7 @@ def create_app(
             read_decision_settings,
             wall=loop_clock.wall,
             roots=look_root,
+            reader=reader,
         )
         vault_look = (
             VaultLookReader(
@@ -4185,6 +4285,7 @@ def create_app(
                 decisions,
                 catalog=native_inspector.inspect if native_inspector is not None else None,
                 look=vault_look.read if vault_look is not None else None,
+                decision_notes=DecisionNotesReader(reader).read,
             ),
             detectors.detect,
             clock=loop_clock,

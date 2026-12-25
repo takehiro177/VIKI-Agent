@@ -84,7 +84,7 @@
           <article class="feature" id="feature-vault-knowledge">
             <div class="feature-copy">
             <h3>Knowledge and decisions</h3>
-            <p>Keep one Markdown vault in a private Git repository your organization shares. People pull the latest notes, record what they learned, what they decided and why, then commit and push. Ask a chat why a design was chosen and it can cite the notes behind the answer.</p>
+            <p>Keep one Markdown vault in a private Git repository your organization shares. A vault made with <strong>Start with VIKI</strong> keeps each decision as a note: the person’s words, the reason and the options they turned down. Chats and Bots look there before they ask you. Ask why a design was chosen and a chat can cite the notes behind the answer.</p>
             <a href="manual/docs/using-the-app.html#share-a-vault-through-git">Share a vault through Git</a> · <a href="manual/docs/using-the-app.html#the-vault-view">The Vault view</a>
             </div>
             <figure class="feature-shot"><img class="clip" src="assets/readme-features/vault.webp" alt="A chat about duplicate imports cites the saved offset rule and the incident report. The reader opens the original vault note." width="960" height="600" loading="lazy"><img class="clip-still" src="assets/readme-features/vault.poster.jpg" alt="A chat about duplicate imports cites the saved offset rule and the incident report. The reader opens the original vault note." width="960" height="600" loading="lazy"></figure>
@@ -136,7 +136,7 @@
           <article class="feature" id="feature-bots-work-on-their-own">
             <div class="feature-copy">
             <h3>Bots work on their own</h3>
-            <p>Turn on <strong>Bots work on their own</strong> in a trusted project and its code cards start by themselves. A specialist Bot makes the change in the card’s own worktree. Checker tests each requirement and sends gaps back for repair. You review the change and decide when to merge.</p>
+            <p>Turn on <strong>Bots work on their own</strong> in a trusted project and its code cards start by themselves. A specialist Bot makes the change in the card’s own worktree. Checker tests each requirement and sends gaps back for repair. You review the change and decide when to merge. On a vault card, choose <strong>Start</strong> yourself the first time, unless a routine you turned on or Decision picks it up.</p>
             <p>The preview also shows <strong>Prove and merge</strong>. With your permission, VIKI Agent runs your project’s checks before and after an automatic merge.</p>
             <a href="manual/docs/bots.html#kanban">Kanban</a> · <a href="manual/docs/bots.html#verifier-preview">Verifier preview</a>
             </div>
@@ -221,7 +221,7 @@
 
         <ul class="facts">
           <li><strong>Holds.</strong> Decision waits to start another chat on its own while a Decision chat is open or your Claude plan usage is at or above your threshold (80% by default). Saved checks you allow can still run. Quiet hours pause automatic saved checks, but a due task can still start a chat. <strong>Why now</strong> explains the delay. <strong>Stop all</strong> stops the chats and Bot runs VIKI started and holds new ones for one check interval.</li>
-          <li><strong>Kanban runs separately.</strong> While a window is open on the vault, Kanban can start up to two eligible cards at once using Claude Code. Cards without a project can start by default. Code cards need <strong>Bots work on their own</strong> in the trusted project. Pausing Decision leaves <a href="manual/docs/bots.html#kanban">Kanban</a> running.</li>
+          <li><strong>Kanban runs separately.</strong> While a window is open on the vault, Kanban can start up to two eligible cards at once using Claude Code. A card without a project waits for your first <strong>Start</strong>, or a run from a routine you turned on or from Decision. Code cards need <strong>Bots work on their own</strong> in the trusted project. Pausing Decision leaves <a href="manual/docs/bots.html#kanban">Kanban</a> running.</li>
           <li><strong>What it sends.</strong> Chats and runs VIKI starts send what they read to Claude Code’s provider, as your own chats do. With the optional Decision model on, TypeSafe receives titles and short excerpts by default, at the level you pick, and nothing under <strong>Never send</strong>. <a href="manual/docs/decision-engine.html#what-leaves-this-computer">What leaves this computer</a></li>
         </ul>
         <p class="small"><a href="manual/docs/decision-engine.html#examples-of-proactive-work">More examples and the controls each needs</a> · <a href="manual/docs/decision-engine.html#what-viki-may-do">Grants, limits and holds</a></p>

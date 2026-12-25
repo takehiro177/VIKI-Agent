@@ -4,17 +4,54 @@ from __future__ import annotations
 
 import io
 import re
+import time
 import zipfile
 import zlib
+from collections.abc import Iterator
+from typing import cast
 from xml.etree import ElementTree
 
 MAX_DOCUMENT = 10 * 1024 * 1024
 MAX_TEXT = 256 * 1024
 _MAX_EXPANDED = 8 * 1024 * 1024
+_MAX_DEPTH = 256
+_MAX_ELEMENTS = 500_000
+_MAX_PDF_TOKENS = 400_000
+_XML_CHUNK = 64 * 1024
+_PARSE_SECONDS = 5
+_CHECK_INTERVAL = 4096
 _SLIDE = re.compile(r"ppt/slides/slide([1-9][0-9]{0,5})\.xml")
 
 
+class _Budget:
+    """Count XML events or PDF tokens across every part of one document."""
+
+    def __init__(self) -> None:
+        self.deadline = time.monotonic() + _PARSE_SECONDS
+        self.count = 0
+
+    def advance(self) -> None:
+        self.count += 1
+        if self.count % _CHECK_INTERVAL == 0:
+            self.check_time()
+
+    def check_time(self) -> None:
+        if time.monotonic() > self.deadline:
+            raise ValueError
+
+
+def _xml_events(xml: bytes) -> Iterator[tuple[str, ElementTree.Element]]:
+    parser = ElementTree.XMLPullParser(events=("start", "end"))
+    for offset in range(0, len(xml), _XML_CHUNK):
+        parser.feed(xml[offset : offset + _XML_CHUNK])
+        # Only start and end events are enabled, so every event has an element.
+        yield from cast(Iterator[tuple[str, ElementTree.Element]], parser.read_events())
+    parser.close()
+
+
 def _office(data: bytes, suffix: str) -> str:
+    budget = _Budget()
+    elements = 0
     paragraphs: list[str] = []
     room = _MAX_EXPANDED
     with zipfile.ZipFile(io.BytesIO(data)) as archive:
@@ -45,16 +82,29 @@ def _office(data: bytes, suffix: str) -> str:
             # deleted text are not part of this preview.
             lines: list[str] = []
             runs: list[str] = []
-            for _, node in ElementTree.iterparse(io.BytesIO(xml), events=("end",)):
-                tag = node.tag.rsplit("}", 1)[-1]
+            stack: list[tuple[ElementTree.Element, str]] = []
+            for event, node in _xml_events(xml):
+                budget.advance()
+                if event == "start":
+                    elements += 1
+                    if elements > _MAX_ELEMENTS or len(stack) >= _MAX_DEPTH:
+                        raise ValueError
+                    stack.append((node, node.tag.rsplit("}", 1)[-1]))
+                    continue
+                _, tag = stack.pop()
+                if stack:
+                    stack[-1][0].remove(node)
                 if tag == "t" and node.text:
                     runs.append(node.text)
-                elif tag in {"br", "tab"}:
-                    runs.append("\n" if tag == "br" else "\t")
+                elif tag == "br":
+                    runs.append("\n")
+                elif tag == "tab" and stack and stack[-1][1] == "r":
+                    runs.append("\t")
                 elif tag == "p" and runs:
                     lines.append("".join(runs))
                     runs.clear()
                 node.clear()
+            budget.check_time()
             if lines:
                 paragraphs.append("\n".join(lines))
     return "\n\n".join(paragraphs)
@@ -77,11 +127,14 @@ def _unescape(match: re.Match[bytes]) -> bytes:
     return _SPECIAL.get(arg, arg)
 
 
-def _pdf_lines(stream: bytes) -> list[str]:
+def _pdf_lines(stream: bytes, budget: _Budget) -> list[str]:
     lines: list[str] = []
     runs: list[str] = []
     active = False
     for token in _OPERAND.finditer(stream):
+        budget.advance()
+        if budget.count > _MAX_PDF_TOKENS:
+            raise ValueError
         value = token[0]
         if value == b"BT":
             active = True
@@ -106,6 +159,7 @@ def _pdf_lines(stream: bytes) -> list[str]:
 
 
 def _pdf(data: bytes) -> str:
+    budget = _Budget()
     if not data.startswith(b"%PDF-") or b"/Encrypt" in data or b"%%EOF" not in data[-1024:]:
         raise ValueError
     room = _MAX_EXPANDED
@@ -135,7 +189,8 @@ def _pdf(data: bytes) -> str:
         if room < 0:
             raise ValueError
         if b"BT" in body:
-            lines.extend(_pdf_lines(body))
+            lines.extend(_pdf_lines(body, budget))
+        budget.check_time()
     raise ValueError
 
 

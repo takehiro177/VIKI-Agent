@@ -116,13 +116,32 @@ def test_untracked_deleted_and_submodule_entries_carry_no_time(tmp_path: Path) -
     assert looks[1].failures == ()
 
 
+@pytest.mark.parametrize("private", [".claude/settings.json", "backend/.env.example", ".npmrc"])
 @needs_git
-def test_a_private_path_a_truncated_status_or_an_outside_path_reads_unknown(
+def test_private_changes_do_not_count_toward_the_newest_change(
+    tmp_path: Path, private: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    root = _repo(tmp_path / "app")
+    _tracked(root, private, "src/main.py")
+    _age(root / private, 0)
+    newest = _age(root / "src/main.py", 3)
+    reader, _, _, [workspace_id] = _reader(tmp_path, root)
+
+    with caplog.at_level(logging.WARNING):
+        assert reader.read(NOW) == CodeLook((CodeFolder(workspace_id, "app", newest),))
+        (root / "src/main.py").write_text("one\n", encoding="utf-8")
+        _age(root / private, 3)
+        assert reader.read(NOW + CODE_LOOK_EVERY) == CodeLook(())
+    assert not [r for r in caplog.records if r.name == code_look.__name__]
+
+
+@needs_git
+def test_a_truncated_status_or_an_outside_path_reads_unknown(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    for cause in ("private", "truncated", "outside"):
+    for cause in ("truncated", "outside"):
         root = _repo(tmp_path / cause)
-        _tracked(root, "a.txt", "b.txt", ".npmrc" if cause == "private" else "c.txt")
+        _tracked(root, "a.txt", "b.txt", "c.txt")
         outside = tmp_path / f"{cause}-outside.txt"
         outside.write_text("out\n", encoding="utf-8")
         if cause == "outside":

@@ -205,9 +205,14 @@ class ClaudeTransport(Transport):
         return "\n".join(self._stderr)
 
     async def connect(self) -> None:
-        if self._child is not None:
+        if self._closing or self._child is not None:
             raise CLIConnectionError("a ClaudeTransport runs one process; make a new transport")
         self._child = await self._spawner(self._argv, self._cwd, self._env)
+        if self._closing:
+            # The last window closed while the spawner was awaiting the native process.
+            self.abort()
+            await self._reap(self._child)
+            raise CLIConnectionError("Claude closed during startup")
         self._stderr_task = asyncio.create_task(self._drain_stderr(self._child))
         self._ready = True
 
@@ -292,9 +297,9 @@ class ClaudeTransport(Transport):
     async def shutdown(self) -> None:
         """Ask claude to finish: close stdin, wait up to grace_s for it to exit while the reader
         keeps draining, then kill the tree. Returns once the EXIT frame is out (or never came)."""
+        self._closing = True
         if self._child is None:
             return
-        self._closing = True
         with suppress(TimeoutError):
             async with asyncio.timeout(self._grace_s):
                 await self.end_input()
@@ -315,10 +320,10 @@ class ClaudeTransport(Transport):
     async def close(self) -> None:
         """Close stdin, reap and release. Called by the SDK during disconnect (after shutdown()
         in a normal close, or on its own when a start fails); every await is bounded."""
+        self._closing = True
         child = self._child
         if child is None:
             return
-        self._closing = True
         self._ready = False
         try:
             with suppress(TimeoutError):
@@ -331,6 +336,7 @@ class ClaudeTransport(Transport):
     def abort(self) -> None:
         """Kill the tree and release the Job right now. Idempotent, so it is safe as the
         `finally` of a close that may itself have been cancelled."""
+        self._closing = True
         self._ready = False
         if self._child:
             self._child.kill_tree()

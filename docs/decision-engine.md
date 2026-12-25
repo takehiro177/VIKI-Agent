@@ -288,7 +288,7 @@ In that case it stays open so you or VIKI can still start it, and its button the
 Whichever you pick, VIKI also checks soon after you switch chats or notes, open the launcher or come
 back to the window.
 
-Under it, eleven switches, ten of them on by default, sit in three groups: **In your vault**,
+Under it, twelve switches, eleven of them on by default, sit in three groups: **In your vault**,
 **In the app** and **Improvements**. These switches also work with simple rules. Each one turns a
 group of items on or off:
 
@@ -302,6 +302,7 @@ group of items on or off:
 | **Routines** | Your routines, and [your Bots' routine runs](#bot-runs) waiting for your OK or your answer; the Bot runs VIKI starts or offers follow **Start Bots' work** instead |
 | **Self-improvement** | [Offers to improve VIKI and your vault](#self-improvement) |
 | **Kanban** | [Kanban cards](#kanban-cards) that need you or stopped moving |
+| **Decisions** | [Decisions](#decisions) that wait for your answer or are due a second look |
 | **Vault health** | [Stopped saves, deleted notes about to expire, a nearly full store for deleted notes and memories to review](#vault-chats-and-bridges) |
 | **Messaging** | [Messaging bridges](#vault-chats-and-bridges) that stopped |
 | **Pull requests** | Pull requests and checks of your worktrees' branches, read with your `gh`; off by default |
@@ -464,6 +465,29 @@ Each card item shows the card's title and **Open card**, which opens its note in
   could not read keeps its item as it was.
 
 See [Bots](bots.md#kanban) for the card format.
+
+### Decisions
+
+While **Decisions** is on in **What VIKI watches** (on by default), VIKI looks for decisions that
+need you. It reads the notes directly in your vault's
+[`decisions/` folder](using-the-app.md#keep-a-decision) whose front matter says `type: decision`,
+whatever the vault's policy. One **Question** covers them all:
+
+- **Waiting for your answer:** a note with `status: proposed` that has not changed for a day.
+- **Due a second look:** a note with `status: accepted` whose `revisit` date, such as `2027-03-01`,
+  has come.
+
+The item names up to three of these notes, and each name opens its note. **Go through it**, or
+**Go through them** for several, puts a message in a new chat's message box. It asks the chat to take
+the decisions one at a time, with its recommendation first, and to change a note only after you
+answer. A decision you keep gets its next date, or none. Nothing is sent until you send it.
+
+- **How loud it is:** the item stays in the list with no badge or nudge. VIKI's own rules decide
+  that, with or without the Decision model.
+- **When it closes:** once no decision needs you. If you close it first, with **Useful** or
+  **Not useful**, it returns when another decision comes up, or after 30 days if one still waits.
+- **Reading decisions:** VIKI reads a note again only after the note changes. It follows at most 512
+  notes, the most recently changed first.
 
 ### Bot runs
 
@@ -688,6 +712,7 @@ These kinds of item follow their own rules for what reaches the Decision model.
 
 - **Kanban cards:** with any tag on **Never send**, or `kanban/` as a folder there, card items stay
   out of every request and VIKI's own rules list them.
+- **Decisions:** VIKI's own rules list this item, and no request or [idea run](#ideas) mentions it.
 - **Bot runs:** a Bot's item sends only its kind to the Decision model. The seat, the routine and
   its cards stay on this computer.
 - **Vault, chats and bridges:** the items VIKI notices elsewhere in the app send only their kind to
@@ -704,7 +729,9 @@ These kinds of item follow their own rules for what reaches the Decision model.
     edited, never the chat's text.
   - **Held notes:** the message leaves out a note under a **Never send** folder. With every such
     note held back, no second look starts.
-  - **Tags:** a **Never send** tag is not judged for these notes.
+  - **Tags:** with a tag on **Never send**, VIKI reads each of these notes and leaves out one that
+    has the tag, in its properties or its text, or that it can't read. With no note left, no second
+    look starts.
   - **Vaults kept in Git:** the chat reads `git status` and `git diff`, which can show changes under
     a held folder.
 - **Project plans:** a project plan's items send only their kind to the Decision model, never the
@@ -777,7 +804,8 @@ The longer explanation of a line sits under **More about this**. The lines come 
 - **Prepared for your review:** nothing changes until you approve. **Prepare drafts**,
   **Look on my behalf**, **Take a second look at my work**, **Plan next steps for my projects**,
   **Suggest destinations for my inbox** and **Vault upkeep proposals** (with
-  **Daily limit: vault changes**).
+  **Daily limit: vault changes**). Plans for due tasks, projects, ideas and saved actions are asked
+  to follow the accepted decisions in the `decisions/` folder, or to say which one should change.
 - **Work that can make changes:** chats use your usual Claude Code permissions, Bot runs use their
   routine's settings, and saved checks are your own commands. **Start chats to do work**,
   **Start Bots' work** (with **Let seats hand work to each other** under it) and
@@ -831,10 +859,13 @@ none of its own while one is open, so one stays free for yours.
   your settings again. It waits if you turn off or pause **Proactive VIKI** or close the last
   app window.
 
-Decision uses **Start Bots' work** to start a Bot's tested routine.
-[Kanban](security.md#the-card-starter) can start cards separately.
-[Checker](security.md#the-checker-launcher) can check a card in review and send it back
-after a FAIL. In projects with **Bots work on their own** enabled, VIKI can also
+Under Decision, VIKI starts a Bot only through its own tested routine, under **Start Bots'
+work**. Outside Decision, the [card starter](security.md#the-card-starter) can run two cards at
+once, and the [Checker launcher](security.md#the-checker-launcher) starts the Checker on a card
+set to review and the card's Bot after a FAIL. A vault card waits for your first **Start**,
+even if a chat or a Bot wrote it. A run from a routine you turned on, or from Decision, counts
+as that Start. Ops, checks and fixes need that approval too, unless the card already has a
+project worktree to use. In projects with **Bots work on their own** enabled, VIKI can also
 [push the checked commit and open a draft pull request](security.md#pull-request-writes-from-the-window).
 You decide when to merge.
 
@@ -915,13 +946,17 @@ of these hold:
 - that seat has exactly one enabled routine set to **Only when a card is waiting**, tested at its
   current version.
 
-Then **Allowed** starts one run per counted card, the oldest change first, up to **Tasks at once
-per Bot** and the day's limit; **Ask first**'s **Start** starts one run per waiting `todo` card of
-the seat, up to the same two limits.
+**Allowed** needs no earlier **Start** on Kanban. Its run counts as the card's first
+**Start**. VIKI starts one run per counted card, the oldest change first, up to **Tasks
+at once per Bot** and the day's limit.
+
+With **Ask first**, choosing **Start** in Decision can run the seat's waiting `todo` cards
+once, up to the same limits. That run counts as each card's first **Start** too.
 
 - **Your cards:** a card counts as yours when it last changed outside every routine run and every
-  chat VIKI started. A card written during one gets **Start** instead, unless
-  **Let seats hand work to each other** is on (off by default).
+  chat VIKI started. A card written during one can get a **Start** offer. **Let seats hand
+  work to each other** lets VIKI include such cards in automatic runs.
+  That setting starts off.
 - **After a run:** VIKI starts the seat again once every run it started together has ended, and only
   when one of its cards that is not `todo` changed during those runs, or when you add or change one
   of its `todo` cards.
@@ -1357,7 +1392,8 @@ VIKI also looks for ways to keep what you learned and to improve itself. It rais
 - a suggestion to run a retro once several items are marked Not useful;
 - better wording for one of Decision's own questions;
 - three kinds of vault upkeep: linking two notes, marking an older note as replaced by a newer one,
-  and archiving a project's ticked tasks.
+  and archiving a project's ticked tasks. A replaced decision note is left to
+  [`/decide`](using-the-app.md#keep-a-decision), which marks it once you accept the new one.
 
 ### Drafts and skill suggestions
 
