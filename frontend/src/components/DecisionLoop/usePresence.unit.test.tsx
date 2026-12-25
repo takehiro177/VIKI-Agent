@@ -1,7 +1,7 @@
 /**
  * usePresence: posts the exact `PresenceBody` on change (debounced 1 s) and every 15 s while
- * visible, holds `typing` for 3 s after a document `input` event, posts nothing while hidden
- * (one post right away on becoming visible), keeps at most one request in flight, and swallows
+ * visible, holds `typing` for 3 s after a document `input` event, posts on hiding and showing
+ * but skips scheduled posts while hidden, keeps at most one request in flight, and swallows
  * failures quietly.
  */
 import { act, cleanup, renderHook } from "@testing-library/react";
@@ -179,21 +179,28 @@ test("posts again on the 15 s heartbeat while visible, even with no change", asy
 
 // ---- hidden then visible ---------------------------------------------------------------------
 
-test("posts nothing while hidden, then once right away on becoming visible", async () => {
+test("hiding reports the latest window as unfocused and idle immediately, then waits for visibility", async () => {
   const { api, calls } = fakeApi();
-  renderHook(() => usePresence(api, options()));
+  const { rerender } = renderHook((props: UsePresenceOptions) => usePresence(api, props), {
+    initialProps: options(),
+  });
   await advance(1000);
-  expect(calls.length).toBe(1);
+  expect(calls.at(-1)?.focused).toBe(true);
 
+  typeSomewhere();
+  rerender(options({ chatTitle: "Latest" }));
   setHidden(true);
-  await advance(15_000); // a full heartbeat interval, skipped while hidden
-  expect(calls.length).toBe(1);
+  expect(calls).toHaveLength(2);
+  expect(calls.at(-1)).toMatchObject({ focused: false, typing: false, chat_title: "Latest" });
+  rerender(options({ focused: false }));
+  await advance(15_000);
+  expect(calls).toHaveLength(2);
 
   setHidden(false);
-  expect(calls.length).toBe(2); // immediate; no timer advance needed
+  expect(calls).toHaveLength(3);
 
   await advance(15_000);
-  expect(calls.length).toBe(3); // the heartbeat resumes on its own schedule
+  expect(calls).toHaveLength(4);
 });
 
 // ---- the typing window -----------------------------------------------------------------------

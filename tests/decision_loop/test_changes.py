@@ -615,6 +615,46 @@ def test_making_room_deletes_a_closed_row_that_does_not_read_back(
     assert record.proposal_id in ids_in(store) and len(ids_in(store)) == MAX_CHANGES
 
 
+def test_forget_gone_removes_only_readable_open_changes_missing_a_source(
+    changes: ChangeProposals, store: SessionStore
+) -> None:
+    renamed = filed(changes, n=1, kind="note_superseded", when=EARLIER)
+    filed(changes, n=2, kind="note_link", when=EARLIER)
+    tasks = filed(changes, n=3, kind="tasks_ticked")
+    approved = approve(changes, filed(changes, n=4), later(1))
+    rejected = reject(changes, filed(changes, n=5), None, later(2))
+    [unreadable] = insert(store, 6, body=b"unreadable")
+    pair = filed(changes, n=7, kind="note_link", other=NEWER)
+    theirs = filed(changes, OTHER)
+    today = filed(changes, n=8, kind="note_link")  # its second note is gone, but it counts today
+    # The older note has been renamed and the link's second note is gone. The tasks
+    # archive can be created when needed, so only the tasks file itself must exist.
+    notes = frozenset({OLDER.lower(), NEWER, NOTE, TASKS})
+    before = changes.today(DAY)
+    assert changes.forget_gone(SCOPE, notes, DAY, NOW) == 2
+    assert changes.forget_gone(SCOPE, notes, DAY, NOW) == 0
+    assert changes.today(DAY) == before
+    assert ids_in(store) == {
+        today.proposal_id,
+        pair.proposal_id,
+        tasks.proposal_id,
+        approved.proposal_id,
+        rejected.proposal_id,
+        unreadable,
+    }
+    assert ids_in(store, OTHER) == {theirs.proposal_id}
+    refused("unknown_item", approve, changes, renamed, later(3))
+    assert filed(changes, n=1, kind="note_superseded").item_key == renamed.item_key
+
+
+def test_forget_gone_frees_a_full_scope(changes: ChangeProposals, store: SessionStore) -> None:
+    insert(store, *range(1, MAX_CHANGES + 1), at=EARLIER)
+    assert not changes.held(SCOPE, DAY).room
+    assert changes.forget_gone(SCOPE, frozenset(), DAY, NOW) == MAX_CHANGES
+    assert changes.held(SCOPE, DAY).room
+    assert filed(changes).state == "open"
+
+
 # ---- held targets ------------------------------------------------------------------------------
 
 

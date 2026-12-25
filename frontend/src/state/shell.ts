@@ -28,8 +28,9 @@
  *   prevent a duplicate GET nobody can observe.
  * - Appearance is *not* applied here: App owns that effect, because the Appearance
  *   page's live preview must be able to override the committed values.
- * - Nothing is logged or cached, and nothing is retried except `patch`'s one resend after a
- *   conflict that moved only `layout.panes` (see `ShellStore.patch`).
+ * - Settings writes share one revision and run in call order, even after a failure. A stale
+ *   revision updates the store from the server's document and permits one retry when the
+ *   written keys are unchanged. Nothing else is retried, logged or cached.
  */
 import {
   type Capabilities,
@@ -70,14 +71,13 @@ export interface ShellStore {
   refreshSettings(): Promise<void>;
   refreshWorkspaces(): Promise<void>;
   /**
-   * PATCH with the snapshot's revision and a fresh `command_id`; commits the result. A 409
-   * `stale_revision` whose document's effective values differ from the snapshot's only in
-   * `layout.panes` is sent once more, with a fresh `command_id`, on that document's revision,
-   * unless `changes` write `layout.panes` themselves; that resend commits or rejects as the first
-   * attempt would, and is never resent. Every other 409 `stale_revision` rejects with the
-   * `ShellApiError` — its `current` is NOT committed, because the caller's review panel decides
-   * what the user keeps — and everything else, including a `read_only` refusal, rejects with
-   * nothing committed.
+   * PATCH on the revision held when this write reaches the front of the queue. Each request
+   * has a fresh `command_id`. A 409 `stale_revision` adopts the server's current document if
+   * supplied. Retry once on that revision only if both documents agree on every written key's
+   * effective value. A remote edit to a queued key also raises a conflict before that
+   * write can use the newer revision. Other failures, including
+   * `read_only`, leave the store alone. A successful PATCH commits before the next write.
+   * For `chat.*` the caller also waits for a capabilities refresh outside the queue.
    */
   patch(changes: Record<string, unknown>): Promise<SettingsPatchResult>;
   /** Commit a document the caller already holds (the 409 panel's "Load the current values and
@@ -96,33 +96,20 @@ function errorCode(error: unknown): string {
   return error instanceof ShellApiError ? error.code : "unavailable";
 }
 
-/** Where the primary window saves its pane layout (`usePanes`). */
-const LAYOUT_PANES = "layout.panes";
-
-/**
- * For `patch`: the server's document when a 409 `stale_revision` moved nothing but
- * `layout.panes`. The error carries that document, `changes` leave `layout.panes` alone, and
- * every other effective value equals the one `base` (the document the request was built on)
- * showed: the same keys, values equal as JSON. Else null, and the conflict is the caller's.
- */
-function rebaseOnto(
-  error: unknown,
-  base: SettingsView | null,
+function writtenKeysUnchanged(
+  base: SettingsView,
+  current: SettingsView,
   changes: Record<string, unknown>,
-): SettingsView | null {
-  if (!(error instanceof ShellApiError) || error.status !== 409 || error.code !== "stale_revision")
-    return null;
-  const current = error.current;
-  if (current === null || base === null || Object.hasOwn(changes, LAYOUT_PANES)) return null;
-  const keys = Object.keys(base.effective).filter((key) => key !== LAYOUT_PANES);
-  const same =
-    keys.length === Object.keys(current.effective).filter((key) => key !== LAYOUT_PANES).length &&
-    keys.every(
-      (key) =>
-        Object.hasOwn(current.effective, key) &&
-        JSON.stringify(current.effective[key]) === JSON.stringify(base.effective[key]),
+  localWrites?: ReadonlyMap<string, SettingsView>,
+): boolean {
+  return Object.keys(changes).every((key) => {
+    const saved = localWrites?.get(key);
+    const expected = (saved && saved.revision > base.revision ? saved : base).effective;
+    return (
+      Object.hasOwn(expected, key) === Object.hasOwn(current.effective, key) &&
+      JSON.stringify(expected[key]) === JSON.stringify(current.effective[key])
     );
-  return same ? current : null;
+  });
 }
 
 /** The three vault surfaces (tiles, Needs you, git chip) draw unless the app KNOWS it runs in the
@@ -213,7 +200,7 @@ export function createShellStore(api: ShellApi | null, appStore: AppStore): Shel
     return read(
       "settings",
       (client) => client.settings(),
-      (value) => commit({ settings: value, ...statusPatch("settings", "ready", "") }),
+      (value) => adoptSettings(value, true),
     );
   }
 
@@ -235,11 +222,52 @@ export function createShellStore(api: ShellApi | null, appStore: AppStore): Shel
     return Promise.all(kinds.map(refreshOf)).then(() => undefined);
   }
 
-  function adoptSettings(view: SettingsView): void {
-    // The caller's document is the newest settings truth, so a GET already in flight must not
-    // land on top of it: the same generation rule, claimed by this commit.
+  function adoptSettings(view: SettingsView, fromRead = false): void {
+    if (snapshot.settings && view.revision < snapshot.settings.revision) {
+      if (fromRead) commit(statusPatch("settings", "ready", ""));
+      return;
+    }
+    // A GET already in flight must not land on top of the accepted document.
     generations.settings += 1;
     commit({ settings: view, ...statusPatch("settings", "ready", "") });
+  }
+
+  let patchTail: Promise<void> | null = null;
+  // Until the queue empties, remember which values our own successful writes
+  // can account for. A GET can report a PATCH before its reply arrives.
+  const localWrites = new Map<string, SettingsView>();
+
+  async function writeSettings(
+    client: ShellApi,
+    changes: Record<string, unknown>,
+    base: SettingsView | null,
+    allowRetry = true,
+  ): Promise<SettingsPatchResult> {
+    let result: SettingsPatchResult;
+    try {
+      result = await client.patchSettings(crypto.randomUUID(), base?.revision ?? 0, changes);
+    } catch (error) {
+      if (
+        !(error instanceof ShellApiError) ||
+        error.status !== 409 ||
+        error.code !== "stale_revision" ||
+        error.current === null
+      )
+        throw error;
+      adoptSettings(error.current);
+      const current = snapshot.settings;
+      if (
+        !allowRetry ||
+        base === null ||
+        current === null ||
+        !writtenKeysUnchanged(base, error.current, changes) ||
+        (current !== error.current && !writtenKeysUnchanged(base, current, changes))
+      )
+        throw error;
+      return writeSettings(client, changes, current, false);
+    }
+    adoptSettings(result);
+    return result;
   }
 
   let started = false;
@@ -260,19 +288,34 @@ export function createShellStore(api: ShellApi | null, appStore: AppStore): Shel
     refreshWorkspaces,
     async patch(changes) {
       if (api === null) throw new ShellApiError(0, "unavailable");
-      const base = snapshot.settings;
+      // Start an idle write immediately, including a rail resize just before unmount.
+      const previous = patchTail;
+      const { promise, resolve } = Promise.withResolvers<void>();
+      patchTail = promise;
       let result: SettingsPatchResult;
       try {
-        result = await api.patchSettings(crypto.randomUUID(), base?.revision ?? 0, changes);
-      } catch (error) {
-        // The primary window's layout saves move the one revision every write is checked
-        // against. When that is all that moved, the same changes go once more on the server's
-        // revision; every other conflict, and a failed resend, reaches the caller unchanged.
-        const current = rebaseOnto(error, base, changes);
-        if (current === null) throw error;
-        result = await api.patchSettings(crypto.randomUUID(), current.revision, changes);
+        if (previous) {
+          const base = snapshot.settings;
+          await previous;
+          const current = snapshot.settings;
+          // A queued map, such as the colours of every Bot, must not overwrite
+          // another window's edits just because an unrelated write went first.
+          if (current && (!base || !writtenKeysUnchanged(base, current, changes, localWrites))) {
+            throw new ShellApiError(409, "stale_revision", {
+              current,
+              currentRevision: current.revision,
+            });
+          }
+        }
+        result = await writeSettings(api, changes, snapshot.settings);
+        for (const key of Object.keys(changes)) localWrites.set(key, result);
+      } finally {
+        if (patchTail === promise) {
+          patchTail = null;
+          localWrites.clear();
+        }
+        resolve();
       }
-      adoptSettings(result);
       // The session defaults are recomputed server-side from `chat.*`, so what the next session
       // would start with has changed; cheap to re-read and harmless when nothing moved.
       if (Object.keys(changes).some((key) => key.startsWith("chat.")))

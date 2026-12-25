@@ -556,7 +556,7 @@ def _question_tune(
     if name is None:
         return None
     current = playbook.questions_for("question_tune", wording)[name]
-    wording_json = contracts.canonical_json(current)
+    wording_json = playbook.wording_json(current)
     anchor = _anchor(since, learn_since)
     title = "Decision's questions"
     return contracts.Candidate(

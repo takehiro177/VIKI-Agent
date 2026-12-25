@@ -3428,7 +3428,9 @@ def create_app(
     )
     routes.extend(
         session_metadata_routes(
-            SessionMetadataService(manager.app_state.store, scope),
+            SessionMetadataService(
+                manager.app_state.store, scope, transcript_exists=catalog.has_transcript_for_cleanup
+            ),
             authorized=authorized,
             origins=origins,
             workers=metadata_workers,
@@ -4224,6 +4226,7 @@ def create_app(
             read_decision_settings,
             wall=loop_clock.wall,
             roots=look_root,
+            reader=reader,
         )
         vault_look = (
             VaultLookReader(

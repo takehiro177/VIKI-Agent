@@ -25,6 +25,7 @@ from viki_agent.drivers.base import (
 from viki_agent.drivers.codex import driver as codex_driver
 from viki_agent.drivers.codex.driver import CodexDriver, history_events
 from viki_agent.drivers.codex.transport import (
+    CHUNK,
     MIN_VERSION,
     CodexRPC,
     CodexRPCError,
@@ -1964,6 +1965,36 @@ async def test_codex_rpc_bad_line_retires_process_without_frame_in_error(
     child = spawner.children[0]
     assert child.released
     assert child.process.stdout.at_eof() and child.process.stderr.at_eof()
+
+
+# The smaller frame arrives in one chunk with its newline, the larger one over several chunks.
+@pytest.mark.parametrize("size", [8 * 1024, 4 * CHUNK])
+@pytest.mark.parametrize("larger", [False, True], ids=["default", "larger"])
+async def test_codex_rpc_frame_limit_is_per_instance_and_bounds_only_reads(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, size: int, larger: bool
+) -> None:
+    monkeypatch.setattr("viki_agent.drivers.codex.transport.MAX_FRAME", size // 2)
+    script = [*_hello(tmp_path), _call(2, "account/read"), _reply(2, {"text": "x" * size})]
+    _spawn(monkeypatch, script, tmp_path)
+    rpc = CodexRPC(
+        tmp_path / "codex.exe",
+        tmp_path / "data",
+        home=tmp_path / "data" / "codex",
+        frame_limit=2 * size if larger else None,
+    )
+    await rpc.open()
+    try:
+        if not larger:
+            with pytest.raises(CodexRPCError) as raised:
+                await rpc.call("account/read")
+            assert raised.value.reason == "protocol"
+            return
+        assert await rpc.call("account/read") == {"text": "x" * size}
+        with pytest.raises(CodexRPCError) as raised:
+            await rpc.call("account/read", {"text": "x" * size})
+        assert raised.value.reason == "protocol" and rpc.active  # Refused before it was sent.
+    finally:
+        await rpc.close()
 
 
 @pytest.mark.parametrize("value", ['["example", "--done"]', '"example"'])

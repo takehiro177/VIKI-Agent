@@ -1,7 +1,7 @@
 """Wording proposals for Decision's yes/no questions, sealed in the app's own store.
 
 The user may propose a new wording for one of `playbook.TUNABLE`'s questions. `create` takes
-only a wording `playbook.check_question` accepts and seals its canonical JSON into
+only a wording `playbook.check_question` accepts and seals its JSON into
 `decision_proposals` under a context that names the row's scope and id, so a body copied into
 another row does not open; `proposed_sha256` holds that JSON's hash. No column says what state a
 proposal is in: each read derives it from the scope's rows (`_states`):
@@ -51,6 +51,8 @@ from viki_agent.decision_loop.contracts import DecisionLoopError, canonical_json
 from viki_agent.storage import SessionStore, StateError
 
 MAX_PROPOSALS = 50  # rows per scope
+_LEGACY_ASCII_LIMIT = 3_000
+_BODY_BYTES = 8192  # decision_proposals.body includes the protection envelope.
 MAX_REASON_CHARS = 200  # UTF-16 code units, the length a browser measures
 ACTIONS = ("approve", "reject")
 
@@ -132,10 +134,12 @@ class QuestionProposals:
             checked = playbook.check_question(name, question)
         except ValueError:
             raise DecisionLoopError("invalid_request") from None
-        text = canonical_json(checked)
-        proposed_sha256 = sha256_hex(text)
+        plain = _question_bytes(checked)
+        proposed_sha256 = hashlib.sha256(plain).hexdigest()
         proposal_id = str(uuid.uuid4())
-        body = _seal(_context(scope, proposal_id), text.encode("ascii"))
+        body = _seal(_context(scope, proposal_id), plain)
+        if not 2 <= len(body) <= _BODY_BYTES:
+            raise DecisionLoopError("invalid_request")
         stamped = self._stamp(now)
         with self._transaction(write=True) as connection:
             rows = _read(connection, scope)
@@ -422,6 +426,20 @@ def _record(
         reason=row.reason,
         question=question,
     )
+
+
+def _question_bytes(checked: Mapping[str, object]) -> bytes:
+    """Keep the same bytes and revision for every previously supported question.
+
+    Longer Unicode questions can fill the column with escapes. The reader already
+    accepts JSON bytes in UTF-8 or UTF-16. Use the shorter encoding, with an explicit
+    little-endian BOM for UTF-16 so all platforms store identical bytes.
+    """
+    legacy = canonical_json(checked)
+    if len(legacy) <= _LEGACY_ASCII_LIMIT:
+        return legacy.encode("ascii")
+    text = playbook.wording_json(checked)
+    return min(text.encode("utf-8"), b"\xff\xfe" + text.encode("utf-16-le"), key=len)
 
 
 def _question(scope: str, row: _Row) -> dict[str, object] | None:

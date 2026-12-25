@@ -964,3 +964,130 @@ test("adopts a v5 setting as it adopts any other", () => {
   expect(result.current.layout).toEqual(mixed);
   expect(result.current.restored).toBe(1);
 });
+
+test("pagehide sends the most recent layout before the debounce, once, and preserves pending on failure", async () => {
+  const { save, calls, next } = fakeSave();
+  const { result, unmount } = renderHook(() => usePanes(baseOptions({ save })));
+  act(() => result.current.update((l) => openTab(l, TAB_1)));
+  await advance(500);
+  act(() => result.current.update((l) => openTab(l, TAB_2)));
+  window.dispatchEvent(new Event("pagehide"));
+  expect(calls).toEqual([serializeLayout(result.current.layout, { terminals: false })]);
+  window.dispatchEvent(new Event("pagehide"));
+  await advance(1500);
+  expect(calls).toHaveLength(1);
+  next().reject(new Error("offline"));
+  await settle();
+  expect(window.sessionStorage.getItem(PANES_PENDING_KEY)).toBe("1");
+  unmount();
+  window.dispatchEvent(new Event("pagehide"));
+  expect(calls).toHaveLength(1);
+});
+
+test("hidden flushes a dirty layout once even when immediately followed by pagehide", async () => {
+  const { save, calls, next } = fakeSave();
+  const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+  try {
+    const { result } = renderHook(() => usePanes(baseOptions({ save })));
+    act(() => result.current.update((l) => openTab(l, TAB_1)));
+    document.dispatchEvent(new Event("visibilitychange"));
+    expect(calls).toHaveLength(0);
+    visibility.mockReturnValue("hidden");
+    document.dispatchEvent(new Event("visibilitychange"));
+    expect(calls).toHaveLength(1);
+    window.dispatchEvent(new Event("pagehide"));
+    next().resolve(undefined);
+    await advance(1500);
+    expect(calls).toHaveLength(1);
+    expect(window.sessionStorage.getItem(PANES_PENDING_KEY)).toBeNull();
+  } finally {
+    visibility.mockRestore();
+  }
+});
+
+test.each([{ handoff: true }, { enabled: false }])(
+  "pagehide respects save ownership %o",
+  async (options) => {
+    const { save, calls } = fakeSave();
+    const { result } = renderHook(() => usePanes(baseOptions({ save, ...options })));
+    act(() => result.current.update((l) => openTab(l, TAB_1)));
+    window.dispatchEvent(new Event("pagehide"));
+    await advance(1200);
+    expect(calls).toHaveLength(0);
+  },
+);
+
+test("an earlier reply cannot clear the change flushed on pagehide", async () => {
+  const { save, calls, next } = fakeSave();
+  const { result } = renderHook(() => usePanes(baseOptions({ save })));
+  act(() => result.current.update((l) => openTab(l, TAB_1)));
+  await advance(1000);
+  expect(calls).toHaveLength(1);
+  act(() => result.current.update((l) => openTab(l, TAB_2)));
+  window.dispatchEvent(new Event("pagehide"));
+  expect(calls).toHaveLength(2);
+  expect(calls[1]).toContain(TAB_2);
+  next().resolve(undefined);
+  await settle();
+  expect(window.sessionStorage.getItem(PANES_PENDING_KEY)).toBe("1");
+  next().resolve(undefined);
+  await advance(1200);
+  expect(window.sessionStorage.getItem(PANES_PENDING_KEY)).toBeNull();
+  expect(calls).toHaveLength(2);
+});
+
+test("an unmounted layout cannot be saved by a later pagehide", async () => {
+  const { save, calls } = fakeSave();
+  const { result, unmount } = renderHook(() => usePanes(baseOptions({ save })));
+  act(() => result.current.update((l) => openTab(l, TAB_1)));
+  unmount();
+  window.dispatchEvent(new Event("pagehide"));
+  await advance(1200);
+  expect(calls).toEqual([]);
+  expect(window.sessionStorage.getItem(PANES_PENDING_KEY)).toBe("1");
+});
+
+test.each(["hidden", "timer"])(
+  "a pin reversed during its save persists on %s even when the setting still looks unpinned",
+  async (trigger) => {
+    const { save, calls, next } = fakeSave();
+    const initial = serializeLayout(openTab(singlePane(), TAB_1));
+    const settings = settingsView({ [LAYOUT_SETTING]: initial });
+    const { result } = renderHook(() => usePanes(baseOptions({ settings, save })));
+    act(() => result.current.update((l) => pinTab(l, TAB_1, true)));
+    await advance(1000);
+    expect(parseLayout(calls[0])?.pinned).toEqual([TAB_1]);
+    act(() => result.current.update((l) => pinTab(l, TAB_1, false)));
+    if (trigger === "hidden") {
+      const state = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+      try {
+        document.dispatchEvent(new Event("visibilitychange"));
+      } finally {
+        state.mockRestore();
+      }
+    } else await advance(1000);
+    expect(calls).toHaveLength(2);
+    expect(parseLayout(calls[1])?.pinned).toEqual([]);
+    next().resolve(undefined);
+    await settle();
+    expect(window.sessionStorage.getItem(PANES_PENDING_KEY)).toBe("1");
+    next().resolve(undefined);
+    await settle();
+    expect(window.sessionStorage.getItem(PANES_PENDING_KEY)).toBeNull();
+  },
+);
+
+test("a failed refresh after hiding keeps the layout pending", async () => {
+  const { save, calls, next } = fakeSave();
+  const refresh = vi.fn(async () => {
+    throw new Error("offline");
+  });
+  const { result } = renderHook(() => usePanes(baseOptions({ save, refresh })));
+  act(() => result.current.update((l) => openTab(l, TAB_1)));
+  window.dispatchEvent(new Event("pagehide"));
+  next().reject(new ShellApiError(409, "stale_revision"));
+  await advance(1500);
+  expect(refresh).toHaveBeenCalledTimes(1);
+  expect(calls).toHaveLength(1);
+  expect(window.sessionStorage.getItem(PANES_PENDING_KEY)).toBe("1");
+});

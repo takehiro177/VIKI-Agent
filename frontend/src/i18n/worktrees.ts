@@ -119,7 +119,7 @@ export const catalog = defineCatalog({
     "worktrees.outside.progress": "Removing {done} of {total}…",
     "worktrees.outside.confirm.title": "Remove {count} worktrees?",
     "worktrees.outside.confirm.merged":
-      "{count} proven merged: folders and local branches are deleted.",
+      "{count} proven merged: folders are removed and VIKI Agent tries to delete the local branches.",
     "worktrees.outside.confirm.archived":
       "{count} not proven merged: archived for 30 days, branches stay.",
     "worktrees.outside.confirm.pr_open": "{count} with an open pull request: kept.",

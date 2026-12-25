@@ -50,7 +50,7 @@ from viki_agent.decision_loop.contracts import (
 from viki_agent.decision_loop.cycle import ShadowSummary, TrialSummary, encode_answers
 from viki_agent.decision_loop.missions import _day
 from viki_agent.decision_loop.proposals import MAX_PROPOSALS
-from viki_agent.decision_loop.state import MUTED_OR_WRONG, RECENT, RECENT_FEEDBACK
+from viki_agent.decision_loop.state import MUTED_OR_WRONG, RECENT, RECENT_FEEDBACK, History
 from viki_agent.decision_loop.stats import (
     COUNT_WINDOW_DAYS,
     MAX_DRAFT_ROWS,
@@ -1007,6 +1007,16 @@ def _answered(feedback: str) -> dict[str, Any]:
     }
 
 
+def test_draft_rows_skip_a_bad_creation_time(stats: DecisionLoopStats, store: SessionStore) -> None:
+    _draft_item(store, "readable")
+    broken = _draft_item(store, "unreadable")
+    with store._connection(write=True) as connection:
+        connection.execute(
+            "UPDATE decision_items SET created_at=? WHERE item_key=?", ("x" * 24, broken)
+        )
+    assert stats.draft_rows(SCOPE, NOW) == [LookRow("context_handoff", "open", "", NOW)]
+
+
 def test_draft_rows_read_used_turned_down_and_closed_unused(
     stats: DecisionLoopStats, store: SessionStore
 ) -> None:
@@ -1378,6 +1388,35 @@ def test_trial_rows_order_newest_first_and_cap_at_max_learn_rows(
     _seed(store, rows)
     newest = [row["episode_id"] for row in rows]
     assert [row.episode_id for row in stats.trial_rows(SCOPE, since=None)] == newest[:-1]
+
+
+def test_item_history_counts_only_this_items_decisions(
+    stats: DecisionLoopStats, store: SessionStore
+) -> None:
+    key = _sha256("own")
+    _seed(
+        store,
+        [
+            _row(item_key=key, created_at=stamp(NOW - timedelta(days=45))),
+            *[
+                _row(item_key=key, level="badge", **_answered(label))
+                for label in ("useful", "later", "mute", "wrong", "wrong")
+            ],
+            *[
+                _row(item_key=key, level="silent", **_answered(label))
+                for label in ("missed", "right_to_hold")
+            ],
+            _row(item_key=key, level="silent"),
+            _report_row(item_key=key),
+            _row(item_key=key, scope=OTHER),
+            _row(item_key=_sha256("different")),
+        ],
+    )
+    assert stats.item_history(SCOPE, key) == History(
+        counts={"shown": 6, **dict.fromkeys(_ZERO_FEEDBACK, 1), "wrong": 2}
+    )
+    assert stats.item_history(OTHER, key) == History(counts={"shown": 1})
+    assert stats.item_history(SCOPE, _sha256("missing")) == History()
 
 
 # ---- owner_rows ---------------------------------------------------------------------------

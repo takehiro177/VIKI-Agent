@@ -81,6 +81,9 @@ export function DataRow({
   currentApi.current = api;
   const confirming = confirmingApi === api;
   const decisionCount = summary ? summary.decisions.decisions + summary.decisions.reports : 0;
+  const anything =
+    summary &&
+    decisionCount + summary.suggestions.open + summary.suggestions.closed + summary.calls.count > 0;
 
   useEffect(() => {
     mounted.current = true;
@@ -233,7 +236,8 @@ export function DataRow({
                 note={tf("decision_page.data.kind.decisions.count", summary.decisions)}
                 meters={[
                   {
-                    value: summary.decisions.decisions + summary.decisions.reports,
+                    id: "decisions",
+                    value: decisionCount,
                     max: summary.decisions.max,
                     label: t("decision_page.data.kind.decisions.name"),
                   },
@@ -261,6 +265,7 @@ export function DataRow({
                 note={tf("decision_page.data.kind.suggestions.count", summary.suggestions)}
                 meters={[
                   {
+                    id: "suggestions",
                     value: summary.suggestions.open,
                     max: summary.suggestions.max_open,
                     label: t("decision_page.data.kind.suggestions.name"),
@@ -286,6 +291,7 @@ export function DataRow({
                 note={tf("decision_page.data.kind.calls.count", { n: summary.calls.count })}
                 meters={[
                   {
+                    id: "calls",
                     value: summary.calls.count,
                     max: summary.calls.max,
                     label: t("decision_page.data.kind.calls.name"),
@@ -323,19 +329,19 @@ export function DataRow({
                 note={`${tf("decision_page.data.kind.proposals.count", summary.proposals)} ${t("decision_page.data.kind.proposals.kept")}`}
                 meters={[
                   {
+                    id: "wordings",
                     value: summary.proposals.wordings,
                     max: summary.proposals.max_wordings,
-                    label: tf("decision_page.data.kind.proposals.count", {
-                      wordings: summary.proposals.wordings,
-                      changes: 0,
+                    label: tf("decision_page.data.proposals.meter.wordings", {
+                      n: summary.proposals.wordings,
                     }),
                   },
                   {
+                    id: "changes",
                     value: summary.proposals.changes,
                     max: summary.proposals.max_changes,
-                    label: tf("decision_page.data.kind.proposals.count", {
-                      wordings: 0,
-                      changes: summary.proposals.changes,
+                    label: tf("decision_page.data.proposals.meter.changes", {
+                      n: summary.proposals.changes,
                     }),
                   },
                 ]}
@@ -419,7 +425,7 @@ export function DataRow({
             <button
               type="button"
               className="btn alt sm"
-              disabled={!writable || decisionCount === 0}
+              disabled={!writable || !anything}
               onClick={() => {
                 setConfirmingApi(api);
                 setDeleteError(null);

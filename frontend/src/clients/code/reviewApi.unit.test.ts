@@ -352,3 +352,17 @@ test("review treats absent counts and dates as null and rejects bad ones", async
     );
   }
 });
+
+test("commit accepts a large list of changed paths up to 128 KiB", async () => {
+  const row = { outcome: "committed", head_oid: OID, hook_changed: [""], unexpected: [] };
+  const payload = (bytes: number) => ({
+    ...row,
+    hook_changed: ["a".repeat(bytes - JSON.stringify(row).length)],
+  });
+  const limit = 128 * 1024;
+  const answer = payload(limit);
+  expect(await createReviewApi("t", reply(answer)).commit(W, commitBody)).toEqual(answer);
+  expect(await code(createReviewApi("t", reply(payload(limit + 1))).commit(W, commitBody))).toBe(
+    "unavailable",
+  );
+});

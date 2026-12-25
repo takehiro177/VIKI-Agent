@@ -405,7 +405,7 @@ describe("Clean up and Remove from list", () => {
     expect(done).not.toHaveBeenCalled();
     expect(dialog().getAttribute("aria-label")).toBe("Clean up fix-login?");
     expect(dialog().textContent).toContain(
-      "This deletes the worktree's folder, including git-ignored files such as .env and build output. When its work is proven merged, its local branch viki/fix-login is deleted too; otherwise its work is archived and the branch stays.",
+      "This deletes the worktree's folder, including git-ignored files such as .env and build output. If its work is proven merged, VIKI Agent tries to delete the local branch viki/fix-login. Otherwise, it archives the work and keeps the branch.",
     );
     expect(document.activeElement).toBe(within(dialog()).getByRole("button", { name: "Cancel" }));
     inDialog("Cancel");

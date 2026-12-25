@@ -177,24 +177,30 @@ test("the switch reflects a saved decision.learning value of false", () => {
   );
 });
 
-test("a failed save shows Couldn't save that change.", async () => {
-  const patch = vi.fn().mockRejectedValue(new Error("nope"));
-  render(
-    <LearningRow
-      page={basePage()}
-      values={{}}
-      writable={true}
-      patch={patch}
-      api={createFakeDecisionLoopApi()}
-      onRefresh={vi.fn()}
-    />,
-  );
-  open("Learning");
-  fireEvent.click(screen.getByRole("switch", { name: "Learning" }));
-  await waitFor(() =>
-    expect(screen.getByRole("alert").textContent).toBe("Couldn't save that change."),
-  );
-});
+test.each([true, false])(
+  "a failed Learning switch save is visible with the row open = %s",
+  async (expanded) => {
+    const patch = vi.fn().mockRejectedValue(new Error("nope"));
+    render(
+      <LearningRow
+        page={basePage()}
+        values={{}}
+        writable={true}
+        patch={patch}
+        api={createFakeDecisionLoopApi()}
+        onRefresh={vi.fn()}
+      />,
+    );
+    if (expanded) open("Learning");
+    fireEvent.click(screen.getByRole("switch", { name: "Learning" }));
+    await screen.findByText("Couldn't save that change.");
+    expect(screen.queryByRole("alert")?.textContent).toBe("Couldn't save that change.");
+    expect(document.getElementById("learning-body")?.hidden).toBe(!expanded);
+    expect(screen.getByRole("switch", { name: "Learning" }).getAttribute("aria-checked")).toBe(
+      "true",
+    );
+  },
+);
 
 // --- What changed, the numbers table, calibration and questions -------------------------------
 
