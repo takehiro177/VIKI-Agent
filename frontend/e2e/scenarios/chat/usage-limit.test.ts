@@ -2,8 +2,9 @@
  * the scripted agents. */
 import type { Browser, Page } from "playwright-core";
 import { afterAll, afterEach, beforeAll, expect, test } from "vitest";
-import { appUrl, launchEdge, openApp, send } from "../../harness";
+import { appUrl, launchEdge, openApp, send, waitForCount } from "../../harness";
 import { type Server, startServer } from "../../server";
+import { newSidebarSession } from "../../sidebar-navigation";
 
 let browser: Browser;
 let server: Server | undefined;
@@ -99,6 +100,33 @@ test("Claude Code stops at its limit and Codex goes on with the earlier message"
     await page.getByRole("button", { name: "Agent: Codex" }).waitFor();
     await page.locator(".reply .md").first().waitFor();
     await page.locator(".composer-stop").waitFor({ state: "hidden" });
+  } finally {
+    await page.close();
+  }
+});
+
+test("in a split view one click on the card in the other pane is enough", async () => {
+  const page = await start("tests/fixtures/claude/usage-limit.jsonl");
+  try {
+    await send(page, "Tidy up the notes in my inbox.");
+    await page.locator(".error-card").waitFor();
+    await newSidebarSession(page);
+    const conversation = page.locator('[data-region="conversation"]');
+    const box = await conversation.boundingBox();
+    if (!box) throw new Error("the conversation was not rendered");
+    await page
+      .locator(".session-tab")
+      .nth(1)
+      .dragTo(conversation, { targetPosition: { x: box.width - 16, y: box.height / 2 } });
+    const panes = page.locator("section.conversation.pane");
+    await waitForCount(page, "section.conversation.pane", 2, 15_000);
+    expect(await panes.nth(1).getAttribute("data-focused")).not.toBeNull();
+    // The press makes the left pane the active one, and that moves the card under the pointer.
+    const left = panes.nth(0);
+    await left.getByRole("button", { name: "Continue with Codex", exact: true }).click();
+    await left.getByRole("button", { name: "Agent: Codex" }).waitFor();
+    const words = left.getByRole("textbox", { name: "Message", exact: true });
+    expect(await words.inputValue()).toBe("Continue where this chat stopped.");
   } finally {
     await page.close();
   }

@@ -62,6 +62,9 @@ export function AgentContinuation({
         className="btn alt sm"
         aria-disabled={reason ? true : undefined}
         aria-describedby={reason ? reasonId : undefined}
+        // In a split view the press activates this pane, whose reply actions then push the card
+        // down. The capture keeps the release, and so the click, on this button.
+        onPointerDown={(event) => event.currentTarget.setPointerCapture?.(event.pointerId)}
         onClick={reason ? undefined : onContinue}
       >
         {t(`chat.agent.continue.${agent}`)}
