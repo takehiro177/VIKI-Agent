@@ -925,14 +925,15 @@ class DecisionNote:
     """A note of the vault's `decisions/` folder: `status`, `revisit` and `decided` (its
     `decided_on`) as its frontmatter gives them (None when absent; a date also when it is not a
     plain one), `changed` when the file was last touched, `tags` those of its frontmatter and its
-    text (None when unknown), `project` the folded name of the project it belongs to, if any."""
+    text (None when unknown), `projects` the folded names of what its `up:` links to and its first
+    `project/` tag names: the projects it belongs to, if they are any."""
 
     ref: str
     status: str | None
     revisit: date | None
     changed: datetime
     tags: tuple[str, ...] | None = None
-    project: str | None = None
+    projects: tuple[str, ...] = ()
     decided: date | None = None
 
     @property

@@ -77,9 +77,10 @@
    (`facts["changed_at"]`; a change time that is not an aware datetime counts as recent), as
    the card may still be moving, unless the stored item already shows a badge or louder. A
    silent or listed one keeps its level. Last, what the answers say of the decisions (`_ruling`,
-   while their switch is on): a silent item that one settles, or that goes against one, is listed
-   unless its topic is muted. A decision changes no other level, touches neither the shadow
-   summary nor `rules_level` and, by listing an item, gives it no work (`_named`);
+   while their switch is on): a silent item that one settles, or that goes against one, is listed.
+   That is all a decision does to a level. The stored answers mark such an item ("raised"), and the
+   arbiter decides it as from silent the next time (`_own_level`), so its place in the list brings
+   it no work and costs it no badge. The shadow summary and `rules_level` see nothing of it;
 5. the commit: an episode when the answers are fresh from this cycle or the state hash or the
    level differs from the stored item's (its answers carry the trial and the shadow summaries
    while the whole text fits `ANSWERS_CHARS`, the shadow summary left out first, then the
@@ -116,9 +117,10 @@ question has been answered; "shadow" {"agree", "kind", "level", "p", "setting"} 
 ask has answered, read back only by `decode_shadow`; "trial" {"live", "trial"} once a trial
 ask has answered, read back only by `decode_trial`; and "decisions", the first 12 hex digits of
 the `BuiltState.decisions_hash` the answers were given under as a whole number, left out when
-they were given without decisions, read back only by `decode_decisions`; the three are otherwise
-dropped unread. A fresh reply passes through that encoding before it is used, so a cycle that
-reuses stored answers decides as the cycle that asked did.
+they were given without decisions, read back only by `decode_decisions`; and "raised" 1 on an item
+that only a decision lists, read back only by `_own_level`; the four are otherwise dropped unread. A
+fresh reply passes through that encoding before it is used, so a cycle that reuses stored answers
+decides as the cycle that asked did.
 
 `held_start` predicts, ahead of the engine's own gate (`engine._start_missions` and its kin),
 whether VIKI's own start of one candidate is held back this cycle: `ctx.holds` carries what the
@@ -214,6 +216,7 @@ REVERSAL = "reversal"  # the stored answers' member for the reversed kind questi
 SHADOW = "shadow"  # the stored answers' member for the shadow ask's summary
 TRIAL = "trial"  # the stored answers' member for the trial ask's summary
 DECISIONS = "decisions"  # the stored answers' member for the decisions they were given under
+RAISED = "raised"  # the stored answers' member on an item that only a decision lists
 ANSWERS_CHARS = 2048  # the bound of stored answers, in the store and the agenda alike
 LOUD = ("nudge", "alert")
 
@@ -530,7 +533,7 @@ class _Run:
             settings=ctx.settings,
             presence=ctx.presence,
             quiet_until=self.quiet,
-            current_level=prior.level if prior is not None and prior.state == "open" else "silent",
+            current_level=_own_level(prior),
             exposures_24h=ctx.exposures.get(key, 0),
             loud_last_hour=loud_last_hour,
             lam=ctx.lam,
@@ -539,12 +542,6 @@ class _Run:
             reach=ctx.reach,
             costs=ctx.costs,
         )
-        if _named(prior):
-            # The list may be the decision's doing, not the arbiter's: an item that would not get
-            # there from silent is decided as silent, so its place gains it no work.
-            afresh = replace(inp, current_level="silent")
-            if arbiter.decide(afresh).level == "silent":
-                inp = afresh
         outcome = arbiter.decide(inp)
         if answers and arbiter.needs_reversal(outcome, inp):
             reversed_kind = {"kind": playbook.kind_reversed()}
@@ -615,8 +612,8 @@ class _Run:
         ruling = Ruling()
         if ctx.settings.watch_decisions:
             ruling = _ruling(answers, built.decisions if under == carried else {})
-        silent = outcome.level == "silent" and candidate.type not in self.prefs.muted
-        if silent and (ruling.settled or ruling.against):
+        raised = outcome.level == "silent" and (ruling.settled or ruling.against)
+        if raised:
             outcome = replace(outcome, level="list")
         rules_level = arbiter.decide(replace(inp, answers={})).level
         await self._commit(
@@ -629,6 +626,7 @@ class _Run:
             known=known,
             under=under,
             ruling=ruling,
+            raised=raised,
             asked=asked,
             fresh=fresh,
             rules_level=rules_level,
@@ -797,6 +795,7 @@ class _Run:
         known: tuple[dict[str, Answer], bool | None] | None,
         under: int | None,
         ruling: Ruling,
+        raised: bool,
         asked: list[_Asked],
         fresh: bool,
         rules_level: str,
@@ -806,8 +805,9 @@ class _Run:
         """Record the episode when the answers are fresh or the state hash or the level changed,
         then the calls, then the item — its grant read as "ask" under any hold `held_start`
         predicts this cycle (or "since" for an inbox suggestion stored before the engine began),
-        with no active mission of its own; count what now shows. `under` is stored with `known`:
-        it names the decisions those answers were given under."""
+        with no active mission of its own; count what now shows. `under` and `raised` are stored
+        with `known`: the decisions those answers were given under, and whether one alone lists the
+        item."""
         ctx, key, settings = self.ctx, candidate.item_key, self.ctx.settings
         mission = self.missions.get(key)
         mission_id = None if mission is None else mission.mission_id
@@ -934,7 +934,7 @@ class _Run:
             state_hash=state_hash,
             answers_json=None
             if known is None
-            else encode_answers(known[0], reversal=known[1], decisions=under),
+            else encode_answers(known[0], reversal=known[1], decisions=under, raised=raised),
             mission_id=mission_id,
             body=body,
         )
@@ -982,16 +982,12 @@ def _ruling(answers: Answers, refs: Mapping[str, str]) -> Ruling:
     return Ruling(settled, against, refs.get(covered.choice) if settled or against else None)
 
 
-def _named(prior: ItemRecord | None) -> bool:
-    """Whether the stored item is listed with answers that name a decision, which may be all that
-    lists it."""
-    if prior is None or prior.level != "list" or prior.answers_json is None:
-        return False
-    try:
-        ruling = _ruling(decode_answers(prior.answers_json)[0], {})
-    except ValueError:
-        return False
-    return ruling.settled or ruling.against
+def _own_level(prior: ItemRecord | None) -> str:
+    """The level the arbiter gave the stored item: "silent" for none, for one no longer open and for
+    one that only a decision lists."""
+    if prior is None or prior.state != "open" or _member(prior.answers_json, RAISED) == 1:
+        return "silent"
+    return prior.level
 
 
 def _look_outcome(candidate: Candidate, outcome: Outcome, grant: str) -> Outcome:
@@ -1177,19 +1173,20 @@ def encode_answers(
     *,
     reversal: bool | None = None,
     decisions: int | None = None,
+    raised: bool = False,
     shadow: ShadowSummary | None = None,
     trial: TrialSummary | None = None,
 ) -> str:
     """The answers as stored: canonical JSON whose every value is a number (see the module
     docstring), with "reversal" 1 or 0 when `reversal` is known, "decisions" when `decisions` is
-    given, a "shadow" summary when `shadow` is given and a "trial" one, each probability to 4
-    places, when `trial` is. A value that is not a finite number, a choice without probabilities,
-    a score level that is not a whole number from 0, a question named as one of these members, or
-    the text (the whole encoding, shadow and trial included) past `ANSWERS_CHARS` raises
-    ValueError."""
+    given, "raised" 1 when `raised`, a "shadow" summary when `shadow` is given and a "trial" one,
+    each probability to 4 places, when `trial` is. A value that is not a finite number, a choice
+    without probabilities, a score level that is not a whole number from 0, a question named as one
+    of these members, or the text (the whole encoding, shadow and trial included) past
+    `ANSWERS_CHARS` raises ValueError."""
     members: dict[str, object] = {}
     for name, answer in answers.items():
-        if not isinstance(name, str) or name in (REVERSAL, DECISIONS, SHADOW, TRIAL):
+        if not isinstance(name, str) or name in (REVERSAL, DECISIONS, RAISED, SHADOW, TRIAL):
             raise ValueError("answer name")
         if isinstance(answer, NoulAnswer):
             members[name] = {"noul": _finite(answer.p)}
@@ -1216,6 +1213,8 @@ def encode_answers(
         members[REVERSAL] = 1 if reversal else 0
     if decisions is not None:
         members[DECISIONS] = decisions
+    if raised:
+        members[RAISED] = 1
     if shadow is not None:
         members[SHADOW] = {
             "agree": 1 if shadow.agree else 0,
@@ -1237,10 +1236,10 @@ def encode_answers(
 
 def decode_answers(text: str) -> tuple[dict[str, Answer], bool | None]:
     """The answers and the reversal agreement (None when absent) that `encode_answers` wrote;
-    its "decisions", "shadow" and "trial" members, if any, are dropped unread
-    (`decode_decisions`, `decode_shadow` and `decode_trial` read them). A choice reads back as its
-    likeliest option, on a tie the one the playbook lists first. Text that is not such an encoding
-    raises ValueError."""
+    its "decisions", "raised", "shadow" and "trial" members, if any, are dropped unread
+    (`decode_decisions`, `_own_level`, `decode_shadow` and `decode_trial` read them). A choice reads
+    back as its likeliest option, on a tie the one the playbook lists first. Text that is not such
+    an encoding raises ValueError."""
     try:
         value = json.loads(text, parse_constant=_no_constant)
     except RecursionError:
@@ -1251,6 +1250,7 @@ def decode_answers(text: str) -> tuple[dict[str, Answer], bool | None]:
     if reversal is not None and (type(reversal) is not int or reversal not in (0, 1)):
         raise ValueError("reversal")
     value.pop(DECISIONS, None)
+    value.pop(RAISED, None)
     value.pop(SHADOW, None)
     value.pop(TRIAL, None)
     answers = {name: _decoded(name, member) for name, member in value.items()}
@@ -1258,13 +1258,19 @@ def decode_answers(text: str) -> tuple[dict[str, Answer], bool | None]:
 
 
 def decode_decisions(text: str | None) -> int | None:
-    """The "decisions" member `encode_answers` wrote, or None when `text` is no answers encoding
-    or carries no such whole number: answers given without decisions. Never raises."""
+    """The "decisions" member `encode_answers` wrote, or None for answers given without decisions.
+    Never raises."""
+    return _member(text, DECISIONS)
+
+
+def _member(text: str | None, name: str) -> int | None:
+    """The whole number an answers encoding carries under `name`; None when `text` is none or
+    carries no such number. Never raises."""
     try:
         value = None if text is None else json.loads(text, parse_constant=_no_constant)
     except ValueError, RecursionError:
         return None
-    member = value.get(DECISIONS) if isinstance(value, dict) else None
+    member = value.get(name) if isinstance(value, dict) else None
     return member if type(member) is int else None
 
 

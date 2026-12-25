@@ -924,9 +924,10 @@ titles.
   is cut at 120 characters.
 - **Holding one back:** **Never send** applies by the note's folder and by its tags, in its
   frontmatter or anywhere in the note. While a tag is listed, a title that was cut stays out too.
-- **What one can change:** the item names it and stays in the list, and VIKI leaves its start to you
-  when the two disagree. A decision never starts work, raises an item above the list or lifts a
-  limit.
+- **What one can change:** the item it settles names it and stays in the list, and a due task that
+  goes against it waits for you to start it. Like a goal's title, it can also sway the model's other
+  answers, and so whether VIKI starts work you already allow. It never lifts a grant, a daily limit
+  or quiet hours.
 - **Shared vaults:** anyone who can write in the vault can write a decision. Review a change to
   `decisions/` as you review code.
 

@@ -176,6 +176,7 @@ like this:
 |---|---|
 | A decision whose title does not say what was decided, such as “Release day” | The Decision model sees only titles, so no item names that decision. Write the decision itself as the title. |
 | More than eight accepted decisions | A request carries eight: those of the item's own project first, then the newest. An older one from another project can be missed. |
+| A card that goes against a decision | Its item says so, but **Start Bots' work** and Kanban start the card as before. Only a due task waits for you. |
 | A task or card that only shares a word with a decision | The Decision model can name the wrong decision. The item stays in the list, and you can still start its work. |
 
 ### Bots and Kanban

@@ -129,7 +129,7 @@ export const catalog = defineCatalog({
     "decision_page.watch.dep.vault_changes":
       "Off also stops Note links and Superseded notes proposals, which need the Decision model.",
     "decision_page.watch.dep.decisions":
-      "With the Decision model, a due task or a card also names the accepted decision that settles it. VIKI sends the titles of up to eight accepted decisions for that. Off stops both.",
+      "With the Decision model, a due task or a card also names the accepted decision that settles it. For that, VIKI sends the titles of up to eight accepted decisions. Off stops this.",
     "decision_page.reach.description": "How loud VIKI may be, and when it must stay quiet.",
     "decision_page.reach.nudges.none": "No nudges",
     "decision_page.reach.nudges.one": "1 nudge an hour",

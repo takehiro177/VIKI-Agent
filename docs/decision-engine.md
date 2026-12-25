@@ -110,7 +110,7 @@ JEV returns structured answers to questions VIKI supplies:
 | Goal link, whether you need to decide, novelty, actionability, similarity to muted items and fit with your current work | Probabilities for yes/no questions | Inputs to local relevance and attention scoring |
 | Importance | A score with confidence and probabilities | An input to how strongly VIKI should surface an item |
 | Kind | A choice such as inform, ask, suggest, ready or report, with confidence and probabilities | An input to the item's presentation |
-| Which accepted decision settles a due task or a card, and whether the item goes against one | A choice with confidence and probabilities, and a probability for a yes/no question | The item names the decision and stays listed; when the two disagree, its start is left to you |
+| Which accepted decision settles a due task or a card, and whether the item goes against one | A choice with confidence and probabilities, and a probability for a yes/no question | The item names the decision and stays listed; a due task that goes against one waits for you to start it |
 | Useful work | A choice among none, prepare, run and coordinate, with confidence and probabilities | An input to eligible plan or work-chat selection, subject to your grants |
 
 - **The `coordinate` probability:** contributes to whether work may help. That model category does
@@ -319,8 +319,8 @@ and so does the matching line in [What VIKI may do](#what-viki-may-do):
 - **Inbox:** off also stops inbox suggestions.
 - **Vault changes:** off also stops Note links and Superseded notes proposals, which need the
   Decision model.
-- **Decisions:** off also stops VIKI from sending the titles of accepted decisions to the Decision
-  model, and from naming them on due tasks and cards.
+- **Decisions:** off also stops VIKI from sending accepted decisions with due tasks and cards, and from
+  naming one on them.
 - **Self-improvement:** off stops skill suggestions, **Sources to learn**, feedback reviews and
   vault upkeep proposals. **Sources to learn**, Note links and Superseded notes need the Decision
   model.
@@ -502,10 +502,11 @@ already decided. When a decision settles one, the item names it first, as in
   first, by the note's `up` link or its `project/` tag, then the newest.
 - **Titles only:** the model sees a decision's title and nothing else of the note. Write the decision
   itself as the title: “Releases go out on Thursdays” tells it what “Release day” does not.
-- **When an item goes against one:** its **Why now** says so, and VIKI does not start that work by
-  itself. You still can.
-- **What a decision never does:** it never hides an item, raises it above the list, or lets VIKI do
-  more than your settings allow.
+- **When an item goes against one:** its **Why now** says so, and VIKI leaves the start of a due task
+  to you. A card is only marked: [Bots](#start-bots-work) and Kanban start it as before.
+- **What a decision cannot do:** take an item it settles off the list, or let VIKI do more than your
+  settings allow. The model reads these titles beside your goals, so one can sway how it rates an
+  item, as a goal does.
 - **When your decisions change:** VIKI asks about each due task and card once more, within the same
   limits and daily cap.
 
@@ -735,6 +736,8 @@ These kinds of item follow their own rules for what reaches the Decision model.
 - **Due tasks and Kanban cards:** while **Decisions** is on in **What VIKI watches**, a request about
   one also carries the titles of up to eight accepted [decisions](#decisions), never their reasons,
   their options or anyone's words. **Never send** leaves a decision out by its folder or its tags.
+  Add `decisions/` there to keep every decision's title on this computer. Otherwise one you changed
+  since yesterday is named in requests, as any changed note is, whatever the switch says.
 - **Decisions that need you:** VIKI's own rules list this item, and no request mentions it.
 - **Bot runs:** a Bot's item sends only its kind to the Decision model. The seat, the routine and
   its cards stay on this computer.

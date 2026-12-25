@@ -19,7 +19,8 @@ import pytest
 
 from tests.decision_loop.fakes import FakeModel
 from tests.decision_loop.test_arbiter import arbiter_input, random_input
-from tests.decision_loop.test_cycle import MILD, NOW, SCOPE, STRONG, Gate, Rig, later
+from tests.decision_loop.test_cycle import HERE, MILD, NOW, SCOPE, STRONG, Gate, Rig, later
+from tests.decision_loop.test_detectors import WID, workspaces
 from tests.decision_loop.test_state import _candidate as state_candidate
 from tests.decision_loop.test_state import _now
 from viki_agent.decision_loop import contracts, cycle, detectors, playbook, templates
@@ -28,7 +29,6 @@ from viki_agent.decision_loop.arbiter import decide
 from viki_agent.decision_loop.contracts import (
     CANDIDATES,
     JUDGED,
-    LEVELS,
     Answer,
     Candidate,
     ChoiceAnswer,
@@ -57,7 +57,7 @@ from viki_agent.decision_loop.state import (
 from viki_agent.decision_loop.store import DecisionLoopStore
 from viki_agent.domain import CanonicalRoot
 from viki_agent.state import AppState, Prefs
-from viki_agent.vaults.vault import VaultService
+from viki_agent.vaults.vault import VaultError, VaultService
 from viki_agent.workspaces import WorkspaceService, root_key
 
 TASKS = "10-projects/garden/tasks.md"
@@ -112,7 +112,7 @@ def task(title: str = "Water the seedlings", **changes: Any) -> Candidate:
 
 def note(title: str, **changes: Any) -> DecisionNote:
     base = DecisionNote(
-        f"decisions/{title}.md", "accepted", None, NOW - timedelta(days=9), (), "garden"
+        f"decisions/{title}.md", "accepted", None, NOW - timedelta(days=9), (), ("garden",)
     )
     return replace(base, **changes)
 
@@ -270,6 +270,40 @@ async def test_a_held_note_reaches_no_request_through_the_reader_and_the_cycle(
     assert owner_of(request.state)["decisions"] == {"first": WATER}
 
 
+async def test_a_note_tagged_since_is_held_though_it_cannot_be_read_again(
+    rig: Rig, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The owner tags a decision for Never send and the next read of it, or of its folder, fails:
+    the tags it had before let nothing through."""
+    root = tmp_path / "vault"
+    path = root / "decisions" / "SECRET plan.md"
+    write(path, decision("tags: []"))
+    write(root / "decisions" / f"{WATER}.md", decision("tags: []"))
+    service = VaultService(workspaces(root))
+    reader = DecisionNotesReader(service)
+    assert len(reader.read(WID).notes) == 2
+    write(path, decision("tags: [private]") + "More.\n")
+
+    def busy(*_: object) -> None:
+        raise VaultError("target_busy")
+
+    read, settings = service.read, replace(ON, never_send=("#private",))
+    for broken, sent_titles in (("read", [WATER]), ("folder_stamp", [])):
+        with monkeypatch.context() as patch:
+            if broken == "read":
+                patch.setattr(
+                    service, "read", lambda wid, ref: busy() if "SECRET" in ref else read(wid, ref)
+                )
+            else:
+                patch.setattr(service, broken, busy)
+            known = reader.read(WID)
+        assert known.failures != ()
+        rig.model.requests.clear()
+        await rig.cycle(task(f"After {broken}"), decisions=known, settings=settings)
+        titles = owner_of(rig.model.requests[0].state).get("decisions", {})
+        assert list(titles.values()) == sent_titles
+
+
 # What `rules.decide` reads, of any type.
 EVERY_FACT: Mapping[str, object] = {
     **dict.fromkeys(("overdue", "today", "soon", "review", "count", "native"), 1),
@@ -312,8 +346,8 @@ async def test_a_cards_project_orders_the_decisions_and_is_never_sent(rig: Rig) 
     titles = [f"Trip rule {n}" for n in range(8)]
     known = DecisionNotes(
         (
-            *(note(title, project="trip", decided=date(2026, 10, 2)) for title in titles),
-            note(WATER, project="garden", decided=date(2026, 1, 1)),
+            *(note(title, projects=("trip",), decided=date(2026, 10, 2)) for title in titles),
+            note(WATER, projects=("garden",), decided=date(2026, 1, 1)),
         )
     )
     facts = {"workspace_id": SCOPE, "status": "blocked", "project": "Garden"}
@@ -412,6 +446,16 @@ async def test_the_stored_answers_stand_until_a_new_reply_is_in(
     assert (member(rig.item(item)) != member(before)) == again
 
 
+async def test_new_answers_ask_the_reversed_question_again(rig: Rig) -> None:
+    """What the reversed question said of the answers before says nothing of the new ones."""
+    item = task()
+    rig.model.answers = {**STRONG, **says("none")}
+    for minute, title in enumerate((WATER, SEEDS)):
+        rig.gate.seen.clear()
+        await rig.cycle(item, decisions=notes(title), now=later(minute))
+        assert rig.gate.seen == [(item.item_key, False), (item.item_key, True)]
+
+
 async def test_the_decisions_member_is_passed_over_by_the_other_readers(rig: Rig) -> None:
     item = task()
     await rig.cycle(item, decisions=notes(WATER))
@@ -419,8 +463,9 @@ async def test_the_decisions_member_is_passed_over_by_the_other_readers(rig: Rig
     assert episode["decisions"] == member(rig.item(item))
     asked = playbook.questions_for("tasks_due", {}, ("first",))
     assert decode_answers(rig.episode(item)["answers"])[0].keys() == asked.keys()
-    with pytest.raises(ValueError, match="answer name"):
-        cycle.encode_answers({"decisions": NoulAnswer(0.5)})
+    for name in ("decisions", "raised"):
+        with pytest.raises(ValueError, match="answer name"):
+            cycle.encode_answers({name: NoulAnswer(0.5)})
     tie = cycle.encode_answers(
         {"covered_by": ChoiceAnswer("first", 0.5, {"first": 0.5, "none": 0.5})}
     )
@@ -480,6 +525,46 @@ async def test_a_place_in_the_list_a_decision_gave_starts_no_work(rig: Rig) -> N
     assert (left.item.level, left.outcome.work) == ("silent", "none")
 
 
+# Listed from silent and no louder; kept in the list but not listed anew; and a badge from silent
+# that a listed item would not reach.
+EARNED = {
+    **STRONG,
+    "kind": ChoiceAnswer("suggest", 0.4, {"suggest": 0.4, "ask": 0.3}),
+    "importance": ScoreAnswer(1.5, 0.9, {1: 0.5, 2: 0.5}),
+    "work": PREPARE,
+}
+KEPT = {**STRONG, "importance": ScoreAnswer(0.5, 0.9, {0: 0.5, 1: 0.5}), "work": PREPARE}
+ROSE = {**MILD, "importance": ScoreAnswer(0.8, 0.9, {0: 0.2, 1: 0.8}), "work": PREPARE}
+
+
+@pytest.mark.parametrize(
+    ("steps", "levels"),
+    [
+        ([(EARNED, says()), (KEPT, says("none"))], [("list", "prepare"), ("list", "prepare")]),
+        ([(EARNED, says()), (KEPT, None)], [("list", "prepare"), ("list", "prepare")]),
+        ([(EARNED, says()), (KEPT, says())], [("list", "prepare"), ("list", "prepare")]),
+        ([(WEAK, says()), (KEPT, says())], [("list", "none"), ("list", "none")]),
+        ([(WEAK, says()), (KEPT, says("none"))], [("list", "none"), ("silent", "none")]),
+        ([(WEAK, says()), (ROSE, says("none"))], [("list", "none"), ("badge", "prepare")]),
+        ([(WEAK, says()), (ROSE, says())], [("list", "none"), ("badge", "prepare")]),
+    ],
+    ids=["settled no more", "gone", "settled", "raised", "raised, then not", "rises", "rises too"],
+)
+async def test_a_place_the_item_earned_is_its_own(
+    rig: Rig, steps: list[tuple[Mapping[str, Answer], Any]], levels: list[tuple[str, str]]
+) -> None:
+    """The arbiter goes on from the level it gave the item itself: a decision that comes or goes
+    neither costs an earned place in the list, nor its work, nor a badge."""
+    got = []
+    for minute, ((weighed, ruled_by), day) in enumerate(zip(steps, ("today", "soon"), strict=True)):
+        rig.model.answers = {**weighed, **(ruled_by or {})}
+        known = DecisionNotes(()) if ruled_by is None else notes(WATER)
+        words = {"due": day, "deadline": day}  # another state, so it is asked again
+        result = await rig.cycle(task(words=words), decisions=known, now=later(minute))
+        got.append((result.committed[0].item.level, result.committed[0].outcome.work))
+    assert got == levels
+
+
 async def test_a_muted_topic_stays_silent_whatever_was_decided(rig: Rig) -> None:
     rig.model.answers = {**WEAK, **says(against=1.0)}
     item = task()
@@ -498,8 +583,7 @@ async def test_an_item_against_a_decision_is_held_and_offers_its_start(rig: Rig)
     (done,) = (await rig.cycle(item, decisions=notes(WATER))).committed
     assert (done.outcome.work, done.against) == ("prepare", True)
     assert done.item.body.why.endswith(
-        ". This may go against that decision. VIKI won't start it by itself. "
-        "You can start it yourself."
+        ". This may go against a decision you made. VIKI leaves the start to you."
     )
     chip = done.item.body.evidence[0]
     assert (chip.label, chip.workspace_id, chip.ref) == (
@@ -513,7 +597,7 @@ async def test_an_item_against_a_decision_is_held_and_offers_its_start(rig: Rig)
     unread = DecisionNotes((), ("decisions_unknown",))
     (kept,) = (await rig.cycle(item, decisions=unread, now=later(1))).committed
     assert kept.against and [chip.label for chip in kept.item.body.evidence] == ["tasks"]
-    assert " This may go against a decision you made. VIKI won't" in kept.item.body.why
+    assert kept.item.body.why == done.item.body.why
 
     # At the day's limit the item offers no start that would be refused, and stays the user's.
     spent = cycle.Holds(limited=frozenset({"prepare"}))
@@ -524,7 +608,7 @@ async def test_an_item_against_a_decision_is_held_and_offers_its_start(rig: Rig)
     # Under Ask first the start was the user's already; with the switch off nothing is held.
     ask = replace(ON, grant_prepare="ask")
     (asked,) = (await rig.cycle(item, decisions=notes(WATER), settings=ask, now=later(2))).committed
-    assert asked.item.body.why.endswith("This may go against that decision.")
+    assert asked.item.body.why.endswith("This may go against a decision you made.")
     off = replace(ON, watch_decisions=False)
     (free,) = (await rig.cycle(item, decisions=None, settings=off, now=later(3))).committed
     assert not free.against and "go against" not in free.item.body.why
@@ -553,54 +637,63 @@ async def test_the_shadow_ask_carries_the_same_questions_and_no_effect(rig: Rig)
 
 
 async def test_decision_answers_change_no_authority(tmp_path: Path) -> None:
-    """Random users, answers and decision answers, each decided with and without the decisions:
-    level, timing, work, grants, showings and spend caps come out the same but for a silent item
-    listed, and for the start VIKI would have made itself on an item against a decision, which
-    turns into the user's to make."""
+    """Random users, answers and decision answers over three states of each item, decided side by
+    side with decisions that come and go and with none: level, timing, work, showings and state come
+    out the same at every step but for a silent item listed, and for the start VIKI would have made
+    itself on an item against a decision, which turns into the user's to make."""
     seen = Counter[str]()
     pair = [new_rig(tmp_path / name) for name in ("plain", "judged")]
-    for seed in range(150):
+    for seed in range(20):
         rng = random.Random(seed)
-        draw = random_input(rng)
-        answers = {
-            name: answer
-            for name, answer in draw.answers.items()
-            if isinstance(answer, NoulAnswer) and 0 <= answer.p <= 1
-        }
-        answers |= {"kind": ChoiceAnswer("suggest", 0.9, {"suggest": 1.0})}
-        answers |= {"work": rng.choice((PREPARE, ChoiceAnswer("run", 0.9, {"run": 0.9})))}
-        answers |= {"importance": ScoreAnswer(rng.uniform(0, 3), 0.9, {3: 1.0})}
-        word = rng.choice(("none", "first", "second"))
-        ruled = says(word, rng.random(), rng.choice((0.9, rng.random())))
-        settings = replace(draw.settings, enabled=True)
-        item = task(f"Task {seed}", deadline=draw.candidate.deadline)
-        done = []
-        for one, known in zip(pair, (None, notes(WATER, SEEDS)), strict=True):
-            one.model.answers = {**answers, **ruled}
-            result = await one.cycle(
-                item, decisions=known, settings=settings, presence=draw.presence, now=draw.now
-            )
-            done.append((result.committed[0], result.loud, one.gate.seen[-1]))
-        (plain, plain_loud, _), (judged, judged_loud, _) = done
-        a, b = plain.outcome, judged.outcome
-        assert (a.timing, a.defer_until, a.work, a.kind) == (
-            b.timing,
-            b.defer_until,
-            b.work,
-            b.kind,
-        )
-        assert plain_loud == judged_loud, seed
-        assert a.level == b.level or (a.level, b.level) == ("silent", "list"), seed
-        assert LEVELS.index(b.level) >= LEVELS.index(a.level), seed
-        assert plain.item.state_hash == judged.item.state_hash, seed
-        against = word != "none" and cast(NoulAnswer, ruled["goes_against"]).p >= 0.7
-        assert (judged.against, plain.against) == (against, False), seed
-        grant = cycle.work_grants("tasks_due", settings).get(b.work)
-        held = against and grant == "allowed"
-        assert judged.item.body.why.endswith(templates.HOLD_WHY["against"]) == held, seed
-        seen["listed"] += a.level != b.level
-        seen["held"] += held
-        seen["loud"] += judged_loud
+        settings = replace(random_input(rng).settings, enabled=True) if seed % 2 else ON
+        for step, due in enumerate(("today", "tomorrow", "soon")):
+            draw = random_input(rng)
+            answers = dict(STRONG)
+            if rng.random() < 0.6:
+                answers |= {
+                    name: answer
+                    for name, answer in draw.answers.items()
+                    if isinstance(answer, NoulAnswer) and 0 <= answer.p <= 1
+                }
+                answers |= {"importance": ScoreAnswer(rng.uniform(0, 3), 0.9, {3: 1.0})}
+            sure = rng.choice((0.4, 0.9))
+            answers |= {"kind": ChoiceAnswer("suggest", sure, {"suggest": 1.0})}
+            answers |= {"work": rng.choice((PREPARE, ChoiceAnswer("run", 0.9, {"run": 0.9})))}
+            word = rng.choice(("none", "first", "second"))
+            ruled = says(word, rng.random(), rng.choice((0.9, rng.random())))
+            known = rng.choice((notes(WATER, SEEDS), notes(WATER, SEEDS), DecisionNotes(())))
+            item = task(f"Task {seed}", words={"due": due}, deadline=draw.candidate.deadline)
+            done = []
+            for one, decided in zip(pair, (None, known), strict=True):
+                one.model.answers = {**answers, **ruled}
+                result = await one.cycle(
+                    item,
+                    decisions=decided,
+                    settings=settings,
+                    presence=draw.presence if seed % 2 else HERE,
+                    now=later(seed * 60 + step),
+                )
+                done.append((result.committed[0], result.loud))
+            (plain, plain_loud), (judged, judged_loud) = done
+            a, b, at = plain.outcome, judged.outcome, (seed, step)
+            assert (a.timing, a.defer_until, a.work, a.kind) == (
+                b.timing,
+                b.defer_until,
+                b.work,
+                b.kind,
+            ), at
+            assert a.level == b.level or (a.level, b.level) == ("silent", "list"), at
+            assert plain_loud == judged_loud, at
+            assert plain.item.state_hash == judged.item.state_hash, at
+            sure_against = cast(NoulAnswer, ruled["goes_against"]).p >= 0.7
+            against = bool(known.notes) and word != "none" and sure_against
+            assert (judged.against, plain.against) == (against, False), at
+            grant = cycle.work_grants("tasks_due", settings).get(b.work)
+            held = against and grant == "allowed"
+            assert judged.item.body.why.endswith(templates.HOLD_WHY["against"]) == held, at
+            seen["listed"] += a.level != b.level
+            seen["held"] += held
+            seen["loud"] += judged_loud
     assert min(seen["listed"], seen["held"], seen["loud"]) > 3, seen
 
 
@@ -677,7 +770,7 @@ async def test_each_invented_item_is_asked_with_its_vaults_decisions(
         assert (candidate.type, candidate.title) == (item["type"], item["title"])
         known = observed(root).decisions
         assert known is not None and known.failures == ()
-        assert {one.project for one in offered(known.notes, None)} == {vault["name"]}
+        assert {one.projects for one in offered(known.notes, None)} == {(vault["name"],)}
         rig.model.requests.clear()
         await rig.cycle(candidate, decisions=known)
         titles = owner_of(rig.model.requests[0].state)["decisions"]
