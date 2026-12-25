@@ -31,6 +31,8 @@ from viki_agent.messaging.card_runs import (
     BASE_UNPROVEN,
     CLOSING_ENDED,
     LANDING_HOLDS_SQL,
+    LANDING_REASONS,
+    LANDING_STATES,
     LATEST_WORK_SQL,
     REMOVED_PROOF,
     REPLACED,
@@ -43,6 +45,8 @@ if TYPE_CHECKING:
 
 _LOGGER = logging.getLogger(__name__)
 _RELEASABLE = ("github", "dependency", "private_text")
+# Every held landing the owner may release with Let it land.
+OWNER_RELEASES = (*_RELEASABLE, "merge_refused")
 # More words of `landing_releases`, one per event. Each merge GitHub did not run counts a try, and
 # the owner's release of `merge_refused` starts the count again.
 _MERGE_TRY = "merge_try"
@@ -183,7 +187,7 @@ class CardLanding:
 
     def release_hold(self, vault_id: str, run_id: str, head: str, reason: str) -> None:
         """Release only the displayed hold for this run. A timer rechecks every other pin."""
-        if reason not in (*_RELEASABLE, "merge_refused"):
+        if reason not in OWNER_RELEASES:
             raise CodeError("invalid_body")
         with self._store._connection(write=True) as db:
             updated = db.execute(
@@ -337,7 +341,7 @@ class CardLanding:
                 db.execute(
                     "UPDATE card_runs SET landing_detail=? "
                     f"WHERE run_id=? AND landing IN {LANDING_HOLDS_SQL}",
-                    (code, run_id),
+                    (code if code in LANDING_REASONS else "failed", run_id),
                 )
             return active.landing or "merging"
         if code in _SEND_BACK:
@@ -351,7 +355,8 @@ class CardLanding:
                         (self._now(), detail, run_id),
                     )
             return "sent_back"
-        return self._state(run_id, code, project)
+        self._state(run_id, code if code in LANDING_STATES else "failed", project)
+        return code
 
     def _allowed(self, check: ProvenCheck, project: str) -> LandingPolicy:
         if self._policy is None:
@@ -1134,18 +1139,18 @@ class CardLanding:
                 return await asyncio.to_thread(self._reverted, run_id, restored)
         except Exception as exc:
             _LOGGER.warning("post-merge proof stopped: %s", type(exc).__name__)
-            if isinstance(exc, CodeError) and exc.code in (
-                "auto_held",
-                "auto_off",
-                "unguarded",
-                "no_proof_command",
-            ):
-                current = await asyncio.to_thread(self._in_flight, run_id)
-                return current.landing if current and current.landing else "postcheck"
+            code = exc.code if isinstance(exc, CodeError) else "failed"
+            active = await asyncio.to_thread(self._in_flight, run_id)
+            if active is None:
+                return "postcheck"
+            # Only the project's own command makes a base red. After any other trouble nobody knows
+            # yet: the hold stays as it was, says why, and the next pass tries again.
+            if code != "check_failed" or active.landing != "postcheck":
+                return await asyncio.to_thread(self._failed, run_id, project, code)
+            return await asyncio.to_thread(self._state, run_id, "trunk_red", project)
+        # The undo did not finish. The base stays red, or its undo stays under way.
         active = await asyncio.to_thread(self._in_flight, run_id)
-        if active is not None and active.landing == "reverting":
-            return "reverting"
-        return await asyncio.to_thread(self._state, run_id, "trunk_red", project)
+        return active.landing if active and active.landing else "trunk_red"
 
     def _standing(self, target: Target, oid: str) -> str:
         """What the base at `oid` holds of the merged change: all of it (`kept`), none of it

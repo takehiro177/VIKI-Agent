@@ -67,6 +67,62 @@ BASE_UNPROVEN = "base_unproven"
 # `landing_detail` of a `reverted` check whose change other work replaced on the base. Nothing was
 # rolled back, but the card is not credited with a base that no longer holds its change.
 REPLACED = "replaced"
+# Every `landing` a run can show. The window has a text for each. Any other code a landing ends with
+# is stored as `failed`.
+LANDING_STATES = (
+    # The server moves these on.
+    "checking",
+    "creating",
+    "waiting",
+    "merging",
+    "queued",
+    "postcheck",
+    "reverting",
+    "sent_back",
+    "reverted",
+    # The author or the owner closes the card.
+    "merged",
+    "published",
+    # Held, and tried again on every pass. Most need the owner first.
+    "trunk_red",
+    "merge_refused",
+    "forge",
+    "github",
+    "dependency",
+    "private_text",
+    "workflows",
+    "nothing_to_publish",
+    "remote_changed",
+    "no_base",
+    "no_proof_command",
+    "auto_off",
+    "auto_held",
+    "unguarded",
+    "project_held",
+    "card_busy",
+    "card_changed",
+    "failed",
+)
+# Every `landing_reason`: how a finished landing ended, then why one that holds its project waits.
+LANDING_REASONS = (
+    BASE_UNPROVEN,
+    REPLACED,
+    "remote_changed",
+    "no_base",
+    "base_moved",
+    "pr_changed",
+    "gh_missing",
+    "gh_signed_out",
+    "gh_failed",
+    "git_failed",
+    "auto_held",
+    "auto_off",
+    "no_proof_command",
+    "unguarded",
+    "project_held",
+    "unknown_workspace",
+    "failed",
+)
 # `reasons` of a removed Bot's check that was PROVEN. It proves nothing now, but a card it closed
 # stays closed (`card_dispatch.choose`).
 REMOVED_PROOF = "removed_bot"

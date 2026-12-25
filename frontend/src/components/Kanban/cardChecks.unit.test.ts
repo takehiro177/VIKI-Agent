@@ -728,6 +728,9 @@ describe("ownerCloses", () => {
     expect(of([verifier({ closing: true })])).toBeNull();
     expect(of([verifier({ closing: false })])).toBe("merged");
     expect(of([verifier({})])).toBe("merged");
+    expect(of([verifier({ closing: false, landing_reason: "base_unproven" })])).toBe(
+      "unproven_base",
+    );
     const author = bot(ENGINEER_PROFILE, [{ state: "live", ended_at: null }]);
     expect(of([verifier({}), author])).toBeNull();
   });

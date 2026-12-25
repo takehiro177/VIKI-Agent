@@ -2843,6 +2843,32 @@ describe("KanbanView card line: Start, Publish and release (C3)", () => {
       },
     );
 
+    it("lets the owner close a proven card that has no code change to merge", async () => {
+      const saveNote = vi.fn<VaultApi["saveNote"]>().mockResolvedValue(saveOutcome());
+      const { api, botsApi } = await provenCard({
+        landing: "nothing_to_publish",
+        landing_at: new Date().toISOString(),
+      });
+      setup(api, { botsApi, ...handlers().props, write: writeOf(saveNote) });
+      const needs = within(await screen.findByRole("region", { name: /Needs you/ }));
+      const words = "This card has no code change to merge. Choose Approve to close it.";
+      await waitFor(() => expect(needs.getByText(words)).toBeTruthy());
+      expect(tileOf().queryByRole("button", { name: "Publish" })).toBeNull();
+      fireEvent.click(needs.getByRole("button", { name: t("kanban.needs.approve") }));
+      await waitFor(() => expect(saveNote).toHaveBeenCalledTimes(1));
+    });
+
+    it("lets a merge GitHub refused land again", async () => {
+      const { api, botsApi } = await provenCard({ landing: "merge_refused" });
+      const onLetItLand = vi.fn<NonNullable<KanbanViewProps["onLetItLand"]>>().mockResolvedValue();
+      setup(api, { botsApi, onLetItLand });
+      fireEvent.click(await screen.findByRole("button", { name: "Let it land" }));
+      expect(onLetItLand).toHaveBeenCalledWith(
+        expect.objectContaining({ head_oid: HEAD_OID, reason: "merge_refused" }),
+      );
+      expect(tileOf().getByText(/^Fix the reason on GitHub/)).toBeTruthy();
+    });
+
     it("lets the owner close a proof card with no Verifier seated", async () => {
       const { api, botsApi } = await provenCard();
       const [verifierRow] = (await botsApi.list()).bots;

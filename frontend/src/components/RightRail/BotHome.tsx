@@ -13,7 +13,9 @@ import { RECEIPT_LABELS } from "../Bots/BotChatActivity";
 import type { BotStatus } from "../Bots/botStatus";
 import { botName, teamRoster } from "../Bots/team";
 import {
+  type CardCheckEntry,
   checkPassed,
+  currentCheck,
   isProven,
   ownerClosedRefs,
   ownerCloses,
@@ -37,6 +39,7 @@ import {
   wakeTarget,
 } from "../Kanban/kanbanCards";
 import { answerWake, cardLineWords } from "../Kanban/kanbanMessage";
+import { type LandingLine, landingLine } from "../Kanban/landingLines";
 import { type KanbanWrite, useCardAnswer, type WakeResult } from "../Kanban/useCardAnswer";
 import { useCardKeys } from "../Kanban/useCardKeys";
 import { useKanbanRead } from "../Kanban/useKanbanRead";
@@ -426,6 +429,13 @@ function BotHomeRead({
   const sourceOf = (sessionId: string): string | null =>
     sessionTitles.get(sessionId) ?? labelOf?.(sessionId) ?? null;
 
+  /** As Kanban words it, without naming the card a project waits for. */
+  function landingOf(entry: CardCheckEntry): LandingLine | null {
+    const check =
+      botsRead && !ready?.stale && !ready?.reading ? currentCheck(entry, bots, workspaceId) : null;
+    return check?.verdict === "PROVEN" ? landingLine(check) : null;
+  }
+
   function needsItem(card: KanbanCard): NeedsYouItem {
     const target = wakeTarget(card.owners, bots, workspaceId);
     const stoppedBot = stoppedRefs.has(card.ref) ? stoppedRun(card)?.bot : undefined;
@@ -452,6 +462,7 @@ function BotHomeRead({
       proofRequired: !knownRuns || requiresProof(card, bots, workspaceId),
       closes:
         botsRead && !ready?.stale && !ready?.reading ? ownerCloses(entry, bots, workspaceId) : null,
+      landing: landingOf(entry),
       ...(onOpenSeat ? { onAddVerifier: () => onOpenSeat("verifier") } : {}),
       review: reviewAssessment(
         entry,

@@ -850,11 +850,17 @@ describe("waitState", () => {
         }).state,
       ).toBe(completion ? "met" : "waiting");
     }
-    for (const landing of ["waiting", "trunk_red", "merged"]) {
+    for (const [landing, landing_reason] of [
+      ["waiting"],
+      ["trunk_red"],
+      ["merged"],
+      ["merged", "base_unproven"],
+    ] as const) {
       const code = {
         ...proven,
         head_oid: "a".repeat(40),
         landing,
+        ...(landing_reason ? { landing_reason } : {}),
       };
       expect(
         waitState(waits("Review"), {
@@ -862,7 +868,7 @@ describe("waitState", () => {
           bodies: new Map([[review.ref, { ...bodyOf(pass), proofKey: K2, checkContext: K1 }]]),
           bots: [bot("verifier", { runs: [code] })],
         }).state,
-      ).toBe(landing === "merged" ? "met" : "waiting");
+      ).toBe(landing === "merged" && !landing_reason ? "met" : "waiting");
     }
     // The same review with a FAIL verdict, no check run, or no hash yet is still waiting.
     const fail = reviewSource("Verdict: FAIL");

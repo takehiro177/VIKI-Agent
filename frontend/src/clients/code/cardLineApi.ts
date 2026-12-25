@@ -177,7 +177,7 @@ export interface CardCheckItem {
 export type LandingHold = {
   run_id: string;
   head_oid: string;
-  reason: "github" | "dependency" | "private_text";
+  reason: "github" | "dependency" | "private_text" | "merge_refused";
 };
 
 export interface CardUnclaimBody {
@@ -414,7 +414,7 @@ export function createCardLineApi(token: string, fetchImpl: typeof fetch = fetch
       if (
         !uuid(run_id) ||
         !OID.test(head_oid) ||
-        !["github", "dependency", "private_text"].includes(reason)
+        !["github", "dependency", "private_text", "merge_refused"].includes(reason)
       )
         throw invalidBody();
       const answer = await post(

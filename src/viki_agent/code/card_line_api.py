@@ -52,6 +52,7 @@ from starlette.routing import Route
 
 from viki_agent.api_json import json_response
 from viki_agent.code import bot_code, pr_actions_api, roots_api
+from viki_agent.code.card_landing import OWNER_RELEASES
 from viki_agent.code.card_line import MSG_CARD_CLEANING, MSG_CARD_WORKTREE_STUCK, CardLine
 from viki_agent.code.card_publish import CardPublish
 from viki_agent.code.code_api import _canonical
@@ -269,7 +270,7 @@ _PUBLISH_OPTIONAL = frozenset({"auto"})
 _LAND_BODY: dict[str, Callable[[Any], bool]] = {
     "run_id": roots_api._uuid,
     "head_oid": pr_actions_api._oid,
-    "reason": lambda value: value in ("github", "dependency", "private_text"),
+    "reason": lambda value: value in OWNER_RELEASES,
 }
 _RELEASE_BODY: dict[str, Callable[[Any], bool]] = {"ref": _text}
 _CARD_KEYS = frozenset({"ref", "bot_id", "auto"})

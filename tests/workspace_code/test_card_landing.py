@@ -124,7 +124,9 @@ async def test_land_proves_and_merges_only_the_bound_commit(project: Rig, confir
     git_dir = Path(_git(project.path, "rev-parse", "--absolute-git-dir").strip())
     project.run.during = merge_on_bare
     if not confirmed:
-        assert await publisher.land(run_id) == "trunk_red"
+        # GitHub names a commit the base does not hold yet. No check failed.
+        assert await publisher.land(run_id) == "postcheck"
+        assert _row(project, "landing_detail") == ("base_moved",)
         assert publisher.merged_number(run_id) is None and not publisher.to_finish(VAULT)
         return
     assert await publisher.land(run_id) == "merged"
@@ -1675,3 +1677,71 @@ async def test_a_blocked_pull_request_waits_for_its_running_checks(
 )
 def test_only_a_plain_no_from_github_is_a_refusal(stderr: str, refused: bool) -> None:
     assert bool(issues._REFUSED.search(stderr)) == refused
+
+
+@pytest.mark.parametrize(
+    "function,trouble,reason",
+    [
+        ("fetch_base", CodeError("git_failed"), "git_failed"),
+        ("fetch_base", CodeError("no_base"), "no_base"),
+        ("remote_oid", CodeError("git_unavailable"), "failed"),
+        ("prove", OSError("disk full"), "failed"),
+    ],
+)
+async def test_a_base_nobody_could_check_is_not_called_red(
+    project: Rig, monkeypatch: pytest.MonkeyPatch, function: str, trouble: Exception, reason: str
+) -> None:
+    publisher, run_id, forge = _submitted(project)
+    forge.merge(41)
+
+    def fail(*_args: Any) -> None:
+        raise trouble
+
+    with monkeypatch.context() as patch:
+        patch.setattr(card_landing, function, fail)
+        for _ in range(2):
+            assert await publisher.land(run_id) == "postcheck"
+            with project.code.store._connection() as db:
+                [entry] = card_runs.kanban_runs(db, VAULT, (REF,))
+            assert (entry["run"]["landing"], entry["run"]["landing_reason"]) == (
+                "postcheck",
+                reason,
+            )
+            assert publisher._landing._in_flight(run_id) is not None  # the project is still held
+    assert not project.pushes and 42 not in forge.pulls
+    assert await publisher.land(run_id) == "merged"
+    assert _row(project, "landing_detail") == (None,)
+
+
+async def test_a_command_that_runs_out_of_time_makes_the_base_red(
+    project: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    publisher, run_id, forge = _submitted(project)
+    forge.merge(41)
+
+    def fail(*_args: Any) -> None:
+        raise CodeError("check_failed")
+
+    def unread(*_args: Any) -> None:
+        raise CodeError("git_failed")
+
+    monkeypatch.setattr(card_landing, "prove", fail)
+    assert await publisher.land(run_id) == "trunk_red"
+    # What the command said stands until it passes, also when the base cannot be read again.
+    monkeypatch.setattr(card_landing, "fetch_base", unread)
+    assert await publisher.land(run_id) == "trunk_red"
+    assert _row(project, "landing_detail") == ("git_failed",)
+
+
+def test_a_stored_landing_is_always_one_the_window_knows(project: Rig) -> None:
+    landing = wire(project)._landing
+    run_id = project.check()
+    workspace = project.code.workspace_id
+    assert set(card_runs.LANDING_STATES) >= card_landing.LANDING
+    assert landing._failed(run_id, workspace, "gh_timeout") == "gh_timeout"
+    assert _row(project, "landing") == ("failed",)
+    landing._failed(run_id, workspace, "dependency")
+    assert _row(project, "landing") == ("dependency",)
+    landing._state(run_id, "merging", workspace)
+    landing._failed(run_id, workspace, "gh_timeout")
+    assert _row(project, "landing,landing_detail") == ("merging", "failed")

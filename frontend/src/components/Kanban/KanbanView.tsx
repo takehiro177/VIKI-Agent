@@ -71,6 +71,7 @@ import {
   wakeTarget,
 } from "./kanbanCards";
 import { answerWake, cardLineWords, cardMessage } from "./kanbanMessage";
+import { type LandingLine, landingLine } from "./landingLines";
 import { type KanbanWrite, useCardAnswer, type WakeResult } from "./useCardAnswer";
 import { useCardKeys } from "./useCardKeys";
 import { useCardMotion } from "./useCardMotion";
@@ -592,6 +593,26 @@ export function KanbanView({
       : null;
   }
 
+  /** The title of the other card of this project whose merge is under way, when this vault has it. */
+  function holderOf(card: KanbanCard): string | undefined {
+    if (card.project === undefined) return undefined;
+    return lanes
+      .flatMap((lane) => lane.cards)
+      .find(
+        (other) =>
+          other.ref !== card.ref &&
+          other.project === card.project &&
+          LANDING_HOLDS.has(runs.get(other.ref)?.run.landing ?? ""),
+      )?.title;
+  }
+
+  /** The words for a proven card's landing in Needs you, from a settled read only. */
+  function landingOf(entry: CardCheckEntry): LandingLine | null {
+    const check =
+      botsRead && !ready?.stale && !ready?.reading ? currentCheck(entry, bots, workspaceId) : null;
+    return check?.verdict === "PROVEN" ? landingLine(check, holderOf(entry.card)) : null;
+  }
+
   /** A review card whose check or fix the server refused until the owner's Start. A verdict that
    * passed ends the wait, so its landing state shows instead. */
   function reviewUnapproved(card: KanbanCard, entry: CardCheckEntry): boolean {
@@ -616,6 +637,7 @@ export function KanbanView({
       ownerTags: ownerTags(card, bots, workspaceId),
       proofRequired: !knownRuns || requiresProof(card, bots, workspaceId),
       closes: closes(entry),
+      landing: landingOf(entry),
       onAddVerifier: () => onOpenSeat("verifier"),
       review: reviewAssessment(
         entry,
@@ -1296,6 +1318,12 @@ export function KanbanView({
                         const closed =
                           body && lane.id === "done" ? newestHandoff(body.source) : null;
                         const proofNeeded = review && requiresProof(card, bots, workspaceId);
+                        const why = entry ? closes(entry) : null;
+                        const finish =
+                          lane.id === "review" &&
+                          (why === "merged" ||
+                            ((!proofNeeded || why === "published" || why === "no_verifier") &&
+                              cardCopy?.(card.ref)?.merged === true));
                         const stoppedView = rule?.stopped.has(card.ref)
                           ? stoppedRun(card)
                           : undefined;
@@ -1340,6 +1368,8 @@ export function KanbanView({
                                   check.landing,
                                 ])}
                                 run={check}
+                                line={landingLine(check, holderOf(card))}
+                                next={lane.id === "review" && !finish}
                                 release={entry && publishAvailable(entry) ? undefined : onLetItLand}
                               />
                             ) : null}
@@ -1406,11 +1436,7 @@ export function KanbanView({
                             lane.id !== "cancelled" ? (
                               <p className="kanban-card-note">{t("kanban.card.started_itself")}</p>
                             ) : null}
-                            {lane.id === "review" &&
-                            entry &&
-                            (closes(entry) === "merged" ||
-                              ((!proofNeeded || closes(entry) !== null) &&
-                                cardCopy?.(card.ref)?.merged === true)) ? (
+                            {finish ? (
                               <p className="kanban-card-note">{t("kanban.card.merged_approve")}</p>
                             ) : null}
                             {lane.id === "done" &&
@@ -1445,30 +1471,13 @@ export function KanbanView({
   );
 }
 
-const LANDING: ReadonlyMap<string, Key> = new Map([
-  ["checking", "kanban.landing.checking"],
-  ["merging", "kanban.landing.merging"],
-  ["waiting", "kanban.landing.waiting"],
-  ["merged", "kanban.landing.merged"],
-  ["queued", "kanban.landing.queued"],
-  ["project_held", "kanban.landing.project_held"],
-  ["reverted", "kanban.landing.reverted"],
-  ["sent_back", "kanban.landing.sent_back"],
-  ["auto_off", "kanban.landing.auto_off"],
-  ["auto_held", "kanban.landing.auto_held"],
-  ["unguarded", "kanban.landing.unguarded"],
-  ["no_proof_command", "kanban.landing.no_command"],
-  ["github", "kanban.landing.github"],
-  ["dependency", "kanban.landing.dependency"],
-  ["private_text", "kanban.landing.private_text"],
-  ["workflows", "kanban.landing.workflows"],
-  ["forge", "kanban.landing.forge"],
-  ["creating", "kanban.landing.creating"],
-  ["postcheck", "kanban.landing.postcheck"],
-  ["reverting", "kanban.landing.reverting"],
-  ["trunk_red", "kanban.landing.trunk_red"],
-  ["failed", "kanban.landing.failed"],
-  ["published", "kanban.landing.published"],
+/** The landing states that keep a project's other cards waiting (`LANDING_HOLDS_SQL`). */
+const LANDING_HOLDS: ReadonlySet<string> = new Set([
+  "merging",
+  "queued",
+  "postcheck",
+  "trunk_red",
+  "reverting",
 ]);
 
 /** The states in which the server has begun or finished with a proven commit. */
@@ -1478,6 +1487,7 @@ const LANDING_TAKEN: ReadonlySet<string> = new Set([
   "reverted",
   "sent_back",
   "published",
+  "nothing_to_publish",
 ]);
 
 function landingOpen(check: CardRunView["run"] | null): boolean {
@@ -1487,8 +1497,13 @@ function landingOpen(check: CardRunView["run"] | null): boolean {
 function LandingStatus({
   run,
   release,
+  line,
+  next,
 }: {
   run: CardRunView["run"];
+  line: LandingLine | null;
+  /** Whether the next step shows: not on a closed card, nor where the tile says it already. */
+  next: boolean;
   release: KanbanViewProps["onLetItLand"];
 }) {
   const [state, setState] = useState<"ready" | "saving" | "error" | "sent">("ready");
@@ -1497,15 +1512,19 @@ function LandingStatus({
     run.verdict === "PROVEN" &&
     run_id &&
     head_oid &&
-    (landing === "github" || landing === "dependency" || landing === "private_text")
+    (landing === "github" ||
+      landing === "dependency" ||
+      landing === "private_text" ||
+      landing === "merge_refused")
       ? { run_id, head_oid, reason: landing }
       : null;
   return (
     <>
       <p className="kanban-card-note">
         {t(run.verdict === "PROVEN" ? "kanban.card.proven" : "kanban.card.unproven")}
-        {landing ? ` · ${t(LANDING.get(landing) ?? "kanban.landing.held")}` : ""}
+        {line ? ` · ${line.text}` : ""}
       </p>
+      {line && next ? <p className="kanban-card-note">{line.next}</p> : null}
       {hold && release ? (
         <>
           <code>{hold.head_oid}</code>

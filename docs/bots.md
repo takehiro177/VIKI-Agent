@@ -1759,7 +1759,7 @@ clears the command too. A settings reset removes saved commands as well.
 A proven code card has one route at a time. With **Bots work on their own** on and a command saved,
 VIKI Agent lands the card and **Publish** is hidden. Otherwise the card stays in review: choose
 **Publish**, merge the draft pull request on GitHub, then choose **Approve** to close the card. With
-the switch on and no command, its status reads "Set a proof command in Project settings". Publish
+the switch on and no command, its status reads "This project has no proof command". Publish
 refuses a card whose check is missing or out of date, a branch with work Verifier hasn't checked,
 and a card VIKI Agent is already merging. Send the card back to have it checked again. A project that needs
 workflows on push or pull request also needs the workflow switch.
@@ -1793,13 +1793,35 @@ Handoff and set the card to Done. Turning off automatic work or removing the pro
 proof command stops a pending request to close the card. You can record the merge
 yourself. When recovering a merge, the app also compares the
 files the change touched. Later commits to unrelated files can stay. If all the
-changes have been undone, the card goes back to the author. If someone has replaced
-part of the work or the base check fails, further landings in the project are held.
+changes have been undone, or someone has replaced part of the work, the card goes back to the
+author and the project continues. If the base check fails, further landings in the project are
+held. VIKI Agent does not undo a merge after you released a hold for that card with **Let it
+land**, or after you merged the pull request on GitHub yourself.
 An automatic repair requires a matching merge and a successful proof of the
 prior tree. After a successful rollback, the author gets a fresh branch from the
 restored commit. The previous worktree stays available for inspection and counts
 toward the worktree limit. The repair that follows such a rollback may start without a new
 approval from you. See [Security](security.md#pull-request-writes-from-the-window).
+
+**When a merge pauses.** The card shows one of these under its verdict.
+
+| What you see | Why | What moves it on |
+| --- | --- | --- |
+| GitHub's checks are running | GitHub checks are still running | VIKI Agent continues by itself |
+| GitHub refused the merge | GitHub did not run the merge | Fix the reason on GitHub or in the project, then choose **Let it land**, or merge it on GitHub. VIKI Agent tries a merge at most three times before it waits for you |
+| The pull request can't merge on GitHub yet | A repository rule, such as a required review, blocks the merge | Open the pull request on GitHub and clear what blocks it. You can also merge there; VIKI Agent then checks the main branch |
+| Held for changes under .github/, for dependency changes, or for private files or text | The change touches `.github/`, dependencies or private text | Inspect it, then choose **Let it land** |
+| The project's check hasn't passed on its main branch | Your command fails on the main branch after the merge | Repair the main branch. VIKI Agent checks it again by itself. When your command passes, the project resumes. The card finishes if its change is still there, and goes back if not |
+| Waiting for another card's merge in this project | Another card is still merging or holds the project | It continues when that card is settled |
+| The project's GitHub repository or main branch changed | The remote or branch is not the one the merge began with | Point the project back to the repository and branch it had when the merge began |
+| This project has no proof command | No proof command is saved | Save one, or choose **Publish** and merge on GitHub |
+| Automatic merge is off | **Bots work on their own** was turned off | Turn it on again, or choose **Publish** |
+| Merged, but the main branch wasn't checked after it | Automatic work was off, or the command removed, before a merge was settled | Check the main branch, then choose **Approve** |
+
+**Stop all** pauses landing for one check interval only. To switch it off for good, choose
+**Remove proof command** or turn off **Bots work on their own**. You can change the command or
+its time limit while a merge is unfinished; the next run uses the new one. Quitting VIKI Agent ends
+a running proof command, and landing resumes at the next start.
 
 While Proactive VIKI and **Kanban** are on, VIKI's launcher lists the cards that need you and
 reports cards that stopped moving; see the [Decision guide's Items](decision-engine.md#items).
@@ -2126,8 +2148,8 @@ these, per project, in the project's **Settings**:
 2. A command is saved under [Prove and merge](#prove-and-merge).
 
 To turn off merging only, choose **Remove proof command**. To turn off automatic card starts and
-merging, turn off **Bots work on their own**, which also removes the command. To stop work that is
-running now, use **Stop all** in Decision.
+merging, turn off **Bots work on their own**, which also removes the command. **Stop all** in Decision pauses work and landing for one check interval only; it does not switch
+them off.
 
 ### Landing and undo
 

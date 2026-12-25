@@ -794,6 +794,7 @@ describe("Bots API", () => {
       for (const fields of [
         { verdict: "PASS" },
         { closing: "yes" },
+        { landing_reason: 1 },
         { proof_key: "a" },
         { check_context: "no" },
         { reasons: [1] },
@@ -801,6 +802,8 @@ describe("Bots API", () => {
         await expect(list(response(fields))).rejects.toThrow();
       }
       await expect(list({ ...response(), card_runner: "true" })).rejects.toThrow();
+      const why = await list(response({ landing: "merged", landing_reason: "base_unproven" }));
+      expect(why.bots[0]?.card_runs?.[0]?.landing_reason).toBe("base_unproven");
       expect((await list(response({ closing: false }))).bots[0]?.card_runs?.[0]?.closing).toBe(
         false,
       );

@@ -33,11 +33,13 @@ from tests.workspace_code.test_storage_server import (
 from viki_agent import server
 from viki_agent.automation.kanban import KANBAN_FOLDER
 from viki_agent.code import card_line_api
+from viki_agent.code.card_landing import OWNER_RELEASES
 from viki_agent.code.card_line import CardLine
 from viki_agent.code.card_publish import Published
 from viki_agent.code.code_files import CodeError
 from viki_agent.decision_loop.engine import DecisionLoopEngine
 from viki_agent.messaging.card_run_watch import CardRunWatch
+from viki_agent.messaging.card_runs import LANDING_STATES
 from viki_agent.profiles.profile_launch import ProfileLaunchService
 from viki_agent.profiles.service import ProfileService
 from viki_agent.session import SessionManager
@@ -640,6 +642,37 @@ def test_an_automatic_starts_refusals_answer_409_with_fixed_words(code: str, mes
     reply = card_line_api.refusal(code)
     assert reply.status_code == 409
     assert json.loads(bytes(reply.body)) == {"error": {"code": code, "message": message}}
+
+
+def test_let_it_land_takes_every_hold_the_owner_may_release_and_no_other(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls: list[tuple[str, ...]] = []
+
+    def release_hold(_self: Any, *args: str) -> None:
+        calls.append(args)
+
+    monkeypatch.setattr(server.CardPublish, "release_hold", release_hold)
+    built = _build(_folders(tmp_path))
+    body = _bodies()["let-it-land"]
+    with running(built) as client:
+        vault_id = _vault_id(built)
+
+        def post(reason: object) -> Any:
+            url = _url(vault_id, "let-it-land")
+            return client.post(url, headers=WINDOW, json={**body, "reason": reason})
+
+        released = [post(reason) for reason in OWNER_RELEASES]
+        others = [*(set(LANDING_STATES) - set(OWNER_RELEASES)), "", "GitHub", None, ["github"]]
+        refused = [post(reason) for reason in others]
+    assert {"github", "dependency", "private_text", "merge_refused"} == set(OWNER_RELEASES)
+    for reply in released:
+        assert (reply.status_code, reply.json()) == (200, {"released": True})
+    for reply in refused:
+        _refused(reply, 400, "invalid_body")
+    assert calls == [
+        (vault_id, body["run_id"], body["head_oid"], reason) for reason in OWNER_RELEASES
+    ]
 
 
 def test_publish_takes_auto_only_as_exactly_true(

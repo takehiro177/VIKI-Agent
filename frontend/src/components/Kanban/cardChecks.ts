@@ -316,20 +316,6 @@ export function isProven(
   return currentVerdict(entry, bots, workspaceId) === "PROVEN";
 }
 
-/** A proven card whose draft pull request the owner published: they merge it on GitHub, then close
- * the card with Approve. The server lands no such card. */
-export function publishedByOwner(
-  entry: CardCheckEntry,
-  bots: readonly BotRow[],
-  workspaceId: string,
-): boolean {
-  return (
-    entry.card.status === "review" &&
-    isProven(entry, bots, workspaceId) &&
-    currentCheck(entry, bots, workspaceId)?.landing === "published"
-  );
-}
-
 /** The server has begun to land the commit and settles it itself (`card_landing.LANDING`). */
 export const LANDING_IN_FLIGHT: ReadonlySet<string> = new Set([
   "checking",
@@ -342,10 +328,15 @@ export const LANDING_IN_FLIGHT: ReadonlySet<string> = new Set([
   "reverting",
 ]);
 
-export type OwnerCloses = "published" | "merged" | "no_verifier";
+export type OwnerCloses =
+  | "published"
+  | "merged"
+  | "unproven_base"
+  | "nothing_to_publish"
+  | "no_verifier";
 
 /** Why a review card is the owner's to close with Approve although it needs proof: its merge is done
- * and the server will not close it, the owner published its draft, or no Verifier is seated to check
+ * and the server will not close it, the owner published its draft, it has no change to merge, or no Verifier is seated to check
  * it. Null while a run is live or the server is landing it. It is never proof of anything. */
 export function ownerCloses(
   entry: CardCheckEntry,
@@ -358,9 +349,17 @@ export function ownerCloses(
   const newest = newestOf(runs)?.run;
   const landing = newest?.kind === "check" ? newest.landing : undefined;
   // An answer without `closing` has no live run left to close the card.
-  if (landing === "merged") return newest?.closing === true ? null : "merged";
+  if (landing === "merged") {
+    if (newest?.closing === true) return null;
+    return newest?.landing_reason === "base_unproven" ? "unproven_base" : "merged";
+  }
   if (landing !== undefined && LANDING_IN_FLIGHT.has(landing)) return null;
-  if (publishedByOwner(entry, bots, workspaceId)) return "published";
+  // The owner merges a published draft on GitHub, then closes the card.
+  if (
+    (landing === "published" || landing === "nothing_to_publish") &&
+    isProven(entry, bots, workspaceId)
+  )
+    return landing;
   const verifier = teamRoster(bots, workspaceId).seats.find((s) => s.seat.seat === "verifier")?.bot;
   return verifier?.profile && !verifier.profile.archived ? null : "no_verifier";
 }
@@ -394,7 +393,10 @@ export function satisfiesWait(
   workspaceId: string,
 ): boolean {
   const check = currentCheck(entry, bots, workspaceId);
-  return !!check && check.verdict === "PROVEN" && (!check.head_oid || check.landing === "merged");
+  if (check?.verdict !== "PROVEN") return false;
+  return (
+    !check.head_oid || (check.landing === "merged" && check.landing_reason !== "base_unproven")
+  );
 }
 
 /** The manual Publish button belongs to legacy cards only. */

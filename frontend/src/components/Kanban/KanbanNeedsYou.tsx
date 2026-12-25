@@ -14,6 +14,7 @@ import type { OwnerCloses, reviewAssessment } from "./cardChecks";
 import type { CardAnswer, CardOption, CardRead } from "./kanbanBody";
 import type { KanbanCard, KanbanNotice } from "./kanbanCards";
 import { CARD_TEXT_CAP } from "./kanbanMessage";
+import type { LandingLine } from "./landingLines";
 
 export interface NeedsYouItem {
   card: KanbanCard;
@@ -23,6 +24,8 @@ export interface NeedsYouItem {
   proofRequired?: boolean;
   /** `ownerCloses`: Approve closes this proof card on the owner's own judgement. */
   closes?: OwnerCloses | null;
+  /** The landing of the card's current proof in words. */
+  landing?: LandingLine | null;
   /** Opens the Bots page where a Verifier can be added. */
   onAddVerifier?: () => void;
   reviewUnapproved?: boolean;
@@ -364,12 +367,15 @@ function NeedsYouArticle({
     : isReview
       ? reviewReason(item)
       : null;
+  const landingNote = item.landing ? `${item.landing.text}. ${item.landing.next}` : null;
   const closeNote =
     closes === "merged"
       ? t("kanban.card.merged_approve")
       : closes === "no_verifier"
         ? t("kanban.needs.no_verifier")
-        : null;
+        : closes === "unproven_base" // said even once the card's text no longer fits its check
+          ? `${t("kanban.landing.unproven_base")}. ${t("kanban.landing.next.unproven_base")}`
+          : landingNote;
   const showRequest =
     closeNote === null && reason !== null && ownerBotName !== null && !item.review?.eligible;
   const what = read?.body.what;

@@ -90,6 +90,8 @@ export interface BotCardRun {
   landing?: string;
   landing_at?: string;
   landing_pr?: number;
+  /** What keeps an unfinished merge from going on, or what a finished one left open: a code. */
+  landing_reason?: string;
   /** On a merged run: true while the server will still close the card itself. */
   closing?: boolean;
   auto_kind?: "start" | "retry" | "check" | "fix" | "chief" | "ops";
@@ -548,6 +550,7 @@ function cardRunEntry(value: unknown): value is BotCardRun {
         "landing_at",
         "landing_pr",
         "closing",
+        "landing_reason",
         "auto_kind",
       ].filter((key) => object(value) && key in value),
     ]) ||
@@ -566,6 +569,7 @@ function cardRunEntry(value: unknown): value is BotCardRun {
     ("head_oid" in value && !oid(value.head_oid)) ||
     ("base_oid" in value && !oid(value.base_oid)) ||
     ("landing" in value && typeof value.landing !== "string") ||
+    ("landing_reason" in value && !text(value.landing_reason, 128)) ||
     ("closing" in value && typeof value.closing !== "boolean") ||
     ("landing_at" in value && !stamp(value.landing_at)) ||
     ("landing_pr" in value &&
