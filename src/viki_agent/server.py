@@ -84,7 +84,13 @@ from viki_agent.automation.routines_api import routine_routes
 from viki_agent.automation.scheduler import Clock, Scheduler, SystemClock
 from viki_agent.automation.seat_host import SeatHost
 from viki_agent.automation.tasks import Attempt, TaskRunner, TaskStore
-from viki_agent.catalog import QUERY_MAX_CHARS, Catalog, HistoryPage, project_dir
+from viki_agent.catalog import (
+    HISTORY_PAGE_BYTES,
+    QUERY_MAX_CHARS,
+    Catalog,
+    HistoryPage,
+    project_dir,
+)
 from viki_agent.code.bot_code import BotCode
 from viki_agent.code.card_line import CardLine
 from viki_agent.code.card_line_api import card_line_routes
@@ -352,7 +358,7 @@ MAX_SOCKET_OPENS = 1024
 MAX_APP_SOCKET_COMMANDS = 64
 MAX_SOCKET_RECEIPTS = 1024
 MAX_OUTBOUND_BYTES = 4 << 20
-MAX_HISTORY_BYTES = 2 << 20
+MAX_HISTORY_BYTES = HISTORY_PAGE_BYTES
 MAX_CODEX_BINDINGS = 4096
 SOCKET_WRITE_TIMEOUT_S = 5.0
 # Every bounded vault-lease wait: the vault clients abort at 15 s, so a lease refused at
@@ -630,8 +636,9 @@ def _history_data(page: HistoryPage, *, expects_transcript: bool) -> dict[str, A
     history: `busy` (another read holds the parse permit, and the note offers a reload — never
     an automatic retry), `unavailable` (unreadable), `transcript_missing` (the file is gone from
     under a session that should have one) and `too_large` (over the serialized budget; the
-    browser cannot be sent a frame it would only fail to render). A `partial` page carries its
-    events like any other and adds the note that older turns are beyond the tail budget.
+    readers fit their pages to it, so this is the last guard). A `partial` page carries its
+    events like any other and adds the note that older turns are beyond the tail budget;
+    `omitted_steps` counts the steps left out of a turn too large for a page.
 
     `expects_transcript` is the actor's own knowledge: for a brand-new session the CLI writes
     the file on the first turn, so "no file" is an empty history and not a loss."""
@@ -649,9 +656,16 @@ def _history_data(page: HistoryPage, *, expects_transcript: bool) -> dict[str, A
         # The one partiality a page has, and the only value protocol.ts admits:
         # the chain was built from a transcript's newest window, so it ends at that window.
         data["partial"] = "tail_budget"
+    if page.omitted_steps:
+        data["omitted_steps"] = page.omitted_steps
     if len(_dumps(data).encode("utf-8")) > MAX_HISTORY_BYTES:
         return {"events": [], "next_before_uuid": None, "error": "too_large"}
     return data
+
+
+def _log_history_error(code: str) -> None:
+    """One line for a history page that did not load: a code, never an id or text."""
+    logger.warning("a history page did not load: code=%s", code)
 
 
 class _VaultHub:
@@ -2606,7 +2620,12 @@ def create_app(
                         until=actor.since,
                     )
                 data = _history_data(page, expects_transcript=actor.transcript_expected)
-            except Exception:
+                error = data.get("error")
+                # `busy` is a wait, not a failure; a reader that names its failure logged it.
+                if error and error != "busy" and not page.failure:
+                    _log_history_error(error)
+            except Exception as exc:
+                _log_history_error(type(exc).__name__)
                 data = {"events": [], "next_before_uuid": None, "error": "unavailable"}
             if (
                 closed

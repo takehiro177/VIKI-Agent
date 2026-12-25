@@ -117,6 +117,8 @@ export interface Turn {
    * question.asked and permission.requested cases) and kept after the card is answered, so the
    * chat's outline can still mark the turn that asked. */
   asked?: true;
+  /** A history page's oldest turn only: how many tool steps the server left out of it. */
+  omittedSteps?: number;
 }
 
 /** Rejoins a turn's user message the way the live path split it (`session.py`'s `_command`):
@@ -193,6 +195,9 @@ export interface SessionView {
   /** Why older history stopped: the socket's history.page error, or "tail_budget" once a
    * partial page of an over-budget transcript reaches its window's start. */
   historyError: "too_large" | "unavailable" | "busy" | "transcript_missing" | "tail_budget" | null;
+  /** The cursor of the page that failed as "unavailable" (undefined = the first page). Kept apart
+   * from historyCursor, which stays null so that nothing but Try again re-requests it. */
+  historyRetryCursor?: string | undefined;
 }
 
 export type Presence = "idle" | "writing" | "thinking" | "waiting";
