@@ -44,6 +44,9 @@ _ITEM_LIMITS = (100, 25, 5, 1)
 _WHOLE_TURN_LIMITS = (_TURN_LIMIT, 5, 1)
 # One such turn over the transport's limit is read again, alone, under this one.
 _LARGE_FRAME = 64 * 1024 * 1024
+# A very large legacy thread is slow to answer however little is asked. While a page is empty,
+# one more try is made only with time for this many of its slowest read: the try and the summary.
+_RESERVE_READS = 2.5
 _SHORTENED = (
     "Note from VIKI Agent: this reply is too large to read from Codex in full. Only your first "
     "message and the last answer are shown here. The steps and any messages in between are "
@@ -173,6 +176,10 @@ def _turn_events(frame: list[Event], parts: list[_Part]) -> list[Event]:
     return [*events, done]
 
 
+def _turn_id(turn: object) -> object:
+    return turn.get("id") if isinstance(turn, dict) else None
+
+
 def _next_cursor(result: dict[str, Any], cursor: str | None) -> str | None:
     value = result.get("nextCursor")
     if isinstance(value, str) and 0 < len(value) <= 4096 and value != cursor:
@@ -189,6 +196,16 @@ class _Reading:
     used: int = 2
     omitted: int = 0
     empty: bool = False  # The thread answered with no turn at all.
+    deadline: float = 0.0  # Event loop time.
+    slowest: float = 0.0  # Seconds taken by the slowest read of turns.
+
+    def took(self, seconds: float) -> None:
+        self.slowest = max(self.slowest, seconds)
+
+    def hurried(self) -> bool:
+        """Whether nothing is on the page yet and only the summary still fits in the time."""
+        left = self.deadline - asyncio.get_running_loop().time()
+        return not self.newest_first and left < _RESERVE_READS * self.slowest
 
 
 class _Pace:
@@ -233,6 +250,7 @@ class _HistoryConnection:
         self._cwd = cwd
         self._rpc: CodexRPC | None = None
         self._closing: list[asyncio.Task[None]] = []
+        self.seconds = 0.0  # The last answer's wait, without the process start before it.
 
     async def call(
         self, method: str, params: dict[str, Any], frame_limit: int | None = None
@@ -247,6 +265,7 @@ class _HistoryConnection:
             await asyncio.to_thread(protection.require_private_directory, self._cwd)
             self._rpc = CodexRPC(exe, self._cwd, home=self._cwd / "codex", frame_limit=frame_limit)
             await self._rpc.open()
+        started = asyncio.get_running_loop().time()
         try:
             return await self._rpc.call(method, params)
         except CodexRPCError as exc:
@@ -254,6 +273,7 @@ class _HistoryConnection:
                 self._retire()  # Its exit can take seconds; the next process need not wait.
             raise
         finally:
+            self.seconds = asyncio.get_running_loop().time() - started
             if frame_limit is not None:
                 self._retire()
 
@@ -394,7 +414,8 @@ class CodexConversations:
         async with self._history:
             try:
                 # Leave shutdown outside the timer.
-                async with asyncio.timeout(_PAGE_DEADLINE_S):
+                async with asyncio.timeout(_PAGE_DEADLINE_S) as timer:
+                    reading.deadline = timer.when() or 0.0
                     await self._turns(thread, cutoff, reading)
             except CodexRPCError as exc:
                 if exc.reason != "timeout" or not reading.newest_first:
@@ -437,14 +458,19 @@ class CodexConversations:
             raise CodexRPCError("protocol")
         return result
 
-    async def _large_turn(self, params: dict[str, Any]) -> tuple[dict[str, Any], bool]:
+    async def _large_turn(
+        self, params: dict[str, Any], reading: _Reading
+    ) -> tuple[dict[str, Any], bool]:
         """One whole turn over the usual frame limit, and whether only its summary was read."""
         method = "thread/turns/list"
-        try:
-            return self._checked(await self._connection.call(method, params, _LARGE_FRAME)), False
-        except CodexRPCError as exc:
-            if exc.reason != "protocol":
-                raise
+        if not reading.hurried():
+            try:
+                result = await self._connection.call(method, params, _LARGE_FRAME)
+                return self._checked(result), False
+            except CodexRPCError as exc:
+                if exc.reason != "protocol":
+                    raise
+            reading.took(self._connection.seconds)
         return await self._history_call(method, {**params, "itemsView": "summary"}), True
 
     async def _turns(self, thread: str, cutoff: float | None, reading: _Reading) -> None:
@@ -467,11 +493,19 @@ class CodexConversations:
             except CodexRPCError as exc:
                 if view != "full" or exc.reason != "protocol":
                     raise
-                if limit > 1:
-                    turn_pace.shrink()
+                reading.took(self._connection.seconds)
+                if limit > 1 and not reading.hurried():
+                    # An empty page goes straight to one turn: a few turns may be the same
+                    # read again. Otherwise skip any size that would ask for as many.
+                    while turn_pace.shrink() and (
+                        not reading.newest_first or turn_pace.limit >= limit
+                    ):
+                        pass
                     continue
-                result, shortened = await self._large_turn(params)
+                limit = 1
+                result, shortened = await self._large_turn({**params, "limit": limit}, reading)
             else:
+                reading.took(self._connection.seconds)
                 if view == "full":
                     turn_pace.fit()
             data = result["data"][:limit]
@@ -530,6 +564,9 @@ class CodexConversations:
                     result = await self._history_call(
                         "thread/turns/list", {**params, "limit": count, "itemsView": "notLoaded"}
                     )
+                    last = result["data"][-1:]
+                    if [_turn_id(turn) for turn in last] != [_turn_id(data[count - 1])]:
+                        continue  # A turn started between the two reads. Read these again.
                     following = _next_cursor(result, reading.cursor)
             reading.newest_first += added
             reading.used, reading.omitted, reading.cursor = used, omitted, following

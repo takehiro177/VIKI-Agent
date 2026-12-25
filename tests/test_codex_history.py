@@ -443,7 +443,8 @@ async def test_a_page_out_of_time_keeps_the_turns_it_read(
         return await real(self, method, params)
 
     monkeypatch.setattr(transport.CodexRPC, "call", stalls)
-    monkeypatch.setattr("viki_agent.conversations.codex._PAGE_DEADLINE_S", 5)
+    # Long enough that a busy machine's reads do not look too slow for another try.
+    monkeypatch.setattr("viki_agent.conversations.codex._PAGE_DEADLINE_S", 10)
     service, generation = CodexConversations(data), str(uuid.uuid4())
 
     first = await _page(service, generation, None)
@@ -470,3 +471,77 @@ async def test_a_turn_left_off_the_page_is_not_counted(
     page = await _load(data)
 
     assert _texts(page) == ["Older", "Newer"] and page.omitted_steps == 0
+
+
+async def test_an_empty_page_goes_from_a_batch_to_one_turn(
+    data: Path, servers: list[transport.CodexRPC], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (data / "synthetic-no-item-pages").touch()
+    _save(data, [_user("Older")], [_user("Question"), _step(MiB // 4), _reply("Answer")])
+    calls = _calls(monkeypatch)
+
+    page = await _load(data)
+
+    assert _texts(page) == ["Older", "Question", "Answer"]
+    # The turn header, the batch, the newest turn alone and then under the larger limit, and
+    # the older turn. Asking for five of two turns would repeat the batch.
+    assert [view for method, view in calls if method == "thread/turns/list"] == [
+        "notLoaded",
+        *["full"] * 4,
+    ]
+
+
+async def test_a_slow_thread_reaches_the_summary_before_the_deadline(
+    data: Path, servers: list[transport.CodexRPC], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("viki_agent.conversations.codex._LARGE_FRAME", MiB // 2)
+    monkeypatch.setattr("viki_agent.conversations.codex._PAGE_DEADLINE_S", 11)
+    (data / "synthetic-no-item-pages").touch()
+    _save(data, [_user("Question"), _step(MiB // 2), _reply("Answer")])
+    real = transport.CodexRPC.call
+
+    async def slow(
+        self: transport.CodexRPC, method: str, params: transport.Object | None = None
+    ) -> transport.Object:
+        if method == "thread/turns/list":
+            await asyncio.sleep(2)  # A very large thread is read again on every call.
+        return await real(self, method, params)
+
+    monkeypatch.setattr(transport.CodexRPC, "call", slow)
+    page = await _load(data)
+
+    assert page.status == "complete" and page.failure == ""
+    question, note, answer = _texts(page)
+    assert (question, answer) == ("Question", "Answer") and "too large" in note
+
+
+async def test_a_turn_started_while_a_page_is_cut_is_not_repeated(
+    data: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (data / "synthetic-no-item-pages").touch()
+    _save(data, *([_user(f"Turn {index}"), _reply("z" * 900_000)] for index in range(5)))
+    record = data / "synthetic-turns.jsonl"
+    real = transport.CodexRPC.call
+    started = False
+
+    async def racing(
+        self: transport.CodexRPC, method: str, params: transport.Object | None = None
+    ) -> transport.Object:
+        nonlocal started
+        # The read that finds where a cut page ends asks for several turns without items.
+        counting = params and params.get("itemsView") == "notLoaded" and params["limit"] > 1
+        if counting and not started:
+            started = True
+            turn = {"id": str(uuid.uuid7()), "status": "completed", "items": [_user("Late")]}
+            with record.open("a", encoding="utf-8") as history:
+                history.write(json.dumps(turn) + "\n")
+        return await real(self, method, params)
+
+    monkeypatch.setattr(transport.CodexRPC, "call", racing)
+    seen, _ = await _walk(data)
+
+    assert started
+    assert [text for text in seen if not text.startswith("z")] == [
+        *(f"Turn {index}" for index in range(5)),
+        "Late",
+    ]
