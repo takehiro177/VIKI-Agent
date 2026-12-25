@@ -65,11 +65,12 @@ A decision made once is there for the next person, chat and Bot.
 
 ### Knowledge and decisions
 
-Keep one Markdown vault in a private Git repository your organization shares. People pull
-the latest notes, record what they learned, what they decided and why, then commit and push.
-Ask a chat why a design was chosen and it can cite the notes behind the answer.
+Keep one Markdown vault in a private Git repository your organization shares. A vault made
+with **Start with VIKI** keeps each decision as a note: the person's words, the reason and
+the options they turned down. Chats and Bots look there before they ask you. Ask why a design
+was chosen and a chat can cite the notes behind the answer.
 
-[Share a vault through Git](docs/using-the-app.md#share-a-vault-through-git) · [The Vault view](docs/using-the-app.md#the-vault-view)
+[Keep a decision](docs/using-the-app.md#keep-a-decision) · [Share a vault through Git](docs/using-the-app.md#share-a-vault-through-git)
 
 </td>
 <td width="50%">

@@ -2,11 +2,14 @@
 
 ## Unreleased
 
+- **Manage from a chat.** Ask a chat to edit, pause or delete a routine, create or delete a Bot, or change a Bot's profile. Deleting and higher-risk changes wait for your Apply.
 - **Chat replies.** Claude Code and Codex keep recent tool calls and open results in view between steps.
+- **Chat activity.** Each step has its own icon and says what it did, and a long run of steps sums up in one sentence.
 - **Worker chats.** Choose Claude Code or Codex for new workers in Settings › Chat › Worker chats.
 - **Chat skills.** Choose a skill with `/` before your first message. Claude Code, Codex and local LLM chats all use `/<name>` in your draft.
 - **Capabilities.** Search a running chat's skills and check its tools and plugins.
 - **Vault activity.** Expand the notice to see which other Claude Code sessions have the folder open.
+- **Decisions.** A vault made with **Start with VIKI** keeps each decision as a note, with the person's words, the reason and the options. Chats and Bots look there before they ask you. Vaults you already made get this as a starter update.
 - **Weekly review.** Run `/weekly` with the updated starter skill to check for starter changes before deciding what to update.
 - **Opening VIKI Agent.** White tiles move across the window while VIKI Agent loads. With reduced motion on, the logo stays still.
 - **Saved actions.** When you keep accepting the same kind of idea, VIKI offers in Approvals to save it as an action; it runs silently for a week, then you turn it on in Decision, where you can mute or retire it.

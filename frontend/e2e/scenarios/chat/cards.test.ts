@@ -145,7 +145,7 @@ describe("a permission card, denied (WebFetch)", () => {
     // permission.respond for this exact pending request reached the CLI, so this is the wire
     // proof that the click produced a real frame.
     await waitForCount(page, ".card", 0);
-    await waitForText(page, ".tool-row--error", "WebFetch");
+    await waitForText(page, ".tool-row--error", "Tried to fetch");
     await waitForCount(page, ".composer-stop", 0);
 
     // ...and this is the frame itself, the whole body, which is the only place deny and allow are

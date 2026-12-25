@@ -42,7 +42,7 @@ For Claude Code, **Model** lists available models. **App default** uses the app'
 The **Cannot apply in a chat** section appears only when one or more of six groups has a value: context items, native assets, required tools, denied tools, memory or limits. **Clear** restores one group to its default; **Clear all** resets all six. Save the revision to keep these edits. In Agents › Profiles, **Try it in a chat** lists any launch blockers with a plain explanation. Save first, select an active vault, and resolve those blockers; if Claude Code or a saved transcript is unavailable, the message explains how to continue.
 
 ## Bot memory and learning
-You can view existing Bot memory with either agent. To draft a request to change memory files, use a Claude Code chat.
+A Bot keeps the facts and lessons you approve and recalls them in later Claude Code chats on this computer. You can view existing Bot memory with either agent. To draft a request to change memory files, use a Claude Code chat.
 
 These controls apply to Claude Code. Each Bot chat, task thread, Bot-thread turn and routine run starts with `autoMemoryEnabled` off. VIKI adds memory records you approved after its memory rule, Bot rules and team block as `<profile>`, `<facts>` and `<lessons>` blocks. A note that says `status: approved` is not enough.
 
@@ -63,7 +63,8 @@ VIKI Agent adds its fixed memory rule, Bot rules and team block (the seat names 
 The Bot rules ask a Bot, among other things, to:
 
 - Read the `CLAUDE.md` and `AGENTS.md` of a folder outside the vault, such as its worktree, before working there.
-- Ask you before deleting files, sending anything off this computer, publishing, pushing or paying, or changing what your request means.
+- Ask you before deleting files, sending anything off this computer, publishing, pushing or paying, changing what your request means, or doing what a project's Boundaries section keeps for you.
+- Look for an accepted note in `decisions/` or a project's Key decisions before it asks you to choose, and name the one it followed. That answers its question and approves nothing.
 - Own its work until it is done or handed on.
 - Find the cause first when a step fails.
 - Put the answer, the result or the one question first when it writes to you, and leave evidence in the card or note.
