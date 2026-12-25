@@ -135,7 +135,7 @@ import { CapabilitiesView } from "./components/Capabilities/CapabilitiesView";
 import { CaptureInboxRow } from "./components/Captures/CaptureInboxRow";
 import { CaptureTriage } from "./components/Captures/CaptureTriage";
 import type { TriageChoice } from "./components/Captures/triage";
-import { AgentLimitCard } from "./components/Cards/AgentLimitCard";
+import { AgentContinuation } from "./components/Cards/AgentContinuation";
 import { BlockedCard } from "./components/Cards/BlockedCard";
 import {
   approvalSaveFailed,
@@ -424,6 +424,7 @@ import { branchTree } from "./state/branchTree";
 import { listingNote } from "./state/catalog";
 import {
   agentLabel,
+  CHAT_AGENTS,
   CHAT_CAPABILITIES,
   type ChatAgent,
   codexChoices,
@@ -7574,71 +7575,80 @@ export function App({
     return true;
   }
 
-  /** The way to the other agent on the card of a reply that stopped at its usage limit,
+  /** The way to another agent on the card of a reply that stopped at its usage limit,
    * offered where the message box offers the agent menu. Sends nothing. */
   function limitCard(view: SessionView): ReactNode {
     const data = view.rateLimit;
     if (!data) return null;
     const id = view.sessionId;
     const agent = chatAgentOf(id);
-    const other: ChatAgent = agent === "codex" ? "claude" : "codex";
     const stopped = data.status === "rejected" && view.turns.at(-1)?.status === "error";
     const binding = bindings.has(id)
       ? bindings.get(id)
       : mintedRef.current.has(id)
         ? "unbound"
         : undefined;
-    const codexHere = codexAccount.status !== null && codexAccount.status.state !== "missing";
-    if (
-      !stopped ||
-      !codexWorkspaceReady ||
-      isCodexBot(id) ||
-      (binding !== "unbound" && agent !== "codex") ||
-      id === forkArmedFrom ||
-      !view.synced ||
-      view.closed ||
-      (other === "codex" && !codexHere)
-    )
-      return (
-        <RateLimitCard
-          data={data}
-          {...(data.status === "rejected" ? { agent: agentLabel(agent) } : {})}
-          stopped={stopped}
-        />
-      );
+    const offered =
+      stopped &&
+      codexWorkspaceReady &&
+      !isCodexBot(id) &&
+      (binding === "unbound" || chatUsesCodex(id)) &&
+      id !== forkArmedFrom &&
+      view.synced &&
+      !view.closed;
+    const ways: Record<
+      ChatAgent,
+      { here: boolean; blocked: string | undefined; limitedUntil: () => Promise<number | null> }
+    > = {
+      claude: {
+        here: true,
+        blocked: sessionsBlocked ? readinessSentence() : undefined,
+        limitedUntil: async () =>
+          limitsApi && normalMode ? claudeLimitedUntil(await limitsApi.get(), Date.now()) : null,
+      },
+      codex: {
+        here: codexAccount.status !== null && codexAccount.status.state !== "missing",
+        blocked: codexSendBlocked(id, false),
+        limitedUntil: async () =>
+          codexProviderApi ? codexLimitedUntil(await codexProviderApi.limits(), Date.now()) : null,
+      },
+    };
+    const others = offered
+      ? CHAT_AGENTS.filter((other) => other !== agent && ways[other].here)
+      : [];
     return (
-      <AgentLimitCard
-        key={`${id}:${view.turns.at(-1)?.id}`}
+      <RateLimitCard
         data={data}
-        agent={agent}
-        other={other}
-        blocked={
-          switchBlocked(view, switchPlace(view)) ??
-          // The agent menu is off in the same moments.
-          composerBlockedReason(editorSnapshot.editors[id]) ??
-          (switching.has(id) ? "Sending…" : undefined) ??
-          (other === "codex"
-            ? codexSendBlocked(id, false)
-            : sessionsBlocked
-              ? readinessSentence()
-              : undefined)
-        }
-        read={async () => {
-          if (other === "codex" && codexProviderApi)
-            return codexLimitedUntil(await codexProviderApi.limits(), Date.now());
-          if (other === "claude" && limitsApi && normalMode)
-            return claudeLimitedUntil(await limitsApi.get(), Date.now());
-          return null;
-        }}
-        onContinue={() => {
-          // Choosing the same agent again would drop the model and effort picked for it.
-          if (nextAgents.get(id)?.agent !== other && !continueWithAgent(id, other)) return;
-          const entry = editors.getSnapshot().editors[id];
-          if (!entry?.text.trim() && !entry?.attachments.length && !excerptsByEditor[id]?.length)
-            editors.edit(id, t("chat.agent.limit.draft"));
-          focusedMessageBox()?.focus();
-        }}
-      />
+        {...(data.status === "rejected" ? { agent: agentLabel(agent) } : {})}
+        stopped={stopped}
+      >
+        {others.map((other) => (
+          <AgentContinuation
+            key={`${id}:${view.turns.at(-1)?.id}:${other}`}
+            agent={other}
+            blocked={
+              switchBlocked(view, switchPlace(view)) ??
+              // The agent menu is off in the same moments.
+              composerBlockedReason(editorSnapshot.editors[id]) ??
+              (switching.has(id) ? "Sending…" : undefined) ??
+              ways[other].blocked
+            }
+            limitedUntil={ways[other].limitedUntil}
+            onContinue={() => {
+              // Choosing the same agent again would drop the model and effort picked for it.
+              if (nextAgents.get(id)?.agent !== other && !continueWithAgent(id, other)) return;
+              const entry = editors.getSnapshot().editors[id];
+              if (
+                !entry?.text.trim() &&
+                !entry?.attachments.length &&
+                !excerptsByEditor[id]?.length
+              )
+                editors.edit(id, t("chat.agent.limit.draft"));
+              focusedMessageBox()?.focus();
+            }}
+          />
+        ))}
+      </RateLimitCard>
     );
   }
 

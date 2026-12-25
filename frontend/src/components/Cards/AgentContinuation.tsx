@@ -1,8 +1,7 @@
-import { type ReactElement, useEffect, useRef, useState } from "react";
+import { type ReactElement, useEffect, useId, useRef, useState } from "react";
 import { t, tf } from "../../i18n/t";
-import type { RateLimitData } from "../../protocol";
 import { agentLabel, type ChatAgent } from "../../state/chatAgents";
-import { formatResetTime, RateLimitCard } from "./ErrorCard";
+import { formatResetTime } from "./ErrorCard";
 
 /** Reads once, when mounted. A read that fails or has not answered yet is no limit. A limit is
  * forgotten when its reset passes. */
@@ -31,43 +30,47 @@ function useLimitedUntil(read: () => Promise<number | null>): number | null {
   return until;
 }
 
-/** The stopped-reply card with its way to the other agent. Mounting it reads that agent's own
- * limit once. */
-export function AgentLimitCard({
-  data,
+/** One button on a stopped reply's card that goes on with another agent. Mounting it reads that
+ * agent's own limit once. `blocked` is why the button is off. */
+export function AgentContinuation({
   agent,
-  other,
   blocked,
-  read,
+  limitedUntil,
   onContinue,
 }: {
-  data: RateLimitData;
   agent: ChatAgent;
-  other: ChatAgent;
   blocked: string | undefined;
-  read: () => Promise<number | null>;
+  limitedUntil: () => Promise<number | null>;
   onContinue: () => void;
 }): ReactElement {
-  const until = useLimitedUntil(read);
+  const reasonId = useId();
+  const until = useLimitedUntil(limitedUntil);
   const spent =
     until === null
       ? undefined
       : until
         ? tf("chat.agent.limit.too_until", {
-            agent: agentLabel(other),
+            agent: agentLabel(agent),
             time: formatResetTime(until * 1000, Date.now()),
           })
-        : tf("chat.agent.limit.too", { agent: agentLabel(other) });
+        : tf("chat.agent.limit.too", { agent: agentLabel(agent) });
+  const reason = blocked ?? spent;
   return (
-    <RateLimitCard
-      data={data}
-      agent={agentLabel(agent)}
-      stopped
-      way={{
-        label: t(`chat.agent.continue.${other}`),
-        blocked: blocked ?? spent,
-        onContinue,
-      }}
-    />
+    <>
+      <button
+        type="button"
+        className="btn alt sm"
+        aria-disabled={reason ? true : undefined}
+        aria-describedby={reason ? reasonId : undefined}
+        onClick={reason ? undefined : onContinue}
+      >
+        {t(`chat.agent.continue.${agent}`)}
+      </button>
+      {reason ? (
+        <span className="card-note" id={reasonId}>
+          {reason}
+        </span>
+      ) : null}
+    </>
   );
 }

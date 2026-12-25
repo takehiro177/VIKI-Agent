@@ -1,7 +1,7 @@
-/** The stopped-reply card that reads the other agent's own limit. */
-import { act, cleanup, render, screen } from "@testing-library/react";
+/** The stopped-reply card's button to another agent, with that agent's own limit. */
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { AgentLimitCard } from "./AgentLimitCard";
+import { AgentContinuation } from "./AgentContinuation";
 
 const NOW = new Date(2026, 8, 12, 20, 0).getTime();
 const later = new Date(2026, 8, 12, 21, 0).getTime() / 1000;
@@ -14,15 +14,17 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-async function card(read: () => Promise<number | null>, blocked?: string) {
+async function card(
+  limitedUntil: () => Promise<number | null>,
+  blocked?: string,
+  onContinue = () => {},
+) {
   const view = render(
-    <AgentLimitCard
-      data={{ status: "rejected", kind: "five_hour", resets_at: 0 }}
-      agent="codex"
-      other="claude"
+    <AgentContinuation
+      agent="claude"
       blocked={blocked}
-      read={read}
-      onContinue={() => {}}
+      limitedUntil={limitedUntil}
+      onContinue={onContinue}
     />,
   );
   await act(async () => {});
@@ -33,6 +35,23 @@ const button = () => screen.getByRole("button", { name: "Continue with Claude Co
 const reason = () =>
   document.getElementById(button().getAttribute("aria-describedby") ?? "")?.textContent;
 const after = (ms: number) => act(async () => void vi.advanceTimersByTime(ms));
+
+test("the button runs once per click", async () => {
+  const onContinue = vi.fn();
+  await card(async () => null, undefined, onContinue);
+  expect(button().getAttribute("aria-disabled")).toBeNull();
+  fireEvent.click(button());
+  expect(onContinue).toHaveBeenCalledOnce();
+});
+
+test("a blocked button stays readable and does nothing", async () => {
+  const onContinue = vi.fn();
+  await card(async () => null, "Sign in first.", onContinue);
+  expect(button().getAttribute("aria-disabled")).toBe("true");
+  expect(reason()).toBe("Sign in first.");
+  fireEvent.click(button());
+  expect(onContinue).not.toHaveBeenCalled();
+});
 
 test("the button is off until the other agent's limit resets, then on again", async () => {
   await card(async () => later);

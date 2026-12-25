@@ -1,7 +1,7 @@
-/** RateLimitCard with the agent's name and the way on. The data-only rendering is pinned by
+/** RateLimitCard with the agent's name and its action row. The data-only rendering is pinned by
  * accept/m2b3/errors.accept.test.tsx; here it is only checked that nothing new appears in it. */
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, expect, test, vi } from "vitest";
+import { cleanup, render, screen } from "@testing-library/react";
+import { afterEach, expect, test } from "vitest";
 import { RateLimitCard } from "./ErrorCard";
 
 afterEach(cleanup);
@@ -37,38 +37,18 @@ test("a stopped reply with no reset time asks to wait", () => {
   expect(card(container)).toContain("Claude Code has reached its usage limit");
 });
 
-test("the way on is a button that runs once per click", () => {
-  const onContinue = vi.fn();
-  render(
-    <RateLimitCard
-      data={rejected}
-      agent="Codex"
-      stopped
-      way={{ label: "Continue with Claude Code", onContinue }}
-    />,
+test("what the card is given stands in its action row", () => {
+  const { container } = render(
+    <RateLimitCard data={rejected}>
+      <button type="button">Go on</button>
+    </RateLimitCard>,
   );
-  const button = screen.getByRole("button", { name: "Continue with Claude Code" });
-  expect(button.getAttribute("aria-disabled")).toBeNull();
-  fireEvent.click(button);
-  expect(onContinue).toHaveBeenCalledOnce();
+  expect(container.querySelector(".card-actions")?.textContent).toBe("Go on");
 });
 
-test("a blocked way on stays readable and does nothing", () => {
-  const onContinue = vi.fn();
-  render(
-    <RateLimitCard
-      data={rejected}
-      agent="Codex"
-      stopped
-      way={{ label: "Continue with Claude Code", onContinue, blocked: "Sign in first." }}
-    />,
-  );
-  const button = screen.getByRole("button", { name: "Continue with Claude Code" });
-  expect(button.getAttribute("aria-disabled")).toBe("true");
-  const reason = button.getAttribute("aria-describedby");
-  expect(document.getElementById(reason as string)?.textContent).toBe("Sign in first.");
-  fireEvent.click(button);
-  expect(onContinue).not.toHaveBeenCalled();
+test.each([[undefined], [[]]])("with %j to hold there is no action row", (children) => {
+  const { container } = render(<RateLimitCard data={rejected}>{children}</RateLimitCard>);
+  expect(container.querySelector(".card-actions")).toBeNull();
 });
 
 test("a warning keeps its own title", () => {

@@ -1,7 +1,7 @@
 /** Session errors use fixed copy for known codes and the server message for unknown codes.
  * Rate-limit cards distinguish rejected turns from warnings and format reset times locally.
  * Server-provided messages render as text. */
-import { type ReactElement, useId } from "react";
+import { Children, type ReactElement, type ReactNode } from "react";
 import { t, tf } from "../../i18n/t";
 import type { ErrorCode, ErrorData, RateLimitData } from "../../protocol";
 import "./Cards.css"; // .card-head, .card-actions, reused rather than a second copy
@@ -91,8 +91,8 @@ export interface RateLimitCardProps {
   agent?: string;
   /** The limit stopped the last reply. */
   stopped?: boolean;
-  /** The button to go on with the other agent; `blocked` is the reason it is off. */
-  way?: { label: string; onContinue: () => void; blocked?: string | undefined };
+  /** The buttons to go on with another agent. */
+  children?: ReactNode;
 }
 
 /** "HH:MM" in the viewer's own local timezone — the same reading a person glancing at their
@@ -124,9 +124,13 @@ const ONE_MODEL: Partial<Record<string, string>> = {
   seven_day_sonnet: "Sonnet",
 };
 
-export function RateLimitCard({ data, agent, stopped, way }: RateLimitCardProps): ReactElement {
+export function RateLimitCard({
+  data,
+  agent,
+  stopped,
+  children,
+}: RateLimitCardProps): ReactElement {
   const refused = data.status === "rejected";
-  const reasonId = useId();
   const resets = data.resets_at
     ? `Usage resets at ${formatResetTime(data.resets_at * 1000, Date.now())}.`
     : "";
@@ -150,24 +154,7 @@ export function RateLimitCard({ data, agent, stopped, way }: RateLimitCardProps)
       <div className="error-line jp">
         {stopped ? `${line} ${t("chat.agent.limit.kept")}` : line}
       </div>
-      {way ? (
-        <div className="card-actions jp">
-          <button
-            type="button"
-            className="btn alt sm"
-            aria-disabled={way.blocked ? true : undefined}
-            aria-describedby={way.blocked ? reasonId : undefined}
-            onClick={way.blocked ? undefined : way.onContinue}
-          >
-            {way.label}
-          </button>
-          {way.blocked ? (
-            <span className="card-note" id={reasonId}>
-              {way.blocked}
-            </span>
-          ) : null}
-        </div>
-      ) : null}
+      {Children.toArray(children).length ? <div className="card-actions jp">{children}</div> : null}
     </div>
   );
 }
