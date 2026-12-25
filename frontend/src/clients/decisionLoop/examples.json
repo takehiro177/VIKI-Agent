@@ -553,13 +553,13 @@
         "mission_id": null
       },
       {
-        "item_key": "7d6679ff85e1e33a2cfbfab259ecd0c9493caac10b331890667eb2f5a2fc93eb",
+        "item_key": "924cc5301beaaf6d1dcf305afce62c10a10124945f7a66bbd2db761914bd7ed4",
         "episode_id": "b0f7c6de-52a1-4c39-8e64-1f9d3a7b2c58",
         "candidate": "decision_notes",
         "kind": "ask",
         "level": "list",
         "what": "A decision waits for your answer.",
-        "why": "Chats and Bots follow a decision once you accept it.",
+        "why": "VIKI follows a decision only once you accept it.",
         "evidence": [
           {
             "label": "The garden planner keeps one task list",

@@ -6,9 +6,10 @@ read once, through `VaultService.read`, and what that told (`Seen`) is remembere
 while the file's change time and size stay the same, so only new and changed notes cost a read.
 
 The answer is all that is remembered. A note whose read failed, one that a partial scan missed and,
-with no scan, the whole folder therefore stay as they were last known: a passing failure never makes
-an open question disappear. Only a whole scan forgets a note that is gone. A change time a
-`datetime` cannot hold leaves the note out.
+with no scan, the whole folder therefore stay as they were last known. A whole scan forgets the
+notes it does not list. A partial one, which is all that some vaults ever get (one linked file is
+enough), has each such note read again, and forgotten once the vault says it is not there. A change
+time a `datetime` cannot hold leaves the note out.
 
 `read` never raises. `failures` is `decisions_unknown` without a scan, and `decisions_partial` when
 the scan was partial, the folder holds more than `MAX_NOTES` notes or a read failed. The memory
@@ -18,7 +19,7 @@ lives as long as the reader.
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import date, datetime
 from itertools import islice
@@ -26,15 +27,15 @@ from pathlib import PurePosixPath
 
 from viki_agent.decision_loop.contracts import DecisionNote, DecisionNotes
 from viki_agent.decision_loop.memory_drift import _changed
-from viki_agent.vaults.vault import NOTE_SUFFIXES, ScanResult, VaultService
+from viki_agent.vaults.vault import NOTE_SUFFIXES, ScanResult, VaultError, VaultService
 
 MAX_NOTES = 512
 
 _FOLDER = "decisions/"
 _FIELDS = ("type", "status", "revisit")
 _FRONTMATTER_LINES = 256
-# `date.fromisoformat` also takes "20261101" and "2026-W43-3".
-_DAY = re.compile(r"\d{4}-\d{2}-\d{2}", re.ASCII)
+# A day, with or without a time after it: Obsidian has a property type for each.
+_DAY = re.compile(r"(\d{4}-\d{2}-\d{2})(?:[T ].*)?", re.ASCII)
 
 
 @dataclass(frozen=True)
@@ -54,36 +55,45 @@ class DecisionNotesReader:
 
     def read(self, workspace_id: str, scan: ScanResult | None) -> DecisionNotes:
         """What is known of the vault's decisions after this scan, newest change first."""
-        seen = self._seen.setdefault(workspace_id, {})
+        seen = self._seen.get(workspace_id, {})
         if scan is None:
-            return DecisionNotes(_known(seen), ("decisions_unknown",))
-        listed = [
-            (entry, changed)
+            return DecisionNotes(_notes(seen.values()), ("decisions_unknown",))
+        listed = {
+            entry.ref: (entry, changed)
             for entry in scan.entries
             if _in_folder(entry.ref) and (changed := _changed(entry.modified)) is not None
-        ]
-        if not scan.partial:
-            for gone in seen.keys() - {entry.ref for entry, _ in listed}:
-                # A cycle that was halted may still be reading in its own thread.
-                seen.pop(gone, None)
-        listed.sort(key=lambda pair: (-pair[0].modified, pair[0].ref))
+        }
         partial = scan.partial or len(listed) > MAX_NOTES
-        for entry, changed in listed[:MAX_NOTES]:
-            known = seen.get(entry.ref)
-            if known is None or (known.modified, known.bytes) != (entry.modified, entry.bytes):
+        # A new map, stored whole at the end: the read of a halted cycle may still be running.
+        known = {
+            ref: told
+            for ref, told in seen.items()
+            if ref in listed or (scan.partial and not self._gone(workspace_id, ref))
+        }
+        newest = sorted(listed.values(), key=lambda pair: (-pair[0].modified, pair[0].ref))
+        for entry, changed in newest[:MAX_NOTES]:
+            told = known.get(entry.ref)
+            if told is None or (told.modified, told.bytes) != (entry.modified, entry.bytes):
                 try:
                     text = self._reader.read(workspace_id, entry.ref).text
                 except Exception:  # a VaultError or anything else: the cycle goes on
                     partial = True
                     continue
-                seen[entry.ref] = Seen(
-                    entry.modified, entry.bytes, _decision(entry.ref, text, changed)
-                )
-        return DecisionNotes(_known(seen), ("decisions_partial",) if partial else ())
+                note = _decision(entry.ref, text, changed)
+                known[entry.ref] = Seen(entry.modified, entry.bytes, note)
+        self._seen[workspace_id] = known
+        return DecisionNotes(_notes(known.values()), ("decisions_partial",) if partial else ())
+
+    def _gone(self, workspace_id: str, ref: str) -> bool:
+        try:
+            self._reader.read(workspace_id, ref)
+        except Exception as error:
+            return isinstance(error, VaultError) and error.code == "missing_note"
+        return False
 
 
-def _known(seen: Mapping[str, Seen]) -> tuple[DecisionNote, ...]:
-    notes = [known.note for known in list(seen.values()) if known.note is not None]
+def _notes(seen: Iterable[Seen]) -> tuple[DecisionNote, ...]:
+    notes = [told.note for told in seen if told.note is not None]
     return tuple(sorted(notes, key=lambda note: (-note.changed.timestamp(), note.ref)))
 
 
@@ -103,10 +113,9 @@ def _decision(ref: str, text: str, changed: datetime) -> DecisionNote | None:
 
 
 def _frontmatter(text: str) -> dict[str, str]:
-    """The `_FIELDS` among the top-level lines of the note's frontmatter, the first of each, less
-    one pair of matching quotes; none without a closed block. Every other line is passed over,
-    lists over several lines included, which is how Obsidian writes tags and aliases and where
-    `VaultService`'s own `Note.frontmatter` stops."""
+    """The `_FIELDS` among the top-level lines of the note's frontmatter, the first of each; none
+    without a closed block. Every other line is passed over, lists over several lines included,
+    which is how Obsidian writes tags and aliases and where `Note.frontmatter` stops."""
     lines = text.splitlines()
     if not lines or lines[0].strip() != "---":
         return {}
@@ -116,20 +125,21 @@ def _frontmatter(text: str) -> dict[str, str]:
             return fields
         name, _, value = line.partition(":")
         if name in _FIELDS:
-            fields.setdefault(name, _unquoted(value.strip()))
+            fields.setdefault(name, _value(value.strip()))
     return {}
 
 
-def _unquoted(value: str) -> str:
-    if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
-        return value[1:-1]
-    return value
+def _value(raw: str) -> str:
+    """What stands between the quotes, else the text before a comment."""
+    if raw[:1] in ("'", '"') and (end := raw.find(raw[0], 1)) > 0:
+        return raw[1:end]
+    return raw.split(" #", 1)[0].rstrip()
 
 
 def _day(value: str) -> date | None:
-    if not _DAY.fullmatch(value):
+    if (found := _DAY.fullmatch(value)) is None:
         return None
     try:
-        return date.fromisoformat(value)
+        return date.fromisoformat(found[1])
     except ValueError:  # such as month 13
         return None

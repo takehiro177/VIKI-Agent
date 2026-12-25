@@ -7,7 +7,7 @@ from __future__ import annotations
 import json
 import random
 from dataclasses import replace
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime, time, timedelta, timezone
 from typing import Any
 
 import pytest
@@ -233,27 +233,56 @@ def test_only_proposed_and_due_accepted_decisions_list() -> None:
     assert decisions(noted("a", age=timedelta(hours=1), revisit=past)) == []
 
 
-def test_the_decision_key_changes_only_with_the_set() -> None:
-    today = NOW.date()
+@pytest.mark.parametrize(("hour", "offset", "listed"), [(8, 9, True), (20, -8, False)])
+def test_a_revisit_day_begins_on_the_users_own_calendar(
+    hour: int, offset: int, listed: bool
+) -> None:
+    """At 08:00 in Tokyo it is still the day before in UTC, and at 20:00 in Los Angeles UTC is
+    already a day ahead."""
+    there = timezone(timedelta(hours=offset))
+    day = date(2026, 10, 21) if listed else date(2026, 10, 22)
+    now = datetime(2026, 10, 21, hour, tzinfo=there)
+    assert now.astimezone(UTC).date() != now.date()
+    assert bool(decisions(noted("a", "accepted", revisit=day), now=now)) is listed
+
+
+def closed_at(closed: datetime | None, *notes: contracts.DecisionNote, now: datetime = NOW) -> str:
+    """The key of the item the notes give after the user closed it at `closed`, "" for none."""
+    read = contracts.DecisionNotes(notes, closed=closed)
+    found = looks.decision_candidates(read, SCOPE, now)
+    return found[0].item_key if found else ""
+
+
+def test_the_decisions_stay_one_item_until_the_user_closes_it() -> None:
     a, b = noted("a"), noted("b", age=timedelta(days=3))
-    due = noted("c", "accepted", revisit=today)
-    (item,) = decisions(a, b, due)
-    assert item.item_key == item_key(
-        "decision_notes", SCOPE, "waiting", a.ref, b.ref, "due", due.ref
-    )
-    same = decisions(
-        due, replace(b, changed=NOW - timedelta(days=9)), a, now=NOW + timedelta(days=4)
-    )
-    assert same[0].item_key == item.item_key
-    for other in (
-        decisions(a, due),
-        decisions(a, b),
-        decisions(a, b, replace(due, ref="decisions/d.md")),
-        # The same two notes, one of them accepted and due by now.
-        decisions(a, replace(b, status="accepted", revisit=today), due),
-        looks.decision_candidates(contracts.DecisionNotes((a, b, due)), "ws-2", NOW),
-    ):
-        assert other[0].item_key != item.item_key
+    due = noted("c", "accepted", revisit=NOW.date())
+    first = closed_at(None, a, b, due)
+    assert first == item_key("decision_notes", SCOPE, "")
+    for some in ((a,), (b, due), (due,), (a, b, due, noted("d"))):
+        assert closed_at(None, *some) == first
+    other = looks.decision_candidates(contracts.DecisionNotes((a,)), "ws-2", NOW)
+    assert other[0].item_key != first
+
+
+def test_a_closed_decisions_item_returns_only_for_one_that_came_up_since() -> None:
+    a, b = noted("a"), noted("b", age=timedelta(days=3))  # a has waited since a day ago
+    assert closed_at(NOW, a, b) == ""
+    assert closed_at(NOW, b) == ""  # one of them is answered: nothing new
+    assert closed_at(NOW - timedelta(days=1), a, b) == ""  # closed as a's wait ended
+    returned = closed_at(NOW - timedelta(days=1, minutes=1), a, b)
+    assert returned not in ("", closed_at(None, a, b))  # a new item, which can show
+
+    midnight = datetime.combine(NOW.date(), time.min, tzinfo=NOW.tzinfo)
+    due = noted("c", "accepted", revisit=NOW.date())
+    assert closed_at(midnight, due) == ""
+    assert closed_at(midnight - timedelta(minutes=1), due) != ""
+    dawn = datetime(2026, 10, 21, 7, tzinfo=timezone(timedelta(hours=9)))  # the 20th in UTC
+    today = replace(due, revisit=dawn.date())
+    assert closed_at(dawn, today, now=dawn + timedelta(hours=5)) == ""
+    # Put off to a later day after a close, it comes up again on that day.
+    later = replace(due, revisit=NOW.date() + timedelta(days=14))
+    assert closed_at(NOW, later, now=NOW + timedelta(days=13)) == ""
+    assert closed_at(NOW, later, now=NOW + timedelta(days=14)) != ""
 
 
 def test_decision_refs_list_the_longest_waiting_first_then_the_due_up_to_the_cap() -> None:

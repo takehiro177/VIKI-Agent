@@ -692,6 +692,17 @@ class DecisionAgenda:
             ).rowcount
         return deleted, matched - deleted
 
+    def last_closed(self, scope: str, candidate: str) -> datetime | None:
+        """When the user last closed an item of the type `candidate` in the scope, None when no
+        such item is kept (`prune`)."""
+        with self._transaction(write=False) as connection:
+            (at,) = connection.execute(
+                "SELECT max(updated_at) FROM decision_items WHERE scope=? AND candidate=? "
+                "AND state IN ('acted','dismissed')",
+                (_id(scope), candidate),
+            ).fetchone()
+        return None if at is None else parse_stamp(at)
+
     def set_state(
         self,
         scope: str,

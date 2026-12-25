@@ -2171,13 +2171,13 @@ def _example_items() -> tuple[ItemRecord, ...]:
             (ActionSpec("open_vault", "Open vault", True, workspace_id=scope),),
         ),
         _example_item(
-            item_key("decision_notes", scope, "waiting", task_list, "due"),
+            item_key("decision_notes", scope, ""),
             "b0f7c6de-52a1-4c39-8e64-1f9d3a7b2c58",
             "decision_notes",
             "ask",
             "list",
             "A decision waits for your answer.",
-            "Chats and Bots follow a decision once you accept it.",
+            "VIKI follows a decision only once you accept it.",
             "2026-10-21T07:42:00.000Z",
             (
                 EvidenceLabel(

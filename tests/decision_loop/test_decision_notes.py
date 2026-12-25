@@ -38,9 +38,6 @@ class Vault:
         self.notes[ref] = {"type": "decision", "status": "proposed", **changes}
         self.modified[ref] = modified
 
-    def drop(self, ref: str) -> None:
-        del self.notes[ref], self.modified[ref]
-
     def scan(self, *, partial: bool = False) -> ScanResult:
         entries = tuple(
             NoteEntry(ref, ref, self.sizes.get(ref, 1), modified)
@@ -165,17 +162,43 @@ def test_one_pair_of_matching_quotes_is_stripped(
     )
 
 
-def test_unmatched_and_doubled_quotes_stay(vault: Vault, reader: DecisionNotesReader) -> None:
-    vault.put("decisions/a.md", status="\"accepted'")
-    vault.put("decisions/b.md", status="''accepted''")
-    vault.put("decisions/c.md", status='"')
-    vault.put("decisions/d.md", type="'decision\"")
-    found = reader.read(WORKSPACE, vault.scan())
-    assert [note.status for note in found.notes] == ["\"accepted'", "'accepted'", '"']
+@pytest.mark.parametrize(
+    ("written", "status"),
+    [
+        ("proposed # Ana decides", "proposed"),
+        ("'proposed' # Ana decides", "proposed"),
+        ("proposed#1", "proposed#1"),  # no comment without a space before it
+        ("\"proposed'", "\"proposed'"),
+        ('"', '"'),
+    ],
+)
+def test_a_status_ends_at_its_quote_or_at_a_comment(
+    vault: Vault, reader: DecisionNotesReader, written: str, status: str
+) -> None:
+    vault.put(TEA, status=written)
+    assert [note.status for note in reader.read(WORKSPACE, vault.scan()).notes] == [status]
 
 
 @pytest.mark.parametrize(
-    "revisit", ["", '""', "soon", "2026-13-01", "20261101", "2026-W43-3", "2026-11-01T09:00", None]
+    "revisit",
+    [
+        "2026-11-01",
+        '"2026-11-01"',
+        "2026-11-01 # a year on",
+        "2026-11-01T09:00",
+        "2026-11-01 09:00",
+    ],
+)
+def test_a_revisit_is_the_day_it_names(
+    vault: Vault, reader: DecisionNotesReader, revisit: str
+) -> None:
+    vault.put(TEA, revisit=revisit)
+    (note,) = reader.read(WORKSPACE, vault.scan()).notes
+    assert note.revisit == date(2026, 11, 1)
+
+
+@pytest.mark.parametrize(
+    "revisit", ["", '""', "soon", "2026-13-01", "20261101", "2026-W43-3", "2026-11-01x", None]
 )
 def test_a_revisit_that_is_not_a_plain_date_is_none(
     vault: Vault, reader: DecisionNotesReader, revisit: str | None
@@ -217,25 +240,28 @@ def test_a_failed_read_keeps_what_was_known_and_says_partial(
     assert found.failures == ()
 
 
-def test_only_a_whole_scan_forgets_a_note_that_is_gone(
+def test_a_note_is_forgotten_once_it_is_known_to_be_gone(
     vault: Vault, reader: DecisionNotesReader
 ) -> None:
     vault.put(TEA)
     reader.read(WORKSPACE, vault.scan())
-    modified, sheet = vault.modified[TEA], vault.notes[TEA]
+    modified = vault.modified[TEA]
 
-    vault.drop(TEA)
+    del vault.modified[TEA]  # the scan misses a note that is still there
     missed = reader.read(WORKSPACE, vault.scan(partial=True))
     assert (refs(missed), missed.failures) == ([TEA], PARTIAL)
-    vault.modified[TEA], vault.notes[TEA] = modified, sheet
-    assert refs(reader.read(WORKSPACE, vault.scan())) == [TEA]
-    assert vault.reads == [TEA]  # still remembered
+    vault.broken = {TEA: VaultError("access_denied")}  # nor does another failure say it is gone
+    assert refs(reader.read(WORKSPACE, vault.scan(partial=True))) == [TEA]
+    vault.broken = {TEA: VaultError("missing_note")}
+    assert reader.read(WORKSPACE, vault.scan(partial=True)) == DecisionNotes((), PARTIAL)
 
-    vault.drop(TEA)
-    assert reader.read(WORKSPACE, vault.scan()) == DecisionNotes(())
-    vault.modified[TEA], vault.notes[TEA] = modified, sheet
+    vault.broken, vault.modified[TEA], vault.reads[:] = {}, modified, []
+    assert refs(reader.read(WORKSPACE, vault.scan())) == [TEA]
+    del vault.modified[TEA]
+    assert reader.read(WORKSPACE, vault.scan()) == DecisionNotes(())  # no read needed
+    vault.modified[TEA] = modified
     reader.read(WORKSPACE, vault.scan())
-    assert vault.reads == [TEA, TEA]
+    assert vault.reads == [TEA, TEA]  # forgotten, so read afresh
 
 
 def test_without_a_scan_the_answer_is_what_was_known(

@@ -481,8 +481,10 @@ The item names up to three of these notes, and each name opens its note. **Go th
 the decisions one at a time, with its recommendation first, and to change a note only after you
 answer. Nothing is sent until you send it.
 
-- **How loud it is:** the item stays in the list with no badge or nudge.
-- **When it closes:** once no decision needs you.
+- **How loud it is:** the item stays in the list with no badge or nudge. VIKI's own rules decide
+  that, with or without the Decision model.
+- **When it closes:** once no decision needs you. If you close it first, with **Useful** or
+  **Not useful**, it returns when another decision comes up.
 - **Reading decisions:** VIKI reads a note again only after the note changes. It follows at most 512
   notes, the most recently changed first.
 
@@ -709,8 +711,8 @@ These kinds of item follow their own rules for what reaches the Decision model.
 
 - **Kanban cards:** with any tag on **Never send**, or `kanban/` as a folder there, card items stay
   out of every request and VIKI's own rules list them.
-- **Decisions:** the item sends only its kind to the Decision model, never which decisions wait or
-  how many.
+- **Decisions:** VIKI's own rules list this item. No request asks about it or says which decisions
+  wait.
 - **Bot runs:** a Bot's item sends only its kind to the Decision model. The seat, the routine and
   its cards stay on this computer.
 - **Vault, chats and bridges:** the items VIKI notices elsewhere in the app send only their kind to
@@ -800,8 +802,8 @@ The longer explanation of a line sits under **More about this**. The lines come 
 - **Prepared for your review:** nothing changes until you approve. **Prepare drafts**,
   **Look on my behalf**, **Take a second look at my work**, **Plan next steps for my projects**,
   **Suggest destinations for my inbox** and **Vault upkeep proposals** (with
-  **Daily limit: vault changes**). A plan for a due task or a project is asked to follow the
-  accepted decisions in the vault's `decisions/` folder, or to say which one should change.
+  **Daily limit: vault changes**). Plans for due tasks, projects, ideas and saved actions are asked
+  to follow the accepted decisions in the `decisions/` folder, or to say which one should change.
 - **Work that can make changes:** chats use your usual Claude Code permissions, Bot runs use their
   routine's settings, and saved checks are your own commands. **Start chats to do work**,
   **Start Bots' work** (with **Let seats hand work to each other** under it) and

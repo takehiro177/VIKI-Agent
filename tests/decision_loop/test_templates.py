@@ -1456,7 +1456,7 @@ _RECOVERY_FULL = (
 _MEMORY_WHY = (
     "Open Memory in the vault view, and Correct or Retire any memory that no longer holds."
 )
-_DECISION_WAITING_WHY = "Chats and Bots follow a decision once you accept it."
+_DECISION_WAITING_WHY = "VIKI follows a decision only once you accept it."
 _PAUSE_WHY = "Claude Code pauses that chat until you answer."
 _MCP_WHY = (
     "Its loaded tools take a tenth or more of that chat's context. Turn it off with the chat's "

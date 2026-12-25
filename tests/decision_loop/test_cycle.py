@@ -64,6 +64,7 @@ from viki_agent.decision_loop.contracts import (
     KINDS,
     LOOKS,
     MODEL_IDS,
+    RULES_ONLY,
     TRIAGE_PHASES,
     Answer,
     AppLook,
@@ -1269,7 +1270,7 @@ async def test_look_items_take_their_kinds_and_stay_listed(rig: Rig, model_ok: b
     """Whatever kind the model answers ("ask" here), whichever policy decided, a waiting chat, a
     memory drift and the decision notes ask and every other Look item reports; the model's strong
     answers that nudge other items leave every Look item at list, its episode too, with no work and
-    no attention."""
+    no attention. Only the rules decide the decision notes, model or not."""
     items = look_items()
     result = await rig.cycle(*items, model_ok=model_ok)
     shown = {item.type: (rig.item(item).kind, rig.item(item).level) for item in items}
@@ -1285,6 +1286,8 @@ async def test_look_items_take_their_kinds_and_stay_listed(rig: Rig, model_ok: b
     assert [rig.episode(item)["level"] for item in items] == ["list"] * len(items)
     assert [done.outcome.work for done in result.committed] == ["none"] * len(items)
     assert (result.loud, result.attention) == (0, 0.0)
+    asked = {done.candidate.type for done in result.committed if done.policy == "model"}
+    assert asked == ((set(LOOKS) - set(RULES_ONLY)) if model_ok else set())
 
 
 # ---- code looks -------------------------------------------------------------------

@@ -69,6 +69,9 @@ SEATS = ("seat_waiting", "seat_working", "seat_start", "seat_report")
 VAULT_LOOKS = ("vault_recovery", "memory_drift", "decision_notes")
 APP_LOOKS = ("bridge_stopped", "chat_waiting", "send_uncertain", "mcp_context")
 LOOKS = VAULT_LOOKS + APP_LOOKS
+# The types only the rules decide: a decision that waits for the user is not the model's to call
+# unimportant, so no request is ever made about one.
+RULES_ONLY = ("decision_notes",)
 # The Look missions: a Look that may also start a chat. `code_look` offers a second look at a
 # trusted code folder whose uncommitted changes have sat untouched.
 LOOK_MISSIONS = ("code_look",)
@@ -926,10 +929,12 @@ class DecisionNote:
 @dataclass(frozen=True)
 class DecisionNotes:
     """The decision `notes` the reader knows, newest change first; `failures` says by its word
-    whether they are only a part of the folder or the folder could not be listed."""
+    whether they are only a part of the folder or the folder could not be listed. `closed` is when
+    the user last closed the item about them (`DecisionAgenda.last_closed`), None for never."""
 
     notes: tuple[DecisionNote, ...]
     failures: tuple[str, ...] = ()
+    closed: datetime | None = None
 
 
 @dataclass(frozen=True)

@@ -7,7 +7,8 @@ Every item's title is its type words, with no evidence, related chat or ref, and
 The refs, ids, sessions, commands, servers and providers it reports ride only in `facts`,
 which `templates` reads for the user's own sentence; `words` is empty except for a waiting chat's
 card kind and how long it has waited. Keys hash what an item reports, so a changed set is a
-new item; a part that is None (unread) lists nothing.
+new item, the decisions' item aside (`decision_candidates`); a part that is None (unread) lists
+nothing.
 
 The code look (`code_candidates`) is the one Look with work: `work_allowed=("prepare",)`, which the
 cycle holds back from the arbiter and cuts to its grant. Its key names the folder and its newest
@@ -18,7 +19,7 @@ and id ride only in `facts`; its title and `words` stay the type words and empty
 from __future__ import annotations
 
 from collections.abc import Collection, Iterable, Mapping
-from datetime import datetime
+from datetime import datetime, time
 
 from viki_agent.decision_loop import contracts, words
 from viki_agent.decision_loop.contracts import Candidate, item_key
@@ -97,36 +98,36 @@ def decision_candidates(
 ) -> list[Candidate]:
     """The one `decision_notes` item, or none: the decisions waiting for an answer ("proposed",
     unchanged for `DECISION_WAIT`) and those due a second look ("accepted", with a revisit date of
-    today or earlier). It is keyed by both sets, so it returns only when one changes. `facts`:
-    "workspace_id", "waiting" and "due" (the counts) and "refs", the waiting ones first, oldest
-    change first, then the due ones by date, at most `MAX_DECISIONS_SHOWN`. A ref holds the
-    decision's title, so the refs stay out of `evidence`, which the model reads."""
+    today or earlier). It stays the same item while decisions come and go, so a note that is edited
+    or briefly unread never makes a new one. Once the user closes it (`read.closed`) it returns, as
+    a new item, only when a decision has come up since: a wait that ended or a revisit day that
+    began after that.
+
+    `facts`: "workspace_id", "waiting" and "due" (the counts) and "refs", the waiting ones first,
+    longest first, then the due ones by date, at most `MAX_DECISIONS_SHOWN`. A ref holds the
+    decision's title, so the refs stay out of `evidence`, which requests carry."""
     waiting = sorted(
-        (
-            note
-            for note in read.notes
-            if note.status == "proposed" and now - note.changed >= contracts.DECISION_WAIT
-        ),
-        key=lambda note: (note.changed, note.ref),
+        (note.changed + contracts.DECISION_WAIT, note.ref)
+        for note in read.notes
+        if note.status == "proposed" and now - note.changed >= contracts.DECISION_WAIT
     )
-    dated = sorted(
-        (note.revisit, note.ref)
+    due = sorted(
+        (datetime.combine(note.revisit, time.min, tzinfo=now.tzinfo), note.ref)
         for note in read.notes
         if note.status == "accepted" and note.revisit is not None and note.revisit <= now.date()
     )
-    if not waiting and not dated:
+    came_up = [*waiting, *due]
+    if not came_up or (read.closed is not None and max(came_up)[0] <= read.closed):
         return []
-    asked = [note.ref for note in waiting]
-    due = [ref for _, ref in dated]
     return [
         _look(
             "decision_notes",
-            item_key("decision_notes", scope, "waiting", *sorted(asked), "due", *sorted(due)),
+            item_key("decision_notes", scope, read.closed.isoformat() if read.closed else ""),
             {
                 "workspace_id": scope,
-                "waiting": len(asked),
+                "waiting": len(waiting),
                 "due": len(due),
-                "refs": tuple([*asked, *due][: contracts.MAX_DECISIONS_SHOWN]),
+                "refs": tuple(ref for _, ref in came_up[: contracts.MAX_DECISIONS_SHOWN]),
             },
             (),
         )

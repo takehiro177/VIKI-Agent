@@ -40,7 +40,8 @@ after the notes changed lately, as at the cap. While Vault health (`decision.wat
 is on, it then runs the vault Look read the gather left (`Observation.read_look`) in a worker
 thread and adds that read's failure words to the observation's; with Vault health off the read
 does not run. The decision notes the gather left (`Observation.read_decisions`) are read the same
-way next, while Decisions (`decision.watch.decisions`) is on. With a code host (`code`), in a vault
+way next, while Decisions (`decision.watch.decisions`) is on, with when the user last closed their
+item (`DecisionAgenda.last_closed`). With a code host (`code`), in a vault
 cycle whose policy allows prepare (`detectors.POLICY_WORK`) while Look on my behalf
 (`decision.grant.look`) is not Off, it then reads the trusted code folders (`CodeHost.read` at the
 cycle's clock read) in a worker thread, as `Observation.code`, and adds that read's failure words to
@@ -1171,8 +1172,13 @@ class DecisionLoopEngine:
         if settings.watch_decisions and obs.read_decisions is not None:
             run.step = "decision_notes"
             noted = await _until_halted(run, asyncio.to_thread(obs.read_decisions))
-            failures = obs.failures + noted.failures
-            obs = replace(obs, decisions=noted, read_decisions=None, failures=failures)
+            closed = await asyncio.to_thread(self._agenda.last_closed, scope, "decision_notes")
+            obs = replace(
+                obs,
+                decisions=replace(noted, closed=closed),
+                read_decisions=None,
+                failures=obs.failures + noted.failures,
+            )
         if self._code is not None and _reads_code(obs, settings):
             run.step = "code_read"
             code = await _until_halted(run, asyncio.to_thread(self._code.read, wall))

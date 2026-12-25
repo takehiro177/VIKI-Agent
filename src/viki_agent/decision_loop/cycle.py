@@ -6,8 +6,9 @@
 2. the state (`state.build_state`) from the user, the moment and the item's history, its hash
    naming the context's `playbook_version`, so a new wording asks each item anew;
 3. the answers. There are none, and the rules decide, while the model is off (`model_ok` false
-   or Decision disabled), the state is blocked, the topic is muted, the rules hold a saved action
-   silent (`rules.SAVED_HOLDS`: in shadow, or no live record), or the last ask for this
+   or Decision disabled), the state is blocked, the topic is muted, only the rules decide the type
+   (`contracts.RULES_ONLY`), the rules hold a saved action silent (`rules.SAVED_HOLDS`: in shadow,
+   or no live record), or the last ask for this
    state hash failed with a `STICKY_FAILURES` code. Otherwise the item's stored answers are
    reused when they were given for this state hash, else the questions of its type are asked
    once through `ask`: `playbook.questions_for` the type and the context's `wording`, the ten
@@ -153,6 +154,7 @@ from viki_agent.decision_loop.contracts import (
     MODEL_IDS,
     PRICE_USD_PER_MTOK,
     PROJECT_PLANS,
+    RULES_ONLY,
     SAVED_CHECKS,
     SEATS,
     SECOND_LOOKS,
@@ -461,7 +463,8 @@ class _Run:
         answers: Answers = {}
         reversal: bool | None = None
         fresh = False
-        held = verdict.reason in rules.SAVED_HOLDS  # silent on the rules alone, never asked
+        # Decided on the rules alone, never asked: a saved action held silent, or such a type.
+        held = verdict.reason in rules.SAVED_HOLDS or candidate.type in RULES_ONLY
         if (
             self.model_on
             and state_hash is not None

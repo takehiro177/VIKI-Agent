@@ -820,7 +820,7 @@ _RECOVERY_SENTENCES: Mapping[str, tuple[str, str]] = {
 _MEMORY_DRIFT_WHY = (
     "Open Memory in the vault view, and Correct or Retire any memory that no longer holds."
 )
-_DECISION_WAITING_WHY = "Chats and Bots follow a decision once you accept it."
+_DECISION_WAITING_WHY = "VIKI follows a decision only once you accept it."
 _BRIDGE_NAMES: Mapping[str, str] = {
     "mattermost": "Mattermost",
     "slack": "Slack",

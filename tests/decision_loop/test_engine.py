@@ -3507,13 +3507,49 @@ async def test_the_decision_notes_are_read_only_while_their_switch_is_on(rig: Ri
         None,
         ("goals_unknown", "decisions_partial"),
     )
-    key = item_key("decision_notes", SCOPE, "waiting", "decisions/a.md", "due")
+    key = item_key("decision_notes", SCOPE, "")
     assert state_of(rig, key) == "open"
 
     rig.values["decision.watch.decisions"] = False
     await rig.engine.recheck()
     assert (len(threads), seen[1].decisions, seen[1].failures) == (1, None, ("goals_unknown",))
     assert state_of(rig, key) == "stale"
+
+
+async def test_a_dismissed_decisions_item_stays_away_until_another_comes_up(rig: Rig) -> None:
+    """Neither an answered note nor one a read missed brings a dismissed item back; a decision
+    whose wait ends after that does. The model is never asked about any of it."""
+    a = DecisionNote("decisions/a.md", "proposed", None, WALL - timedelta(days=2))
+    b = DecisionNote("decisions/b.md", "proposed", None, WALL - timedelta(days=3))
+    soon = DecisionNote("decisions/c.md", "proposed", None, WALL - timedelta(hours=23))
+    known: list[DecisionNote] = [a, b, soon]
+    rig.keys.save("k")
+    rig.observation = replace(observation(), read_decisions=lambda: DecisionNotes(tuple(known)))
+
+    def listed() -> list[tuple[str, ...]]:
+        items, _ = rig.agenda.open_items(SCOPE)
+        return [
+            tuple(chip.ref or "" for chip in item.body.evidence)
+            for item in items
+            if item.candidate == "decision_notes" and item.level == "list"
+        ]
+
+    await rig.engine.recheck()
+    assert listed() == [(b.ref, a.ref)]
+    rig.agenda.set_state(
+        SCOPE, item_key("decision_notes", SCOPE, ""), "dismissed", rig.clock.wall()
+    )
+    for left in ([a, b, soon], [b, soon], [soon], []):
+        known[:] = left
+        rig.clock.advance(60)
+        await rig.engine.recheck()
+        assert listed() == []
+
+    known[:] = [a, soon]
+    rig.clock.advance(3600)  # c has waited a day now
+    await rig.engine.recheck()
+    assert listed() == [(a.ref, soon.ref)]
+    assert rig.model.requests == []
 
 
 @pytest.mark.parametrize(
