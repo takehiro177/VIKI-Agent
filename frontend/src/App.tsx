@@ -4648,7 +4648,12 @@ export function App({
       return emptyKey ? clearActive(next) : next;
     });
     if (emptyKey) selectDraft(emptyKey);
-    else if (group && kindOf(group) === "chat" && group.active !== null) showChat(group.active);
+    else if (group && kindOf(group) === "chat" && group.active !== null) {
+      // The press may be on this pane's box or Send, so the box on screen stays: an unfinished
+      // fork comes back from the chat's tab or row, not from here.
+      if (viki.store.getSnapshot().sessions[group.active]) select(group.active);
+      else showChat(group.active);
+    }
   }
   // A new pane may open while the right rail docks and the layout has room for one more.
   const canSplit =
@@ -8318,6 +8323,9 @@ export function App({
   async function draftInChat(action: ItemAction): Promise<boolean> {
     if (!action.session_id || !action.text) return false;
     showLauncherChat(action.session_id, launcherPanelOrigin());
+    // The user can keep an unsaved edit instead, and a chat being archived is not selected.
+    if (currentNavigation.current.view !== "chat" || selectionRef.current !== action.session_id)
+      return false;
     // The text joins the chat's own draft, so an unfinished fork's box must not cover it.
     setForks(forkDrafts.disarm);
     // Keyed by the target chat's own id, not the (still stale this render) editorKey
