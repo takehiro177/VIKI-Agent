@@ -4,6 +4,7 @@ drop of an action or idea that another candidate already serves. Pure, so nothin
 from __future__ import annotations
 
 from collections.abc import Mapping
+from dataclasses import replace
 from typing import Any
 
 import pytest
@@ -118,6 +119,35 @@ def test_serves_keeps_kinds_apart() -> None:
     assert overlap.serves([pull], "pull", "p1", "checks_failed")
     assert not overlap.serves([pull], "chat", "p1", "checks_failed")
     assert not overlap.serves([action(STALLED)], "terminal", CHAT, "stalled")
+
+
+@pytest.mark.parametrize(
+    ("fixed", "kind", "key", "flag"),
+    [
+        (replace(cand("card_needs_you"), related_ref="a.md"), "card", "a.md", "question"),
+        (replace(cand("card_stale"), related_ref="a.md"), "card", "a.md", "verdict_fail"),
+        (
+            cand("tasks_due", {"line_kind": "task", "session": "tasks.md:7"}),
+            "task",
+            "tasks.md:7",
+            "overdue",
+        ),
+        (cand("commit_checks", {"folder_id": "project"}), "check", "project", "failed"),
+    ],
+)
+def test_fixed_item_serves_every_flag_of_its_line_only(
+    fixed: Candidate, kind: str, key: str, flag: str
+) -> None:
+    assert overlap.serves([fixed], kind, key, flag)
+    assert overlap.serves([fixed], kind, key, "another_flag")
+    assert not overlap.serves([fixed], kind, key + "1", flag)
+    assert not overlap.serves([fixed], "chat", key, flag)
+    first = idea(key, flag, line_kind=kind)
+    second = idea(key, "another_flag", line_kind=kind)
+    other = idea(key + "1", flag, line_kind=kind)
+    found = [first, fixed, second, other]
+    assert overlap.drop_repeats(found) == [fixed, other]
+    assert overlap.drop_repeats(found, muted={fixed.type}) == found
 
 
 def test_o1_handoff_beats_the_context_action() -> None:

@@ -112,6 +112,7 @@ from viki_agent.decision_loop.cycle import (
     ShadowSummary,
     Trial,
     TrialSummary,
+    _shown_before,
     _stored_before,
     cost_micro_usd,
     decode_answers,
@@ -527,10 +528,44 @@ async def test_vanished_candidates_go_stale(rig: Rig) -> None:
 
     third = await rig.cycle(plan, budget, model_ok=False, now=later(2))
     assert rig.item(budget).state == "open"
-    assert third.new_list == 1  # back in the list
+    assert third.new_list == 0  # back in the list, unchanged
 
     await rig.cycle(model_ok=False, now=later(3))
     assert (rig.item(plan).state, rig.item(budget).state) == ("stale", "stale")
+
+
+@pytest.mark.parametrize(("minutes", "new"), [(1439, 0), (1440, 1), (1441, 1)])
+async def test_a_listed_item_counts_again_after_a_day_away(
+    rig: Rig, minutes: int, new: int
+) -> None:
+    plan = candidate("plan")
+    await rig.cycle(plan, model_ok=False)
+    await rig.cycle(model_ok=False, now=later(1))
+    back = await rig.cycle(plan, model_ok=False, now=later(1 + minutes))
+    assert (back.new_list, rig.item(plan).level) == (new, "list")
+
+
+async def test_a_stale_badge_returning_as_a_nudge_still_counts(rig: Rig) -> None:
+    plan = candidate("plan")
+    await rig.cycle(plan, lam=LAMBDA_MAX)
+    assert rig.item(plan).level == "badge"
+    await rig.cycle(now=later(1))
+    back = await rig.cycle(plan, now=later(2))
+    assert (rig.item(plan).level, back.loud, back.attention) == ("nudge", 1, ALPHA["nudge"])
+    assert rig.episodes.showings_since(SCOPE, NOW) == 1
+
+
+async def test_a_repeated_nudge_adds_no_showing_when_it_returns_unchanged(rig: Rig) -> None:
+    plan = candidate("plan")
+    assert (await rig.cycle(plan)).loud == 1
+    await rig.cycle(now=later(1))
+    stale = rig.item(plan)
+    assert _shown_before(replace(stale, updated_at="unreadable"), later(2)) is None
+    assert _shown_before(replace(stale, timing="at"), later(2)) is None
+    assert _shown_before(replace(stale, level="silent"), later(2)) is None
+    back = await rig.cycle(plan, now=later(2))
+    assert (rig.item(plan).level, back.loud, back.attention) == ("nudge", 0, 0.0)
+    assert rig.episodes.showings_since(SCOPE, NOW) == 1
 
 
 # ---- nothing sent ------------------------------------------------------------------------------

@@ -2,13 +2,12 @@
  * Strict parsers for the Decision routes' response bodies. Each `parseX(value: unknown): X |
  * null` returns a value whose shape, enums, stamps and bounds all match the wire contract, or
  * `null` for anything else — the caller (`decisionLoopApi.ts`) treats `null` the same as a
- * malformed response. A value that parses is returned exactly as the server sent it: nothing
- * here rewrites, trims or escapes a string.
+ * malformed response. No parser rewrites, trims or escapes text.
  *
  * A type name is one of the 37 in `CANDIDATES` or an action name by shape (`isActionName`). One
- * the window cannot place drops only its own row: `parseLauncher` drops it from `items` and
- * `parsePage` from `held_back`, `recent` and `muted`, then checks the rest as above; every other
- * view refuses a name it cannot place.
+ * added or removed in another release drops only its own row in the launcher, page history,
+ * muted list, data summary and decision or suggestion lists. A stored call keeps its row
+ * with a null topic. Single records still require a known name.
  *
  * `examples.json` (via `fake.ts`) holds one complete, valid example of every shape below;
  * `parse.unit.test.ts` proves each one parses and that a single damaged field anywhere in it
@@ -35,14 +34,11 @@ import {
   DATA_KINDS,
   type DataCallRow,
   type DataDay,
-  type DataDecisionRow,
   type DataDecisionView,
   type DataDeleted,
   type DataRecordsView,
-  type DataSuggestionRow,
   type DataSuggestionView,
   type DataSummaryView,
-  type DataTopic,
   type DecisionCandidate,
   type DecisionLevel,
   type DecisionTopic,
@@ -268,16 +264,19 @@ function nullableCandidateName(value: unknown): value is DecisionCandidate | nul
 function topicName(value: unknown): value is DecisionTopic {
   return oneOf(value, TOPICS) || isActionName(value);
 }
-/** `value` with the entries of its array member `key` that name a type this window cannot place
- * removed: an entry whose `nameOf` is a string `candidateName` refuses. Any other damage stays
- * for the shape check to refuse, so only a name this build does not know drops its row. */
-function withoutUnplaced(value: unknown, key: string, nameOf: (row: unknown) => unknown): unknown {
+/** Drop only unknown strings. Leave other values for the shape check to refuse. */
+function withoutUnplaced(
+  value: unknown,
+  key: string,
+  nameOf: (row: unknown) => unknown,
+  placed: (name: string) => boolean = candidateName,
+): unknown {
   if (!object(value) || !Array.isArray(value[key])) return value;
-  const placed = value[key].filter((row) => {
+  const rows = value[key].filter((row) => {
     const name = nameOf(row);
-    return typeof name !== "string" || candidateName(name);
+    return typeof name !== "string" || placed(name);
   });
-  return { ...value, [key]: placed };
+  return { ...value, [key]: rows };
 }
 function candidateOf(row: unknown): unknown {
   return object(row) ? row.candidate : undefined;
@@ -1379,16 +1378,19 @@ function dataDay(value: unknown): value is DataDay {
   );
 }
 
-function dataTopic(value: unknown): value is DataTopic {
-  return (
+/** Only a well-formed stored row can lose its place over a renamed topic. Return undefined
+ * for other damage so the row stays and the final name check refuses the view. */
+function summaryTopic(value: unknown): unknown {
+  if (
     exact(value, ["topic", "held", "shown", "reports", "useful", "wrong"]) &&
-    topicName(value.topic) &&
     count(value.held) &&
     count(value.shown) &&
     count(value.reports) &&
     count(value.useful) &&
     count(value.wrong)
-  );
+  )
+    return value.topic;
+  return undefined;
 }
 
 function dataSummaryView(value: unknown): value is DataSummaryView {
@@ -1457,12 +1459,14 @@ function dataSummaryView(value: unknown): value is DataSummaryView {
     boundedArray(value.days, 366) &&
     value.days.every(dataDay) &&
     boundedArray(value.topics, TOPICS.length + MAX_ACTION_NAMES) &&
-    value.topics.every(dataTopic)
+    value.topics.every((row) => topicName(summaryTopic(row)))
   );
 }
 
 /** GET `data`: bounded decision history summary. */
-export function parseDataSummary(value: unknown): DataSummaryView | null {
+export function parseDataSummary(wire: unknown): DataSummaryView | null {
+  if (!object(wire) || !boundedArray(wire.topics, TOPICS.length + MAX_ACTION_NAMES)) return null;
+  const value = withoutUnplaced(wire, "topics", summaryTopic, topicName);
   return dataSummaryView(value) ? value : null;
 }
 
@@ -1472,32 +1476,34 @@ function dataCursor(value: unknown, idIsKey: boolean): boolean {
   );
 }
 
-function dataDecisionRow(value: unknown): value is DataDecisionRow {
-  return (
+function decisionTopic(value: unknown): unknown {
+  if (
     historyRow(value, ["id", "at", "entry", "topic", "level", "policy", "answer", "kept"]) &&
     uuid(value.id) &&
     stamp(value.at) &&
     oneOf(value.entry, ["decision", "report"]) &&
-    topicName(value.topic) &&
     nullableOneOf(value.level, LEVELS) &&
     oneOf(value.policy, POLICIES) &&
     nullableOneOf(value.answer, [...FEEDBACK_SHOWN, ...FEEDBACK_HELD]) &&
     nullableOneOf(value.kept, ["open_suggestion"])
-  );
+  )
+    return value.topic;
+  return undefined;
 }
 
-function dataSuggestionRow(value: unknown): value is DataSuggestionRow {
-  return (
+function suggestionTopic(value: unknown): unknown {
+  if (
     historyRow(value, ["id", "at", "created_at", "title", "topic", "state", "level", "kept"]) &&
     itemKey(value.id) &&
     stamp(value.at) &&
     stamp(value.created_at) &&
     text(value.title, MAX_TEXT) &&
-    candidateName(value.topic) &&
     oneOf(value.state, ITEM_STATES) &&
     oneOf(value.level, LEVELS) &&
     nullableOneOf(value.kept, ["open", "chat"])
-  );
+  )
+    return value.topic;
+  return undefined;
 }
 
 function dataCallRow(value: unknown): value is DataCallRow {
@@ -1526,12 +1532,30 @@ function dataRecordsView(value: unknown): value is DataRecordsView {
   return (
     (value.next === null || dataCursor(value.next, idIsKey)) &&
     boundedArray(value.rows, MAX_ITEMS) &&
-    value.rows.every(value.kind === "decisions" ? dataDecisionRow : dataSuggestionRow)
+    (idIsKey
+      ? value.rows.every((row) => candidateName(suggestionTopic(row)))
+      : value.rows.every((row) => topicName(decisionTopic(row))))
   );
 }
 
 /** POST `data/records`: one bounded page of records. */
-export function parseDataRecords(value: unknown): DataRecordsView | null {
+export function parseDataRecords(wire: unknown): DataRecordsView | null {
+  if (!object(wire) || !boundedArray(wire.rows, wire.kind === "calls" ? MAX_CALLS : MAX_ITEMS))
+    return null;
+  let value: unknown;
+  if (wire.kind === "calls") {
+    const rows = wire.rows.map((row) =>
+      object(row) && typeof row.topic === "string" && !candidateName(row.topic)
+        ? { ...row, topic: null }
+        : row,
+    );
+    value = { ...wire, rows };
+  } else {
+    value =
+      wire.kind === "decisions"
+        ? withoutUnplaced(wire, "rows", decisionTopic, topicName)
+        : withoutUnplaced(wire, "rows", suggestionTopic);
+  }
   return dataRecordsView(value) ? value : null;
 }
 

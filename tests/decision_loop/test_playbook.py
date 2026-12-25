@@ -1,4 +1,4 @@
-"""Playbook v2: the guide and the pointer every focus gives to it, the ten questions, their
+"""Playbook v3: the guide and the pointer every focus gives to it, the ten questions, their
 exact names/types/criteria/order and the outside-data sentence; `kind_reversed`, `answer_text`,
 `estimate_tokens`, `questions_text`; the byte/token bounds for a maximally padded state; and the
 own questions, the live wording of the seven yes/no questions (`questions_for`, `version`) and
@@ -6,6 +6,7 @@ the check a proposed wording must pass (`check_question`)."""
 
 from __future__ import annotations
 
+import json
 import re
 from collections.abc import Mapping
 from typing import Any
@@ -75,18 +76,18 @@ def _list_criteria(question: Mapping[str, object]) -> list[object]:
 # ---- names, types, order and the full table -----------------------------------------------
 
 
-def test_playbook_version_is_2() -> None:
-    assert PLAYBOOK_VERSION == "2"
+def test_playbook_version_is_3() -> None:
+    assert PLAYBOOK_VERSION == "3"
 
 
-# What the guide hashes to at `PLAYBOOK_VERSION` "2". The version names each item's state, so
+# What the guide hashes to at `PLAYBOOK_VERSION` "3". The version names each item's state, so
 # a guide that changes without a new version would reuse answers given under the old one.
-GUIDE_HASH = "2682bcd61a1887c744b53fa84de79473dff4ff31daf8598d2407b869b53c9157"
+GUIDE_HASH = "5d58db1e56439816f03d92bae4a7cdefe912de147a89a0c7793c7e9f9a74d5a6"
 
 
 def test_the_guide_moves_only_with_the_playbook_version() -> None:
     assert (PLAYBOOK_VERSION, contracts.sha256_hex(contracts.canonical_json(GUIDE))) == (
-        "2",
+        "3",
         GUIDE_HASH,
     ), "a changed guide needs a new PLAYBOOK_VERSION, then this pin"
 
@@ -127,7 +128,8 @@ def test_the_guide_names_only_parts_the_state_has() -> None:
     assert named == {
         "owner.recent_feedback",
         "owner.muted_or_wrong",
-        "history",
+        "history.counts",
+        "history.similar",
         "outside",
         "what",
         "examples",
@@ -160,7 +162,8 @@ def test_questions_match_the_design_table_exactly() -> None:
         "owner_only": "Does progress on `candidate` need a decision only the owner can make?",
         "news": (
             "Is `candidate` missing from what the owner saw or wrote recently "
-            "(`owner.recent`, `candidate.shown_elsewhere`)?"
+            "(`owner.recent`, `candidate.shown_elsewhere`) and never shown to them before "
+            "(`history.counts`)?"
         ),
         "actionable": "Is there one concrete next step for `candidate`?",
         "same_as_muted": (
@@ -659,11 +662,11 @@ def test_questions_for_asks_no_wording_the_check_refuses() -> None:
 
 
 def test_version_names_each_wording() -> None:
-    assert version({}) == PLAYBOOK_VERSION == "2"
+    assert version({}) == PLAYBOOK_VERSION == "3"
     wording = {"news": _reworded("news")}
-    expected = "2." + contracts.sha256_hex(contracts.canonical_json(wording))[:8]
+    expected = "3." + contracts.sha256_hex(contracts.canonical_json(wording))[:8]
     assert version(wording) == expected
-    assert re.fullmatch(r"2\.[0-9a-f]{8}", expected)
+    assert re.fullmatch(r"3\.[0-9a-f]{8}", expected)
     # The canonical JSON leaves key order out...
     assert version({"news": dict(reversed(_reworded("news").items()))}) == expected
     # ...while other words, or the same words for another question, make another version.
@@ -718,9 +721,9 @@ def _with(path: str, value: object) -> dict[str, Any]:
     return question
 
 
-def _sized(chars: int) -> dict[str, Any]:
-    """A wording `check_question` accepts but for its size: its canonical JSON is exactly
-    `chars` characters, grown with "x" in the question and the criteria (at most 3,785)."""
+def _sized(chars: int, fill: str = "x") -> dict[str, Any]:
+    """A wording `check_question` accepts but for its size: its compact Unicode JSON is exactly
+    `chars` characters, grown with fill in the question and the criteria (at most 3,785)."""
     sides = [{"what": "x", "not_for": "x", "examples": ["x"] * 5} for _ in range(2)]
     question: dict[str, Any] = {
         "type": "noul",
@@ -733,18 +736,27 @@ def _sized(chars: int) -> dict[str, Any]:
         nonlocal room
         extra = min(room, limit - len(text))
         room -= extra
-        return text + "x" * extra
+        return text + fill * extra
 
     question["instructions"]["question"] = grow("x", 300)
     for side in sides:
         side["what"] = grow(side["what"], 300)
         side["not_for"] = grow(side["not_for"], 300)
         side["examples"] = [grow(example, 200) for example in side["examples"]]
-    assert room == 0 and len(contracts.canonical_json(question)) == chars
+    assert (
+        room == 0 and len(json.dumps(question, ensure_ascii=False, separators=(",", ":"))) == chars
+    )
     return question
 
 
 KANJI = chr(0x65E5)  # built at runtime, never typed as a literal
+
+
+def _mixed_question(astral: int) -> dict[str, Any]:
+    text = json.dumps(_sized(3000, KANJI), ensure_ascii=False)
+    return json.loads(text.replace(KANJI, chr(0x20BB7), astral).replace(KANJI, "x"))
+
+
 # Characters no wording may hold: one per forbidden category (control Cc, format Cf, a
 # surrogate Cs, the line/paragraph separators Zl/Zp, private use Co, unassigned Cn), then one
 # per default-ignorable range outside those categories -- combining grapheme joiner, Hangul
@@ -868,11 +880,6 @@ REFUSED: list[tuple[str, object, object]] = [
     ),
     # the size of the canonical (ASCII-escaped) JSON
     ("over_3000", "news", _sized(3001)),
-    (
-        "escaped_over_3000",
-        "news",
-        _with("criteria", {"true": KANJI * 300, "false": KANJI * 300}),
-    ),
 ]
 
 
@@ -940,3 +947,33 @@ def test_the_largest_wording_still_fits_the_limits(filler: str) -> None:
     assert state_tokens + estimate_tokens(questions_text(asked)) < contracts.REQUEST_LIMIT
     largest = max(estimate_tokens(questions_text({name: q})) for name, q in asked.items())
     assert state_tokens + largest < contracts.QUESTION_LIMIT
+
+
+def test_history_counts_distinguish_this_item_from_reviews_of_similar_items() -> None:
+    guide = " ".join(GUIDE)
+    assert "history.counts" in guide and "history.similar" in guide
+    instructions = questions()["news"]["instructions"]
+    assert isinstance(instructions, dict)
+    assert "history.counts" in instructions["question"]
+
+
+def test_japanese_question_uses_characters_even_at_the_full_wording_limit() -> None:
+    wording = {
+        "type": "noul",
+        "instructions": {"question": KANJI * 200, "focus": KANJI * 20 + " " + OUTSIDE_SENTENCE},
+        "criteria": {"true": KANJI * 200, "false": KANJI * 200},
+    }
+    assert check_question("news", wording) == wording
+    escaped = _with("criteria", {"true": KANJI * 300, "false": KANJI * 300})
+    assert check_question("news", escaped) == escaped
+    full = _sized(3000, KANJI)
+    full["instructions"]["question"] = "x" * 300
+    assert check_question("news", full) == full
+    with pytest.raises(ValueError, match="question too long"):
+        check_question("news", _sized(3001, KANJI))
+
+
+def test_a_question_must_fit_the_create_request_in_utf8() -> None:
+    assert check_question("news", _sized(2917, KANJI)) == _sized(2917, KANJI)
+    with pytest.raises(ValueError, match="question too long"):
+        check_question("news", _sized(2918, KANJI))

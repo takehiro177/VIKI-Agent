@@ -17,6 +17,20 @@ describe("welcome.md", () => {
 });
 
 describe("data.md", () => {
+  it("names the GitHub account, automatic card publishing and terminal network use", () => {
+    const projects = DATA_FLOWS.find((row) => row.label === "Projects")?.fact;
+    expect(projects).toContain("GitHub CLI (gh)");
+    expect(projects).toContain("signed in as you");
+    expect(projects).toContain("automatically");
+    expect(projects).toMatch(/terminals.*network/i);
+  });
+
+  it("explains which settings survive Reset and what happens to model connections", () => {
+    expect(dataMd).toContain("Never send");
+    expect(dataMd).toContain("paused routines");
+    expect(dataMd).toContain("saved model connections and their API keys");
+  });
+
   it("lists every DATA_FLOWS row as '- label: fact', in order", () => {
     let previousIndex = -1;
     for (const { label, fact } of DATA_FLOWS) {
@@ -36,4 +50,11 @@ describe("product framing", () => {
       expect(constant).not.toMatch(forbidden);
     }
   });
+});
+
+it("Reset explains what Send history removes from Bots", () => {
+  const reset = dataMd.split("## Reset")[1]?.split("\n## ")[0];
+  expect(reset).toMatch(
+    /Send history.*Bot thread groupings.*releases their Bot worktrees.*cleanup off/,
+  );
 });

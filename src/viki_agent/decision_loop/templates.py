@@ -46,7 +46,7 @@ the chat in view first) pick skill_offer's `what` and evidence chips; its `evide
 aligned with `facts["sessions"][1:]`, shown as chat chips (a `session_id`, never a note ref).
 learn_source's `evidence` holds the captures themselves (each with a `ref`), read for their refs
 alone, never `excerpt`. question_tune reads `facts["name"]` (one of `playbook.TUNABLE`) and
-`facts["wording_json"]` (that question's live wording, already `canonical_json`). Every draft
+`facts["wording_json"]` (that question's live wording as compact Unicode JSON). Every draft
 (`ActionSpec.text`) is built only from these refs, names and the wording, never an
 excerpt; `text` may hold newlines and the user's own ids, unlike the rendered
 fields `_field` flattens. skill_suggest reads only `facts["session"]` and `facts["skill"]`: the
@@ -67,7 +67,7 @@ carries. Their one action opens the vault, Messaging or the chat; decision_notes
 message for a new chat instead, which names no decision.
 
 The Look mission type (`contracts.LOOK_MISSIONS`, `code_look`) reads `facts["folder"]` (the code
-folder's name) and `facts["folder_id"]` (the workspace its one base action opens in Code). The
+folder's name) and `facts["folder_id"]` (the project its one base action opens). The
 folder name, like `title`, is the user's word and may hold a digit, which only `what` carries;
 `why` is one fixed sentence, on the rules and the model path alike. When the cycle offers its
 Prepare under Ask first (`grants={"prepare": <Look grant>}`), the `start_prepare` action reads
@@ -100,7 +100,7 @@ rules and the model path, with no digit and nothing from the chat; only a source
 `notes` is not true says its reply read no note and adds the draft's search-first sentence.
 
 The saved-check type (`contracts.SAVED_CHECKS`, `commit_checks`) reads `facts["folder"]` (the code
-folder's name), `facts["folder_id"]` (the workspace its Open in Code opens) and `facts["phase"]`
+folder's name), `facts["folder_id"]` (the project to open) and `facts["phase"]`
 (one of `CHECK_PHASES`; an unknown phase reads "waiting"). The folder name, like `title`, is the
 user's word and may hold a digit, which only `what` carries; no check name is read. `why` is a
 fixed sentence per phase, on the rules and the model path alike. Its actions come from
@@ -261,7 +261,7 @@ ACTION_LABELS: Mapping[str, str] = {
     "open_context": "See why",
     "open_vault": "Open vault",
     "open_messaging": "Open Messaging",
-    "open_code": "Open in Code",
+    "open_code": "Open project",
     "open_triage": "Triage inbox",
     "start_prepare": "Prepare a plan",
     "start_run": "Start a chat to do it",
@@ -1013,7 +1013,7 @@ _MESSAGE_DRAFT_WHY: Mapping[str, str] = {
 _CHECK_WHY_WAITING = (
     "VIKI can run the saved checks you have run there before and report how they went."
 )
-_CHECK_WHY = "The project page's Checks tab shows their output."
+_CHECK_WHY = "Open a worktree's page in Projects, then its Checks tab, to see their output."
 _TRIAGE_WHY_AGAIN = (
     "Triage inbox says what happened, and Ask VIKI to suggest there runs it again when you choose."
 )

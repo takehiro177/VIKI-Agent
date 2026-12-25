@@ -1,6 +1,10 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
-import type { ArchiveSummary, ChatArchivesApi } from "../../clients/conversations/chatArchivesApi";
+import {
+  type ArchiveSummary,
+  type ChatArchivesApi,
+  createChatArchivesApi,
+} from "../../clients/conversations/chatArchivesApi";
 import type { AssetsApi } from "../../clients/media/assetsApi";
 import {
   exportConversationArchive,
@@ -135,6 +139,69 @@ test("a rejected save still refetches the list, because the refresh runs in fina
   fireEvent.change(input, { target: { files: [file] } });
   await screen.findByText("Could not process the file. Check it and try again. Limit: 8 MiB.");
   expect(listCalls).toBe(2);
+});
+
+test("importing into a full store explains how to make room", async () => {
+  const api = createChatArchivesApi("secret", async (_url, init) =>
+    init?.method === "POST"
+      ? Response.json(
+          {
+            error: {
+              code: "capacity",
+              message: "The conversation archive storage limit has been reached.",
+            },
+          },
+          { status: 429 },
+        )
+      : Response.json({ archives: [] }),
+  );
+  const onImport = vi.fn();
+  render(<ArchiveTools onImport={onImport} api={api} assets={dummyAssets} />);
+  const input = screen.getByLabelText("Import a read-only copy");
+  const file = new File([importableJson], "archive.json", { type: "application/json" });
+  fireEvent.change(input, { target: { files: [file] } });
+  expect((await screen.findByRole("alert")).textContent).toBe(
+    "The saved-copy store is full (at most 64 copies or 64 MiB). Remove a saved copy, then try again.",
+  );
+  expect(onImport).not.toHaveBeenCalled();
+});
+
+test("removing a copy already removed in another window reloads the list", async () => {
+  const row = {
+    archive_id: importable.session.sessionId,
+    created_at: "2026-12-19T00:00:00.000Z",
+    byte_size: 900,
+  };
+  let listed = 0;
+  const api = createChatArchivesApi("secret", async (_url, init) => {
+    if (init?.method === "DELETE") return new Response(null, { status: 404 });
+    listed++;
+    return Response.json({ archives: listed === 1 ? [row] : [] });
+  });
+  render(<ArchiveTools onImport={vi.fn()} api={api} assets={dummyAssets} />);
+  fireEvent.click(await screen.findByText("Saved copies (1)"));
+  fireEvent.click(screen.getByRole("button", { name: "Remove from the app" }));
+  await waitFor(() => expect(screen.queryByText("Processing…")).toBeNull());
+  expect(listed).toBe(2);
+  expect(screen.queryByText("Saved copies (1)")).toBeNull();
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
+test("saved copies show local time and keep an unreadable stamp as text", async () => {
+  const stamp = "2026-12-19T18:30:00.000Z";
+  const { api } = fakeArchivesApi([]);
+  api.list = async () => [
+    { archive_id: "x1", created_at: stamp, byte_size: 2048 },
+    { archive_id: "x2", created_at: "unknown", byte_size: 1024 },
+  ];
+  render(<ArchiveTools onImport={vi.fn()} api={api} assets={dummyAssets} />);
+  fireEvent.click(await screen.findByText("Saved copies (2)"));
+  const local = new Intl.DateTimeFormat(undefined, {
+    dateStyle: "medium",
+    timeStyle: "short",
+  }).format(new Date(stamp));
+  expect(screen.getByText(/2 KiB/).textContent).toBe(`${local} · 2 KiB`);
+  expect(screen.getByText("unknown · 1 KiB")).toBeTruthy();
 });
 
 const cutArchive: ReadOnlyConversationArchive = { ...archive, promptCut: true };

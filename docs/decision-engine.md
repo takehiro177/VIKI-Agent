@@ -757,7 +757,9 @@ These kinds of item follow their own rules for what reaches the Decision model.
     edited, never the chat's text.
   - **Held notes:** the message leaves out a note under a **Never send** folder. With every such
     note held back, no second look starts.
-  - **Tags:** a **Never send** tag is not judged for these notes.
+  - **Tags:** with a tag on **Never send**, VIKI reads each of these notes and leaves out one that
+    has the tag, in its properties or its text, or that it can't read. With no note left, no second
+    look starts.
   - **Vaults kept in Git:** the chat reads `git status` and `git diff`, which can show changes under
     a held folder.
 - **Project plans:** a project plan's items send only their kind to the Decision model, never the
@@ -885,10 +887,13 @@ none of its own while one is open, so one stays free for yours.
   your settings again. It waits if you turn off or pause **Proactive VIKI** or close the last
   app window.
 
-Decision uses **Start Bots' work** to start a Bot's tested routine.
-[Kanban](security.md#the-card-starter) can start cards separately.
-[Checker](security.md#the-checker-launcher) can check a card in review and send it back
-after a FAIL. In projects with **Bots work on their own** enabled, VIKI can also
+Under Decision, VIKI starts a Bot only through its own tested routine, under **Start Bots'
+work**. Outside Decision, the [card starter](security.md#the-card-starter) can run two cards at
+once, and the [Checker launcher](security.md#the-checker-launcher) starts the Checker on a card
+set to review and the card's Bot after a FAIL. A vault card waits for your first **Start**,
+even if a chat or a Bot wrote it. A run from a routine you turned on, or from Decision, counts
+as that Start. Ops, checks and fixes need that approval too, unless the card already has a
+project worktree to use. In projects with **Bots work on their own** enabled, VIKI can also
 [push the checked commit and open a draft pull request](security.md#pull-request-writes-from-the-window).
 You decide when to merge.
 
@@ -970,13 +975,17 @@ of these hold:
 - that seat has exactly one enabled routine set to **Only when a card is waiting**, tested at its
   current version.
 
-Then **Allowed** starts one run per counted card, the oldest change first, up to **Tasks at once
-per Bot** and the day's limit; **Ask first**'s **Start** starts one run per waiting `todo` card of
-the seat, up to the same two limits.
+**Allowed** needs no earlier **Start** on Kanban. Its run counts as the card's first
+**Start**. VIKI starts one run per counted card, the oldest change first, up to **Tasks
+at once per Bot** and the day's limit.
+
+With **Ask first**, choosing **Start** in Decision can run the seat's waiting `todo` cards
+once, up to the same limits. That run counts as each card's first **Start** too.
 
 - **Your cards:** a card counts as yours when it last changed outside every routine run and every
-  chat VIKI started. A card written during one gets **Start** instead, unless
-  **Let seats hand work to each other** is on (off by default).
+  chat VIKI started. A card written during one can get a **Start** offer. **Let seats hand
+  work to each other** lets VIKI include such cards in automatic runs.
+  That setting starts off.
 - **After a run:** VIKI starts the seat again once every run it started together has ended, and only
   when one of its cards that is not `todo` changed during those runs, or when you add or change one
   of its `todo` cards.

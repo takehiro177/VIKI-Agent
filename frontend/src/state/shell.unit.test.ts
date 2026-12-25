@@ -373,7 +373,187 @@ describe("shell store", () => {
     expect(store.getSnapshot().capabilities?.workspace.selected_by).toBe("builtin");
   });
 
-  it("patch commits success and leaves a conflict for the panel", async () => {
+  it("two changes started together both save in order on successive revisions", async () => {
+    const api = fakeShellApi();
+    const save = api.patchSettings;
+    const revisions: number[] = [];
+    api.patchSettings = async (id, revision, changes) => {
+      revisions.push(revision);
+      await Promise.resolve();
+      if (revision !== api.data.settings.revision) throw staleRevision(api.data.settings);
+      return save(id, revision, changes);
+    };
+    const store = createShellStore(api, new AppStore());
+    await store.refreshSettings();
+    const first = store.patch({ "decision.grant": "ask" });
+    const second = store.patch({ "decision.proactive": false });
+    const outcomes = await Promise.allSettled([first, second]);
+
+    expect(revisions).toEqual([3, 4]);
+    expect(outcomes.map((outcome) => outcome.status)).toEqual(["fulfilled", "fulfilled"]);
+    expect(store.getSnapshot().settings?.effective).toMatchObject({
+      "decision.grant": "ask",
+      "decision.proactive": false,
+    });
+  });
+
+  it("a queued colour map cannot overwrite an edit discovered by the preceding save", async () => {
+    const api = fakeShellApi();
+    const store = createShellStore(api, new AppStore());
+    store.adoptSettings(documentAt(3, { "bots.hues": "{}" }));
+    const remote = JSON.stringify({ second: "blue" });
+    let server = documentAt(4, { "bots.hues": remote });
+    const attempts: number[] = [];
+    api.patchSettings = async (id, revision, changes) => {
+      attempts.push(revision);
+      if (revision !== server.revision) throw staleRevision(server);
+      server = documentAt(revision + 1, { ...server.values, ...changes });
+      return { ...server, command_id: id, replayed: false };
+    };
+    const first = store.patch({ "layout.left_rail_width": 300 });
+    const second = refusal(store.patch({ "bots.hues": JSON.stringify({ first: "green" }) }));
+    const third = store.patch({ "layout.left_rail_width": 350 });
+    await first;
+    const error = await second;
+    expect(error).toMatchObject({ code: "stale_revision", currentRevision: 5 });
+    expect(error.current?.effective["bots.hues"]).toBe(remote);
+    await third;
+    expect(attempts).toEqual([3, 4, 5]);
+    expect(server.effective).toMatchObject({ "bots.hues": remote, "layout.left_rail_width": 350 });
+  });
+
+  it.each(["success", "conflict"])(
+    "a delayed %s cannot replace a newer settings read",
+    async (reply) => {
+      const api = deferredShellApi();
+      const store = createShellStore(api, new AppStore());
+      store.adoptSettings(documentAt(3, { "appearance.theme": "system" }));
+      const saving = store.patch({ "appearance.theme": "light" });
+      const fresh = documentAt(5, { "appearance.theme": "dark", "layout.left_rail_width": 310 });
+      const read = store.refreshSettings();
+      api.pending[1]?.resolve(fresh);
+      await read;
+      const stale = documentAt(4, { "appearance.theme": reply === "success" ? "light" : "dark" });
+      if (reply === "conflict") {
+        const conflict = staleRevision(stale);
+        api.pending[0]?.reject(conflict);
+        await expect(saving).rejects.toBe(conflict);
+        store.adoptSettings(stale);
+      } else {
+        api.pending[0]?.resolve(stale);
+        await saving;
+      }
+      expect(store.getSnapshot().settings).toBe(fresh);
+      const next = store.patch({ "appearance.theme": "system" });
+      expect(api.pending[2]?.args[1]).toBe(5);
+      api.pending[2]?.resolve(documentAt(6, { "appearance.theme": "system" }));
+      await next;
+    },
+  );
+
+  it("a settings read can block a stale queued value without blocking other keys", async () => {
+    const api = deferredShellApi();
+    const store = createShellStore(api, new AppStore());
+    store.adoptSettings(documentAt(3, { "appearance.theme": "system" }));
+    const first = store.patch({ "layout.left_rail_width": 300 });
+    const blocked = store.patch({ "appearance.theme": "light" });
+    const checked = Promise.allSettled([first, blocked]);
+    const latest = documentAt(5, { "appearance.theme": "dark", "layout.left_rail_width": 300 });
+    store.adoptSettings(latest);
+    api.pending[0]?.resolve(
+      documentAt(4, { "appearance.theme": "system", "layout.left_rail_width": 300 }),
+    );
+    await flush();
+    api.pending[1]?.resolve(documentAt(6, { "appearance.theme": "light" }));
+    expect((await checked)[1]).toMatchObject({
+      status: "rejected",
+      reason: { code: "stale_revision", current: latest },
+    });
+    expect(api.pending).toHaveLength(1);
+  });
+
+  it.each(["echo", "other key", "same key"])(
+    "a read before the first reply distinguishes local and remote launcher moves (%s)",
+    async (observed) => {
+      const api = deferredShellApi();
+      const store = createShellStore(api, new AppStore());
+      store.adoptSettings(documentAt(3, { "layout.launcher": "10,10" }));
+      const saving = Promise.allSettled([
+        store.patch({ "layout.launcher": "40,60" }),
+        store.patch({ "layout.launcher": "90,80" }),
+      ]);
+      const first = documentAt(4, { "layout.launcher": "40,60" });
+      const read = store.refreshSettings();
+      const latest =
+        observed === "echo"
+          ? first
+          : documentAt(5, {
+              "layout.launcher": observed === "same key" ? "70,70" : "40,60",
+              "layout.left_rail_width": 300,
+            });
+      api.pending[1]?.resolve(latest);
+      await read;
+      api.pending[0]?.resolve(first);
+      await flush();
+      const followup = api.pending[2];
+      if (observed === "same key") {
+        expect(followup).toBeUndefined();
+        expect((await saving)[1]).toMatchObject({
+          status: "rejected",
+          reason: { code: "stale_revision", current: latest },
+        });
+        return;
+      }
+      expect(followup?.args[1]).toBe(latest.revision);
+      followup?.resolve(
+        documentAt(latest.revision + 1, { ...latest.values, "layout.launcher": "90,80" }),
+      );
+      expect((await saving).map((item) => item.status)).toEqual(["fulfilled", "fulfilled"]);
+      expect(store.getSnapshot().settings?.effective["layout.launcher"]).toBe("90,80");
+    },
+  );
+
+  it("a refused write leaves the next queued change free to save", async () => {
+    const api = deferredShellApi();
+    const store = createShellStore(api, new AppStore());
+    store.adoptSettings(documentAt(3, {}));
+    const first = refusal(store.patch({ "appearance.density": "compact" }));
+    const next = store.patch({ "identity.display_name": "T" });
+    expect(methodsOf(api.pending)).toEqual(["patchSettings"]);
+    const error = new ShellApiError(400, "invalid_settings");
+    api.pending[0]?.reject(error);
+    expect(await first).toBe(error);
+    await flush();
+    expect(api.pending[1]?.args.slice(1)).toEqual([3, { "identity.display_name": "T" }]);
+    const saved = documentAt(4, { "identity.display_name": "T" });
+    api.pending[1]?.resolve(saved);
+    expect(await next).toBe(saved);
+    expect(store.getSnapshot().settings).toBe(saved);
+  });
+
+  it("the next save can finish while a chat change waits for capabilities", async () => {
+    const api = deferredShellApi();
+    const store = createShellStore(api, new AppStore());
+    store.adoptSettings(documentAt(3, {}));
+    let refreshed = false;
+    const chat = store.patch({ "chat.default_mode": "plan" }).then(() => {
+      refreshed = true;
+    });
+    const next = store.patch({ "layout.panes": "two panes" });
+    api.pending[0]?.resolve(documentAt(4, { "chat.default_mode": "plan" }));
+    await flush();
+    const writes = api.pending.filter((call) => call.method === "patchSettings");
+    expect(writes.map((call) => call.args[1])).toEqual([3, 4]);
+    const saved = documentAt(5, { "chat.default_mode": "plan", "layout.panes": "two panes" });
+    writes[1]?.resolve(saved);
+    expect(await next).toBe(saved);
+    expect(refreshed).toBe(false);
+    api.pending.find((call) => call.method === "capabilities")?.resolve(capabilitiesFixture());
+    await chat;
+    expect(refreshed).toBe(true);
+  });
+
+  it("patch commits success and adopts a conflicting document before the next save", async () => {
     const api = fakeShellApi();
     const store = createShellStore(api, new AppStore());
     await store.refreshSettings();
@@ -391,19 +571,16 @@ describe("shell store", () => {
     expect(methodsOf(api.calls)).toEqual(["settings", "patchSettings"]);
 
     const other: SettingsView = settingsFixture({ "identity.display_name": "T" }, { revision: 9 });
-    api.fail(
-      "patchSettings",
-      new ShellApiError(409, "stale_revision", { current: other, currentRevision: 9 }),
-    );
-    const before = store.getSnapshot();
+    api.data.settings = other;
+    const error = staleRevision(other);
+    api.fail("patchSettings", error);
     const conflict = await refusal(store.patch({ "appearance.density": "comfortable" }));
-    expect(conflict.code).toBe("stale_revision");
-    expect(conflict.current?.revision).toBe(9);
-    expect(store.getSnapshot()).toBe(before);
+    expect(conflict).toBe(error);
+    expect(store.getSnapshot().settings).toBe(other);
 
     // The next attempt carries a fresh id, never the one the conflict refused.
-    api.data.settings = other;
     await store.patch({ "appearance.density": "comfortable" });
+    expect(api.calls[3]?.args[1]).toBe(9);
     expect(api.calls[2]?.args[0]).not.toBe(api.calls[3]?.args[0]);
   });
 
@@ -434,21 +611,44 @@ describe("shell store", () => {
     expect(result.effective["chat.default_mode"]).toBe("plan");
   });
 
+  it("a change to unrelated keys can be retried even when writing the layout", async () => {
+    const api = fakeShellApi({ settings: documentAt(3, { "layout.panes": "one pane" }) });
+    const store = createShellStore(api, new AppStore());
+    await store.refreshSettings();
+    const current = documentAt(7, {
+      "layout.panes": "one pane",
+      "identity.display_name": "T",
+      "future.setting": true,
+    });
+    api.data.settings = current;
+    api.fail("patchSettings", staleRevision(current));
+    const result = await store.patch({ "layout.panes": "two panes" });
+    expect(api.calls.slice(1).map((call) => call.args[1])).toEqual([3, 7]);
+    expect(api.calls[2]?.args[0]).not.toBe(api.calls[1]?.args[0]);
+    expect(result.revision).toBe(8);
+    expect(result.effective).toMatchObject({
+      "layout.panes": "two panes",
+      "identity.display_name": "T",
+      "future.setting": true,
+    });
+    expect(store.getSnapshot().settings).toBe(result);
+  });
+
   it.each([
     {
-      when: "another key differs as well",
-      changes: { "appearance.density": "compact" },
-      current: documentAt(7, { "layout.panes": "two panes", "identity.display_name": "T" }),
-    },
-    {
-      when: "the patch writes layout.panes itself",
+      when: "both windows write layout.panes",
       changes: { "layout.panes": "my panes" },
       current: documentAt(7, { "layout.panes": "two panes" }),
     },
     {
-      when: "the server's document has a key the base lacks",
-      changes: { "appearance.density": "compact" },
+      when: "one of the written keys is new on the server",
+      changes: { "appearance.density": "compact", "future.setting": false },
       current: documentAt(7, { "layout.panes": "two panes", "future.setting": true }),
+    },
+    {
+      when: "a written key was removed on the server",
+      changes: { "layout.panes": "my panes" },
+      current: documentAt(7, {}),
     },
     {
       when: "the conflict carries no document",
@@ -464,26 +664,39 @@ describe("shell store", () => {
     api.fail("patchSettings", conflict);
     expect(await refusal(store.patch(changes))).toBe(conflict);
     expect(methodsOf(api.calls)).toEqual(["settings", "patchSettings"]);
-    expect(store.getSnapshot()).toBe(before);
+    if (current === null) expect(store.getSnapshot()).toBe(before);
+    else expect(store.getSnapshot().settings).toBe(current);
+  });
+
+  it("a conflict without a base adopts the server document without guessing what changed", async () => {
+    const api = fakeShellApi();
+    const store = createShellStore(api, new AppStore());
+    const current = documentAt(7, {});
+    const error = staleRevision(current);
+    api.fail("patchSettings", error);
+    expect(await refusal(store.patch({ "appearance.density": "compact" }))).toBe(error);
+    expect(api.calls.map((call) => call.args[1])).toEqual([0]);
+    expect(store.getSnapshot().settings).toBe(current);
   });
 
   it("a retry that meets a second conflict rejects with it and is not sent again", async () => {
     const api = deferredShellApi();
     const store = createShellStore(api, new AppStore());
     store.adoptSettings(documentAt(3, { "layout.panes": "one pane" }));
-    const before = store.getSnapshot();
     const saving = refusal(store.patch({ "chat.default_mode": "plan" }));
-    api.pending[0]?.reject(staleRevision(documentAt(7, { "layout.panes": "two panes" })));
+    const current = documentAt(7, { "layout.panes": "two panes" });
+    api.pending[0]?.reject(staleRevision(current));
     await flush();
     expect(methodsOf(api.pending)).toEqual(["patchSettings", "patchSettings"]);
     expect(api.pending[1]?.args[1]).toBe(7);
+    expect(store.getSnapshot().settings).toBe(current);
 
     const second = staleRevision(documentAt(8, { "layout.panes": "three panes" }));
     api.pending[1]?.reject(second);
     expect(await saving).toBe(second);
     await flush();
     expect(methodsOf(api.pending)).toEqual(["patchSettings", "patchSettings"]);
-    expect(store.getSnapshot()).toBe(before);
+    expect(store.getSnapshot().settings).toBe(second.current);
   });
 
   it("a chat default also refreshes what the next session would start with", async () => {

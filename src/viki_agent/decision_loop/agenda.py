@@ -79,7 +79,7 @@ _KEEP = (
 )
 _ITEM_COLUMNS = (
     "item_key,episode_id,candidate,level,state,timing,defer_until,created_at,shown_at,"
-    "answers,state_hash"
+    "answers,state_hash,updated_at"
 )
 _CALL_COLUMNS = (
     "call_id,created_at,item_key,episode_id,session_id,model,outcome,failure,latency_ms,"
@@ -392,6 +392,7 @@ def _record(
         shown_at,
         answers,
         state_hash,
+        updated_at,
     ) = row
     return ItemRecord(
         item_key=key,
@@ -408,6 +409,7 @@ def _record(
         answers_json=answers,
         state_hash=state_hash,
         body=body,
+        updated_at=updated_at,
     )
 
 
@@ -434,6 +436,19 @@ def _call_entry(scope: str, row: Sequence[Any]) -> CallEntry:
     does not open."""
     plain = _open(_call_context(scope, row[0]), row[-1])
     return CallEntry(*row[:-1], body=None if plain is None else _call_body(plain))
+
+
+def reopen_done(
+    connection: sqlite3.Connection, scope: str, keys: Sequence[str], stamped: str
+) -> None:
+    """Make each listed item of the scope that is done stale, in the caller's write transaction,
+    so that `upsert` opens it again. An item the user acted on or dismissed stays as it is."""
+    connection.execute(
+        "UPDATE decision_items SET state='stale',revision=revision+1,updated_at=:now "
+        "WHERE scope=:scope AND state='done' "
+        "AND item_key IN (SELECT value FROM json_each(:keys))",
+        {"now": stamped, "scope": scope, "keys": json.dumps(list(keys))},
+    )
 
 
 class DecisionAgenda:

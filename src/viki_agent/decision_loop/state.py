@@ -40,7 +40,9 @@ and no hash.
 level and never-send leave them, before any budget cut) with the version of the questions asked
 (`playbook_version`, which also covers the guide) and the model setting; `now`, `history` and the
 rest of `owner`, the decisions included, ride along without moving it: it is also what keeps VIKI
-from starting finished work again. `state_text` is the indented form the Context tab
+from starting finished work again. Waiting-time words also travel with the request without
+triggering another plan or answer. Changes to due dates still count.
+`state_text` is the indented form the Context tab
 shows, its characters as sent (text in any script as itself) bar control and format characters,
 which stay escaped.
 
@@ -88,6 +90,7 @@ RECENT = 5
 MUTED_OR_WRONG = 5
 RECENT_FEEDBACK = 5
 SIMILAR = 5
+VOLATILE_FACTS: frozenset[str] = frozenset({"wait"})
 # The budget's first excerpt cut, in characters.
 CUT_EXCERPT = 100
 # The longest title `cut_title` leaves.
@@ -248,7 +251,11 @@ def build_state(
     kept = len(similar)
     state = assemble(cap, kept)
     own = {
-        "candidate": state["candidate"],
+        "candidate": (
+            state["candidate"]
+            if VOLATILE_FACTS.isdisjoint(candidate.words)
+            else _candidate(candidate, inside, cap, stable=True)
+        ),
         "outside": state["outside"],
         "goals": owner_part["goals"],
         "playbook_version": playbook_version,
@@ -310,14 +317,16 @@ def state_text(state: Mapping[str, object]) -> str:
     )
 
 
-def _candidate(candidate: Candidate, evidence: Sequence[Evidence], cap: int) -> dict[str, object]:
+def _candidate(
+    candidate: Candidate, evidence: Sequence[Evidence], cap: int, *, stable: bool = False
+) -> dict[str, object]:
     part: dict[str, object] = {
         "type": type_words(candidate.type),
         "title": candidate.title,
         "facts": {
             name: value
             for name, value in candidate.words.items()
-            if _is_word(name) and _is_word(value)
+            if _is_word(name) and _is_word(value) and not (stable and name in VOLATILE_FACTS)
         },
         "evidence": [_evidence(entry, cap) for entry in evidence],
         "shown_elsewhere": list(candidate.shown_elsewhere),
@@ -453,13 +462,23 @@ def _held(rules: _Rules, ref: str | None, tags: tuple[str, ...] | None, text: st
     return any(_meets(tag, rule) for tag in found for rule in rules.tags)
 
 
+def is_inline_tag_rule(entry: str) -> bool:
+    """A tag rule must name a whole tag that the inline reader can actually find."""
+    return (
+        entry.startswith("#")
+        and not any(ch.isspace() for ch in entry)
+        and _tag(entry) in inline_tags(entry)
+    )
+
+
 def inline_tags(text: str) -> Iterator[str]:
-    """The tags written inline in `text`, folded as a rule is, in the vault's (Obsidian's) tag
-    syntax: a "#" right after no tag character, then the longest run of tag characters
-    (letters, marks, numbers, "_", "-", and "/" for nesting), less a trailing "/", which must
-    hold something besides numbers. So "see #Private/notes." carries "private/notes" and
-    "#privateish" carries "privateish", while "C#", "mail#private" and "#1984" carry none.
-    The text is folded first, so a full-width "#" counts as "#"."""
+    """Fold case and width, then read tags after a "#" at a word boundary.
+
+    A normal tag has letters, marks, numbers, "_", "-" and "/" for nesting.
+    A number alone is an issue reference. Also read tags with symbols such as
+    emoji. Keep the ordinary tag when a symbol follows it, so existing rules
+    still cover a word next to a symbol.
+    """
     folded = _fold(text)
     at = folded.find("#")
     while at != -1:
@@ -470,6 +489,15 @@ def inline_tags(text: str) -> Iterator[str]:
             name = folded[at + 1 : end].rstrip("/")
             if not all(_is_numeral(ch) for ch in name):
                 yield name
+            ordinary_end = end
+            while end < len(folded) and (
+                _tag_char(folded[end])
+                or unicodedata.category(folded[end]).startswith("S")
+                or folded[end] == "\u200d"  # joins the parts of an emoji
+            ):
+                end += 1
+            if end > ordinary_end:
+                yield folded[at + 1 : end].rstrip("/")
         at = folded.find("#", end)
 
 

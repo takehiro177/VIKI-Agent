@@ -176,6 +176,12 @@ export const catalog = defineCatalog({
       "The model receives titles, paths and facts. Chat messages stay out. An excerpt can include a whole short note. A due task or a card also carries the titles of up to eight accepted decisions while Decisions is on in What VIKI watches.",
     "decision_page.privacy.never_hint": "Exclude a folder like Private/ or a tag like #personal.",
     "decision_page.privacy.remove": "Remove {entry}",
+    "decision_page.privacy.unusable":
+      "VIKI can't use every entry on your never-send list, so it sends nothing to the Decision model. Remove or replace the marked entries, then save the list.",
+    "decision_page.privacy.unusable_entry": "VIKI can't use this entry. {reason}",
+    "decision_page.privacy.unsaved":
+      "VIKI sends nothing to the Decision model until you save this list.",
+    "decision_page.privacy.save": "Save the list",
     "decision_page.do.description": "For each kind of work, choose whether VIKI may start it.",
     "decision_page.do.legend.off": "VIKI doesn't start it.",
     "decision_page.do.legend.ask": "VIKI offers it as an action on its item in the launcher.",
@@ -273,6 +279,8 @@ export const catalog = defineCatalog({
     "decision_page.data.kind.proposals.meaning":
       "Question wordings and vault changes VIKI proposed for your approval.",
     "decision_page.data.kind.proposals.count": "{wordings} wordings · {changes} vault changes",
+    "decision_page.data.proposals.meter.wordings": "{n} proposed wordings",
+    "decision_page.data.proposals.meter.changes": "{n} proposed vault changes",
     "decision_page.data.kind.proposals.limit":
       "Up to {wordings} wordings and {changes} vault changes",
     "decision_page.data.kind.proposals.kept":
@@ -405,6 +413,7 @@ export const catalog = defineCatalog({
     "decision_page.data.confirm.suggestions": "Delete {n} suggestions?",
     "decision_page.data.confirm.suggestions_matching": "Delete all {n} matching suggestions?",
     "decision_page.data.confirm.calls": "Delete {n} model calls?",
+    "decision_page.data.confirm.topic": "Topic: {topic}",
     "decision_page.data.confirm.body.decisions": "Decisions whose suggestion is still open stay.",
     "decision_page.data.confirm.body.suggestions":
       "Open suggestions, and ones a chat VIKI started holds, stay.",

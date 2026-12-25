@@ -461,6 +461,27 @@ test("Cmd+C with a selection on macOS is treated the same as Ctrl+C", () => {
   expect(onKey(new KeyboardEvent("keydown", { key: "c", metaKey: true }))).toBe(false);
 });
 
+test.each([
+  { cols: Number.NaN, rows: 24 },
+  { cols: 80, rows: Number.NaN },
+  { cols: 0, rows: 24 },
+  { cols: 80, rows: 201 },
+  { cols: 80.5, rows: 30 },
+])("an unusable fit ($cols x $rows) keeps xterm's size on mount and refit", (size) => {
+  const frames = stubFrames();
+  const host = document.createElement("div");
+  host.style.display = "none";
+  stubComputedStyle("mono", {});
+  vi.spyOn(FitAddon.prototype, "proposeDimensions").mockReturnValue(size);
+  const { screens, mountFake, sinkCalls, resize } = setup();
+  const fake = mountFake("t1", host);
+  expect(defined(sinkCalls[0], "an attach").size).toEqual({ cols: 80, rows: 24 });
+  screens.fit("t1");
+  expect(fake.resize).not.toHaveBeenCalled();
+  expect(resize).not.toHaveBeenCalled();
+  expect(frames.size).toBe(0);
+});
+
 test("the first attach carries the size fitted after open, not xterm's 80x24 default", () => {
   const host = document.createElement("div");
   stubComputedStyle("mono", {});
@@ -577,7 +598,7 @@ test("dispose cancels an in-flight fit loop", () => {
   stubComputedStyle("mono", {});
   const { screens, mountFake } = setup();
   const fake = mountFake("t1", host);
-  vi.spyOn(FitAddon.prototype, "proposeDimensions").mockReturnValue({ cols: 999, rows: 999 });
+  vi.spyOn(FitAddon.prototype, "proposeDimensions").mockReturnValue({ cols: 132, rows: 40 });
 
   screens.fit("t1");
   expect(frames.size).toBe(1);

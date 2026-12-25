@@ -56,6 +56,7 @@ from viki_agent.decision_loop.contracts import (
     quiet_until,
     sha256_hex,
 )
+from viki_agent.decision_loop.cycle import decode_answers, encode_answers
 from viki_agent.decision_loop.playbook import OWN
 
 NOW = datetime(2026, 10, 21, 9, 0, tzinfo=UTC)
@@ -801,6 +802,27 @@ def test_work_follows_the_answer_within_the_grants(
     assert decide(arbiter_input(answers=given, **changes)).work == work
 
 
+@pytest.mark.parametrize(
+    ("probabilities", "work"),
+    [
+        ({"none": 0.9, "prepare": 0.5, "run": 0.2, "coordinate": 0.1}, "none"),
+        ({"none": 0.331, "prepare": 0.7, "run": 0.07, "coordinate": 0}, "none"),
+        ({"none": 0.33, "prepare": 0.7, "run": 0.07, "coordinate": 0}, "prepare"),
+        ({"none": 0.3, "prepare": 0.1, "run": 0.8, "coordinate": 0.1}, "run"),
+        ({"prepare": 0.69}, "none"),
+    ],
+    ids=["overfull", "below_floor", "at_floor", "above_floor", "partial"],
+)
+def test_stored_work_scales_excess_probability_before_the_floor(
+    probabilities: dict[str, float], work: str
+) -> None:
+    given = answers(work=ChoiceAnswer("prepare", 0.9, probabilities))
+    stored, _ = decode_answers(encode_answers(given))
+    result = decide(arbiter_input(answers=stored))
+    assert result.level != "silent"
+    assert result.work == work
+
+
 def test_a_silent_item_carries_no_work() -> None:
     given = answers(
         work=ChoiceAnswer("prepare", 0.9, {"prepare": 0.9}), importance=ScoreAnswer(0.0, 0.9, {})
@@ -1039,9 +1061,9 @@ def learned_numbers(inp: ArbiterInput, rng: random.Random, type_rng: random.Rand
 
 
 # `decide` over `random_input(Random(seed))` for seeds 0..1999: the SHA-256 of the canonical JSON
-# of each outcome's level, timing, defer_until, work, kind, reason and blocked_by, recorded on the
-# arbiter before it took learned numbers.
-START_DECISIONS = "14d8cdda7a4f63a687beb879bee600639692ad91c124ccaadcd02bc1396590f6"
+# of each outcome's level, timing, defer_until, work, kind, reason and blocked_by. Recorded with
+# the previous arbiter after independently scaling work probabilities whose total exceeded 1.
+START_DECISIONS = "d3b4de6223fda3a3d747cc33fc3be310055bf24ca45379741a592597c87a9b74"
 
 
 def test_start_values_decide_as_before() -> None:

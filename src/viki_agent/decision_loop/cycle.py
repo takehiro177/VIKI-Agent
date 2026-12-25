@@ -94,7 +94,8 @@
    when "allowed" for an item stored before the context's `inbox_since`, as VIKI starts no run
    for it), and a showing logged
    (`DecisionLoopStore.add_showing`) when the item now shows a nudge or an alert, timed "now",
-   louder than it showed before.
+   louder than it showed before. An item coming back less than a day after it went stale
+   still counts as shown at its old level.
 Then each open item of the scope whose candidate is not among them and whose key is not in the
 context's `keep` goes stale.
 
@@ -225,6 +226,7 @@ LOUD = ("nudge", "alert")
 _LISTED = ("list", "badge")
 _RUNNING = ("starting", "running")  # a mission still going
 _HOUR = timedelta(hours=1)
+_RESHOWN_WITHIN = timedelta(days=1)
 _RANK = {level: rank for rank, level in enumerate(LEVELS)}
 # What each seat item asks of the user: only a waiting run needs an answer.
 _SEAT_KINDS = {
@@ -943,7 +945,7 @@ class _Run:
             body=body,
         )
         record = await asyncio.to_thread(ctx.agenda.upsert, ctx.scope, write, ctx.now)
-        before, now_showing = _showing(prior), _showing(record)
+        before, now_showing = _shown_before(prior, ctx.now), _showing(record)
         if now_showing is not None and (before is None or _RANK[before] < _RANK[now_showing]):
             self.attention += ALPHA[now_showing]  # shown anew, or louder than before
         if now_showing in LOUD and (before is None or _RANK[before] < _RANK[now_showing]):
@@ -1505,6 +1507,19 @@ def _showing(item: ItemRecord | None) -> str | None:
     if item is None or item.state != "open" or item.timing != "now" or item.level == "silent":
         return None
     return item.level
+
+
+def _shown_before(item: ItemRecord | None, now: datetime) -> str | None:
+    """Leaving a chat or running a turn can briefly hide a suggestion already seen."""
+    if item is None or item.state != "stale":
+        return _showing(item)
+    if item.timing != "now" or item.level == "silent":
+        return None
+    try:
+        age = now - parse_stamp(item.updated_at)
+    except ValueError:
+        return None
+    return item.level if age < _RESHOWN_WITHIN else None
 
 
 def _session(value: str | None) -> str | None:

@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vitest";
 import type { PullCheckJson, PullJson } from "../clients/code/pullsApi";
+import { prFacts } from "./pullFacts";
 import { pullSummary } from "./pullSummary";
 
 const check = (
@@ -69,4 +70,13 @@ describe("pullSummary", () => {
       failedNames: [],
     });
   });
+});
+
+test("the card includes a stale check while the main action waits", () => {
+  const current = pull({
+    checks: [check("a", "SUCCESS"), check("b", "SUCCESS"), check("c", "STALE")],
+  });
+  const facts = prFacts({ pull: current, others: [], head_matches: true });
+  expect(facts).toMatchObject({ read: "ok", pull: { checks: "pending" } });
+  expect(pullSummary(current)).toMatchObject({ passed: 2, running: 1, failed: 0 });
 });

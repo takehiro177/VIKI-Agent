@@ -533,6 +533,8 @@ def test_close_missing_makes_absent_open_items_stale(
     agenda.upsert(OTHER, write(1), NOW)
 
     assert agenda.close_missing(SCOPE, [key(0), key(9)], NOW + timedelta(minutes=1)) == 2
+    stale = agenda.item(SCOPE, key(1))
+    assert stale is not None and stale.updated_at == stamp(NOW + timedelta(minutes=1))
     states = {
         (row["scope"], row["item_key"]): (row["state"], row["revision"])
         for row in rows(store, "decision_items")
