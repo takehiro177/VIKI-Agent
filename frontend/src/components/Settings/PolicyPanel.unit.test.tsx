@@ -1,8 +1,9 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, expect, test } from "vitest";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, expect, test, vi } from "vitest";
 import { ShellApiError } from "../../clients/app/shellApi";
 import { t } from "../../i18n/t";
 import {
+  deferredShellApi,
   FAKE_WORKSPACE_ID,
   fakeShellApi,
   inspectionFixture,
@@ -704,4 +705,199 @@ test("a refetch that fails after a successful apply still shows the error, panel
       "VIKI edits notes only in a vault it created, so this folder stays read-only in the Vault view.",
     ),
   ).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Protected" }).getAttribute("aria-disabled")).toBe(
+    "true",
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+  await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+  expect(screen.getByText(t("workspaces.policy.protected_locked"))).toBeTruthy();
+});
+
+const OTHER_WORKSPACE = "00000000-0000-4000-8000-000000005555";
+
+test("a new workspace starts with no policy choice, acknowledgements or previous failure", async () => {
+  const api = fakeShellApi();
+  const first = inspectionFixture({ acknowledgements_required: ["hooks_present"] });
+  const next = { ...first, workspace_id: OTHER_WORKSPACE };
+  const { rerender } = render(
+    <PolicyPanel workspaceId={first.workspace_id} api={api} inspection={first} />,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Ordinary" }));
+  fireEvent.click(screen.getByRole("checkbox"));
+  api.fail("setPolicy", new ShellApiError(503, "unavailable"));
+  fireEvent.click(screen.getByRole("button", { name: "Apply" }));
+  await screen.findByRole("alert");
+  rerender(<PolicyPanel workspaceId={next.workspace_id} api={api} inspection={next} />);
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Apply" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Ordinary" }));
+  expect((screen.getByRole("checkbox") as HTMLInputElement).checked).toBe(false);
+  expect(screen.getByRole("button", { name: "Apply" }).getAttribute("aria-disabled")).toBe("true");
+});
+
+test("an inspection belonging to another workspace can never be applied", async () => {
+  const api = deferredShellApi();
+  render(<PolicyPanel workspaceId={OTHER_WORKSPACE} api={api} inspection={inspectionFixture()} />);
+  expect(screen.queryByRole("button", { name: "Ordinary" })).toBeNull();
+  expect(api.pending[0]?.args).toEqual([OTHER_WORKSPACE]);
+  await act(async () => api.pending[0]?.resolve(inspectionFixture()));
+  expect(screen.queryByRole("button", { name: "Apply" })).toBeNull();
+  expect(screen.getByRole("alert")).toBeTruthy();
+  expect(api.pending.some((c) => c.method === "setPolicy")).toBe(false);
+});
+
+test.each(["late result", "late refusal"])(
+  "a previous workspace's %s leaves the selected workspace alone",
+  async (outcome) => {
+    const api = deferredShellApi();
+    const { rerender } = render(<PolicyPanel workspaceId={FAKE_WORKSPACE_ID} api={api} />);
+    rerender(<PolicyPanel workspaceId={OTHER_WORKSPACE} api={api} />);
+    expect(api.pending.map((c) => c.args[0])).toEqual([FAKE_WORKSPACE_ID, OTHER_WORKSPACE]);
+    await act(async () =>
+      api.pending[1]?.resolve(
+        inspectionFixture({ workspace_id: OTHER_WORKSPACE, policy_revision: 7 }),
+      ),
+    );
+    await act(async () => {
+      if (outcome === "late result")
+        api.pending[0]?.resolve(inspectionFixture({ policy: "protected" }));
+      else api.pending[0]?.reject(new ShellApiError(503, "unavailable"));
+    });
+    expect(screen.queryByRole("alert")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Ordinary" }));
+    fireEvent.click(screen.getByRole("button", { name: "Apply" }));
+    expect(api.pending[2]?.args.slice(1)).toEqual([OTHER_WORKSPACE, 7, "ordinary", []]);
+  },
+);
+
+test("a reload after Apply cannot replace an inspection supplied while it was pending", async () => {
+  const api = deferredShellApi();
+  const first = inspectionFixture();
+  const { rerender } = render(
+    <PolicyPanel workspaceId={FAKE_WORKSPACE_ID} api={api} inspection={first} />,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Ordinary" }));
+  fireEvent.click(screen.getByRole("button", { name: "Apply" }));
+  await act(async () =>
+    api.pending[0]?.resolve({
+      note_write: true,
+      policy_revision: 2,
+      policy: "ordinary",
+      revision: 2,
+    }),
+  );
+  expect(api.pending[1]?.method).toBe("policy");
+  rerender(
+    <PolicyPanel
+      workspaceId={FAKE_WORKSPACE_ID}
+      api={api}
+      inspection={inspectionFixture({ policy_revision: 3 })}
+    />,
+  );
+  await act(async () =>
+    api.pending[1]?.resolve(inspectionFixture({ policy: "protected", policy_revision: 2 })),
+  );
+  expect(screen.getByRole("button", { name: "Ordinary" })).toBeTruthy();
+});
+
+test("a delayed Apply response cannot refresh another workspace or overwrite the new choice", async () => {
+  const api = deferredShellApi();
+  const first = inspectionFixture();
+  const { rerender } = render(
+    <PolicyPanel workspaceId={FAKE_WORKSPACE_ID} api={api} inspection={first} />,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Ordinary" }));
+  fireEvent.click(screen.getByRole("button", { name: "Apply" }));
+  rerender(
+    <PolicyPanel
+      workspaceId={OTHER_WORKSPACE}
+      api={api}
+      inspection={inspectionFixture({ workspace_id: OTHER_WORKSPACE })}
+    />,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Protected" }));
+  await act(async () =>
+    api.pending[0]?.resolve({
+      note_write: true,
+      policy_revision: 2,
+      policy: "ordinary",
+      revision: 2,
+    }),
+  );
+  expect(api.pending).toHaveLength(1);
+  const apply = screen.getByRole("button", { name: "Apply" });
+  expect(apply.getAttribute("aria-disabled")).toBe("false");
+  fireEvent.click(apply);
+  expect(api.pending[1]?.args.slice(1)).toEqual([OTHER_WORKSPACE, 1, "protected", []]);
+});
+
+test.each(["closed", "moved to another workspace"])(
+  "a policy change that lands after the panel is %s still tells its owner once",
+  async (how) => {
+    const api = deferredShellApi();
+    const onChanged = vi.fn();
+    const later = vi.fn();
+    const { rerender, unmount } = render(
+      <PolicyPanel
+        workspaceId={FAKE_WORKSPACE_ID}
+        api={api}
+        inspection={inspectionFixture()}
+        onChanged={onChanged}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Ordinary" }));
+    fireEvent.click(screen.getByRole("button", { name: "Apply" }));
+    if (how === "closed") unmount();
+    else
+      rerender(
+        <PolicyPanel
+          workspaceId={OTHER_WORKSPACE}
+          api={api}
+          inspection={inspectionFixture({ workspace_id: OTHER_WORKSPACE })}
+          onChanged={later}
+        />,
+      );
+    expect(onChanged).not.toHaveBeenCalled();
+    await act(async () =>
+      api.pending[0]?.resolve({
+        note_write: true,
+        policy_revision: 2,
+        policy: "ordinary",
+        revision: 2,
+      }),
+    );
+    expect(onChanged).toHaveBeenCalledTimes(1);
+    expect(later).not.toHaveBeenCalled();
+  },
+);
+
+test("Apply pins the inspected folder and a stale inspection reloads with a fresh choice required", async () => {
+  const api = fakeShellApi();
+  const digest = "a".repeat(64);
+  api.fail("setPolicy", new ShellApiError(409, "stale_inspection"));
+  render(
+    <PolicyPanel
+      workspaceId={FAKE_WORKSPACE_ID}
+      api={api}
+      inspection={inspectionFixture({ digest })}
+    />,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Ordinary" }));
+  fireEvent.click(screen.getByRole("button", { name: "Apply" }));
+  expect((await screen.findByRole("alert")).textContent).toContain(t("error.stale_inspection"));
+  expect(api.calls[0]?.args.slice(1)).toEqual([FAKE_WORKSPACE_ID, 1, "ordinary", [], digest]);
+  expect(api.calls[1]?.method).toBe("policy");
+  expect(screen.queryByRole("button", { name: "Apply" })).toBeNull();
+});
+
+test("a protected overlap explains why the target is unavailable", () => {
+  const inspection = inspectionFixture({
+    admissible: { ordinary: false, protected: false, reason: "protected_overlap" },
+  });
+  render(
+    <PolicyPanel workspaceId={FAKE_WORKSPACE_ID} api={fakeShellApi()} inspection={inspection} />,
+  );
+  const target = screen.getByRole("button", { name: "Ordinary" });
+  expect(target.title).toBe(t("error.protected_overlap"));
+  expect(target.getAttribute("aria-disabled")).toBe("true");
 });

@@ -501,6 +501,7 @@ class CodexDriver:
                 str(path): {"trust_level": "untrusted"} for path in (self._cwd, *self._cwd.parents)
             },
             "features": features,
+            "notify": [],
         }
         if self._bot_prompt is not None:
             # A Bot gets its pinned instructions, without the vault's AGENTS files.
@@ -1139,9 +1140,13 @@ class CodexDriver:
             # Only command approvals sent to VIKI reach this check. Codex can decide internally.
             if self._worker:
                 try:
-                    async with asyncio.timeout(_WORKER_GUARD_DEADLINE_S):
-                        if await asyncio.to_thread(push_reason, command) is not None:
-                            return {"decision": "decline"}
+                    loop = asyncio.get_running_loop()
+                    deadline = loop.time() + _WORKER_GUARD_DEADLINE_S
+                    async with asyncio.timeout_at(deadline):
+                        reason = await asyncio.to_thread(push_reason, command)
+                    # A ready result may win the race with the timeout callback.
+                    if reason is not None or loop.time() >= deadline:
+                        return {"decision": "decline"}
                 except Exception:
                     return {"decision": "decline"}
             folder = await self._command_in_scope(cwd)
@@ -1207,7 +1212,7 @@ class CodexDriver:
         if method in ("turn/started", "turn/completed"):
             observed = _object(data.get("turn"))
             turn_id = _identifier(observed.get("id"))
-            if not turn_id or turn_id == self._last_turn_id or (turn.id and turn_id != turn_id):
+            if not turn_id or turn_id == self._last_turn_id or (turn.id and turn_id != turn.id):
                 return
             turn.id = turn_id
             turn.registered.set()

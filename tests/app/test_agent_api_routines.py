@@ -4,11 +4,11 @@ routines only for a profile with no MCP servers and no pinned permission mode th
 or for one whose Bot works in the routine's vault; it tests and enables at once only the routines
 its own session added, while any other routine's test or enable waits for the window's Apply.
 Each routine a chat adds is a notice in the window's listing, whole prompt included, until the
-window dismisses it."""
+window dismisses it. A routine whose notice dropped off the list before that waits for Apply."""
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
@@ -18,8 +18,10 @@ from tests.app.test_agent_api import NOW, SESSION, WINDOW, Rig, code, ident
 from tests.automation.test_routines import _document_raw, _manual_schedule
 from tests.profiles.test_profile_document import document as profile_document
 from tests.profiles.test_profiles_api import with_server
+from viki_agent.app.agent_changes import MAX_NOTICES
 from viki_agent.app.agent_manage import ASKING_MODES
-from viki_agent.automation.routines import record_tested, stamp
+from viki_agent.automation.routines import RoutineError, record_tested, stamp
+from viki_agent.automation.tasks import Attempt
 from viki_agent.drivers.claude.control import PERMISSION_MODES
 
 PAUSED = "This routine is paused; it stays off until the owner turns it back on."
@@ -322,6 +324,7 @@ def test_each_added_routine_is_a_notice_with_its_whole_card(rig: Rig) -> None:
             "profile": {"profile_id": rig.profile_id, "name": "Review helper"},
             "workspace": {"workspace_id": rig.workspace_id, "name": "synthetic"},
             "runs_as_bot": False,
+            "cards_seat": None,
             "prompt": f"Mail from {secret}.",
         },
         "stopped": False,
@@ -427,6 +430,7 @@ def test_enabling_a_tested_routine_waits_for_apply_then_wakes_the_scheduler(rig:
             },
             "profile": {"profile_id": rig.profile_id, "name": "Review helper"},
             "workspace": {"workspace_id": rig.workspace_id, "name": "synthetic"},
+            "cards_seat": None,
             "prompt": "Summarize overnight news.",
         },
     )
@@ -559,6 +563,86 @@ def test_a_chat_enables_its_own_tested_routine_at_once(rig: Rig) -> None:
     ]
 
 
+def test_a_routine_whose_notice_fell_off_the_list_waits_for_apply(rig: Rig) -> None:
+    first = _added(rig, _document(rig, name="First"))
+    for n in range(MAX_NOTICES):
+        _added(rig, _document(rig, name=f"Other {n}"))
+    assert first not in [notice["summary"]["routine_id"] for notice in _notices(rig)]
+    assert _run(rig, first).status_code == 202
+    with rig.state.store._connection(write=True) as connection:
+        record_tested(connection, first, 1, stamp(NOW))
+    enabled = _enable(rig, first)
+    assert enabled.status_code == 202
+    assert rig.routines.get(first)["state"] == "tested"
+    [hold] = rig.held()
+    assert hold["kind"] == "routine_enable"
+    assert hold["change_id"] == enabled.json()["pending"]["change_id"]
+    assert rig.decide(hold["change_id"]).status_code == 200
+    assert rig.routines.get(first)["state"] == "enabled"
+
+
+def test_new_words_for_a_routine_whose_notice_fell_off_the_list_wait_for_apply(rig: Rig) -> None:
+    first = _added(rig, _document(rig, name="First"))
+
+    def reword(prompt: str) -> int:
+        body = {
+            "command_id": ident(),
+            "expected_revision": rig.routines.get(first)["current_revision"],
+            "changes": {"prompt": prompt},
+        }
+        return rig.send("PATCH", f"routines/{first}", body).status_code
+
+    assert reword("Listed words") == 200
+    for n in range(MAX_NOTICES):
+        _added(rig, _document(rig, name=f"Other {n}"))
+    assert reword("Unseen words") == 202
+    assert rig.routines.get(first)["document"]["prompt"] == "Listed words"
+
+
+def test_a_routine_that_takes_waiting_cards_needs_apply_to_turn_on_and_to_change(rig: Rig) -> None:
+    """Its run counts as a card's first Start, so a chat can't turn one on by itself."""
+    cards = {"kind": "card", "seat": "research"}
+    routine_id = _tested_here(rig, _document(rig, run_only_if=cards))
+    assert _enable(rig, routine_id).status_code == 202
+    assert rig.routines.get(routine_id)["state"] == "tested"
+    [hold] = rig.held()
+    # What the owner approves names the seat, on the card and on the notice of the new routine.
+    assert hold["summary"]["cards_seat"] == "research"
+    assert _notices(rig)[0]["summary"]["cards_seat"] == "research"
+    assert rig.decide(hold["change_id"]).status_code == 200
+    assert rig.routines.get(routine_id)["state"] == "enabled"
+
+    def edit(target: str, changes: dict[str, Any]) -> int:
+        body = {
+            "command_id": ident(),
+            "expected_revision": rig.routines.get(target)["current_revision"],
+            "changes": changes,
+        }
+        return rig.send("PATCH", f"routines/{target}", body).status_code
+
+    assert edit(routine_id, {"prompt": "Other words"}) == 202
+    plain = _tested_here(rig, _document(rig, name="Plain"))
+    assert _enable(rig, plain).status_code == 200
+    assert edit(plain, {"run_only_if": cards}) == 202
+    # Both edits' cards name the seat too: approving them grants the same first Starts.
+    for hold in rig.held():
+        facts = {fact["label"]: fact["value"] for fact in hold["summary"]["facts"]}
+        assert facts["cards"] == "research"
+    assert len(rig.held()) == 2
+
+
+def test_dismissing_a_routine_notice_still_lets_the_chat_test_and_enable_it(rig: Rig) -> None:
+    routine_id = _added(rig, _document(rig))
+    [notice] = _notices(rig)
+    assert rig.decide(notice["change_id"], "dismiss").status_code == 200
+    assert _run(rig, routine_id).status_code == 202
+    with rig.state.store._connection(write=True) as connection:
+        record_tested(connection, routine_id, 1, stamp(NOW))
+    assert _enable(rig, routine_id).status_code == 200
+    assert rig.routines.get(routine_id)["state"] == "enabled"
+    assert rig.held() == []
+
+
 def test_a_chat_enables_its_own_bot_routine_at_once(rig: Rig) -> None:
     profile_id = _widened(rig, "mcp")
     _bot(rig, profile_id)
@@ -637,6 +721,53 @@ def test_stop_on_the_notice_holds_a_routine_the_chat_has_not_turned_on(rig: Rig)
     # The owner's own Apply still turns it on.
     assert rig.decide(hold["change_id"]).status_code == 200
     assert rig.routines.get(routine_id)["state"] == "enabled"
+
+
+def test_stop_before_test_admission_prevents_the_claim(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    routine_id = _added(rig, _document(rig))
+    [notice] = _notices(rig)
+    run_now = rig.runner.run_now
+
+    async def stop_first(
+        *args: Any, scheduler_ready: Callable[[], bool], **kwargs: Any
+    ) -> tuple[Attempt, bool]:
+        assert rig.changes._on_notice(notice["change_id"], "stop") is None
+        if not scheduler_ready():
+            raise RoutineError("unavailable")  # TaskRunner's refusal under the admission lock
+        return await run_now(*args, scheduler_ready=scheduler_ready, **kwargs)
+
+    monkeypatch.setattr(rig.runner, "run_now", stop_first)
+    _refused_with(_run(rig, routine_id), 409, "routine_paused", PAUSED)
+    assert rig.runner.calls == []
+
+
+@pytest.mark.parametrize("action", ["stop", "pause"])
+def test_stop_or_pause_during_the_test_claim_stops_the_new_attempt(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch, action: str
+) -> None:
+    routine_id = _tested_here(rig, _document(rig))
+    if action == "pause":
+        assert _enable(rig, routine_id).status_code == 200
+    [notice] = _notices(rig)
+    run_now = rig.runner.run_now
+    claimed: list[str] = []
+
+    async def during_claim(*args: Any, **kwargs: Any) -> tuple[Attempt, bool]:
+        attempt, created = await run_now(*args, **kwargs)
+        claimed.append(attempt.attempt_id)
+        if action == "pause":
+            rig.routines.pause(routine_id, ident(), 3)
+        else:
+            assert rig.changes._on_notice(notice["change_id"], "stop") is None
+        return attempt, created
+
+    monkeypatch.setattr(rig.runner, "run_now", during_claim)
+    journal = rig.journal()
+    _refused_with(_run(rig, routine_id), 409, "routine_paused", PAUSED)
+    assert len(claimed) == 1 and rig.runner.stopped == claimed
+    assert rig.journal() == journal
 
 
 def test_a_window_pause_during_the_chat_s_enable_is_never_undone(

@@ -13,6 +13,8 @@ function setup(rows: BotRow[]) {
   const onOpen = vi.fn();
   const props = {
     api,
+    team: { state: "ready" as const, bots: rows },
+    refresh: vi.fn(),
     onOpen,
     profileId: "profile",
     revision: 1,

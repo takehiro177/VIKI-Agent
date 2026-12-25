@@ -244,7 +244,8 @@ from list</strong> does not wait either, and deletes that scratch folder.</li>
 </div></li>
 <li><strong class="label-term">Routines and Bots</strong><div class="label-body">a routine run, a test run included, gets its profile&#x27;s MCP servers, its
 pinned permission mode (a test run uses the pin) and, for a Bot&#x27;s profile, that Bot&#x27;s identity,
-recall, write fence and MCP gate. So a chat adds a routine, and tests and turns it on by itself,
+recall, write fence and MCP gate. Turning on a routine that takes waiting cards needs Apply, since its run counts as a
+vault card&#x27;s first Start. Otherwise a chat adds a routine, and tests and turns it on by itself,
 only for a profile with no MCP servers and no pinned permission mode that skips
 asking (<strong>Accept edits</strong> or <strong>Auto</strong>; <strong>Default</strong>, <strong>Manual</strong> and <strong>Plan</strong> are allowed, and a
 profile with no pin runs in the <strong>Claude Code permissions</strong> setting, as a new chat does, which
@@ -260,8 +261,8 @@ testing or turning on any other routine waits for your <strong>Apply</strong>. A
 its whole prompt included, and pauses it at once. An edit of only its name, purpose or schedule
 acts at once, except turning a manual routine into a scheduled one or changing its start or end
 date, which could start an expired routine again. Any other edit waits for
-<strong>Apply</strong>, unless the chat added the routine, it isn&#x27;t paused or stopped, and the chat could
-still test it. A chat can&#x27;t move a routine to another profile or vault. Deleting a routine or a
+<strong>Apply</strong>, unless the chat added the routine, it isn&#x27;t paused or stopped, the chat could
+still test it, and it isn&#x27;t a routine that is on and takes waiting cards. A chat can&#x27;t move a routine to another profile or vault. Deleting a routine or a
 Bot always waits for <strong>Apply</strong>. A chat creates a Bot at once only for a profile that runs no
 routine, has no MCP servers, pins no permission mode that skips asking, uses no model
 connection and was not written by a chat; any other waits for <strong>Apply</strong>, with the instructions
@@ -1209,7 +1210,11 @@ under that Bot&#x27;s <strong>Sessions that read web or MCP content</strong> on 
 <p>While a VIKI Agent window is open on an ordinary or protected vault, the window can start a
 code card by itself, in a project whose <strong>Bots work on their own</strong> switch is on, or a vault card (no
 project tag) in a vault whose Bots work on their own (the default; <code>bots.manual_vaults</code> lists the
-vaults opted out, the window has no switch for it, and a chat&#x27;s change to it waits for Apply). It
+vaults opted out, the window has no switch for it, and a chat&#x27;s change to it waits for Apply). A
+vault card also needs your first <strong>Start</strong>, including one a chat or a Bot wrote. VIKI Agent
+remembers that approval for the card&#x27;s path in the vault on this computer. A run from a routine
+you turned on, or from Decision, takes a card you never started and gives the same approval. Ops, Checker and fixes
+need it too, unless the card already has a bound project copy. The window
 sends the same Start the Start button sends, with <code>auto: true</code>, so it is a third automatic start path beside
 Decision&#x27;s routine and the Checker launcher. Like Start, it takes the window token only: no
 Bot, routine or other client can send it. The server decides every time and trusts nothing the

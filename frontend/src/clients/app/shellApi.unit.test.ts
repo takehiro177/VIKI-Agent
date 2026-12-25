@@ -375,6 +375,18 @@ afterEach(() => {
 });
 
 describe("shellApi", () => {
+  it("adds the replacement confirmation only to an explicit vault Open", async () => {
+    const { calls, api } = recorder(() =>
+      answer({ workspace: workspaceFixture(), inspection: inspectionFixture() }, 200),
+    );
+    await api.openVault(COMMAND_ID, FAKE_VAULT_ROOT, true);
+    expect(JSON.parse(calls[0]?.body ?? "{}")).toEqual({
+      command_id: COMMAND_ID,
+      path: FAKE_VAULT_ROOT,
+      confirm_recreated: true,
+    });
+  });
+
   it("each call sends exactly its request and nothing identifying", async () => {
     for (const route of ROUTES) {
       const { calls, api } = recorder(() => answer(route.response, route.status));
@@ -416,6 +428,37 @@ describe("shellApi", () => {
       expect((await refusal(api.importPreview("{}"))).code).toBe("invalid_response");
     },
   );
+
+  it.each([undefined, "false", null, 0])(
+    "rejects an import without a safety flag (%s)",
+    async (safety) => {
+      const preview = importPreviewFixture();
+      const { api } = recorder(() =>
+        answer({ ...preview, changes: [{ ...preview.changes[0], safety }] }),
+      );
+      expect((await refusal(api.importPreview("{}"))).code).toBe("invalid_response");
+    },
+  );
+
+  it("sends the policy inspection digest when supplied", async () => {
+    const digest = "ab".repeat(32);
+    const { api, calls } = recorder(() =>
+      answer({ policy: "ordinary", policy_revision: 2, revision: 2, note_write: false }),
+    );
+    await api.setPolicy(COMMAND_ID, FAKE_WORKSPACE_ID, 1, "ordinary", [], digest);
+    expect(JSON.parse(calls[0]?.body ?? "{}").inspection_digest).toBe(digest);
+    const read = recorder(() => answer({ ...inspectionFixture(), digest }));
+    expect((await read.api.policy(FAKE_WORKSPACE_ID)).digest).toBe(digest);
+  });
+
+  it("rejects malformed inspection digests on both read and apply", async () => {
+    const { api, calls } = recorder(() => answer({ ...inspectionFixture(), digest: "x" }));
+    expect((await refusal(api.policy(FAKE_WORKSPACE_ID))).code).toBe("invalid_response");
+    expect(
+      (await refusal(api.setPolicy(COMMAND_ID, FAKE_WORKSPACE_ID, 1, "ordinary", [], "x"))).code,
+    ).toBe("invalid_input");
+    expect(calls).toHaveLength(1);
+  });
 
   it("a 2xx status the routes never use is refused", async () => {
     const { api } = recorder(() => answer(capabilitiesFixture(), 202));

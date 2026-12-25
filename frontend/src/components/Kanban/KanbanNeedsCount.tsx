@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef } from "react";
 import type { BotRow } from "../../clients/messaging/botsApi";
 import type { VaultApi } from "../../state/vaultApi";
 import type { HealView } from "./cardHeals";
-import { cardRuns, kanbanLanes, needsYouSet } from "./kanbanCards";
+import { cardRuns, cardsAwaitingStart, kanbanLanes, needsYouSet } from "./kanbanCards";
 import { type UseKanbanReadOptions, useKanbanRead } from "./useKanbanRead";
 
 export interface CardTitles {
@@ -17,6 +17,7 @@ export interface KanbanNeedsCountProps {
   bots: readonly BotRow[];
   /** Session ids of the chats waiting on the owner; a card whose live run is one counts. */
   asking?: ReadonlySet<string>;
+  awaitingStart?: ReadonlySet<string> | undefined;
   changes: UseKanbanReadOptions["changes"];
   online: UseKanbanReadOptions["online"];
   /** The heal runner's view: a stopped card it is healing is not counted; without it, today's rule. */
@@ -35,6 +36,7 @@ export function KanbanNeedsCount({
   workspaceId,
   bots,
   asking,
+  awaitingStart,
   changes,
   online,
   heal,
@@ -70,17 +72,20 @@ export function KanbanNeedsCount({
   const count = useMemo(() => {
     if (state.phase !== "ready" || state.workspaceId !== workspaceId) return null;
     const lanes = kanbanLanes(state.listing, state.items, Date.now());
+    const runs = cardRuns(bots, workspaceId);
     const set = needsYouSet(
       lanes,
       state.listing,
-      cardRuns(bots, workspaceId),
+      runs,
       state.waitingSince,
       asking,
       state.bodies,
       heal?.workspaceId === workspaceId ? heal : undefined,
     );
-    return set.cards.length + set.stopped.length + set.asking.length;
-  }, [state, bots, workspaceId, asking, heal]);
+    const starts = cardsAwaitingStart(lanes, runs, awaitingStart, bots, workspaceId);
+    return new Set([...set.cards, ...set.stopped, ...set.asking, ...starts].map((card) => card.ref))
+      .size;
+  }, [state, bots, workspaceId, asking, heal, awaitingStart]);
 
   const onCountRef = useRef(onCount);
   onCountRef.current = onCount;

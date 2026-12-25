@@ -27,7 +27,7 @@ import asyncio
 import contextlib
 import logging
 import uuid
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, field
 from datetime import timedelta
 from pathlib import Path
@@ -197,8 +197,15 @@ class LearningRunner:
             )
         if not episodes:
             raise LearningError("no_episodes")
-        excerpts = tuple(read_excerpts(self._paths_for, list(reversed(episodes))))
+        # A task episode can be an owner's task thread or a card's task, check or fix run.
+        tasks = {e.session_id for e in episodes if e.kind == "task"}
+        owner_tasks = frozenset(sid for sid in tasks if not learning._card_run(sid))
+        excerpts = tuple(
+            read_excerpts(self._paths_for, list(reversed(episodes)), owner_tasks=owner_tasks)
+        )
         if not excerpts:
+            if trigger == "auto":
+                learning.episodes.mark_reflected(e.episode_id for e in episodes)
             raise LearningError("no_excerpts")
         try:
             items = learning.records(workspace_id)
@@ -284,15 +291,16 @@ class LearningRunner:
                 return "deadline", 0, 0
         if turn.status != "success":
             return turn.error or ("cancelled" if turn.status == "cancelled" else "error"), 0, 0
-        parsed = parse_reply(turn.text, plan.mode)
-        if parsed is None:
-            return "no_reply", 0, 0
-        ops, misshapen = parsed
-        checked = check(ops, mode=plan.mode, excerpts=plan.excerpts, records=plan.records)
+        text = turn.text
         learning = self._learning
         run = plan.run
 
-        def store() -> tuple[int, int]:
+        def review_and_store() -> tuple[str, int, int]:
+            parsed = parse_reply(text, plan.mode)
+            if parsed is None:
+                return "no_reply", 0, 0
+            ops, misshapen = parsed
+            checked = check(ops, mode=plan.mode, excerpts=plan.excerpts, records=plan.records)
             target = learning.admission(run.workspace_id).target
             proposals = [p for p in checked.proposals if target == "vault" or p.op != "profile_add"]
             refused = len(checked.proposals) - len(proposals)
@@ -313,13 +321,12 @@ class LearningRunner:
                 learning.episodes.mark_reflected(e.episode.episode_id for e in plan.excerpts)
             else:
                 learning.offer_skills(run.workspace_id, run.bot_id, plan.bot_name)
-            return stored, refused
+            rejected = misshapen + checked.rejected + refused
+            if checked.reason is not None:
+                return checked.reason, 0, rejected
+            return ("" if stored else "nothing_new"), stored, rejected
 
-        stored, refused = await run_sync(store)
-        rejected = misshapen + checked.rejected + refused
-        if checked.reason is not None:
-            return checked.reason, 0, rejected
-        return ("" if stored else "nothing_new"), stored, rejected
+        return await run_sync(review_and_store)
 
 
 class AutoLearning:
@@ -372,22 +379,24 @@ class AutoLearning:
         )
         if not reflect and not dream:
             return None
-        due = await run_sync(lambda: self._due(reflect=reflect, dream=dream))
-        if due is None:
-            return None
-        bot_id, mode = due
-        try:
-            return await self._runner.start(bot_id, mode, "auto")
-        except LearningError:
-            return None
+        due = self._due(reflect=reflect, dream=dream)
+        while candidate := await run_sync(next, due, None):
+            bot_id, mode = candidate
+            try:
+                return await self._runner.start(bot_id, mode, "auto")
+            except LearningError as error:
+                if error.code != "no_excerpts":
+                    return None
+        return None
 
-    def _due(self, *, reflect: bool, dream: bool) -> tuple[str, Mode] | None:
+    def _due(self, *, reflect: bool, dream: bool) -> Iterator[tuple[str, Mode]]:
+        """Visit each Bot once, checking later Bots only if the earlier ones cannot run."""
         learning = self._learning
         now = learning.now()
         try:
             active = learning.workspaces.resolve_active().workspace.workspace_id
         except Exception:
-            return None
+            return
         day = stamp(now - timedelta(days=1))
         for bot in learning.bots.list():
             if bot["workspace_id"] != active:
@@ -402,12 +411,12 @@ class AutoLearning:
                 if (
                     previous is None or now - parse_stamp(previous.started_at) >= DREAM_GAP
                 ) and learning.episodes.count(bot_id, after=after) >= DREAM_MIN_EPISODES:
-                    return bot_id, "dream"
+                    yield bot_id, "dream"
+                    continue
             if (
                 reflect
                 and learning.proposals.runs_since(bot_id, "reflect", day) < DAILY_REFLECTS
                 and learning.episodes.count(bot_id, after=None, reflected=False)
                 >= REFLECT_MIN_EPISODES
             ):
-                return bot_id, "reflect"
-        return None
+                yield bot_id, "reflect"

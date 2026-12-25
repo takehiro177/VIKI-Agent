@@ -14,7 +14,7 @@ import type { HandsFreeNote, UseHandsFree } from "./useHandsFree";
 import { VoiceMenu } from "./VoiceMenu";
 import type { VoiceboxApi, VoiceboxStatus } from "./voiceboxApi";
 import {
-  installedState,
+  packFilesInstalled,
   type SpeechEngine,
   speechEngine,
   VoicePackContext,
@@ -142,7 +142,7 @@ function tipSuffix(
   if (engine === "pack") {
     if (pack !== null && pack.state === "failed")
       return "system voice (natural voices need repair)";
-    if (pack === null || installedState(pack.state)) return "natural voice";
+    if (pack === null || packFilesInstalled(pack)) return "natural voice";
     return "system voice (natural voices aren't installed)";
   }
   if (voiceboxStatus === null) return "Voicebox app, if it's running";

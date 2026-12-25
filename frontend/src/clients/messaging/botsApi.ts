@@ -235,6 +235,7 @@ export type BotsErrorCode =
   | "checked"
   | "capped"
   | "ungranted"
+  | "auto_unapproved"
   | "not_repository"
   | "card_line";
 export class BotsApiError extends Error {
@@ -400,6 +401,7 @@ const ERRORS = new Set<BotsErrorCode>([
   "checked",
   "capped",
   "ungranted",
+  "auto_unapproved",
   "not_repository",
   "card_line",
 ]);

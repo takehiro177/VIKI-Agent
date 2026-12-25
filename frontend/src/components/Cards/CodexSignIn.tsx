@@ -1,5 +1,6 @@
-import { t } from "../../i18n/t";
+import { t, tf } from "../../i18n/t";
 import type { CodexAccount } from "../../state/codexProvider";
+import "./Cards.css";
 
 export const CODEX_CLI_SETUP_URL = "https://developers.openai.com/codex/cli";
 
@@ -44,7 +45,20 @@ export function CodexAccountControls({ account }: { account: CodexAccount }) {
   );
 }
 
+export function codexNotifyMessage({ status }: CodexAccount): string | undefined {
+  return status?.reason === "notify" && status.config_path
+    ? tf("codex.account.notify", { path: status.config_path })
+    : undefined;
+}
+
 export function CodexAccountMessage({ account }: { account: CodexAccount }) {
+  const notify = codexNotifyMessage(account);
+  if (notify)
+    return (
+      <span role="status" className="codex-notify">
+        {notify}
+      </span>
+    );
   if (account.error) return <span role="alert">{t(`codex.account.error.${account.error}`)}</span>;
   const message = account.status?.login_pending
     ? t("codex.account.browser")

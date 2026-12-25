@@ -118,6 +118,7 @@ export const catalog = defineCatalog({
     "botUsage.dashboard.refresh": "Refresh",
     "botUsage.dashboard.loading": "Loading usage…",
     "botUsage.dashboard.error": "Usage could not be loaded. Refresh to try again.",
+    "botUsage.trace.error": "Conversation trace could not be loaded. Try again.",
     "botUsage.dashboard.totalTokens": "Total tokens",
     "botUsage.dashboard.dailyTokens": "Daily tokens",
     "botUsage.dashboard.byBot": "By Bot",

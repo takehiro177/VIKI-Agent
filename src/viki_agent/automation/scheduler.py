@@ -600,14 +600,57 @@ class Scheduler:
                         due.append(stamp(now + timedelta(days=SCAN_DAYS - 1)))
                         break
             lo = max(parse_stamp(plan.enabled_since), now - MISFIRE_WINDOW)
-            if plan.last_slot is not None:
-                lo = max(lo, parse_stamp(plan.last_slot) + timedelta(milliseconds=1))
+            last = parse_stamp(plan.last_slot) if plan.last_slot is not None else None
+            corrected = last is not None and last - now > ON_TIME
+            if corrected:
+                lo = max(lo, now - ON_TIME)
+            elif last is not None:
+                lo = max(lo, last + timedelta(milliseconds=1))
             candidates: list[tuple[str, datetime, _Decision]] = []
             for instant, _revision in slots(plan.revisions, lo, now):
                 decision: _Decision = (
                     "paused" if paused else "claim" if now - instant <= ON_TIME else "missed"
                 )
                 candidates.append((plan.routine_id, instant, decision))
+            if corrected and lo <= now:
+                # Observe the correction even between slots. Otherwise a machine that sleeps
+                # through the next slot would still have a future watermark when it wakes.
+                tasks = self.runner.store
+                try:
+                    with tasks.store._connection(write=True) as connection:
+                        if not tasks.can_rewind(connection, plan.routine_id, stamp(lo)):
+                            # The old watermark can be the only record of a pruned completion.
+                            continue
+                        changed = connection.execute(
+                            "UPDATE routines SET last_slot=? WHERE routine_id=? "
+                            "AND state='enabled' AND last_slot=?",
+                            (
+                                stamp(lo - timedelta(milliseconds=1)),
+                                plan.routine_id,
+                                plan.last_slot,
+                            ),
+                        ).rowcount
+                except StateError as err:
+                    if err.code != "busy":
+                        raise
+                    due.append(stamp(now + timedelta(seconds=MAX_TICK_S)))
+                    continue
+                if not changed:
+                    continue
+                logger.warning("routine clock moved back; checking the current slot")
+            if candidates:
+                # After a correction the cursor can pass a saved decision on a *later* pass.
+                # Leave those slots out before reading gates or trying to claim them again.
+                with self.runner.store.store._connection() as connection:
+                    decided = {
+                        row[0]
+                        for row in connection.execute(
+                            "SELECT scheduled_for FROM routine_occurrences WHERE routine_id=? "
+                            "AND scheduled_for BETWEEN ? AND ?",
+                            (plan.routine_id, stamp(lo), stamp(now)),
+                        )
+                    }
+                candidates = [item for item in candidates if stamp(item[1]) not in decided]
             # Due routines precede other routines' misfires, preserving each watermark order.
             (urgent if any(item[2] == "claim" for item in candidates) else backlog).extend(
                 candidates
@@ -655,9 +698,14 @@ class Scheduler:
                 elif now - instant > ON_TIME:
                     skip = "missed"
                 elif isinstance(answer, _Cards):
+                    # The owner turned this routine on, which covers cards never started.
                     keys = [card_key(answer.workspace_id, ref) for ref in answer.refs]
                     taken, skip = tasks.card_room(
-                        connection, routine_id, keys, places=answer.places
+                        connection,
+                        routine_id,
+                        keys,
+                        workspace_id=answer.workspace_id,
+                        places=answer.places,
                     )
                     runs = [(keys[index], answer.refs[index]) for index in taken]
                 else:

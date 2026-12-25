@@ -169,6 +169,10 @@ MSG_MODE = "Couldn't switch the mode. The chat keeps its current mode."
 MSG_REQUEST_LIMIT = (
     "This request is too long to show. It can't be allowed because it can't be reviewed."
 )
+MSG_CARD_QUEUE_FULL = (
+    "This request was refused without asking the owner: too many approval cards "
+    "are already waiting. Try again after the owner answers them."
+)
 MSG_START_FAILED = "Couldn't start the session. Try sending again."
 MSG_COMMAND_UNCONFIRMED = "Can't confirm whether this was sent. Check the command record."
 MSG_MODEL_NOT_SAVED = (
@@ -516,6 +520,7 @@ class SessionActor:
         self._native_requests: dict[str, dict[str, str]] = {}
         self._answered_requests: set[str] = set()
         self._closing_pids: set[int] = set()  # replaced processes still exiting: still ours
+        self._window_close: asyncio.Task[None] | None = None
         self._lock = asyncio.Lock()
         self._idle_waiters: list[asyncio.Future[None]] = []  # resolved when a turn ends
         # Steers for the running turn, held from just before their write until the driver ends
@@ -535,6 +540,7 @@ class SessionActor:
         # lock does not wake up and start a fresh process under a session the manager is in the
         # middle of forgetting.
         self._closed = False
+        self._close_announced = False
         self._seq = 0
         self._stream = StreamState()
         self._subscribers: set[Subscriber] = set()
@@ -603,6 +609,11 @@ class SessionActor:
             "busy": self.busy,
             "live": self.live,
         }
+
+    @property
+    def closed(self) -> bool:
+        """Close has committed, even if stopping the process has yet to finish."""
+        return self._closed
 
     @property
     def live(self) -> bool:
@@ -905,6 +916,16 @@ class SessionActor:
                 log.warning("could not check worker chat %s", self.session_id, exc_info=True)
                 self._emit(Error(code="internal", message=MSG_START_FAILED, recoverable=True))
                 return False
+        # Account resolution can leave the loop. Do it before the worktree check so a
+        # removal sees the admitted process live as soon as the root resolver returns.
+        try:
+            config_dir = await self.claude_config_dir()
+        except StateError as exc:
+            self.report_state_error(exc)
+            return False
+        except StartError as exc:
+            self._start_refused(exc)
+            return False
         cwd: Path | None = None
         if self._root_resolver is not None:
             # Asked again for every spawn and kept only in this launch, like the MCP config.
@@ -926,18 +947,6 @@ class SessionActor:
             # Each Codex launch pins the admitted folders and rechecks them before dispatch.
             try:
                 add_dirs = tuple(str(p) for p in await self._folder_resolver(self.session_id))
-            except StateError as exc:
-                self.report_state_error(exc)
-                return False
-            except StartError as exc:
-                self._start_refused(exc)
-                return False
-        config_dir: str | None = None
-        if self._account_resolver is not None:
-            # Asked again for every spawn, like the cwd: a pick naming a removed account refuses
-            # here, before anything is spawned, and never falls back to another account.
-            try:
-                config_dir = await self.claude_config_dir()
             except StateError as exc:
                 self.report_state_error(exc)
                 return False
@@ -1890,30 +1899,73 @@ class SessionActor:
                 raise CommandDispatchRejected("runtime_changed")
             if idle_only and self.busy:
                 return False
+            if self._closed:
+                return True
             self._closed = True
             driver, token = self._driver, self._token
-            if self._driver is not None and self._driver.busy:
-                # Ask first. The driver's close() is what waits for that ask to reach claude,
-                # including when the CLI has not picked the message up yet and the interrupt is
-                # still armed rather than sent.
-                await self._driver.interrupt()
-            if isinstance(self._driver, SteerDriver):
-                # Claude Code runs a waiting steer as its next turn, even after a stop, and one may
-                # start while the stop above is awaited. While the driver is still bound, let each
-                # one end and its turn stop, so the stream says what became of it; it returns at
-                # once when none is pending or running. What still waits is dropped below.
-                await self._driver.settle_steers(STOP_FLUSH_S)
+            try:
+                if self._driver is not None and self._driver.busy:
+                    # Ask first. The driver's close() is what waits for that ask to reach claude,
+                    # including when the CLI has not picked the message up yet and the interrupt is
+                    # still armed rather than sent.
+                    await self._driver.interrupt()
+                if isinstance(self._driver, SteerDriver):
+                    # Claude Code can start a waiting steer even after a stop. Keep
+                    # the driver bound until the stream has reported its outcome.
+                    await self._driver.settle_steers(STOP_FLUSH_S)
+            except Exception, asyncio.CancelledError:
+                # Once a requested close commits, even cancellation during interrupt must
+                # retire the captured process before the manager releases this session id.
+                if reason != "browser_gone" and driver is not None and self._window_close is None:
+                    if self._driver is driver:
+                        self._drop_driver()
+                    await self._close_driver(driver, finish_cleanup=True)
+                    self._announce_close(reason)
+                raise
             changed = current is not None and not current()
-            if driver is not None and (self._driver is not driver or self._token is not token):
+            swapped = self._driver is not driver or self._token is not token
+            # The last window can time out waiting for this very interrupt to release
+            # the lock. In that case abandon() has already announced and started the close.
+            abandoned = self._window_close
+            if abandoned is not None:
+                await asyncio.shield(abandoned)
+            elif reason == "browser_gone" and driver is not None:
+                # The window's deadline can expire inside driver.close() too. Let that
+                # same close finish in the background instead of cancelling and retrying it.
+                await asyncio.shield(self._start_window_close(driver))
+            elif driver is not None and swapped:
                 await self._close_driver(driver, finish_cleanup=True)
-                if expected_generation is not None:
-                    raise CommandDispatchRejected("stale_generation")
-                return True
-            await self._retire(finish_cleanup=expected_generation is not None)
-            if changed:
+            else:
+                await self._retire(finish_cleanup=expected_generation is not None)
+            if changed and not swapped:
                 raise CommandDispatchRejected("no_target")
-            self._emit(SessionClosed(reason=reason))
+            self._announce_close(reason)
+            if swapped and expected_generation is not None:
+                raise CommandDispatchRejected("stale_generation")
             return True
+
+    def _start_window_close(self, driver: AgentDriver) -> asyncio.Task[None]:
+        if self._driver is driver:
+            self._drop_driver()
+        # Register the pid in _closing_pids before giving the loop back to other sessions.
+        self._window_close = asyncio.create_task(
+            self._close_driver(driver, finish_cleanup=True), eager_start=True
+        )
+        return self._window_close
+
+    def abandon(self, reason: CloseReason) -> asyncio.Task[None] | None:
+        """The window deadline expired. Detach now and hand any remaining close to the manager."""
+        self._closed = True
+        self._interrupt_revision += 1
+        if self._driver is not None:
+            self._start_window_close(self._driver)
+        self._announce_close(reason)
+        return self._window_close
+
+    def _announce_close(self, reason: CloseReason) -> None:
+        if not self._close_announced:
+            self._close_announced = True
+            self._emit(SessionClosed(reason=reason))
 
     # --- internals
 
@@ -2041,18 +2093,20 @@ class SessionActor:
             }
             candidate = event.envelope(self.session_id, self._seq + 1, self.generation)
             candidate["native_request"] = native_request
-            if not self._stream.can_keep_card(candidate):
+            refusal = self._stream.card_refusal(candidate)
+            if refusal is not None:
+                message = MSG_REQUEST_LIMIT if refusal == "oversize" else MSG_CARD_QUEUE_FULL
                 # Never offer Allow for a shortened operation. Resolve the captured native
                 # request before reporting this bounded refusal; respond may emit reentrantly.
                 driver = self._driver
                 if driver is not None:
-                    driver.respond(event.tool_use_id, PermissionAnswer(allow=False))
+                    driver.respond(
+                        event.tool_use_id, PermissionAnswer(allow=False, message=message)
+                    )
                 self._emit(
                     RequestCancelled(tool_use_id=event.tool_use_id), native_request=native_request
                 )
-                return self._emit(
-                    Error(code="bad_request", message=MSG_REQUEST_LIMIT, recoverable=False)
-                )
+                return self._emit(Error(code="bad_request", message=message, recoverable=False))
             self._native_requests[event.tool_use_id] = native_request
             self._answered_requests.discard(event.tool_use_id)
         elif isinstance(event, RequestAnswered | RequestCancelled):
@@ -2188,6 +2242,7 @@ class SessionManager:
         self._session_temp: SessionTemp | None = None
         self._actors: dict[str, SessionActor] = {}
         self._closing: set[SessionActor] = set()  # forgotten, but their processes still exiting
+        self._abandoned: set[asyncio.Task[None]] = set()
         # Every actor's (SessionActor._copy_uses): worktree id and session id by driver.
         self._copy_uses: dict[AgentDriver, tuple[str, str]] = {}
         self._profile_guard: LaunchGuard | None = None
@@ -2772,16 +2827,15 @@ class SessionManager:
         if actor is None:
             return
         self._closing.add(actor)
-        complete = False
         try:
-            complete = await actor.close(
+            await actor.close(
                 expected_generation=expected_generation,
                 expected_turn_id=expected_turn_id,
                 current=current,
                 idle_only=idle_only,
             )
         finally:
-            if complete and self._actors.get(session_id) is actor:
+            if actor.closed and self._actors.get(session_id) is actor:
                 self._actors.pop(session_id, None)
             self._closing.discard(actor)
 
@@ -2852,17 +2906,46 @@ class SessionManager:
             [actor for actor in self.live() if not self._retained(actor.session_id)]
         )
 
+    def _abandon(self, actor: SessionActor) -> None:
+        task = actor.abandon(reason="browser_gone")
+        if task is None or task in self._abandoned:
+            return
+        self._closing.add(actor)
+        self._abandoned.add(task)
+
+        def finished(done: asyncio.Task[None]) -> None:
+            self._abandoned.discard(done)
+            self._closing.discard(actor)
+            if not done.cancelled() and (exc := done.exception()) is not None:
+                log.warning("background session close failed: %s", type(exc).__name__)
+
+        task.add_done_callback(finished)
+
     async def _close_for_window(self, gone: list[SessionActor]) -> None:
         for actor in gone:
             actor.deny_pending()
-        for actor in gone:
+
+        async def close_one(actor: SessionActor) -> None:
             try:
-                closed = await asyncio.wait_for(actor.close("browser_gone"), CLOSE_TIMEOUT_S)
-                # A retained task can keep this manager alive for a returning window.
-                if closed and self._actors.get(actor.session_id) is actor:
-                    self._actors.pop(actor.session_id)
+                await asyncio.wait_for(actor.close("browser_gone"), CLOSE_TIMEOUT_S)
             except TimeoutError:
                 log.warning("a session did not close within %ss", CLOSE_TIMEOUT_S)
+                self._abandon(actor)
+            except Exception, asyncio.CancelledError:
+                if actor.closed:
+                    self._abandon(actor)
+                raise
+            finally:
+                # A retained task can keep this manager alive for a returning window.
+                if actor.closed and self._actors.get(actor.session_id) is actor:
+                    self._actors.pop(actor.session_id)
+
+        results = await asyncio.gather(
+            *(close_one(actor) for actor in gone), return_exceptions=True
+        )
+        for result in results:
+            if isinstance(result, BaseException):
+                log.warning("session close failed: %s", type(result).__name__)
 
     async def hold(self, limit_s: float, until: Callable[[], bool], *, poll_s: float = 1.0) -> None:
         """Wait while a retained chat is live, checking every `poll_s`. Returns once `until()`

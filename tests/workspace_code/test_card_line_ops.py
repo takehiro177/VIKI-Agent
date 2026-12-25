@@ -27,7 +27,7 @@ from tests.workspace_code.test_card_line_keyed import (
     ran_before,
     task_rows,
 )
-from tests.workspace_code.test_card_line_plain import plain, plains, vault
+from tests.workspace_code.test_card_line_plain import approve, plain, plains, vault
 from tests.workspace_code.test_worktrees import (
     _empty_git_environment,  # noqa: F401 (autouse: no developer Git config)
     needs_git,
@@ -72,7 +72,8 @@ async def handed_refused(line: Line, text: str = OPS, **kwargs: Any) -> str:
 
 
 def ready(line: Line, kind: str) -> None:
-    """The card `REF` of that kind, with its automatic switch on (and no run yet)."""
+    """An approved card with its automatic switch on and no remaining runs."""
+    approve(line)
     if kind == "plain":
         plain(line)
         vault(line)
@@ -111,6 +112,13 @@ async def test_ops_claims_a_keyed_task_run_and_makes_no_copy(
     assert line.notified[-1] == copies.wid  # the watch took the claimed run
 
 
+async def test_ops_needs_approval_for_a_new_vault_card(line: Line) -> None:
+    plain(line, "review")
+    assert await handed_refused(line) == "auto_unapproved"
+    assert line.approvals() == line.runs() == []
+    assert not line.line.auto_cards()
+
+
 async def test_ops_claims_an_unreadable_card_under_the_vault_switch(
     copies: Copies, line: Line
 ) -> None:
@@ -122,6 +130,8 @@ async def test_ops_claims_an_unreadable_card_under_the_vault_switch(
     assert await handed_refused(line) == "auto_vault_off"
     assert line.state() == before and line.line.auto_cards() == frozenset()
     vault(line)
+    assert await handed_refused(line) == "auto_unapproved"
+    approve(line)
     done = await handed(line)
     assert (done["run_id"], own(line, OPS), "task", "live") in line.runs()
 
@@ -158,6 +168,9 @@ async def test_ops_of_a_code_card_needs_its_project_switch(copies: Copies, line:
     line.held = True
     assert await handed_refused(line) == "auto_held"
     line.held = False
+    assert await handed_refused(line) == "auto_unapproved"  # no copy, so Ops would run in the vault
+    await line.start()
+    line.end_runs()
     done = await handed(line)
     assert (done["run_id"], own(line, OPS), "task", "live") in line.runs()
     line.end_runs()
@@ -171,6 +184,8 @@ async def test_ops_one_live_delivery_per_bot(copies: Copies, line: Line, kind: s
     run ends the Bot takes the next one."""
     ready(line, kind)
     [other_ref] = plains(line, 1) if kind == "plain" else cards(line, 1)
+    if kind == "code":
+        approve(line, other_ref)  # Ops has no project copy for this card
     await handed(line, "a")
     before = line.state()
     assert await handed_refused(line, "b", ref=other_ref) == "ops_busy"

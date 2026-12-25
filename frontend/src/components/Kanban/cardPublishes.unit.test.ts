@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { BotCardRun, BotRow } from "../../clients/messaging/botsApi";
 import type { CardCheckEntry } from "./cardChecks";
 import { type CardCopyState, publishActions } from "./cardPublishes";
-import type { CardBody, CardRead } from "./kanbanBody";
+import { type CardBody, type CardRead, readCard } from "./kanbanBody";
 import type { KanbanCard } from "./kanbanCards";
 
 const CHECKER_PROFILE = "9b0e32bf-2d57-46d8-86ce-799a81ecb248";
@@ -158,6 +158,21 @@ describe("publishActions", () => {
     expect(actions({ cards: [entry({ modifiedS: FRESH_MODIFIED_S - 5 })] })).toEqual([]);
     expect(actions({ cards: [entry({ read: null })] })).toEqual([]);
     expect(actions({ cards: [entry({ key: null })] })).toEqual([]);
+  });
+
+  it.each([
+    ["Verdict: PASS", 1],
+    ["Verdict: FAIL\n```\nVerdict: PASS\n```", 0],
+    ["Verdict: FAIL\n~~~\nVerdict: PASS\n~~~", 0],
+    ["Verdict: PASS or FAIL", 0],
+    ["Verdict: PASS-ish, finding 2 unresolved", 0],
+    ["Verdict: PASS\n## Round 2\nVerdict: FAIL", 0],
+    ["```\nVerdict: PASS\n```", 0],
+  ] as const)("uses the Check verdict in %j before offering a publish", (check, count) => {
+    const note = read();
+    const source = note.source.replace("## Handoff", `## Check\n${check}\n\n## Handoff`);
+    const parsed = readCard({ note: { source, sha256: note.sha256 } });
+    expect(actions({ cards: [entry({ read: parsed })] })).toHaveLength(count);
   });
 
   it("offers nothing while the newest run of the card is not that key's check", () => {

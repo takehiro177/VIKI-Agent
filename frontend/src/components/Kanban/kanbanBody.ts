@@ -45,6 +45,14 @@ export function answerWakes(answer: CardAnswer): boolean {
 
 const BOM = "\uFEFF";
 const NEEDS_NAMES = ["needs you", "needs decision"];
+const CARD_SECTIONS = new Set([
+  "summary",
+  "request",
+  ...NEEDS_NAMES,
+  "done when",
+  "handoff",
+  "check",
+]);
 // The text starts with a non-space (or is empty) so the separator never gives spaces back to it:
 // `\s+(.*)$` backtracked quadratically on a long run of spaces before a line terminator.
 export const OPTION_RE = /^-\s+([A-Z])\.\s+(\S.*|)$/;
@@ -56,7 +64,7 @@ const OPTION_LOOKALIKE_RE = /^-\s+\**[A-Z][.)]/;
 const RECOMMENDED_SUFFIX_RE = /\(recommended\)$/i;
 const OWNER_LINE_RE = /^\*\*Owner, \d{4}-\d{2}-\d{2}:\*\*/;
 const DONE_ITEM_RE = /^-\s*\[([ xX])\]/;
-const VERDICT_RE = /^Verdict: (PASS|FAIL)\b/;
+const FINDINGS_VERDICT_RE = /^Verdict: (PASS|FAIL)\b/;
 
 function withoutBom(text: string): string {
   return text.startsWith(BOM) ? text.slice(1) : text;
@@ -176,14 +184,56 @@ export function parseDone(text: string): { done: number; total: number } | null 
   return total === 0 ? null : { done, total };
 }
 
-/** Exported for CardReader.tsx's Check fold label, which needs the same last-Verdict-wins rule. */
-export function parseVerdict(text: string): "PASS" | "FAIL" | null {
-  let verdict: "PASS" | "FAIL" | null = null;
-  for (const raw of text.split("\n")) {
-    const m = VERDICT_RE.exec(raw.trim());
-    if (m) verdict = m[1] === "FAIL" ? "FAIL" : "PASS";
+/** Check examples are opaque, including any headings or shorter fences they contain. */
+function* verdictLines(text: string): Generator<string> {
+  let fence = "";
+  for (const line of withoutComments(text).split("\n")) {
+    const content = line.trimStart();
+    const run = /^(?:`{3,}|~{3,})/.exec(content)?.[0];
+    if (fence) {
+      if (run?.startsWith(fence) && /^[ \t]*$/.test(content.slice(run.length))) fence = "";
+      continue;
+    }
+    if (run) {
+      fence = run;
+      continue;
+    }
+    yield line;
   }
-  return verdict;
+}
+
+/** Check can have round headings. Only another named card section ends it. */
+function* verdictSpan(lines: readonly string[]): Generator<string> {
+  let checking = false;
+  for (const line of verdictLines(lines.join("\n"))) {
+    const level = headingLevel(line);
+    if (level !== null) {
+      const name = line
+        .slice(level + 1)
+        .trim()
+        .toLowerCase();
+      if (checking && CARD_SECTIONS.has(name)) return;
+      if (!checking && level === 2 && name === "check") {
+        checking = true;
+        continue;
+      }
+    }
+    if (checking) yield line;
+  }
+}
+
+function lastVerdict(lines: Iterable<string>): CardBody["verdict"] {
+  let last = "";
+  for (const line of lines) {
+    if (!/^[ \t\v\f]*$/.test(line)) last = line;
+  }
+  const verdict = /^[ \t\v\f]*Verdict: (PASS|FAIL)[ \t\v\f]*$/.exec(last)?.[1];
+  return verdict === "PASS" || verdict === "FAIL" ? verdict : null;
+}
+
+/** The Check fold label uses the same final-line rule on its own text. */
+export function parseVerdict(text: string): CardBody["verdict"] {
+  return lastVerdict(verdictLines(text.replace(/\r\n|\r/g, "\n")));
 }
 
 /** A named section's own text, comments stripped within it only (never across a heading). */
@@ -207,7 +257,7 @@ export function parseCardBody(source: string): CardBody {
   const check = sectionText(lines, findSection(lines, "check", 0));
   const findings = check
     .split("\n")
-    .filter((line) => !VERDICT_RE.test(line.trim()))
+    .filter((line) => !FINDINGS_VERDICT_RE.test(line.trim()))
     .join("\n")
     .trim();
   return {
@@ -215,7 +265,7 @@ export function parseCardBody(source: string): CardBody {
     now: firstPrefixed(summary, "Now:"),
     needs: needsSection === null ? null : parseNeeds(sectionText(lines, needsSection)),
     done: parseDone(criteria),
-    verdict: parseVerdict(check),
+    verdict: lastVerdict(verdictSpan(lines)),
     ...(criteria ? { criteria } : {}),
     ...(findings ? { findings } : {}),
   };
@@ -676,6 +726,31 @@ export function waitsLine(source: string): { names: string[]; raw: string; unrea
 /** The names a card's `waits:` line links (see `waitsLine`). */
 export function cardWaits(source: string): string[] {
   return waitsLine(source).names;
+}
+
+/** The trimmed name a waits link uses for a live or archived card. */
+export function nameOf(ref: string): string {
+  return ref
+    .slice(ref.lastIndexOf("/") + 1)
+    .replace(/\.(md|markdown)$/iu, "")
+    .trim();
+}
+
+/** Resolve a waits link to its exact .md filename or one unambiguous alias.
+ * A null entry holds the wait even if the archive has a completed namesake. */
+export function cardsByName<T extends { ref: string }>(rows: Iterable<T>): Map<string, T | null> {
+  const cards = new Map<string, T | null>();
+  for (const row of rows) {
+    const name = nameOf(row.ref);
+    const previous = cards.get(name);
+    const exact = `/${name}.md`;
+    if (previous === undefined || row.ref.endsWith(exact)) {
+      cards.set(name, row);
+    } else if (previous && previous.ref !== row.ref && !previous.ref.endsWith(exact)) {
+      cards.set(name, null);
+    }
+  }
+  return cards;
 }
 
 /**

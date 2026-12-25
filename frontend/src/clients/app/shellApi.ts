@@ -245,6 +245,7 @@ export interface InstructionFile {
 }
 
 export interface PolicyInspection {
+  digest?: string;
   workspace_id: string;
   policy: PolicyKind;
   policy_revision: number;
@@ -349,6 +350,7 @@ export interface ExportResult {
 }
 
 export interface ImportChange {
+  safety: boolean;
   key: string;
   current: unknown;
   incoming: unknown;
@@ -442,7 +444,7 @@ export interface ShellApi {
   folderPickerStatus(): Promise<FolderPickerStatus>;
   pickFolders(multiple: boolean, title: string): Promise<string[]>;
   createVault(commandId: string, input: CreateVaultInput): Promise<CreateVaultResult>;
-  openVault(commandId: string, path: string): Promise<OpenVaultResult>;
+  openVault(commandId: string, path: string, confirmRecreated?: true): Promise<OpenVaultResult>;
   openCodeFolder(commandId: string, path: string): Promise<OpenVaultResult>;
   cancelBootstrap(commandId: string, workspaceId: string): Promise<CancelResult>;
   removeWorkspace(commandId: string, workspaceId: string): Promise<RemoveResult>;
@@ -453,6 +455,7 @@ export interface ShellApi {
     expectedPolicyRevision: number,
     policy: PolicyKind,
     acknowledged: string[],
+    inspectionDigest?: string,
   ): Promise<SetPolicyResult>;
   dataLocations(): Promise<DataLocations>;
   exportPreview(kind: ExportKind, include: ExportInclude): Promise<ExportPreview>;
@@ -527,6 +530,17 @@ export class ShellApiError extends Error {
 
 function invalidInput(): never {
   throw new ShellApiError(0, "invalid_input");
+}
+
+/** Only a pending creation identified by the server can be cancelled from Open. */
+export function pendingVaultId(error: ShellApiError): string | null {
+  const id = error.extra.workspace_id;
+  return error.status === 409 &&
+    error.code === "destination_not_empty" &&
+    error.hint === "cancel_bootstrap" &&
+    uuid(id)
+    ? id
+    : null;
 }
 
 function invalidResponse(): never {
@@ -644,7 +658,7 @@ const STARTER_PLAN_KEYS = [
   "agents",
 ] as const;
 const STARTER_AGENTS_KEYS = ["proposal", "sha256"] as const;
-const STARTER_SHA = /^[0-9a-f]{64}$/;
+const SHA256_HEX = /^[0-9a-f]{64}$/;
 
 /** `provider.claude.accounts`, read tolerantly: a malformed entry is dropped rather than failing
  * the whole capabilities read, and the default account is always first. */
@@ -861,6 +875,8 @@ function parseInspection(value: unknown): PolicyInspection {
     !oneOf(row.policy, POLICIES) ||
     !count(row.policy_revision) ||
     !flag(row.root_available) ||
+    (row.digest !== undefined &&
+      (typeof row.digest !== "string" || !SHA256_HEX.test(row.digest))) ||
     !flag(row.aliased) ||
     !mapOf(row.markers, flag) ||
     !isPlain(row.identity) ||
@@ -971,7 +987,8 @@ function parseImportPreview(value: unknown): ImportPreview {
   const row = object(value);
   for (const raw of array(row.changes)) {
     const change = object(raw);
-    if (!text(change.key) || !oneOf(change.action, IMPORT_ACTIONS)) invalidResponse();
+    if (!text(change.key) || !flag(change.safety) || !oneOf(change.action, IMPORT_ACTIONS))
+      invalidResponse();
     if (!("current" in change) || !("incoming" in change)) invalidResponse();
   }
   for (const raw of array(row.workspaces)) {
@@ -1030,7 +1047,7 @@ function parseStarterAgents(value: unknown): void {
     !exactKeys(row, STARTER_AGENTS_KEYS) ||
     !text(row.proposal) ||
     !text(row.sha256) ||
-    !STARTER_SHA.test(row.sha256)
+    !SHA256_HEX.test(row.sha256)
   )
     invalidResponse();
 }
@@ -1286,9 +1303,14 @@ export function createShellApi(token: string, options: ShellApiOptions = {}): Sh
         created: status === 201,
       };
     },
-    async openVault(id, path) {
+    async openVault(id, path, confirmRecreated) {
       if (!boundedText(path, 1, MAX_PATH_CHARS)) invalidInput();
-      const payload = JSON.stringify({ command_id: commandId(id), path });
+      if (confirmRecreated !== undefined && confirmRecreated !== true) invalidInput();
+      const payload = JSON.stringify({
+        command_id: commandId(id),
+        path,
+        ...(confirmRecreated === true ? { confirm_recreated: true } : {}),
+      });
       const { status, body } = await call(
         "/api/v2/vaults/open",
         "POST",
@@ -1355,7 +1377,19 @@ export function createShellApi(token: string, options: ShellApiOptions = {}): Sh
       if (inspection.workspace_id !== workspaceId) invalidResponse();
       return inspection;
     },
-    async setPolicy(id, workspaceId, expectedPolicyRevision, policy, acknowledged) {
+    async setPolicy(
+      id,
+      workspaceId,
+      expectedPolicyRevision,
+      policy,
+      acknowledged,
+      inspectionDigest,
+    ) {
+      if (
+        inspectionDigest !== undefined &&
+        (typeof inspectionDigest !== "string" || !SHA256_HEX.test(inspectionDigest))
+      )
+        invalidInput();
       if (!uuid(workspaceId) || !oneOf(policy, POLICIES)) invalidInput();
       if (
         !Array.isArray(acknowledged) ||
@@ -1365,6 +1399,7 @@ export function createShellApi(token: string, options: ShellApiOptions = {}): Sh
       const payload = JSON.stringify({
         command_id: commandId(id),
         expected_policy_revision: expected(expectedPolicyRevision, 1),
+        ...(inspectionDigest === undefined ? {} : { inspection_digest: inspectionDigest }),
         policy,
         acknowledged,
       });

@@ -4,12 +4,11 @@ while a learning run builds its prompt, and kept nowhere.
 An excerpt holds, in order, the owner's messages (`Owner:`), the Bot's text (`Bot:`) and the names
 of the tools it started (`Tools:`), from the transcript entries stamped within the episode's
 start and end, give or take WINDOW_S. Tool results, thinking, attachments and user text the
-owner did not type (a compaction summary, an injected notice: `mapper.injected_user_text`) are
-left out. A
-transcript is read through the catalog's bounded reader (`catalog._read_entries`): one whole file
+owner did not type (compaction summaries, notices, commands and Kanban prompts) are left out.
+A transcript is read through the catalog's bounded reader (`catalog._read_entries`): one whole file
 up to its size limit, else its newest window, open-read-close. `owner_text` is the owner's own
-words in a main chat or task thread, the only place a profile fact may quote; a Bot-thread or
-routine turn's prompt is composed by the app, so it has none.
+words in a main chat or an owner-started task thread, the only place a profile fact may quote.
+Bot threads, routines and app-started card runs supply no owner evidence.
 """
 
 from __future__ import annotations
@@ -33,6 +32,22 @@ WINDOW_S = 5
 MAX_LINE_CHARS = 1500
 _LESSON = re.compile(r"\s*(?:\*\*)?Lesson:(?:\*\*)?\s+\S.*")
 MAX_EXCERPT_CHARS = 6000
+# These entries can appear in chat history. Learning also excludes the window's
+# Kanban prompts (kanban.wake.*), including those sent to an existing main chat.
+_NON_OWNER_PREFIXES = (
+    "<bash-input>",
+    "<bash-stdout>",
+    "<bash-stderr>",
+    "Kanban: I answered one of your cards.",
+    "Kanban: I approved one of your cards.",
+    "Kanban: your earlier run stopped before it finished a card.",
+    "Kanban: you start a card.",
+    "Kanban: another seat handed you a card.",
+    "Kanban: the cards your card waited for are ready.",
+    "A Kanban card is ready for review.",
+    "Kanban: Checker failed a card you set to review.",
+    "Kanban: a card is stuck, and VIKI Agent gives it to you as Ops.",
+)
 
 
 @dataclass(frozen=True)
@@ -115,7 +130,9 @@ def lines_for(entries: Sequence[dict[str, Any]], start: datetime, end: datetime)
             lines.extend(
                 f"Owner: {_clip(text)}"
                 for text in _texts(content)
-                if text.strip() and not injected_user_text(text)
+                if text.strip()
+                and not injected_user_text(text)
+                and not text.lstrip().startswith(_NON_OWNER_PREFIXES)
             )
         elif entry.get("type") == "assistant":
             for text in _texts(content):
@@ -145,7 +162,10 @@ def _fit(lines: list[str]) -> str:
 
 
 def read_excerpts(
-    paths_for: Callable[[list[str]], dict[str, Path]], episodes: Sequence[Episode]
+    paths_for: Callable[[list[str]], dict[str, Path]],
+    episodes: Sequence[Episode],
+    *,
+    owner_tasks: frozenset[str] = frozenset(),
 ) -> list[Excerpt]:
     """One excerpt per episode whose transcript reads and holds its turn, labelled in order."""
     paths = paths_for(sorted({episode.session_id for episode in episodes}))
@@ -170,7 +190,8 @@ def read_excerpts(
         text = _fit(lines)
         owner = (
             "\n".join(line[len("Owner: ") :] for line in lines if line.startswith("Owner: "))
-            if episode.kind in ("main", "task")
+            if episode.kind == "main"
+            or (episode.kind == "task" and episode.session_id in owner_tasks)
             else ""
         )
         excerpts.append(Excerpt(f"E{len(excerpts) + 1}", episode, text, owner))

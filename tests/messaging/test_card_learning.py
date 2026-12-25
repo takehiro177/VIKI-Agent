@@ -42,6 +42,8 @@ async def test_a_card_with_an_inherited_mark_learns_only_from_local_work(
     recorder.watch(sid, info, ())
     recorder.observe(sid, {"type": "turn.started", "data": {}})
     recorder.observe(sid, {"type": "tool.started", "data": {"tool": tool}})
+    if tool in {"mcp__fixtures__read", "ReadMcpResourceTool"}:
+        recorder.mark(sid, info, "mcp")  # the gate passed this call
     recorder.observe(sid, {"type": "turn.done", "data": {"status": "success"}})
     await asyncio.gather(*tasks)
     assert episodes.tainted(sid)

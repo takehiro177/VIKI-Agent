@@ -614,8 +614,10 @@ class FakePulls:
 
         async def create_card(
             _self: PullActions, worktree_id: str, _revision: int, _physical: str, head_oid: str,
-            title: str, base: str,
+            title: str, base: str, *, before_create: Callable[[], None] | None = None,
         ) -> Created:  # fmt: skip
+            if before_create is not None:
+                await asyncio.to_thread(before_create)
             pulls.created.append((worktree_id, head_oid, f"{title} -> {base}"))
             return Created(12, "https://github.com/octo/repo/pull/12")
 
@@ -657,6 +659,8 @@ async def test_a_check_claim_notes_the_head_and_a_turned_ended_check_publishes_b
     run_id = claimed.json()["run_id"]
     # Noted before the claim's answer: the head the Checker's thread starts from.
     assert publisher.noted == [(auto_stack.stack.workspace_id, AUTO_REF, run_id, check)]
+    card = auto_stack.stack.vault / AUTO_REF
+    card.write_bytes(card.read_bytes() + b"\n## Check\nVerdict: PASS\n")
     auto_stack.turn(check)
     assert (check, "turn.done") in publisher.seen  # the observer reaches the publisher
     await auto_stack.ended(check)

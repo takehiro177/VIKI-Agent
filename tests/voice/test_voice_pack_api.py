@@ -280,6 +280,18 @@ def test_warm_skips_disallowed_states(state: str) -> None:
     assert box.warm_calls == 0
 
 
+@pytest.mark.parametrize("installed", [True, False])
+def test_warm_during_an_install_needs_a_voice_that_works(installed: bool) -> None:
+    """While the fast voice is added, the installed one still speaks. In a repair it does not."""
+    pack = FakePack()
+    pack.status_view = {"state": "installing", "installed": installed}
+    box = FakeWarmBox(engine="pack")
+    with TestClient(build(pack=pack, voicebox=box)) as client:
+        response = client.post(WARM_PATH, json={}, headers=POST_HEADERS)
+    assert response.status_code == 200
+    assert box.warm_calls == installed
+
+
 def test_warm_skips_without_a_voicebox() -> None:
     pack = FakePack()
     pack.status_view = {"state": "ready"}
