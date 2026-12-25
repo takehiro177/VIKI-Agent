@@ -2281,8 +2281,9 @@ start chats: see Settings › Bots" in the Bots list, and **Switch to <model>** 
 profile to the closest listed model when you click it, for every Bot on that profile. The app
 reads Claude Code's version when it starts, so after a Claude Code update the flag shows once the
 app has seen the new version, after a restart or its version check. A start whose chat doesn't
-open doesn't count as the card's start. If the Bot's profile was the reason, the card starts by
-itself once the Bot is fixed; otherwise press **Start**, or reload the window.
+open doesn't count as the card's start. If the Bot's profile was the reason, a card that already
+qualifies for automatic work can start again once the Bot is fixed. Otherwise press **Start**, or
+reload the window.
 
 With **Bots work on their own** on, VIKI Agent can push the checked commit and open a draft
 pull request without asking you. While a window is open, this can happen within about a minute
