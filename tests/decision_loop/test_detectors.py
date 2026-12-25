@@ -108,10 +108,12 @@ class BrokenWorkspaces:
 
 
 class BrokenReader:
-    """A `VaultService` whose scan always fails, so `read_vault_facts` falls back to empty,
-    all-partial facts and `gather`'s own `reader.scan` call for goals fails too."""
+    """A vault reader whose failed scan leaves both the facts and the goals unknown."""
+
+    scans = 0
 
     def scan(self, workspace_id: str, *, deadline: float = 5.0) -> ScanResult:
+        self.scans += 1
         raise VaultError("unavailable")
 
     def read(self, workspace_id: str, ref: str) -> Note:
@@ -450,6 +452,30 @@ class ScanReader(BrokenReader):
         return self.scan_result
 
 
+def test_one_gather_scans_the_vault_once(tmp_path: Path) -> None:
+    vault = tmp_path / "vault"
+    write(vault / TASKS_REF, f"- [ ] Renew the passport \U0001f4c5 {TODAY.isoformat()}\n")
+    write(vault / "30-knowledge" / "Note.md", "note\n")
+    owner = workspaces(vault)
+    reader = CountingReader(owner)
+    obs = gather(owner, reader, cast(DecisionService, FakeDecisions()), None, TODAY, kanban=True)
+    assert reader.calls["scan"] == 1
+    assert obs.notes == frozenset({TASKS_REF, "30-knowledge/Note.md"})
+
+
+@pytest.mark.parametrize("partial", [True, False])
+def test_gather_distinguishes_partial_and_empty_scans(partial: bool) -> None:
+    scan = replace(listed_entries(), partial=partial)
+    obs = gather(
+        workspaces(Path(".")),
+        cast(VaultService, ScanReader(scan)),
+        cast(DecisionService, FakeDecisions()),
+        None,
+        TODAY,
+    )
+    assert obs.notes == (None if partial else frozenset())
+
+
 def test_gather_lists_the_inbox_from_the_shared_scan(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -500,15 +526,18 @@ def test_gather_lists_the_inbox_folder_in_any_letter_case_and_nothing_else() -> 
 
 def test_a_failed_scan_lists_no_inbox(tmp_path: Path) -> None:
     owner = workspaces(tmp_path)
+    reader = BrokenReader()
     obs = gather(
         owner,
-        cast(VaultService, BrokenReader()),
+        cast(VaultService, reader),
         cast(DecisionService, FakeDecisions()),
         None,
         TODAY,
     )
     assert obs.inbox_listed == ()
     assert "goals_unknown" in obs.failures
+    assert reader.scans == 1
+    assert obs.notes is None
 
 
 @pytest.mark.parametrize("kind,chat_only", [("vault", True), ("code", False)])
@@ -521,6 +550,7 @@ def test_gather_skips_vault_reads_outside_a_vault_workspace(
     decisions = FakeDecisions([{"ref": "x", "attention": True}])
     obs = gather(owner, VaultService(owner), cast(DecisionService, decisions), None, TODAY)
     assert obs.kind == ("chat_only" if chat_only else "folder")
+    assert obs.notes is None
     assert obs.vault is None
     assert obs.goals == ()
     assert obs.approvals == ()

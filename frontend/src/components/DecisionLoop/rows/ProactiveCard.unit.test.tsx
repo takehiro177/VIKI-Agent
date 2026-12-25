@@ -7,6 +7,7 @@ import { ProactiveCard, type ProactiveCardProps } from "./ProactiveCard";
 
 afterEach(() => {
   cleanup();
+  vi.restoreAllMocks();
 });
 
 const NOW = new Date(2026, 9, 21, 23, 50, 0, 0).getTime();
@@ -135,6 +136,24 @@ test("not paused shows both Pause buttons and no Resume", () => {
   expect(button("Pause until tomorrow")).toBeTruthy();
   expect(screen.queryByRole("button", { name: "Resume" })).toBeNull();
 });
+
+test.each([
+  ["Pause for 1 hour", "decision.paused_until", NOW + 4 * HOUR],
+  ["Focus for 1 hour", "decision.focus_until", NOW + 4 * HOUR],
+  ["Pause until tomorrow", "decision.paused_until", new Date(2026, 9, 23, 8).getTime()],
+] as const)(
+  "%s uses the time of the click after the card sits open past midnight",
+  async (label, key, expected) => {
+    const clock = vi.spyOn(Date, "now").mockReturnValue(NOW);
+    const patch = vi.fn().mockResolvedValue(undefined);
+    const onRefresh = vi.fn();
+    render(<ProactiveCard page={pageWith(ON)} patch={patch} writable onRefresh={onRefresh} />);
+    clock.mockReturnValue(NOW + 3 * HOUR);
+    fireEvent.click(button(label));
+    await waitFor(() => expect(onRefresh).toHaveBeenCalledTimes(1));
+    expect(patch).toHaveBeenCalledWith({ [key]: new Date(expected).toISOString() });
+  },
+);
 
 test("Pause for 1 hour patches a stamp exactly one hour after nowMs", async () => {
   const patch = vi.fn().mockResolvedValue(undefined);

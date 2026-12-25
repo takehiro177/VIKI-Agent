@@ -230,22 +230,24 @@ test("Look on my behalf shows allowed by default, patches decision.grant.look, a
   ).toBeTruthy();
 });
 
-test("choosing Off for Look on my behalf patches decision.grant.look", () => {
-  const { patch } = mountDoRow();
+test("choosing Off for Look on my behalf patches decision.grant.look and refreshes", async () => {
+  const { patch, onRefresh } = mountDoRow();
   const group = within(screen.getByRole("group", { name: "Look on my behalf" }));
   fireEvent.click(group.getByRole("radio", { name: "Off" }));
   expect(patch).toHaveBeenCalledWith({ "decision.grant.look": "off" });
+  await waitFor(() => expect(onRefresh).toHaveBeenCalledTimes(1));
 });
 
-test("the look limit patches decision.limit.look with a number and shows today's use", () => {
+test("the look limit patches decision.limit.look with a number and refreshes today's use", async () => {
   const page = basePage();
   page.missions.look = { today: 2, limit: 3 };
-  const { patch } = mountDoRow({ page });
+  const { patch, onRefresh } = mountDoRow({ page });
   expect(screen.getByText("Today: 2 of 3 looks")).toBeTruthy();
   const select = screen.getByLabelText("Daily limit: looks VIKI starts") as HTMLSelectElement;
   expect(select.value).toBe("3");
   fireEvent.change(select, { target: { value: "7" } });
   expect(patch).toHaveBeenCalledWith({ "decision.limit.look": 7 });
+  await waitFor(() => expect(onRefresh).toHaveBeenCalledTimes(1));
 });
 
 test("an allowed look grant alone makes the brake hold show Holding", () => {
@@ -1188,11 +1190,22 @@ test("HowRow says so when there is nothing to check from last week", () => {
   expect(screen.getByRole("status").textContent).toBe("Nothing to do now");
 });
 
-test("Report a missing suggestion reports unwatched from the page, thanks the user, and does not refresh the page", async () => {
+test("Report a missing suggestion reports unwatched from the page, thanks the user and refreshes", async () => {
   const { api, onRefresh } = mountHowRow();
   fireEvent.click(screen.getByRole("button", { name: "Report a missing suggestion" }));
   await waitFor(() => expect(screen.getByText("Recorded.")).toBeTruthy());
   expect(api.requests.at(-1)).toEqual({ method: "report", args: ["unwatched", "page"] });
+  expect(onRefresh).toHaveBeenCalledTimes(1);
+});
+
+test("a failed missing suggestion report shows the error without refreshing", async () => {
+  const api = createFakeDecisionLoopApi();
+  api.fail("report", "unavailable");
+  const { onRefresh } = mountHowRow({ api });
+  fireEvent.click(screen.getByRole("button", { name: "Report a missing suggestion" }));
+  expect((await screen.findByRole("alert")).textContent).toBe(
+    "Could not send that report. Try again.",
+  );
   expect(onRefresh).not.toHaveBeenCalled();
 });
 

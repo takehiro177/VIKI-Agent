@@ -36,13 +36,7 @@ function tomorrowMorning(nowMs: number): string {
   return new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, 8, 0, 0, 0).toISOString();
 }
 
-export function ProactiveCard({
-  page,
-  writable,
-  patch,
-  onRefresh,
-  nowMs = Date.now(),
-}: ProactiveCardProps) {
+export function ProactiveCard({ page, writable, patch, onRefresh, nowMs }: ProactiveCardProps) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const switchRef = useRef<HTMLButtonElement>(null);
@@ -86,6 +80,7 @@ export function ProactiveCard({
   const paused = page.paused_until !== "";
   const inFocus = page.focus_until !== "";
   const disabled = !writable || busy;
+  const now = () => nowMs ?? Date.now();
 
   return (
     <section className="dloop-card" aria-labelledby="proactive-heading">
@@ -116,7 +111,7 @@ export function ProactiveCard({
                 plans_waiting: 0,
                 model: page.model.state,
               },
-              nowMs,
+              now(),
             )}
           </p>
           <div className="dloop-button-row">
@@ -139,7 +134,7 @@ export function ProactiveCard({
                   disabled={disabled}
                   onClick={() =>
                     void run(
-                      { "decision.paused_until": new Date(nowMs + HOUR_MS).toISOString() },
+                      { "decision.paused_until": new Date(now() + HOUR_MS).toISOString() },
                       "resume",
                     )
                   }
@@ -151,7 +146,7 @@ export function ProactiveCard({
                   className="btn alt"
                   disabled={disabled}
                   onClick={() =>
-                    void run({ "decision.paused_until": tomorrowMorning(nowMs) }, "resume")
+                    void run({ "decision.paused_until": tomorrowMorning(now()) }, "resume")
                   }
                 >
                   Pause until tomorrow
@@ -164,7 +159,7 @@ export function ProactiveCard({
               disabled={disabled}
               onClick={() =>
                 void run({
-                  "decision.focus_until": inFocus ? "" : new Date(nowMs + HOUR_MS).toISOString(),
+                  "decision.focus_until": inFocus ? "" : new Date(now() + HOUR_MS).toISOString(),
                 })
               }
             >

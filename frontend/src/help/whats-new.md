@@ -15,7 +15,7 @@
 - **Saved actions.** When you keep accepting the same kind of idea, VIKI offers in Approvals to save it as an action; it runs silently for a week, then you turn it on in Decision, where you can mute or retire it.
 - **Bot models.** Choose the model and thinking level for Claude Code or Codex in either Bot settings or Settings › Bots. Bot settings also shows more profiles on taller screens.
 - **Bot tasks.** See the task title and the pull request number for a linked worktree in the chat header and task list.
-- **Vault cards.** A Kanban card without a project tag waits for your first **Start** before Bots work on it automatically. Routines you turned on still pick up waiting cards, and cards that already ran keep going.
+- **Vault cards.** A Kanban card without a project tag waits for your first **Start** before Bots work on it by themselves. Routines you turned on, and Decision, still pick up waiting cards, and that run counts as the Start. Cards that already ran keep going.
 
 - **Choose a chat model.** Settings › Providers separates Claude Code sign-in, Magpie routing and direct connections to local servers or cloud APIs.
 - **Chat and settings.** Work in lines up with the message box. The app menu follows the sidebar, and changing settings pages brings the new page into view.
@@ -39,6 +39,26 @@
 - **Review.** Refresh updates the open diff, and the Push button names the remote.
 - **Editing notes.** If another app changes your note, you can compare the version on disk with your draft.
 - **Database upgrades.** VIKI Agent makes one backup per upgrade and finishes an interrupted upgrade on the next start.
+
+- **Bot profiles.** Before you archive a profile, see which Bots use it and how many routines it affects.
+- **New Bots.** A notice tells you when a chat adds a Bot.
+- **Shared Bot threads.** Each vault can keep up to 20 shared threads.
+- **Permission changes.** If you send while the mode changes, your message waits for the change and stays in the box if it fails.
+- **Fork drafts.** Return to a fork to finish the first message you were writing, even after opening another chat.
+- **Links in replies.** When the words on a link name a different site, the reply shows where the link goes.
+- **Voice.** Start dictation again after cancelling, or press Esc to close the first hands-free notice.
+- **Settings.** Reset keeps your safety choices, and you can compare them before importing other settings.
+
+- **Removing worktrees.** Clean up asks first, explains what happens to ignored files and keeps worktrees with hidden edits or unfinished Git operations.
+- **Project removal.** Stop a running preview, check or terminal before removing its project.
+- **Archived copies.** Projects shows saved copies in local time and tells you when to make room for another archive.
+- **Terminal tabs.** A hidden terminal reconnects when you return after a lost connection.
+- **Long folder names.** Find and reopen chats in vaults and projects with long paths.
+- **Vault setup.** Cancelling an interrupted setup keeps files you added or edited.
+- **File changes.** If another app edits a note during a move, rename or deletion, VIKI Agent asks you to check the change.
+- **Memory.** Corrections and retirements stay in effect when a sync brings back earlier text.
+- **Decision.** A saved action starts one plan per item, and suggestions you have seen stay quiet when a chat finishes.
+- **Window recovery.** If the window stops displaying your chats after an unexpected error, you can choose Reload window.
 
 ## VIKI Agent 0.2.0
 

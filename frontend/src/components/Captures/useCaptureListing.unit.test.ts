@@ -4,6 +4,7 @@
  * RunPeek.unit.test.tsx uses for its own polling hook.
  */
 import { act, cleanup, renderHook } from "@testing-library/react";
+import { StrictMode } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import {
   type CaptureListing,
@@ -394,4 +395,19 @@ test("unmount while polling clears the timer so no further request ever fires", 
   await advance(POLL_MS * 10);
 
   expect(calls).toHaveLength(1);
+});
+
+test("a suggestion request clears starting in StrictMode", async () => {
+  const api: CapturesApi = {
+    list: async () => listing(),
+    run: async () => null,
+    suggest: async () => run(),
+  };
+  const { result } = renderHook(() => useCaptureListing(api, "w1"), { wrapper: StrictMode });
+  await act(async () => {});
+  await act(async () => {
+    result.current.suggest();
+  });
+  expect(result.current.starting).toBe(false);
+  expect(result.current.listing?.run?.run_id).toBe("r1");
 });
