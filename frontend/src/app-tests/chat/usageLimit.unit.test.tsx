@@ -13,7 +13,9 @@ import {
 } from "../../clients/profiles/profileLaunchApi";
 import { t, tf } from "../../i18n/t";
 import type { AgentProvider, Envelope, EventMap } from "../../protocol";
+import type { VaultExcerptPart } from "../../state/excerptApi";
 import { resetRoots } from "../../state/sessionRoots";
+import type { VaultApi } from "../../state/vaultApi";
 import { fakeDurable } from "../../testDurable";
 import { HANG_GUARD_MS, TEST_HANG_GUARD_MS } from "../../testing/hangGuard";
 import {
@@ -37,11 +39,30 @@ const MODELS = [
 ];
 const DRAFT = "Continue where this chat stopped.";
 const wait = { timeout: HANG_GUARD_MS };
+const OTHER_ID = "44444444-4444-4444-8444-444444444444";
+const EXCERPT: VaultExcerptPart = {
+  kind: "vault_excerpt",
+  vault_id: "vault",
+  ref: "notes/example.md",
+  start_line: 1,
+  end_line: 1,
+  sha256: "e".repeat(64),
+};
+
+// Hands over one excerpt where the Vault view would.
+vi.mock("../../components/VaultBrowser/VaultBrowser", () => ({
+  VaultBrowser: ({ onAttachExcerpt }: { onAttachExcerpt?: (part: VaultExcerptPart) => void }) => (
+    <button type="button" onClick={() => onAttachExcerpt?.(EXCERPT)}>
+      Attach test excerpt
+    </button>
+  ),
+}));
 
 afterEach(() => {
   cleanup();
   resetRoots();
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
   window.sessionStorage.clear();
 });
 
@@ -52,17 +73,47 @@ interface Setup {
   claudeSpent?: boolean;
   bot?: boolean;
   status?: "error" | "success";
+  /** A Codex chat beside it in the list. */
+  codexChat?: boolean;
+  /** A picture already stored with the chat's draft. */
+  picture?: boolean;
+  /** A stopped reply the agent started by itself, so no message to carry over. */
+  noWords?: boolean;
 }
 
 async function stopped(agent: AgentProvider, setup: Setup = {}) {
   const { viki, socket } = fakeViki();
   const durable = fakeDurable();
+  if (setup.picture)
+    durable.drafts.set(ID, {
+      key: ID,
+      revision: 1,
+      text: "",
+      saved_at: null,
+      attachments: [
+        {
+          asset_id: OTHER_ID,
+          media_type: "image/png",
+          byte_size: 5,
+          width: 2,
+          height: 2,
+          name: "shot.png",
+          modified_at: null,
+          source: "picker",
+        },
+      ],
+    });
+  const status = vi.fn<CodexProviderApi["status"]>(async () => ({
+    state: setup.codex ?? "ready",
+    models: MODELS,
+    login_pending: false,
+  }));
   const limits = vi.fn(async () => ({
     five_hour_limit: setup.codexSpent ? { used_percent: 100, resets_at: null } : null,
     weekly_limit: null,
   }));
   const codexProviderApi: CodexProviderApi = {
-    status: async () => ({ state: setup.codex ?? "ready", models: MODELS, login_pending: false }),
+    status,
     limits,
     startLogin: vi.fn(),
     cancelLogin: vi.fn(),
@@ -124,12 +175,29 @@ async function stopped(agent: AgentProvider, setup: Setup = {}) {
     <App
       viki={viki}
       rest={fakeRest({
-        sessions: [sessionRow({ session_id: ID, title: "Long job", provider: agent })],
+        sessions: [
+          sessionRow({ session_id: ID, title: "Long job", provider: agent }),
+          ...(setup.codexChat
+            ? [sessionRow({ session_id: OTHER_ID, title: "Other job", provider: "codex" })]
+            : []),
+        ],
       })}
       durable={durable}
       organization={{ list: async () => [], patch: vi.fn(), remove: vi.fn() }}
       codexProviderApi={codexProviderApi}
       limitsApi={{ get }}
+      vaultApi={{} as VaultApi}
+      excerpts={{
+        excerpt: async () => ({
+          part: EXCERPT,
+          text: "example",
+          block: "example",
+          block_bytes: 7,
+          revision: "r1",
+          modified_at: "",
+        }),
+      }}
+      assets={{ upload: vi.fn(), read: async () => new Blob([]) }}
       {...(setup.bot
         ? {
             botsApi,
@@ -193,7 +261,8 @@ async function stopped(agent: AgentProvider, setup: Setup = {}) {
         seq: 0,
         data: { provider: "codex", model: "gpt-a", effort: "low" },
       });
-    event(1, "user.message", { text: "Long job", command: "", at: "" });
+    if (setup.noWords) event(1, "turn.started", { turn_id: "own" });
+    else event(1, "user.message", { text: "Long job", command: "", at: "" });
     event(2, "rate_limit", { status: "rejected", kind: "five_hour", resets_at: 0 });
     event(3, "turn.done", {
       status: setup.status ?? "error",
@@ -206,7 +275,7 @@ async function stopped(agent: AgentProvider, setup: Setup = {}) {
   });
   const name = agent === "codex" ? "Codex" : "Claude Code";
   await screen.findByText(tf("chat.agent.limit.title", { agent: name }), {}, wait);
-  return { socket, durable, limits, get, viki };
+  return { socket, durable, limits, get, viki, status };
 }
 
 const OTHER = { codex: "Claude Code", claude: "Codex" } as const;
@@ -398,6 +467,67 @@ test(
     expect(box().value).toBe("");
     expect(document.activeElement).not.toBe(box());
     expect(screen.getByRole("button", { name: "Agent: Claude Code" })).toBeTruthy();
+  },
+  TEST_HANG_GUARD_MS,
+);
+
+test.each(["a picture", "a vault excerpt"] as const)(
+  "a box that holds only %s gets no words",
+  async (held) => {
+    vi.stubGlobal(
+      "URL",
+      class extends URL {
+        static override createObjectURL = () => "blob:synthetic";
+        static override revokeObjectURL() {}
+      },
+    );
+    await stopped("codex", { picture: held === "a picture" });
+    const go = await button("codex");
+    await waitFor(() => expect(go.getAttribute("aria-disabled")).toBeNull(), wait);
+    if (held === "a picture") await screen.findByText("shot.png", {}, wait);
+    else {
+      fireEvent.click(screen.getByRole("button", { name: "Vault" }));
+      fireEvent.click(await screen.findByRole("button", { name: "Attach test excerpt" }, wait));
+      fireEvent.click(screen.getByRole("button", { name: "Chat" }));
+      await screen.findByLabelText("Excerpts to send", {}, wait);
+    }
+    const again = await button("codex");
+    box().blur();
+    fireEvent.click(again);
+    expect(box().value).toBe("");
+    expect(document.activeElement).toBe(box());
+    expect(screen.getByRole("button", { name: "Agent: Claude Code" })).toBeTruthy();
+  },
+  TEST_HANG_GUARD_MS,
+);
+
+test(
+  "the button is off when the chat has nothing to carry over",
+  async () => {
+    await stopped("codex", { noWords: true });
+    const go = await button("codex");
+    await waitFor(() => expect(go.getAttribute("aria-disabled")).toBe("true"), wait);
+    const said = document.getElementById(go.getAttribute("aria-describedby") as string);
+    expect(said?.textContent).toBe(t("chat.agent.no_context"));
+    fireEvent.click(go);
+    expect(box().value).toBe("");
+  },
+  TEST_HANG_GUARD_MS,
+);
+
+test(
+  "going on to a Codex chat checks the Codex account again, and a sign-in turns the button on",
+  async () => {
+    const { status } = await stopped("claude", { codex: "signed_out", codexChat: true });
+    const go = await button("claude");
+    await waitFor(() => expect(go.getAttribute("aria-disabled")).toBe("true"), wait);
+    const before = status.mock.calls.length;
+    status.mockResolvedValue({ state: "ready", models: MODELS, login_pending: false });
+    fireEvent.click(screen.getByText("Other job", { selector: "span" }));
+    await waitFor(() => expect(status.mock.calls.length).toBeGreaterThan(before), wait);
+    fireEvent.click(screen.getAllByText("Long job", { selector: "span" })[0] as HTMLElement);
+    const back = await button("claude");
+    await waitFor(() => expect(back.getAttribute("aria-disabled")).toBeNull(), wait);
   },
   TEST_HANG_GUARD_MS,
 );

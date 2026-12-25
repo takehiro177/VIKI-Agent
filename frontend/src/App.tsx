@@ -3338,10 +3338,9 @@ export function App({
       (nav.view === "chat" &&
         (selectedCodex ||
           (selectedId !== null && nextAgents.get(selectedId)?.agent === "codex") ||
-          // A stopped chat's card offers Codex only once its account is known.
-          Object.values(appSnapshot.sessions).some(
-            (session) => session.rateLimit?.status === "rejected",
-          ))),
+          // A stopped chat's card offers Codex only once its account is known. Its own reason, so
+          // that going on to a Codex chat still checks again.
+          (selectedView?.rateLimit?.status === "rejected" && "limit"))),
     codexAuthError,
   );
   const botAgents = useBotAgents(
