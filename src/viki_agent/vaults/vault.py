@@ -30,6 +30,7 @@ from viki_agent.conversations.turn_parts import (
     render_excerpt_block,
 )
 from viki_agent.domain import CanonicalRoot
+from viki_agent.drivers.roster import PROVIDER_HOMES
 from viki_agent.vaults.note_metadata import (
     DisplayMetadata,
     StructureState,
@@ -60,7 +61,7 @@ MAX_OVERVIEW_NOTES = 2_000
 MAX_OVERVIEW_BYTES = 8 * 1024 * 1024
 OVERVIEW_DEADLINE_SECONDS = 3.0
 
-EXCLUDED_DIRS = frozenset({".git", ".claude", ".codex", ".viki"})
+EXCLUDED_DIRS = frozenset({".git", ".viki", *PROVIDER_HOMES})
 PRIVATE_NAMES = frozenset(
     {"credentials", "credentials.json", ".credentials.json", "secrets.json", ".env", ".env.local"}
 )
