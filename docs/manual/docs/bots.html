@@ -1121,8 +1121,8 @@ Use <strong>Clear</strong> only after checking the chat.</p>
 <p>Every Claude Code Bot chat, task thread, Bot-thread turn and routine run starts with a write fence: Claude
 Code asks VIKI Agent, through a <code>PreToolUse</code> hook, before its <code>Write</code>, <code>Edit</code>, <code>MultiEdit</code> and
 <code>NotebookEdit</code> tools run. The fence refuses a write into <code>memory/</code>, <code>bot-memory/</code> or the data
-folder&#x27;s Bot memory area, and, in a marked chat, also into <code>system/memory/</code>, any <code>.claude</code>
-folder, or a file named <code>CLAUDE.md</code>, <code>CLAUDE.local.md</code>, <code>AGENTS.md</code>, <code>AGENTS.override.md</code> or
+folder&#x27;s Bot memory area, and, in a marked chat, also into <code>system/memory/</code>, any <code>.claude</code>,
+<code>.agents</code> or <code>.codex</code> folder, or a file named <code>CLAUDE.md</code>, <code>CLAUDE.local.md</code>, <code>AGENTS.md</code>, <code>AGENTS.override.md</code> or
 <code>GEMINI.md</code>. A task thread, check, fix or routine run that VIKI Agent started for a Kanban card is
 refused the same places as a marked chat, from its first write after the run is tied to the card,
 without being marked. On Windows, it also refuses, in every chat, a target whose raw or resolved path
@@ -1146,7 +1146,9 @@ that turns on Git&#x27;s <code>ext::</code> transport (<code>protocol.ext.allow<
 but <code>never</code>, <code>GIT_ALLOW_PROTOCOL</code> naming <code>ext</code>), a <code>gh</code> command outside a read-only list and a
 shell command naming <code>memory/</code>, <code>bot-memory/</code>, <code>system/memory/</code>, a <code>.claude</code> folder or an
 instruction file; an error, a command over 100,000 characters and a check that runs past 20
-seconds refuse. A shell command that names VIKI Agent&#x27;s data folder
+seconds refuse. In a marked chat it also refuses a shell command naming an <code>.agents</code> or <code>.codex</code>
+folder in the vault. In any other chat, a card run included, commands can read and change files
+there. A shell command that names VIKI Agent&#x27;s data folder
 (<code>%LOCALAPPDATA%\viki-agent</code> on Windows, <code>~/Library/Application Support/viki-agent</code> on macOS,
 <code>$XDG_DATA_HOME/viki-agent</code> on Linux) is refused too, and so is a file-tool write in it; the
 fence leaves <code>session-tmp/</code> under it open. Bot worktrees live beside it, in <code>&lt;data&gt;-worktrees</code>.
