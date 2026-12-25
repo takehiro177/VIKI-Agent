@@ -122,7 +122,8 @@ the earlier engine's name and "decision engine" were reworded (none said either 
 `decided` and `against` are `render`'s word on the decisions already made (`cycle.Ruling`): the ref
 of the one that settles the item or that it goes against adds a first evidence chip, "Decided: "
 and the note's stem (the user's own words, digits and all), which opens the note; `against` ends
-`why` with `_AGAINST_WHY`, before any `hold`'s sentence.
+`why` with `_AGAINST_WHY`, or with `_AGAINST_UNNAMED` when no such ref is given, before any
+`hold`'s sentence.
 
 `call_id` is not in the brief's own signature; it is accepted as an optional keyword so the
 engine can add the "see why" action once it has recorded the model call that produced
@@ -279,11 +280,11 @@ assert set(ACTION_LABELS) == set(contracts.ACTIONS)
 # `render`'s `hold` keyword, one sentence appended to `why` per code; see `cycle.held_start` and
 # the module docstring. Checked against `cycle.HOLD_CODES` by an assertion in `cycle.py`.
 HOLD_WHY: Mapping[str, str] = {
-    "against": "VIKI won't start it by itself. You can start it yourself.",
     "limit": (
         "Today's limit for these is reached, counting the ones you started; you can raise it "
         "in What VIKI may do."
     ),
+    "against": "VIKI won't start it by itself. You can start it yourself.",
     "brake": (
         "On hold under Pause automatic starts at Claude plan usage. You can start it yourself."
     ),
@@ -296,6 +297,7 @@ HOLD_WHY: Mapping[str, str] = {
 
 _DECIDED_LABEL = "Decided: "
 _AGAINST_WHY = "This may go against that decision."
+_AGAINST_UNNAMED = "This may go against a decision you made."
 
 
 def render(
@@ -331,7 +333,7 @@ def render(
         return _unknown_saved_item(candidate)
     why = _why(candidate, outcome, answers)
     if against:  # the model path's fragments end without a period
-        why = f"{why.rstrip('.')}. {_AGAINST_WHY}"
+        why = f"{why.rstrip('.')}. {_AGAINST_UNNAMED if decided is None else _AGAINST_WHY}"
     if hold is not None:
         why = f"{why} {HOLD_WHY[hold]}"
     evidence = _evidence(candidate)

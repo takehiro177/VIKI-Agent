@@ -22,7 +22,7 @@ from tests.decision_loop.test_arbiter import arbiter_input, random_input
 from tests.decision_loop.test_cycle import MILD, NOW, SCOPE, STRONG, Gate, Rig, later
 from tests.decision_loop.test_state import _candidate as state_candidate
 from tests.decision_loop.test_state import _now
-from viki_agent.decision_loop import contracts, cycle, detectors, playbook
+from viki_agent.decision_loop import contracts, cycle, detectors, playbook, templates
 from viki_agent.decision_loop.agenda import DecisionAgenda
 from viki_agent.decision_loop.arbiter import decide
 from viki_agent.decision_loop.contracts import (
@@ -496,7 +496,7 @@ async def test_an_item_against_a_decision_is_held_and_offers_its_start(rig: Rig)
     rig.model.answers = {**MILD, "work": PREPARE, **says(against=0.7)}
     item = task()
     (done,) = (await rig.cycle(item, decisions=notes(WATER))).committed
-    assert (done.outcome.work, done.hold) == ("prepare", "against")
+    assert (done.outcome.work, done.against) == ("prepare", True)
     assert done.item.body.why.endswith(
         ". This may go against that decision. VIKI won't start it by itself. "
         "You can start it yourself."
@@ -512,22 +512,29 @@ async def test_an_item_against_a_decision_is_held_and_offers_its_start(rig: Rig)
     # The decisions are not read: which one it was is unknown, and the item stays held.
     unread = DecisionNotes((), ("decisions_unknown",))
     (kept,) = (await rig.cycle(item, decisions=unread, now=later(1))).committed
-    assert (kept.hold, [chip.label for chip in kept.item.body.evidence]) == ("against", ["tasks"])
+    assert kept.against and [chip.label for chip in kept.item.body.evidence] == ["tasks"]
+    assert " This may go against a decision you made. VIKI won't" in kept.item.body.why
+
+    # At the day's limit the item offers no start that would be refused, and stays the user's.
+    spent = cycle.Holds(limited=frozenset({"prepare"}))
+    (full,) = (await rig.cycle(item, decisions=notes(WATER), holds=spent, now=later(2))).committed
+    assert full.against and full.item.body.why.endswith("in What VIKI may do.")
+    assert "start_prepare" not in [action.type for action in full.item.body.actions]
 
     # Under Ask first the start was the user's already; with the switch off nothing is held.
     ask = replace(ON, grant_prepare="ask")
     (asked,) = (await rig.cycle(item, decisions=notes(WATER), settings=ask, now=later(2))).committed
-    assert asked.hold is None and asked.item.body.why.endswith("against that decision.")
+    assert asked.item.body.why.endswith("This may go against that decision.")
     off = replace(ON, watch_decisions=False)
     (free,) = (await rig.cycle(item, decisions=None, settings=off, now=later(3))).committed
-    assert free.hold is None and "decision." not in free.item.body.why
+    assert not free.against and "go against" not in free.item.body.why
     assert [chip.label for chip in free.item.body.evidence] == ["tasks"]
 
 
 async def test_a_settled_item_names_the_decision_and_is_started_as_before(rig: Rig) -> None:
     rig.model.answers = {**MILD, "work": PREPARE, **says("second", against=0.2)}
     (done,) = (await rig.cycle(task(), decisions=notes(WATER, SEEDS))).committed
-    assert done.hold is None and done.outcome.work == "prepare"
+    assert not done.against and done.outcome.work == "prepare"
     assert done.item.body.evidence[0].label == f"Decided: {WATER}"
     assert "go against" not in done.item.body.why
 
@@ -587,13 +594,12 @@ async def test_decision_answers_change_no_authority(tmp_path: Path) -> None:
         assert LEVELS.index(b.level) >= LEVELS.index(a.level), seed
         assert plain.item.state_hash == judged.item.state_hash, seed
         against = word != "none" and cast(NoulAnswer, ruled["goes_against"]).p >= 0.7
+        assert (judged.against, plain.against) == (against, False), seed
         grant = cycle.work_grants("tasks_due", settings).get(b.work)
-        if against and grant == "allowed":
-            assert judged.hold == "against", seed
-        else:
-            assert judged.hold == plain.hold, seed
+        held = against and grant == "allowed"
+        assert judged.item.body.why.endswith(templates.HOLD_WHY["against"]) == held, seed
         seen["listed"] += a.level != b.level
-        seen["held"] += judged.hold == "against"
+        seen["held"] += held
         seen["loud"] += judged_loud
     assert min(seen["listed"], seen["held"], seen["loud"]) > 3, seen
 

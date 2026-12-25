@@ -98,7 +98,7 @@ cycle's moment in the user's zone, in a worker thread); a refusal is logged by i
 cycle goes on. `run_cycle` records each
 call and adds each reply's measured spend. The engine then starts a mission for each committed
 item that is open, shown now and has no mission, whose work's grant (`cycle.work_grants`) is
-"allowed", but none for an item that goes against a decision (`Committed.hold` "against"), which
+"allowed", but none for an item that goes against a decision (`Committed.against`), which
 only the user's own start starts: once per item, state hash and work, so neither a refusal nor an
 ended mission starts another until the item's state or work changes, and none once the user
 stopped a mission of that item, whatever its state or work. Just before each start it makes on its
@@ -469,7 +469,6 @@ from viki_agent.decision_loop.cycle import (
     run_cycle,
     work_grants,
 )
-from viki_agent.decision_loop.decision_notes import FOLDER
 from viki_agent.decision_loop.detectors import (
     POLICY_WORK,
     Observation,
@@ -1837,8 +1836,8 @@ class DecisionLoopEngine:
         (`obs.changes.changed`, each titled by its title, else its file name, with its tags)
         and the scope's `entry='decision'` rows since `since`
         (`DecisionLoopStats.owner_rows`) -- each row's item key resolved to a title through the
-        agenda's current item: its body title and its first evidence label's ref, past the chip
-        of a decision that rules it (`contracts.JUDGED`), tags None
+        agenda's current item: its body title and its first evidence label's ref, or the last
+        one's for a `contracts.JUDGED` item, whose own note follows a decision's chip, tags None
         (the agenda keeps no tags, so `state.py`'s own rule holds these back wherever a
         never-send tag rule exists); an item only the rules decide (`contracts.RULES_ONLY`) is left
         out. A DecisionLoopError, from the rows or from resolving one
@@ -1854,10 +1853,9 @@ class DecisionLoopEngine:
             found = self._agenda.item(scope, item_key)
             if found is None or found.candidate in RULES_ONLY:
                 return None
-            refs = [label.ref for label in found.body.evidence]
-            if found.candidate in JUDGED:  # never-send reads the item's own note, not the chip's
-                refs = [ref for ref in refs if ref is None or not ref.startswith(FOLDER)]
-            return Mention(found.body.title, refs[0] if refs else None, None)
+            labels = found.body.evidence
+            own = -1 if found.candidate in JUDGED else 0  # past the chip of a decision
+            return Mention(found.body.title, labels[own].ref if labels else None, None)
 
         try:
             rows = self._stats.owner_rows(scope, since)
@@ -2043,7 +2041,7 @@ class DecisionLoopEngine:
             item, work, kind = done.item, done.outcome.work, done.candidate.type
             if work_grants(kind, settings).get(work) != "allowed":
                 continue
-            if done.hold == "against":  # its start stays the user's
+            if done.against:  # its start stays the user's
                 continue
             if kind in IMPROVE:  # it only prepares a draft, whatever the grants
                 continue

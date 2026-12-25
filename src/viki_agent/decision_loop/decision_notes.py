@@ -41,7 +41,7 @@ from viki_agent.vaults.vault import NOTE_SUFFIXES, Note, ScanResult, VaultError,
 
 MAX_NOTES = 512
 
-FOLDER = "decisions/"
+_FOLDER = "decisions/"
 _FIELDS = ("type", "status", "revisit", "decided_on", "up")
 _PROJECT_TAG = "project/"
 # The target of a wikilink, less its heading and its label.
@@ -146,7 +146,7 @@ def _notes(seen: Iterable[Seen]) -> tuple[DecisionNote, ...]:
 
 def _in_folder(ref: str) -> bool:
     return (
-        ref.startswith(FOLDER)
+        ref.startswith(_FOLDER)
         and ref.count("/") == 1
         and PurePosixPath(ref).suffix.casefold() in NOTE_SUFFIXES
     )

@@ -125,15 +125,14 @@ whether VIKI's own start of one candidate is held back this cycle: `ctx.holds` c
 engine already knows this cycle (the plan brake, quiet hours, a mission already open, the
 day's family limits from `START_FAMILIES`), and `_commit` reads it for an item with no active
 mission of its own, plus its own "since" code for an inbox suggestion stored before
-`ctx.inbox_since`. "against", the first of all, is no prediction: it holds an item that goes
-against a decision, and `Committed.hold` carries it to the engine, which starts nothing for it.
-A hold other than "limit" renders the item's grant as "ask" so its start
-action still shows, the hold named in `why` (`templates.HOLD_WHY`, asserted equal to
-`HOLD_CODES` below); "limit" leaves the grant as the engine set it but still drops the start
-action (`templates._work_actions`), since there is nothing to raise it to today. The
-prediction may lag the engine's own decision by one cycle (a start wakes the next cycle, inside
-`COALESCE_S`), and says nothing while a mission is already open for the item, which always
-wins over any hold.
+`ctx.inbox_since`. "against" is no prediction: it holds an item that goes against a decision, and
+`Committed.against` tells the engine, which starts nothing for it. A hold other than "limit"
+renders the item's grant as "ask" so its start action still shows, the hold named in `why`
+(`templates.HOLD_WHY`, asserted equal to `HOLD_CODES` below); "limit" leaves the grant as the
+engine set it but still drops the start action (`templates._work_actions`), since there is nothing
+to raise it to today. The prediction may lag the engine's own decision by one cycle (a start wakes
+the next cycle, inside `COALESCE_S`), and says nothing while a mission is already open for the item,
+which always wins over any hold.
 """
 
 from __future__ import annotations
@@ -353,15 +352,15 @@ class CycleContext:
 @dataclass(frozen=True)
 class Committed:
     """One item the cycle decided: the item as stored, its candidate, the outcome, who decided
-    ("model" or "rules"), whether the cycle recorded a new episode for it and the hold it was
-    rendered under (one of `HOLD_CODES`, None for none)."""
+    ("model" or "rules"), whether the cycle recorded a new episode for it and whether doing it
+    goes against a decision (`Ruling`), which leaves its start to the user."""
 
     item: ItemRecord
     candidate: Candidate
     outcome: Outcome
     policy: str
     new_episode: bool
-    hold: str | None = None
+    against: bool = False
 
 
 @dataclass(frozen=True)
@@ -955,7 +954,7 @@ class _Run:
                 outcome=outcome,
                 policy="model" if answers else "rules",
                 new_episode=not same,
-                hold=hold,
+                against=ruling.against,
             )
         )
 
@@ -1082,7 +1081,7 @@ _HELD_BRAKE_TYPES = _HELD_MISSION_TYPES + INBOX_TRIAGE
 _HELD_QUIET_TYPES = LOOK_MISSIONS + SECOND_LOOKS + PROJECT_PLANS + SAVED_CHECKS + INBOX_TRIAGE
 # Every code `held_start` or `_commit`'s own "since" case may set, matched to
 # `templates.HOLD_WHY`'s keys by the assertion below so neither drifts from the other.
-HOLD_CODES = ("against", "limit", "brake", "quiet", "busy", "later", "since")
+HOLD_CODES = ("limit", "against", "brake", "quiet", "busy", "later", "since")
 assert set(HOLD_CODES) == set(templates.HOLD_WHY)
 
 
@@ -1091,25 +1090,25 @@ def held_start(
 ) -> str | None:
     """Whether VIKI's own start of one item is predicted held this cycle, ahead of the engine's
     real gate: None unless `work` is "prepare" or "run" and `grant` is "ask" or "allowed" (an
-    "off" grant, or an item with no work, needs no reason, since neither ever starts). "against"
-    first, under "allowed", for an item that goes against a decision (`against`). "limit"
+    "off" grant, or an item with no work, needs no reason, since neither ever starts). "limit"
     when `candidate_type` is one of `_HELD_MISSION_TYPES` and `start_family(candidate_type,
     work)` is one of `holds.limited`, under either grant. Otherwise, only under "allowed", the
-    first that holds: "brake" for `_HELD_BRAKE_TYPES` while `holds.brake`; "quiet" for
-    `_HELD_QUIET_TYPES` while `holds.quiet`; "busy" for `_HELD_MISSION_TYPES` while
-    `holds.busy`; "later" for `_HELD_MISSION_TYPES` while `timing` is not "now". A saved action
-    with a plan step (`_saved_plan`) counts as one of all three, so every hold applies to it. Any
-    other candidate, or one none of these match, reads None."""
+    first that holds: "against" for an item that goes against a decision (`against`); "brake"
+    for `_HELD_BRAKE_TYPES` while `holds.brake`; "quiet" for `_HELD_QUIET_TYPES` while
+    `holds.quiet`; "busy" for `_HELD_MISSION_TYPES` while `holds.busy`; "later" for
+    `_HELD_MISSION_TYPES` while `timing` is not "now". A saved action with a plan step
+    (`_saved_plan`) counts as one of all three, so every hold applies to it. Any other candidate,
+    or one none of these match, reads None."""
     if work not in ("prepare", "run") or grant not in ("ask", "allowed"):
         return None
-    if against and grant == "allowed":
-        return "against"
     saved_plan = _saved_plan(action_registry.record(candidate_type))
     mission = saved_plan or candidate_type in _HELD_MISSION_TYPES
     if mission and start_family(candidate_type, work) in holds.limited:
         return "limit"
     if grant != "allowed":
         return None
+    if against:
+        return "against"
     if holds.brake and (saved_plan or candidate_type in _HELD_BRAKE_TYPES):
         return "brake"
     if holds.quiet and (saved_plan or candidate_type in _HELD_QUIET_TYPES):
