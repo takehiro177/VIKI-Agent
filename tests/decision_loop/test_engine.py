@@ -3600,13 +3600,21 @@ async def test_an_item_against_a_decision_starts_nothing_by_itself(
     assert [mission.item_key for mission in rig.missions.running()] == [key_of("Task b")]
 
 
+@pytest.mark.parametrize(
+    ("first_answer", "next_answer"),
+    [(PREPARE, PREPARE), (PREPARE, RUN), (RUN, PREPARE)],
+    ids=["the same work", "a plan, then work", "work, then a plan"],
+)
 async def test_an_ended_mission_is_not_started_again_when_the_decisions_change(
-    rig: Rig, monkeypatch: pytest.MonkeyPatch
+    rig: Rig, first_answer: Mapping[str, Answer], next_answer: Mapping[str, Answer]
 ) -> None:
     """A decision added, changed, removed or not read asks the item again at most, under the same
-    state hash: neither this launch nor a store that remembers alone starts its work twice."""
+    state hash: neither this launch nor a store that remembers alone starts its work twice, nor
+    work of another kind the model would name by now."""
     rig.keys.save(KEY)
-    rig.model.answers = {**PREPARE, "covered_by": AGAINST["covered_by"]}
+    rig.values["decision.grant.prepare"] = "allowed"
+    rig.values["decision.grant.run"] = "allowed"
+    rig.model.answers = {**first_answer, "covered_by": AGAINST["covered_by"]}
     rig.observation = observation(task("Task a"))
     ruled(rig)
     await rig.engine.recheck()
@@ -3615,6 +3623,8 @@ async def test_an_ended_mission_is_not_started_again_when_the_decisions_change(
     await rig.engine.recheck()
     before = rig.agenda.item(SCOPE, key_of("Task a"))
     assert before is not None and before.state_hash is not None
+    rig.model.answers = {**next_answer, "covered_by": AGAINST["covered_by"]}
+    rig.model.requests.clear()
     other = replace(RULE, ref="decisions/Plans need two readers.md")
     for known, failures in (((RULE,), ()), ((other,), ()), ((), ("decisions_unknown",)), ((), ())):
         ruled(rig, *known, failures=failures)
@@ -3624,6 +3634,8 @@ async def test_an_ended_mission_is_not_started_again_when_the_decisions_change(
         item = rig.agenda.item(SCOPE, key_of("Task a"))
         assert item is not None and item.state_hash == before.state_hash
         assert rig.missions.running() == []
+    asked = [request for request in rig.model.requests if "covered_by" in request.questions]
+    assert len(asked) == 2  # under each of the two decisions
     assert [call for call in rig.host.calls if call[0] == "create"] == [
         ("create", first.session_id)
     ]

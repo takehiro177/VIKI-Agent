@@ -410,15 +410,16 @@ already decided. When a decision settles one, the item names it first, as in
 <ul class="label-list">
 <li><strong class="label-term">Which decisions</strong><div class="label-body">up to eight with <code>status: accepted</code>. Those of the item&#x27;s own project come
 first, by the note&#x27;s <code>up</code> link or its <code>project/</code> tag, then the newest.</div></li>
-<li><strong class="label-term">Titles only</strong><div class="label-body">the model sees a decision&#x27;s title and nothing else of the note. Write the decision
-itself as the title: “Releases go out on Thursdays” tells it what “Release day” does not.</div></li>
+<li><strong class="label-term">File names only</strong><div class="label-body">the model sees the note&#x27;s file name without <code>.md</code> and nothing else of the
+note, not even a <code>title</code> in its front matter. Name the note after the decision itself:
+“Releases go out on Thursdays” tells it what “Release day” does not.</div></li>
 <li><strong class="label-term">When an item goes against one</strong><div class="label-body">its <strong>Why now</strong> says so, and VIKI leaves the start of a due task
 to you. A card is only marked: <a href="#start-bots-work">Bots</a> and Kanban start it as before.</div></li>
 <li><strong class="label-term">What a decision cannot do</strong><div class="label-body">take an item it settles off the list, or let VIKI do more than your
 settings allow. The model reads these titles beside your goals, so one can sway how it rates an
 item, as a goal does.</div></li>
 <li><strong class="label-term">When your decisions change</strong><div class="label-body">VIKI asks about each due task and card once more, within the same
-limits and daily cap.</div></li>
+limits and daily cap. Work that has ended does not start again.</div></li>
 </ul>
 <h3 id="bot-runs">Bot runs</h3>
 <p>While <strong>Routines</strong> is on in <strong>What VIKI watches</strong>, VIKI also lists the routine runs of your Bots in

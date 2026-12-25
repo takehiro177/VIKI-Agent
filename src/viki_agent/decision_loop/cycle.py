@@ -19,7 +19,9 @@
    decisions is asked the two questions about them too (`playbook.decision_questions`). Stored
    answers given under other decisions than the state carries now are asked for once more, but
    only when the decisions were read whole this cycle and their switch is on, and not after a
-   sticky failure for this state hash. Until that reply is in, the stored answers decide;
+   sticky failure for this state hash. Until that reply is in, the stored answers decide, and
+   their "work" stands after it: VIKI starts each kind of work once a state, so another kind
+   named now would follow work that has ended;
 4. `arbiter.decide`, with the context's λ, weights, T and C. Its hourly
    nudge cap counts every scope's showings of the last hour: an item still showing a nudge or an
    alert leaves its own out, so it keeps its level, while an item that would show anew (new,
@@ -506,6 +508,8 @@ class _Run:
                 questions = playbook.questions_for(candidate.type, ctx.wording, built.decisions)
                 got, failure = await self._ask(key, built, questions, asked)
                 if got is not None:
+                    if "work" in answers:  # one kind of work a state (`missions._refusal`)
+                        got["work"] = answers["work"]
                     answers, reversal, fresh, known = got, None, True, (got, None)
                     under = carried
                 elif failure in STICKY_FAILURES:

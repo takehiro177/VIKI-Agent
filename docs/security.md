@@ -917,11 +917,11 @@ Neither holds anything about your items, and together they ride along on top of 
 
 While **Decisions** is on in **What VIKI watches**, a request about a due task or a Kanban card also
 carries the titles of up to eight accepted decisions from the vault's `decisions/` folder, with two
-more questions about them. These ride along on top of the cap too, about 1.5 KB more besides the
-titles.
+more questions about them. A decision's title here is its note's file name without `.md`. These ride
+along on top of the cap too, about 1.5 KB more besides the titles.
 
-- **What stays here:** a decision's reasons, its options, anyone's words in it and its path. A title
-  is cut at 120 characters.
+- **What stays here:** a decision's reasons, its options, anyone's words in it and a `title` in its
+  frontmatter. The file name is cut at 120 characters.
 - **Holding one back:** **Never send** applies by the note's folder and by its tags, in its
   frontmatter or anywhere in the note. While a tag is listed, a title that was cut stays out too.
 - **What one can change:** the item it settles names it and stays in the list, and a due task that

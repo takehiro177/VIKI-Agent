@@ -500,15 +500,16 @@ already decided. When a decision settles one, the item names it first, as in
 
 - **Which decisions:** up to eight with `status: accepted`. Those of the item's own project come
   first, by the note's `up` link or its `project/` tag, then the newest.
-- **Titles only:** the model sees a decision's title and nothing else of the note. Write the decision
-  itself as the title: “Releases go out on Thursdays” tells it what “Release day” does not.
+- **File names only:** the model sees the note's file name without `.md` and nothing else of the
+  note, not even a `title` in its front matter. Name the note after the decision itself:
+  “Releases go out on Thursdays” tells it what “Release day” does not.
 - **When an item goes against one:** its **Why now** says so, and VIKI leaves the start of a due task
   to you. A card is only marked: [Bots](#start-bots-work) and Kanban start it as before.
 - **What a decision cannot do:** take an item it settles off the list, or let VIKI do more than your
   settings allow. The model reads these titles beside your goals, so one can sway how it rates an
   item, as a goal does.
 - **When your decisions change:** VIKI asks about each due task and card once more, within the same
-  limits and daily cap.
+  limits and daily cap. Work that has ended does not start again.
 
 ### Bot runs
 
