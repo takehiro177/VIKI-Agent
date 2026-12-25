@@ -3,7 +3,7 @@ import { type RootsApi, RootsApiError } from "../clients/code/rootsApi";
 import type { DurableApi } from "../clients/conversations/durableApi";
 import { t } from "../i18n/t";
 import type { ChatAgent, ContinuationPlace } from "./chatAgents";
-import { canChangeAgent, chatHandoff, fitContinuation } from "./chatHandoff";
+import { canChangeAgent, carriesContext, chatHandoff, fitContinuation } from "./chatHandoff";
 import { type EditorStore, trimTrailingNewlines } from "./editors";
 import { noteRoot } from "./sessionRoots";
 import type { SessionView } from "./view";
@@ -37,12 +37,7 @@ interface Switch {
 
 export function switchBlocked(source: SessionView, place: ContinuationPlace) {
   if (!canChangeAgent(source)) return t("chat.agent.wait");
-  if (
-    !source.turns.findLast(
-      (turn) =>
-        turn.earlier || (turn.status === "success" && turn.user && !turn.userCut && !turn.steered),
-    )
-  )
+  if (!source.turns.findLast((turn) => turn.earlier || carriesContext(turn)))
     return t("chat.agent.no_context");
   if (place.kind === "unavailable") return t(`chat.agent.continue.${place.kind}`);
   return undefined;
