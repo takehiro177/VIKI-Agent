@@ -4,7 +4,7 @@
  * pins what App passes them, which chats it opens for a stored layout, and the one window-level key
  * listener.
  */
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { App } from "../../App";
 import { FakeSocket, fakeRest, GENERATION, sessionRow } from "../../accept/m3b/fakes";
@@ -270,10 +270,15 @@ test("All's close item closes chats' tabs, and keeps the one in front and one wi
 });
 
 test("All's close item keeps the tab of a chat whose fork has unsent text", async () => {
-  mount({ rest: listing([...IDS, D]) });
+  const { socket } = mount({ rest: listing([...IDS, D]) });
   await openTabs([...IDS, D]);
-  fireEvent.click(document.querySelector(`[data-session-id="${B}"] .sess-menu`) as HTMLElement);
+  // Fork is offered for a chat the app runs.
+  act(() => socket.receive(vaultSessions(1, [B])));
+  const menu = document.querySelector(`[data-session-id="${B}"] .sess-menu`) as HTMLElement;
+  fireEvent.click(menu);
   fireEvent.click(await screen.findByRole("menuitem", { name: "Fork" }));
+  // The menu gives the focus back a moment after it closes, and that would close the next one.
+  await waitFor(() => expect(document.activeElement).toBe(menu));
   fireEvent.change(screen.getByRole("textbox", { name: "Message" }), {
     target: { value: "not sent yet" },
   });

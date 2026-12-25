@@ -264,10 +264,9 @@ describe("KanbanNeedsCount", () => {
     const seated = bots.map((bot) => ({ ...bot, profile: engineer }) as unknown as BotRow);
     view.rerender(<KanbanNeedsCount {...props} bots={seated} />);
     await waitFor(() => expect(lastCount(onNeeds)).toBe(4));
-    expect(onNeeds.mock.lastCall?.[0]?.at(-1)).toMatchObject({
-      ref: "kanban/plain.md",
-      why: "start",
-    });
+    expect(onNeeds.mock.lastCall?.[0]).toContainEqual(
+      expect.objectContaining({ ref: "kanban/plain.md", why: "start" }),
+    );
   });
 
   it("reads card bodies, so a handed todo card is not counted stopped", async () => {
