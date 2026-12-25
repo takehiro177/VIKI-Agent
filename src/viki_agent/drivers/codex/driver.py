@@ -43,6 +43,7 @@ from viki_agent.events import (
     Event,
     ModelOption,
     PermissionRequested,
+    RateLimit,
     RequestAnswered,
     RequestCancelled,
     SessionStarted,
@@ -74,6 +75,9 @@ _TOOL_TYPES = {
     "collabAgentToolCall": "Task",
 }
 _COMMAND_APPROVAL = "item/commandExecution/requestApproval"
+_USAGE_LIMIT = "usageLimitExceeded"
+_WINDOW_KINDS = {300: "five_hour", 10080: "seven_day"}  # by length in minutes
+_MAX_RESET_S = 253402300799  # the last second of year 9999
 APPROVAL_TIMEOUT_S = 240
 _MAX_COMMAND_APPROVALS = 8
 _MAX_COMMAND_CHARS = 8192
@@ -147,7 +151,23 @@ def _turn_error(turn: Object) -> Error:
         "sandboxError": "Codex could not complete the operation within this chat's permissions.",
         "modelNotFound": "This model is unavailable in Codex. Choose a different model.",
     }.get(error, "The Codex turn failed.")
-    return Error(code="bad_request", message=message, recoverable=False)
+    code = "usage_limit" if error == _USAGE_LIMIT else "bad_request"
+    return Error(code=code, message=message, recoverable=False)
+
+
+def _spent_limit(data: Object, known: RateLimit | None) -> RateLimit | None:
+    """The spent window that resets last, of `known` and those in one rate limit update."""
+    limits = _object(data.get("rateLimits"))
+    for name in ("primary", "secondary"):
+        window = _object(limits.get(name))
+        if _count(window.get("usedPercent")) < 100:
+            continue
+        reset = window.get("resetsAt")
+        resets_at = reset if type(reset) is int and 0 < reset <= _MAX_RESET_S else 0
+        if known is None or resets_at > known.resets_at:
+            kind = _WINDOW_KINDS.get(_count(window.get("windowDurationMins")), "")
+            known = RateLimit(status="rejected", kind=kind, resets_at=resets_at)
+    return known
 
 
 def _summary(item: Object) -> str:
@@ -368,6 +388,7 @@ class _Turn:
     finalized: set[str] = field(default_factory=set)
     usage: Usage = field(default_factory=Usage)
     context_percent: int | None = None
+    spent: RateLimit | None = None
     stopping: bool = False
     steering: bool = False
     completion: Object | None = None
@@ -1192,7 +1213,14 @@ class CodexDriver:
 
     def _notification(self, method: str, data: Object) -> None:
         turn = self._turn
-        if self._closing or not self._thread_id or data.get("threadId") != self._thread_id:
+        if self._closing or not self._thread_id:
+            return
+        if method == "account/rateLimits/updated":
+            # It names no thread: this process serves one chat, so the account is this chat's.
+            if turn is not None:
+                turn.spent = _spent_limit(data, turn.spent)
+            return
+        if data.get("threadId") != self._thread_id:
             return
         if method == "serverRequest/resolved":
             request_id = data.get("requestId")
@@ -1207,7 +1235,7 @@ class CodexDriver:
         if method in ("turn/started", "turn/completed"):
             observed = _object(data.get("turn"))
             turn_id = _identifier(observed.get("id"))
-            if not turn_id or turn_id == self._last_turn_id or (turn.id and turn_id != turn_id):
+            if not turn_id or turn_id == self._last_turn_id or (turn.id and turn_id != turn.id):
                 return
             turn.id = turn_id
             turn.registered.set()
@@ -1221,9 +1249,12 @@ class CodexDriver:
                     for item in items:
                         self._item(turn, _object(item), completed=True)
                 status = _turn_status(observed.get("status"))
+                error = _turn_error(observed) if status == "error" else None
+                if error is not None and error.code == "usage_limit":
+                    self._emit(turn.spent or RateLimit(status="rejected"))
                 self._finish(turn, status, _count(observed.get("durationMs")))
-                if status == "error":
-                    self._emit(_turn_error(observed))
+                if error is not None:
+                    self._emit(error)
             return
         if not turn.id or data.get("turnId") != turn.id:
             return

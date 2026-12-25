@@ -27,6 +27,9 @@ ErrorCode = Literal[
     "cli_missing",
     "not_logged_in",
     "billing",
+    # The plan's usage is spent, so the turn ended and nothing runs until the reset. The rate_limit
+    # event just before that end names the reset when the agent tells it.
+    "usage_limit",
     # The process ended on its own: a nonzero exit, or an exit the app did not ask for, whose
     # stderr matched nothing more specific. Never a stop-kill and never a failed send (below).
     "crashed",

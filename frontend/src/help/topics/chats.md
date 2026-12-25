@@ -20,6 +20,8 @@ VIKI Agent runs up to 30 sessions at once by default, including chats from eithe
 
 Select a conversation in the sidebar to resume it with its agent and history. To use the other agent for a follow-up, open the agent menu and choose **Continue with Codex** or **Continue with Claude Code**. Your draft stays as you typed it. On your next **Send**, VIKI shares up to six recent exchanges with the selected agent in the same tab, including failed and stopped replies, labelled as such. Each message is limited to 1,600 characters. VIKI leaves out attached vault excerpts and the automatic spoken-answer request on voice messages. It drops the oldest exchanges first if space runs short. Use plain text for the first message. Choose **New chat** to start without earlier messages.
 
+When an agent stops at its usage limit, a card in the chat says when usage resets. Its **Continue with Codex** or **Continue with Claude Code** button switches the chat to the other agent and, if the message box is empty, adds a short request to continue. Nothing is sent until you press **Send**, and VIKI Agent does not continue on its own when usage resets.
+
 Choose the new agent's model and effort before sending the follow-up. A continuation keeps the same trusted folders and permission mode. If a folder has changed, VIKI checks the new selection before sending.
 
 The sidebar uses the thread name or preview from Codex. If neither is available, VIKI can show the last title it received or the start of your first message. You can still open a conversation listed as **Codex chat**.

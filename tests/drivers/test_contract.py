@@ -281,7 +281,9 @@ async def test_a_usage_limit_is_told_apart_with_its_reset_time(agent: Agent) -> 
         await run.send("Sum it up")
         assert (await run.until(TurnDone)).status == "error"
     limits = [(limit.status, limit.resets_at) for limit in run.of(RateLimit)]
-    assert limits == ([] if "usage limit" in agent.gaps else [("rejected", RESETS_AT)])
+    assert limits == [("rejected", RESETS_AT)]
+    # An agent that sends an error for the limit names the limit, not a sign-in or a bad request.
+    assert all(error.code == "usage_limit" for error in run.of(Error))
 
 
 async def test_a_crash_ends_the_turn_and_the_chat(agent: Agent) -> None:
