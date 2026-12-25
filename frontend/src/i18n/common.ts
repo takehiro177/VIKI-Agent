@@ -34,7 +34,8 @@ export const catalog = defineCatalog({
     "common.state.saved": "Saved",
 
     "common.chip.not_found": "Not found",
-    "common.workspace.restart_required": "Switching vaults…",
+    "common.workspace.restart_required":
+      "Selection saved. The change takes effect when VIKI Agent restarts.",
 
     "common.confirm.irreversible": "This can't be undone.",
 

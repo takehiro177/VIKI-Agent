@@ -3,11 +3,12 @@ routine store with a stand-in runner and scheduler."""
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
 import threading
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -16,6 +17,18 @@ from typing import Any, Literal, NoReturn, cast
 import pytest
 
 from tests.automation.test_routines import PROFILE_ID, WORKSPACE_ID, _document_raw
+from tests.automation.test_tasks import (
+    HANG_GUARD_S,
+    Stack,
+    _enabled,
+    _ended,
+    _made,
+    _ordinary,
+    _raw,
+    _run_decision,
+)
+from tests.automation.test_tasks import stack as stack_fixture
+from tests.profiles.test_profile_launch_api import WRITE
 from viki_agent import protection
 from viki_agent.automation import kanban, seat_host
 from viki_agent.automation.routines import CARD_REF_CAP, RoutineError, RoutineService, stamp
@@ -24,11 +37,13 @@ from viki_agent.automation.seat_host import MAX_SESSIONS, MAX_WINDOWS, SeatHost
 from viki_agent.automation.tasks import VIKI_SHARE, Attempt, TaskRunner, TaskStore, Waiting
 from viki_agent.decision_loop import contracts, seats
 from viki_agent.decision_loop.contracts import DecisionLoopError, SeatWaiting
+from viki_agent.decision_loop.missions import MissionService
 from viki_agent.profiles.service import ProfileService
 from viki_agent.session import SessionManager
 from viki_agent.state import AppState, Prefs
 from viki_agent.storage import StateError
 
+stack = stack_fixture
 NOW = datetime(2026, 9, 27, 9, 0, tzinfo=UTC)
 DAY = NOW.astimezone().date().isoformat()  # the local day NOW falls on
 SCOPE = "ab" * 32
@@ -52,6 +67,8 @@ class _Runner:
     def __init__(self, store: TaskStore, routines: RoutineService) -> None:
         self.store = store
         self.routines = routines
+        self._admission_lock = asyncio.Lock()
+        self._attempts: dict[asyncio.Task[None], Attempt] = {}
         self.cards: tuple[Waiting, ...] = ()
         self.claims: list[dict[str, Any]] = []
         self.refusal: BaseException | None = None
@@ -66,6 +83,9 @@ class _Runner:
 
     def waiting(self) -> tuple[Waiting, ...]:
         return self.cards
+
+    def request_stop(self, attempt_ids: Iterable[str]) -> int:
+        return 0  # the stand-in's open sessions have already started
 
 
 class _Scheduler:
@@ -798,6 +818,169 @@ def _sessions(rig: Rig, routine: str, *, open_run: bool = True) -> _Session:
     claim = rig.attempt(routine, 0, end=None if open_run else 1)
     session = rig.manager.sessions[claim.session_id] = _Session()
     return session
+
+
+@pytest.mark.parametrize("all_seats", [False, True])
+@pytest.mark.parametrize("stage", ["prepare", "open"])
+async def test_stop_prevents_a_starting_seat_from_sending(
+    stack: Stack, all_seats: bool, stage: str
+) -> None:
+    runner, routine_id = _made(stack)
+    _ordinary(stack.rig)
+    _enabled(runner, routine_id)
+    entered, release = asyncio.Event(), asyncio.Event()
+
+    async def hold() -> None:
+        entered.set()
+        await release.wait()
+
+    async def held_prepare(profile_id: str, raw: dict[str, Any]) -> dict[str, Any]:
+        await hold()
+        return await stack.prepare(profile_id, raw)
+
+    if stage == "prepare":
+        runner.prepare = held_prepare
+    else:
+        stack.before_open = hold
+    (attempt,) = await _run_decision(runner, routine_id)
+    host = SeatHost(runner, cast(Scheduler, _Scheduler()), stack.manager)
+    try:
+        await asyncio.wait_for(entered.wait(), HANG_GUARD_S)
+        stopped = await host.stop_all() if all_seats else await host.stop(routine_id)
+        repeated = await host.stop_all()
+    finally:
+        release.set()
+    row = await _ended(runner, attempt)
+    assert stack.texts == []
+    assert stopped == 1 and repeated == 0
+    assert (row["outcome"], row["reason"]) == ("cancelled", "stopped")
+    assert row["dispatched_at"] is None
+    assert host.team(DAY, None).today == 0
+    assert stack.manager.get(attempt.session_id) is None
+
+
+async def test_stop_all_holds_a_starting_seat_while_it_looks_up_busy_chats(
+    stack: Stack, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runner, routine_id = _made(stack)
+    _ordinary(stack.rig)
+    _enabled(runner, routine_id)
+    host = SeatHost(runner, cast(Scheduler, _Scheduler()), stack.manager)
+    opening, release = asyncio.Event(), asyncio.Event()
+    reading, finish_read = asyncio.Event(), threading.Event()
+    loop = asyncio.get_running_loop()
+    read = host._open_sessions
+
+    async def hold_open() -> None:
+        opening.set()
+        await release.wait()
+
+    def held_read(routine_id: str | None) -> list[tuple[str, str]]:
+        loop.call_soon_threadsafe(reading.set)
+        assert finish_read.wait(HANG_GUARD_S)
+        return read(routine_id)
+
+    monkeypatch.setattr(host, "_open_sessions", held_read)
+    stack.before_open = hold_open
+    (attempt,) = await _run_decision(runner, routine_id)
+    await asyncio.wait_for(opening.wait(), HANG_GUARD_S)
+    stop = asyncio.create_task(host.stop_all())
+    try:
+        await asyncio.wait_for(reading.wait(), HANG_GUARD_S)
+        release.set()
+        row = await asyncio.wait_for(_ended(runner, attempt), HANG_GUARD_S)
+    finally:
+        finish_read.set()
+    assert await stop == 1
+    assert stack.texts == []
+    assert (row["outcome"], row["reason"]) == ("cancelled", "stopped")
+
+
+@pytest.mark.parametrize("all_seats", [False, True])
+async def test_stop_joins_a_claim_committed_before_registration(
+    stack: Stack, monkeypatch: pytest.MonkeyPatch, all_seats: bool
+) -> None:
+    runner, routine_id = _made(stack)
+    _ordinary(stack.rig)
+    _enabled(runner, routine_id)
+    host = SeatHost(runner, cast(Scheduler, _Scheduler()), stack.manager)
+    committed, reading = asyncio.Event(), asyncio.Event()
+    finish_claim, finish_read = threading.Event(), threading.Event()
+    loop = asyncio.get_running_loop()
+    claim, read = runner.store.claim_decision, host._open_sessions
+
+    def held_claim(*args: Any, **kwargs: Any) -> tuple[Attempt, ...]:
+        result = claim(*args, **kwargs)
+        loop.call_soon_threadsafe(committed.set)
+        assert finish_claim.wait(HANG_GUARD_S)
+        return result
+
+    def held_read(routine_id: str | None) -> list[tuple[str, str]]:
+        loop.call_soon_threadsafe(reading.set)
+        assert finish_read.wait(HANG_GUARD_S)
+        return read(routine_id)
+
+    monkeypatch.setattr(runner.store, "claim_decision", held_claim)
+    monkeypatch.setattr(host, "_open_sessions", held_read)
+    claiming = asyncio.create_task(_run_decision(runner, routine_id))
+    try:
+        await asyncio.wait_for(committed.wait(), HANG_GUARD_S)
+        assert len(read(routine_id)) == 1 and not runner._attempts
+        stopping = asyncio.create_task(
+            host.stop_all() if all_seats else host.stop(routine_id), eager_start=True
+        )
+        assert not stopping.done()
+        finish_claim.set()
+        (attempt,) = await asyncio.wait_for(claiming, HANG_GUARD_S)
+        await asyncio.wait_for(reading.wait(), HANG_GUARD_S)
+        row = await asyncio.wait_for(_ended(runner, attempt), HANG_GUARD_S)
+    finally:
+        finish_claim.set()
+        finish_read.set()
+    assert await stopping == 1
+    assert stack.texts == []
+    assert (row["outcome"], row["reason"]) == ("cancelled", "stopped")
+
+
+async def test_stop_all_marks_starting_seats_before_waiting_for_missions(
+    stack: Stack, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _ordinary(stack.rig)
+    runner: TaskRunner = stack.app.state.routine_tasks
+    runner.attended = lambda: True
+    routine_id = runner.routines.create(_ident(), _raw(stack))[0]["routine_id"]
+    _enabled(runner, routine_id)
+    opening, reading = asyncio.Event(), asyncio.Event()
+    release, finish_read = asyncio.Event(), threading.Event()
+    loop = asyncio.get_running_loop()
+    read = MissionService.running
+
+    def held_read(self: MissionService, *args: Any, **kwargs: Any) -> Any:
+        loop.call_soon_threadsafe(reading.set)
+        assert finish_read.wait(HANG_GUARD_S)
+        return read(self, *args, **kwargs)
+
+    async def hold_open() -> None:
+        opening.set()
+        await release.wait()
+
+    stack.before_open = hold_open
+    (attempt,) = await _run_decision(runner, routine_id)
+    try:
+        await asyncio.wait_for(opening.wait(), HANG_GUARD_S)
+        monkeypatch.setattr(MissionService, "running", held_read)
+        stop = asyncio.create_task(
+            stack.client.post("/api/v2/decision/missions/stop", headers=WRITE)
+        )
+        await asyncio.wait_for(reading.wait(), HANG_GUARD_S)
+        release.set()
+        row = await asyncio.wait_for(_ended(runner, attempt), HANG_GUARD_S)
+    finally:
+        release.set()
+        finish_read.set()
+    assert (await stop).status_code == 200
+    assert stack.texts == []
+    assert (row["outcome"], row["reason"]) == ("cancelled", "stopped")
 
 
 async def test_stop_interrupts_the_open_decision_run(

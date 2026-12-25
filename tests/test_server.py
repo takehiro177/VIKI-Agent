@@ -31,6 +31,7 @@ from starlette.websockets import WebSocketDisconnect
 
 from viki_agent import __main__ as launcher
 from viki_agent import rails, server, storage
+from viki_agent.app.cli_updates import CliUpdates
 from viki_agent.app.diagnostics import ProviderChecks, Readiness
 from viki_agent.app.settings import SettingsService
 from viki_agent.catalog import QUERY_MAX_CHARS, Catalog, HistoryPage
@@ -866,8 +867,7 @@ def test_writer_closes_the_socket_on_an_unsendable_envelope(tmp_path: Path) -> N
 
 
 def test_auth_timeout_defaults_to_five_seconds() -> None:
-    """AGENTS.md's 5 s auth default (hard rule 7) is pinned here: AUTH_TIMEOUT_S=60 would still
-    pass check.py without this."""
+    """Keep the first message deadline within the five seconds allowed by hard rule 7."""
     assert server.AUTH_TIMEOUT_S == 5.0
 
 
@@ -1580,6 +1580,12 @@ def _p1_app(
             denied_roots=launcher._denied_roots(config, spaces, spaces.resolve_active()),
         ),
         owner=owner,
+        cli_updates=CliUpdates(
+            readiness=readiness,
+            chat_cli=None,
+            version=lambda _argv: pytest.fail("no route in this test may probe a CLI"),
+            spawn=lambda *_args, **_options: pytest.fail("no test here may start an updater"),
+        ),
     )
 
 

@@ -8,6 +8,7 @@ description: Open or create today's daily note and deliver the morning brief —
 1. Open or create `60-calendar/YYYY/YYYY-MM-DD.md` from `_templates/daily.md`.
 2. Build the **Brief** section:
    - **Tasks:** scan `10-projects/*/tasks.md` for unchecked items; list due/overdue (📅 ≤ today) first, then up to 5 next actions across active projects.
+   - **Decisions:** `proposed` notes in `decisions/` that wait for an answer, then `accepted` ones whose `revisit:` date has come, one line each. No line when there are none.
    - **Loose ends:** skim yesterday's daily note Log for unfinished threads.
    - **Inbox pressure:** count of items in `00-inbox/` and age of the oldest (nudge toward /inbox if >3 items or >3 days).
    - **One resurfaced note:** pick one older note from `30-knowledge/` that connects to something currently active (use the MOCs; explain the connection in one line). Rotate — grep `system/log.md` to avoid repeating recent picks.

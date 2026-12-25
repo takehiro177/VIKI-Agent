@@ -7,7 +7,7 @@
 
 /** Settings > Diagnostics > About, first line: what the product is. */
 export const PRODUCT_LINE =
-  "VIKI Agent runs Claude Code or Codex in a local window for your notes and code. Replies come from the model you select and can be wrong.";
+  "VIKI Agent is the Decision Engine for an autonomous software factory, using Claude Code or Codex. Replies come from the model you select and can be wrong.";
 
 /** Settings > Diagnostics > About, second line: who makes it. */
 export const NOT_AFFILIATED = "VIKI Agent is independent of Anthropic and OpenAI.";
@@ -37,6 +37,10 @@ export const DATA_FLOWS: readonly DataFlow[] = [
     fact: "The installed app asks GitHub whether a newer VIKI Agent release exists, a minute after it starts and every 6 hours while Check for updates automatically is on, and when you choose Check now. GitHub counts each check as a download of the release's update file. Download opens the release page in your web browser; the app downloads and installs nothing itself.",
   },
   {
+    label: "Agent updates",
+    fact: "When you open Settings > Providers while Check for updates automatically is on, VIKI Agent asks the npm registry for the newest Claude Code and Codex releases, at most once an hour. Update all runs each CLI's own updater, which contacts its vendor or your package registry.",
+  },
+  {
     label: "Speech",
     fact: "Dictation, read aloud with system voices, and your own Voicebox app run on this computer. Installing dictation in Settings downloads pinned files from Hugging Face. The browser's online voices are not used.",
   },
@@ -54,7 +58,7 @@ export const DATA_FLOWS: readonly DataFlow[] = [
   },
   {
     label: "Projects",
-    fact: "Push sends a reviewed commit to the folder's own Git remote when you select it. Checks and previews run the commands you type.",
+    fact: "Push sends the reviewed commit to the project's Git remote. VIKI Agent uses the GitHub CLI (gh), signed in as you, to read issues, pull requests, comments and checks. You can create a draft pull request, mark it ready or merge it. With “Bots work on their own” enabled, VIKI Agent can automatically push a Bot's branch and open a draft pull request after the Checker approves the card. Programs you run in checks, previews and terminals can access the network.",
   },
   {
     label: "Links",

@@ -433,7 +433,7 @@ class ReplyStream:
                     raise ConnectionError("invalid_response")
                 call["id"] = item["id"]
             function = item.get("function") or {}
-            if function.get("name"):
+            if function.get("name") and not call["name"]:
                 call["name"].append(function["name"])
             if function.get("arguments"):
                 call["arguments"].append(function["arguments"])

@@ -52,7 +52,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { BotRow, BotsApi } from "../../clients/messaging/botsApi";
 import { folderListing } from "../../state/folderListing";
 import { metadataRef, type VaultApi, type VaultMetadataItem } from "../../state/vaultApi";
-import { type CardRead, cardWaits, readCard } from "./kanbanBody";
+import { type CardRead, cardsByName, cardWaits, nameOf, readCard } from "./kanbanBody";
 import {
   KANBAN_BATCH,
   type KanbanLane,
@@ -123,19 +123,15 @@ function hasRetryCard(lanes: readonly KanbanLane[]): boolean {
   );
 }
 
-/** A card's name: its file name without the folder and `.md`. */
-function nameOf(ref: string): string {
-  return ref.slice(ref.lastIndexOf("/") + 1).replace(/\.md$/, "");
-}
-
 /** The archived card refs of one entries response, by name; empty when the listing is unusable. */
 function archivedByName(raw: Record<string, unknown>): Map<string, string> {
   const names = new Map<string, string>();
   try {
-    for (const { ref } of folderListing(raw, ARCHIVE_FOLDER, true).entries) {
-      if (typeof ref === "string" && metadataRef(ref) && ref.endsWith(".md")) {
-        names.set(nameOf(ref), ref);
-      }
+    const rows = folderListing(raw, ARCHIVE_FOLDER, true).entries.flatMap(({ ref }) =>
+      metadataRef(ref) ? [{ ref }] : [],
+    );
+    for (const [name, row] of cardsByName(rows)) {
+      if (row) names.set(name, row.ref);
     }
   } catch {
     // an unusable archive listing leaves no archived names
@@ -370,6 +366,9 @@ export function useKanbanRead({
       }
       waitingSince = nextWaitingSince;
 
+      // Never carry a completed wait across a rename or a change of preferred file.
+      // A failed read may keep the old status only for the same archived ref.
+      archive = new Map([...archive].filter(([name, card]) => archiveNames.get(name) === card.ref));
       const note = api.note;
       const willRead = note !== undefined && toRead.length > 0;
       hasLanes = true;

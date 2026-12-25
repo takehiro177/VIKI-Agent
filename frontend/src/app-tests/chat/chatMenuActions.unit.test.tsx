@@ -306,96 +306,66 @@ test("the tools panel has a heading and a Close button that returns to its heade
   expect(document.activeElement).toBe(opener);
 });
 
-test("cancelling a fork moves its words to the empty source box", async () => {
-  const { container, rowAction } = await openChat();
-  await rowAction("Fork");
-  expect(document.activeElement).toBe(box());
-  fireEvent.change(box(), { target: { value: "for the fork" } });
+const chips = () => [...document.querySelectorAll(".attachment-item-name")];
 
-  await press("Cancel");
-  expect(container.querySelector(".fork-note")).toBeNull();
-  await waitFor(() => expect(box().value).toBe("for the fork"));
-  expect(document.activeElement).toBe(box());
-});
-
-test("cancelling a fork appends its words after the source box's own", async () => {
-  const { container, rowAction } = await openChat();
-  fireEvent.change(box(), { target: { value: "for the source" } });
-  await rowAction("Fork");
-  expect(box().value).toBe("");
-  fireEvent.change(box(), { target: { value: "for the fork" } });
-
-  await press("Cancel");
-  expect(container.querySelector(".fork-note")).toBeNull();
-  await waitFor(() => expect(box().value).toBe("for the source\n\nfor the fork"));
-});
-
-function picture(n: number): Attachment {
-  return {
-    asset_id: `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`,
+test("a cancelled fork keeps its words, image and excerpt for the next Fork", async () => {
+  const picture: Attachment = {
+    asset_id: "00000000-0000-4000-8000-000000000001",
     media_type: "image/png",
     byte_size: 10,
     width: 1,
     height: 1,
-    name: `p${n}.png`,
+    name: "p1.png",
     modified_at: null,
     source: "picker",
   };
-}
-
-/** Drafts whose attachments are already stored: `source` in the chat's box, `fork` in any new one. */
-function withPictures(source: Attachment[], fork: Attachment[]): FakeDurable {
+  // The image is already stored for the fork's editor, the only one that is not a listed chat.
   const durable = fakeDurable();
   const read = durable.getDraft;
   durable.getDraft = async (key) => ({
     ...(await read(key)),
-    attachments: key === CHAT ? source : key === "s2" ? [] : fork,
+    attachments: key === CHAT || key === "s2" ? [] : [picture],
   });
-  return durable;
-}
-
-const chips = () => [...document.querySelectorAll(".attachment-item-name")];
-
-test("cancelling a fork moves its images after the source box's own", async () => {
-  const { container, rowAction } = await openChat({
-    durable: withPictures([picture(1)], [picture(2)]),
+  const shell = fakeShellApi({
+    settings: settingsFixture({ "onboarding.completed": true }),
+    workspaces: { ...listingFixture([workspaceFixture()]), active_id: W, chat_only: false },
   });
+  const { container, rowAction, choose } = await openChat({
+    durable,
+    props: {
+      shell,
+      vaultApi: {} as VaultApi,
+      excerpts: { excerpt: () => new Promise(() => {}) },
+    },
+  });
+  fireEvent.change(box(), { target: { value: "for the source" } });
   await rowAction("Fork");
+  expect(document.activeElement).toBe(box());
+  fireEvent.change(box(), { target: { value: "for the fork" } });
   await waitFor(() => expect(chips()).toHaveLength(1));
+  await press("Vault");
+  await press("Attach test excerpt");
+  await press("Chat");
 
   await press("Cancel");
   expect(container.querySelector(".fork-note")).toBeNull();
-  await waitFor(() => expect(chips()).toHaveLength(2));
-});
-
-test("a fork whose images would not fit the source box stays armed", async () => {
-  const ten = Array.from({ length: 10 }, (_, n) => picture(n + 1));
-  const { container, rowAction } = await openChat({
-    durable: withPictures(ten, [picture(11)]),
-  });
-  await rowAction("Fork");
-  await waitFor(() => expect(chips()).toHaveLength(1));
-
-  await press("Cancel");
-  expect(container.querySelector(".fork-note")).not.toBeNull();
-  expect(chips()).toHaveLength(1);
-  expect(screen.getByText(/The fork stays armed/)).toBeTruthy();
-});
-
-test("a fork stays armed while the source draft cannot be read", async () => {
-  const durable = fakeDurable();
-  const read = durable.getDraft;
-  durable.getDraft = async (key) => {
-    if (key === CHAT) throw new Error("offline");
-    return read(key);
+  expect(document.activeElement).toBe(box());
+  const expectSourceBox = () => {
+    expect(box().value).toBe("for the source");
+    expect(chips()).toHaveLength(0);
+    expect(screen.queryByLabelText("Excerpts to send")).toBeNull();
   };
-  const { container, rowAction } = await openChat({ durable });
-  await rowAction("Fork");
-  fireEvent.change(box(), { target: { value: "for the fork" } });
+  expectSourceBox();
+  // Opening the chat again must not bring back the fork that was just cancelled.
+  await choose("s2");
+  await choose(CHAT);
+  expect(container.querySelector(".fork-note")).toBeNull();
+  expectSourceBox();
 
-  await press("Cancel");
-  expect(container.querySelector(".fork-note")).not.toBeNull();
+  await rowAction("Fork");
   expect(box().value).toBe("for the fork");
+  expect(chips()).toHaveLength(1);
+  expect(screen.getByLabelText("Excerpts to send").textContent).not.toBe("");
 });
 
 test("a fork being sent cannot be cancelled, and can be again when the send fails", async () => {
@@ -424,53 +394,6 @@ test("a fork being sent cannot be cancelled, and can be again when the send fail
   await waitFor(() => expect(cancel.disabled).toBe(false));
   await press("Cancel");
   expect(container.querySelector(".fork-note")).toBeNull();
-  await waitFor(() => expect(box().value).toBe("for the fork"));
-});
-
-test("an excerpt added while Cancel waits for the source draft moves with the words", async () => {
-  const shell = fakeShellApi({
-    settings: settingsFixture({ "onboarding.completed": true }),
-    workspaces: { ...listingFixture([workspaceFixture()]), active_id: W, chat_only: false },
-  });
-  const { container, rowAction } = await openChat({
-    props: {
-      shell,
-      vaultApi: {} as VaultApi,
-      excerpts: { excerpt: () => new Promise(() => {}) },
-    },
-  });
-  await rowAction("Fork");
-  fireEvent.change(box(), { target: { value: "for the fork" } });
-
-  // No await between these: all of them land before the source draft's load resolves.
-  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
-  fireEvent.click(screen.getByRole("button", { name: "Vault" }));
-  fireEvent.click(screen.getByRole("button", { name: "Attach test excerpt" }));
-  await act(async () => {});
-  await press("Chat");
-
-  expect(container.querySelector(".fork-note")).toBeNull();
-  await waitFor(() => expect(box().value).toBe("for the fork"));
-  expect(screen.getByLabelText("Excerpts to send").textContent).toContain("example.md");
-});
-
-test("Enter pressed while Cancel waits for the source draft sends the fork once", async () => {
-  const { container, socket, rowAction, durable } = await openChat();
-  await rowAction("Fork");
-  fireEvent.change(box(), { target: { value: "for the fork" } });
-
-  // No await between these: the send begins before the source draft's load resolves.
-  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
-  fireEvent.keyDown(box(), { key: "Enter" });
-  expect(container.querySelector(".fork-note")).not.toBeNull();
-
-  await waitFor(() => expect(durable.submissions).toHaveLength(1));
-  await act(async () => {});
-  expect(socket.sent.filter((frame) => frame.type === "session.fork")).toHaveLength(1);
-  expect(durable.submissions).toHaveLength(1);
-  await act(async () =>
-    fireEvent.click(document.querySelector(`[data-session-id="${CHAT}"]`) as Element),
-  );
   expect(box().value).toBe("");
 });
 

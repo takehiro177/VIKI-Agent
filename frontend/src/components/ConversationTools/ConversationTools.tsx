@@ -22,10 +22,17 @@ export interface ArchiveToolsProps {
   readonly recordMissing?: boolean;
 }
 
+function savedTime(value: string): string {
+  const date = new Date(value);
+  return Number.isNaN(date.getTime())
+    ? value.replace("T", " ").slice(0, 19)
+    : date.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+}
+
 /** One export or import at a time, with what to say about it. Leaving aborts it. */
 function useArchiveActions() {
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
   const operation = useRef<AbortController | null>(null);
   useEffect(() => () => operation.current?.abort(), []);
@@ -34,12 +41,17 @@ function useArchiveActions() {
     const controller = new AbortController();
     operation.current = controller;
     setBusy(true);
-    setError(false);
+    setError(null);
     setNote(null);
     try {
       await action(controller.signal);
-    } catch {
-      if (!controller.signal.aborted) setError(true);
+    } catch (cause) {
+      if (!controller.signal.aborted)
+        setError(
+          cause instanceof Error && cause.message === "capacity"
+            ? "The saved-copy store is full (at most 64 copies or 64 MiB). Remove a saved copy, then try again."
+            : "Could not process the file. Check it and try again. Limit: 8 MiB.",
+        );
     } finally {
       if (operation.current === controller) {
         operation.current = null;
@@ -125,9 +137,7 @@ function ArchiveStatus({
         </p>
       ) : null}
       {busy ? <p role="status">Processing…</p> : null}
-      {error ? (
-        <p role="alert">Could not process the file. Check it and try again. Limit: 8 MiB.</p>
-      ) : null}
+      {error ? <p role="alert">{error}</p> : null}
       {note ? <p role="status">{note}</p> : null}
     </>
   );
@@ -261,8 +271,7 @@ export function ArchiveTools({
                     void run(async (signal) => onImport(await api.get(row.archive_id, signal)))
                   }
                 >
-                  {row.created_at.replace("T", " ").slice(0, 19)} ·{" "}
-                  {Math.ceil(row.byte_size / 1024)} KiB
+                  {savedTime(row.created_at)} · {Math.ceil(row.byte_size / 1024)} KiB
                 </button>
                 <button
                   type="button"

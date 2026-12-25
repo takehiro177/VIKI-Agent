@@ -50,7 +50,7 @@ describe("skillHandoff", () => {
         "Apply an approved skill proposal through your /retro flow. I approved it in VIKI Agent's Approvals.\n" +
         "Target: .claude/skills/test-skill/SKILL.md, a new skill. Its sha256 should start with abcdef123456 afterwards.\n" +
         "Evidence: You asked for it; chats 550e8400-e29b-41d4-a716-446655440001.\n" +
-        "Record it as approved in today's retro report, write the file with exactly the content below, and commit it on its own (viki(retro): …).\n" +
+        "Record it as approved in today's retro report, write the file with exactly the content below, ending with one line break, and commit it on its own (viki(retro): …).\n" +
         "\n" +
         "```SKILL.md\n" +
         "---\nname: test-skill\ndescription: A test skill\n---\n\nBody text.\n" +
@@ -76,7 +76,7 @@ describe("skillHandoff", () => {
         "Apply an approved skill proposal through your /retro flow. I approved it in VIKI Agent's Approvals.\n" +
         "Target: .claude/skills/test-skill/SKILL.md, replacing the version whose sha256 starts with 000000000000. Its sha256 should start with 123456789abc afterwards.\n" +
         "Evidence: You asked for it; chats 550e8400-e29b-41d4-a716-446655440001.\n" +
-        "Record it as approved in today's retro report, write the file with exactly the content below, and commit it on its own (viki(retro): …).\n" +
+        "Record it as approved in today's retro report, write the file with exactly the content below, ending with one line break, and commit it on its own (viki(retro): …).\n" +
         "\n" +
         "```SKILL.md\n" +
         "---\nname: test-skill\n---\nUpdated text.\n" +
@@ -99,7 +99,7 @@ describe("skillHandoff", () => {
       const text = applyHandoffText(detail);
 
       const expected =
-        "Create .claude/skills/test-skill/SKILL.md in this vault with exactly the content below. Its sha256 should start with abcdef123456 afterwards. Change nothing else.\n" +
+        "Create .claude/skills/test-skill/SKILL.md in this vault with exactly the content below, ending with one line break. Its sha256 should start with abcdef123456 afterwards. Change nothing else.\n" +
         "I approved this skill proposal in VIKI Agent's Approvals. Evidence: You asked for it; chats 550e8400-e29b-41d4-a716-446655440001.\n" +
         "\n" +
         "```SKILL.md\n" +
@@ -123,7 +123,7 @@ describe("skillHandoff", () => {
       const text = applyHandoffText(detail);
 
       const expected =
-        "Create .claude/skills/test-skill/SKILL.md in this vault with exactly the content below, replacing the version whose sha256 starts with 000000000000. Its sha256 should start with 123456789abc afterwards. Change nothing else.\n" +
+        "Create .claude/skills/test-skill/SKILL.md in this vault with exactly the content below, ending with one line break, replacing the version whose sha256 starts with 000000000000. Its sha256 should start with 123456789abc afterwards. Change nothing else.\n" +
         "I approved this skill proposal in VIKI Agent's Approvals. Evidence: You asked for it; chats 550e8400-e29b-41d4-a716-446655440001.\n" +
         "\n" +
         "```SKILL.md\n" +

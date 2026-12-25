@@ -1074,7 +1074,7 @@ describe("Bots API", () => {
       ).rejects.toMatchObject({ code: "invalid_response" });
     });
 
-    it.each(["main_chat", "card_held", "checked", "capped"])(
+    it.each(["main_chat", "card_held", "checked", "capped", "auto_unapproved"])(
       "keeps the fixed refusal %s",
       async (code) => {
         await expect(

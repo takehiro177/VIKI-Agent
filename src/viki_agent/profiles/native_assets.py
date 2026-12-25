@@ -432,21 +432,7 @@ class NativeAssetInspector:
         self._scan_agents(root, prefix, source_id, scope, observed, budget, assets)
         if budget.before_work():
             self._scan_skills(root, prefix, source_id, scope, observed, budget, assets)
-        try:
-            with _open_folder(root, ()):
-                pass
-        except (VaultError, OSError) as exc:
-            raise NativeAssetError("source_changed") from exc
-        if workspace is not None:
-            active = self._workspaces.resolve_active()
-            latest = self._workspaces.get(workspace.workspace_id)
-            if (
-                active.chat_only
-                or active.workspace.workspace_id != workspace.workspace_id
-                or latest != workspace
-                or self._workspaces.current_root(latest) != root
-            ):
-                raise NativeAssetError("source_changed")
+        self._confirm_source_unchanged(root, workspace)
         reasons = tuple(
             reason
             for reason in (
@@ -572,7 +558,11 @@ class NativeAssetInspector:
             if (
                 active.chat_only
                 or active.workspace.workspace_id != workspace.workspace_id
-                or latest != workspace
+                or latest.workspace_id != workspace.workspace_id
+                or latest.root != workspace.root
+                or latest.policy != workspace.policy
+                or latest.policy_revision != workspace.policy_revision
+                or latest.revision != workspace.revision
                 or self._workspaces.current_root(latest) != root
             ):
                 raise NativeAssetError("source_changed")

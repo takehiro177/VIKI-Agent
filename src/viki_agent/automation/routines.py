@@ -304,6 +304,21 @@ def seal(routine_id: str, revision: int, canonical: bytes) -> bytes:
     return sealed
 
 
+def frozen_revision(
+    connection: sqlite3.Connection, routine_id: str, revision: int
+) -> dict[str, Any]:
+    """Read the revision within the caller's transaction without changing its row factory."""
+    cursor = connection.cursor()
+    cursor.row_factory = sqlite3.Row
+    row = cursor.execute(
+        "SELECT * FROM routine_revisions WHERE routine_id=? AND revision=?",
+        (routine_id, revision),
+    ).fetchone()
+    if row is None:
+        raise RoutineError("not_found")
+    return decode_revision(dict(row))
+
+
 def decode_revision(row: dict[str, Any]) -> dict[str, Any]:
     try:
         if row["format"] != 1:
@@ -655,14 +670,7 @@ class RoutineService:
         routine_id = _uuid(routine_id)
         require_private_store(self.store)
         with self.store._connection() as connection:
-            connection.row_factory = sqlite3.Row
-            row = connection.execute(
-                "SELECT * FROM routine_revisions WHERE routine_id=? AND revision=?",
-                (routine_id, revision),
-            ).fetchone()
-        if row is None:
-            raise RoutineError("not_found")
-        return decode_revision(dict(row))
+            return frozen_revision(connection, routine_id, revision)
 
     def plan(self, routine_id: str) -> RoutinePlan:
         found = self._plans("r.routine_id=?", (_uuid(routine_id),))

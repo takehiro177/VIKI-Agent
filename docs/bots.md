@@ -61,20 +61,25 @@ Chief's profile and `/kanban` guide this choice. Chief writes the card in the va
 
 If you [share a vault through Git](using-the-app.md#share-a-vault-through-git), agree on
 one computer to run the cards. Each copy has its own run history. Include the note's path
-in the request so the specialist knows where to find the decision. See
+in the request so the specialist knows where to find the decision. With the `/kanban` skill from
+starter 30, a seat also looks in `decisions/` itself. See
 [What a Bot reads](#what-a-bot-reads).
 
 ### From a card to automatic work
 
-Kanban can start eligible cards in the active vault without a routine. Cards without a
-project tag start automatically by default. For the orders card, choose **Start** to try
-one fix with automatic work off. Turning on **Bots work on their own** in the trusted
-project's settings also lets VIKI Agent push a checked commit and open a draft pull
-request, even for a card you started yourself. On a public repository the change becomes
-public. See [Kanban](#kanban) for limits and holds.
+This section covers a routine that picks up a waiting card. A routine has its own permissions.
+Kanban can also [start work on a card](#kanban) without a routine. On a vault card, one
+without a project tag, choose **Start** yourself the first time, unless a routine you turned
+on or Decision picks it up first. A code card follows its project's switch.
+
+For the orders card, choose **Start** to try one fix with automatic work off. Turning on
+**Bots work on their own** in the trusted project's settings also lets VIKI Agent push a
+checked commit and open a draft pull request, even for a card you started yourself. On a
+public repository the change becomes public. See [Kanban](#kanban) for limits and holds.
 
 You can also schedule a routine to pick up waiting cards. For the backup tools request,
-Research follows these steps.
+Research follows these steps. In this example, VIKI can offer the run through **Ask first**.
+Choose **Start** in Decision to run it.
 
 ```text
 Your request in Chief's conversation
@@ -101,8 +106,13 @@ Set its seat to `research` and choose **Only when a card is waiting**. The table
 | Start path | What happens |
 |---|---|
 | **Test run** or **Run now** | You start an attempt; these controls do not check for a waiting card. |
-| Its **Daily** or **Weekly** schedule | The scheduler checks Kanban at that time and starts one run per waiting card, up to **Tasks at once per Bot**; it skips the time when none is waiting. This path is independent of Decision. |
-| **Decision › What VIKI may do › Start Bots' work** | With proactivity on, **Ask first** offers **Start** in the launcher; **Allowed** can start an eligible routine at the next check, between scheduled times. |
+| Its **Daily** or **Weekly** schedule | The scheduler checks Kanban at that time and starts one run per waiting card, up to **Tasks at once per Bot**. It skips the time when it can read the list and finds none. This path is independent of Decision. |
+| **Decision › What VIKI may do › Start Bots' work** | With proactivity on, **Ask first** offers **Start** in the launcher. **Allowed** can start an eligible routine for a waiting card at the next check, between scheduled times. |
+
+A new vault card needs no **Start** on Kanban first for the schedule or for Decision. A run
+from the schedule, from **Allowed**, or from the **Start** that **Ask first** offers counts as
+the card's first **Start**. **Test run** and **Run now** name no card and approve nothing. A
+project's **Bots work on their own** switch covers code cards, not seat routines.
 
 For the proactive path, the seat needs:
 
@@ -110,11 +120,11 @@ For the proactive path, the seat needs:
 - an **Ordinary** vault;
 - room within the run and daily limits.
 
-Plan-use holds, pauses and quiet-hour rules also apply. A card written during a routine run or a
-chat VIKI started gets a **Start** offer rather than an automatic handoff, unless
-**Let seats hand work to each other** is on. That setting governs seat routines only: a card
-handed on Kanban's card line follows the project switch or the vault's `bots.manual_vaults` setting
-(see [Kanban](#kanban)). See
+Plan-use holds, pauses and quiet-hour rules also apply. A card written during a routine run
+or a chat VIKI started can get a **Start** offer. **Let seats hand work to each other** lets
+Decision count these cards for automatic work. The setting
+governs seat routines. [Kanban](#kanban) uses the project's switch or the vault's automatic
+start settings. See
 [Start Bots' work](decision-engine.md#start-bots-work) for the complete start and repeat-run rules.
 
 Each attempt opens a fresh chat with the current profile and routine prompt. Read its result with
@@ -151,10 +161,10 @@ Bot conversations don't get the projects you share with vault chats on a project
 A Bot can work in a code card's Bot worktree of the card's project instead (see
 [Bot worktrees](#bot-worktrees)), and Claude Code's permissions decide what else
 a Bot can read or change. Engineer's starter changes code only in the worktree its chat names: it
-commits on the worktree's branch, and its instructions say never to push. The push guard refuses
-pushes and GitHub changes in the spellings it recognises (see [The write fence](#the-write-fence));
-it is a guard rail, so protect important branches on GitHub too. Publishing is your click on the
-card, or the app's own once the Checker passes it in a project switched to **Bots work on their
+commits on the worktree's branch, and its instructions say never to push. In Claude Code Bot
+chats, the push guard refuses pushes and GitHub changes it recognises
+(see [The write fence](#the-write-fence)). You can publish from the card. The app can publish
+once the Checker passes it in a project switched to **Bots work on their
 own** (see [A team using Kanban](#a-team-using-kanban)); review and integration happen in
 **Projects**.
 
@@ -292,7 +302,7 @@ The **Add or manage Bots** button (+) in the section's heading holds these items
   broadcast a request to the team.
 - **New shared thread:** creates a thread with Chief and Checker and opens its tab. It is off,
   with its reason, when there is no persistent vault, while saved threads load, or at the limit
-  of 20 threads.
+  of 20 shared threads in this vault.
 
 With no Bots, the section reads "No Bots yet." with **Add your team**, which opens the Bots page.
 When the active folder is not a vault, the section lists nothing and reads "Open a vault to
@@ -595,8 +605,8 @@ Bot's next tool call, with no restart.
   Code server whose name becomes the same tool prefix as one of the Bot's own servers is taken as
   the Bot's own, for example `viki notes` or `viki.notes` beside an own server `notes`.
 
-The off list lives in the app's settings. A settings reset, or going back to an older build, turns
-every server back on.
+A settings reset keeps the list of MCP servers you switched off for each Bot. If you go back
+to a build that predates these switches, those servers are on again.
 
 #### Add a server
 
@@ -792,7 +802,7 @@ tab.
 
 Threads are saved in VIKI Agent's private app store and reopen paused. They contain membership,
 display titles and references to existing sessions and send records. VIKI Agent saves up to 20
-threads, with 200 messages each.
+shared threads per vault, with up to 200 messages each.
 
 - **Saved with the layout:** a thread tab comes back after a reload and after a restart, with
   the thread paused. If the thread was removed, or the vault is another one, the tab says "This
@@ -1115,7 +1125,10 @@ stand in for the vault's instructions, which a Bot skips (see
   undone, and write each one where the next reader looks: the card's Handoff line, or its reply;
 - to ask you before deleting files, sending anything off this computer, publishing, pushing or
   paying, and before changing what your request means; nothing else needs your approval, apart
-  from what Claude Code itself asks;
+  from what a project's Boundaries section keeps for you and what Claude Code itself asks;
+- before it asks you to choose, to look for the answer in the vault: an accepted note in
+  `decisions/` or a project's Key decisions; it follows that and names it in its reply, unless your
+  newer words say otherwise, and never takes it as an approval;
 - when a step fails, to find the cause first and try another way, and to ask you only when the
   ways left need your approval, saying what it tried;
 - before it reads or changes files in a folder outside the vault, such as its
@@ -1266,7 +1279,7 @@ the other chats of a Bot thread it takes part in, and keeps the mark after the t
 Marked chats stay out of learning. A card run can inherit a mark from another chat in the vault.
 If that is its only mark, its local work can still supply evidence. Its own web or MCP use
 excludes it, even after a restart. In both cases the write restrictions still apply.
-The Learning card lists marked chats under **Sessions that read web or MCP content**.
+The Learning card lists marked chats under **Sessions with writing restrictions**.
 Use **Clear** only after checking the chat.
 
 ### The write fence
@@ -1306,21 +1319,18 @@ fence leaves `session-tmp/` under it open. Bot worktrees live beside it, in `<da
 The data folder holds the app's database and settings, and an auto session could otherwise change
 the settings that turn auto on.
 
-The guard is a guard rail, not a sandbox. It does not see encoded escapes (`$'\147it'`), Git
-config files, `include.path` and hooks, `ext::` already allowed in your own Git config,
-`git lfs pre-push`, Git plugins, `curl` with a token, `xargs` reading the subcommand from a file,
-links and junctions (for example
-`C:\Documents and Settings`), a command on a folder that holds a protected place (copying into the
-vault root, removing the data folder's parent), or bare names after `cd`
-(`cd memory && echo x > a.md`). Variables, `eval` and a script written then run are out of its
-sight too. It also refuses a command that merely names `git` or `gh` as a word, such as
-`echo git push`. A relative name is read against the session's working folder (the vault for a
-card session), even after `cd` or `git -C` in the same command, so a Bot names its worktree's
-files by their full path. Protect important branches on GitHub as well: branch protection guards `main`,
-and the guard is the main stop for a push to any other branch
-([Bot worktrees](security.md#bot-worktrees)). Any other shell command still meets Claude Code's
-permission check (a card, or in auto mode its classifier), so read what a Bash command writes
-before you allow it.
+The guard also checks wildcards in program names and refuses Git commands that name
+`help.autocorrect` or use a spelling Git could correct to a push. It can refuse a PowerShell
+command that starts with a type or an index. The message tells the Bot how to rewrite it.
+
+The guard cannot predict every shell expansion, path change or effect
+of Git settings, hooks, scripts and other programs. It can also refuse a command that just
+mentions `git` or `gh`. It reads relative paths from the session's working folder (the vault
+for a card session), even after `cd` or `git -C` in the same command. Bots use full paths for
+files in their worktrees. Protect important branches on GitHub too
+(see [Bot worktrees](security.md#bot-worktrees)). Claude Code still checks permissions for
+other shell commands, using its classifier in auto mode. When Claude Code asks you to allow a
+command, review what it writes before you approve it.
 
 ## Create and run routines
 
@@ -1340,7 +1350,7 @@ Scheduled runs require an ordinary or protected vault and a permission mode that
 Claude Code's `auto` mode; resolve the displayed blockers.
 
 A chat you opened in the window can add, test and turn on a routine for a Bot in that Bot's own
-vault. It shows in the Apply list with **Pause** and **Remove** (which can't be undone)
+vault. Turning on a routine set to **Only when a card is waiting** needs your **Apply**. It shows in the Apply list with **Pause** and **Remove** (which can't be undone)
 ([Ask a chat to change settings](using-the-app.md#ask-a-chat-to-change-settings)).
 
 If Bot details cannot be refreshed, your routine draft stays editable. Saving and routine
@@ -1364,17 +1374,21 @@ the vault the [Kanban](#kanban) shows.
 
 - **A matching note:** a note counts when its frontmatter reads `status: todo` and its tags
   include `owner/<seat>`.
-- **Several matching notes:** the scheduler starts one run per matching note, the ones changed
-  longest ago first, up to **Tasks at once per Bot** open runs of the routine and 10 routine runs
-  across the app. A note an open run already holds is skipped.
-- **None waiting:** the time is recorded as **Skipped** (No card was waiting on Kanban) and no
-  chat starts.
+- **First Start:** a scheduled run needs no earlier **Start** on its card. The run counts as
+  the card's first **Start**.
+- **Several matching notes:** the scheduler starts one run per matching note, the
+  oldest change first, up to **Tasks at once per Bot** open runs of the routine and 10 routine
+  runs across the app. A note an open run already holds is skipped.
+- **None waiting:** the time is recorded as **Skipped** (No card was waiting on
+  Kanban) and no chat starts.
 - **The time runs as usual:** when VIKI Agent cannot list the whole vault or read a Kanban
   note's frontmatter, or the folder holds more than 128 notes. One run starts with no card named.
 
-**Start Bots' work** in Decision's **What VIKI may do** can also start a routine set to
-**Only when a card is waiting**. It does so between its scheduled times, when one of your `todo`
-cards waits for its seat; see [What VIKI may do](decision-engine.md#what-viki-may-do).
+Between scheduled times, Decision can also start a routine set to **Only when a card is
+waiting**. Under **Start Bots' work**, **Allowed** needs a `todo` card waiting
+for that seat. **Ask first** offers **Start**. A run from either counts as the card's first
+**Start**.
+See [What VIKI may do](decision-engine.md#what-viki-may-do).
 
 - Such a run reads **Started by VIKI** in the run history.
 - It passes the checks a scheduled run passes, and does not mark the routine tested.
@@ -1548,10 +1562,12 @@ run's card shows as stopped here even though nothing else changed; continuing th
 afterward, or reopening one you had closed, picks the run back up unless another run already holds
 the card.
 
-A stopped card first heals by itself where VIKI Agent starts cards by itself: a plain card needs
-its vault out of `bots.manual_vaults` (no vault is listed there by default, and the window has no
-switch for it), and a code card needs
-its project in `bots.auto_projects` (**Bots work on their own** in the project's **Settings**).
+VIKI Agent can retry a stopped vault card once it has had its first **Start** (a run from a
+routine you turned on, or from Decision, counts too). Automatic starts
+also need the vault to be outside `bots.manual_vaults`. This list starts empty and has no switch
+in the window. For a code card, turn on **Bots work on their own** in the project's **Settings**
+(`bots.auto_projects`).
+A settings reset keeps both `bots.manual_vaults` and `bots.auto_projects`.
 While a VIKI Agent window is open on the vault, a stopped card tries once more in a new task chat
 of the Bot whose run stopped, about a minute after that run ended, unless you stopped it yourself.
 Each card gets one such retry, and the tile reads "Stopped · trying again in a minute" meanwhile.
@@ -1573,7 +1589,9 @@ Ops takes one card at a time, at most 6 cards in 24 hours, and not a card owned 
 already ran on, with no change to the card since, stays with you. The tile reads "Ops is
 unsticking it" while Ops works the card and "Ops couldn't unstick it" when Ops ran and the card is
 still stuck, or when an Ops delivery was refused or failed; **Open chat** stays on the tile under
-these notes. Ops's run on a code card that never started has no Bot worktree and runs in the vault.
+these notes. Ops, Checker and the Bot fixing a failed check can use the card's existing project
+worktree. Without a worktree bound to the card, they need your first **Start** in the vault.
+A project tag alone gives them no worktree.
 A stopped card whose retry is still ahead, or that Ops can take, leaves **Needs you**, and the
 heading's count, the tile badge and a Bot's **Home** count the same cards. It returns when the
 retry is used up, Ops couldn't unstick it, Ops has had 6 cards that day, or **Stop all** or the
@@ -1639,28 +1657,40 @@ or Working, with a Bot of the vault that works its owner seat, shows **Start** t
 that Bot's task chat in the vault, with no worktree, and a stopped vault card's **Resume** goes
 through **Start**. A card that has had a Bot worktree can't start as a vault card.
 
-In a project switched to **Bots work on their own** (project **Settings**), a card can also start by
-itself. While a VIKI Agent window is open on the vault, a To do code card with exactly one
-`project/<slug>` tag of that project, starts within about a minute. At most 2 such
-cards run at once; **Start** clicks of your own don't count toward the 2. Only a card that has never
-started does this, apart from the retry and the hand to Ops described above. A stopped or failed card tries once more by itself about a minute later, unless you stopped it yourself, then goes to Ops when a Bot holds the Ops seat. A card you stopped, one Ops couldn't unstick, or any once Ops has had 6 cards that day, waits for your **Start**, except that a card another seat hands on, or whose waits are met, can start by itself again once per hand-off, up to 8 task runs. A Bot-thread turn that names
-the card is not a start, so a card one Bot hands to another in a Bot thread still starts by itself. In an eligible vault, To do vault cards start by themselves unless the vault is listed in `bots.manual_vaults` (an earlier opt-out; the window has no switch for it).
-Their task, check and fix chats run in auto mode. Code and vault cards share the limit
-of 2.
+**Vault cards.** On a card without a project tag, choose **Start** the first time, including
+when a chat or a Bot wrote the card. A run from a routine you turned on, or from Decision,
+counts as that Start. Look in **Needs you** for cards waiting for Start. A handoff or a mention
+in a Bot thread cannot give that approval. VIKI Agent remembers the card's path in this vault on
+this computer. Editing or replacing a card at that path keeps the approval. The upgrade keeps
+approvals for cards with recorded runs.
 
-In Decision, **Stop all** stops cards that started automatically. It holds automatic
-card starts, Checker reviews and repairs for one check interval. The Claude plan usage
-pause also holds this work. After a restart, it waits for Claude Code's first usage
-report, even if you set the usage pause to **Off**. Quiet hours and turning off or
-pausing **Proactive VIKI** leave automatic card starts enabled. The project switch
-controls code cards. Eligible vaults honor earlier opt-outs for vault cards.
+**Code cards.** In a project with **Bots work on their own** turned on (project **Settings**),
+a To do card with that project's single `project/<slug>` tag can start by itself within about
+a minute. A Bot-thread turn that names the card does not count as a start, so a card one Bot
+hands to another in a Bot thread still starts by itself.
 
-A card that started by itself shows "Started by itself" until the app restarts.
-A card that can't start because of its tag or its Bot tells you what's missing.
-If no Bot holds the card's seat, choose **Open Bots** to open the Bots page.
-A code card needs the project switch, its one `project/<slug>` tag of a registered,
-trusted project, and a Bot of the vault that works its owner seat; a vault card needs its vault out
-of `bots.manual_vaults` and that Bot.
+While a VIKI Agent window is open on the vault, at most two cards can run automatically at
+once across both kinds. Your own **Start** clicks do not count toward the two. Automatic
+task, check and fix chats run in auto mode. Only a card that has never started does this,
+apart from the retry and the hand to Ops described above. A card you stopped, one Ops couldn't
+unstick, or any once Ops has had 6 cards that day, waits for your **Start**, except that a
+card another seat hands on, or whose waits are met, can start by itself again once per
+hand-off, up to 8 task runs. Later runs on a vault card can start by themselves unless the
+vault is listed in `bots.manual_vaults` (an earlier opt-out; the window has no switch for it).
+
+In Decision, **Stop all** stops cards that started automatically. It holds automatic card
+starts, Checker reviews and repairs for one check interval. The Claude plan usage pause also
+holds this work. After a restart, it waits for Claude Code's first usage report, even if you
+set the usage pause to **Off**. Quiet hours and turning off or pausing **Proactive VIKI**
+leave automatic card starts enabled. The project switch controls code cards. Eligible vaults
+honor earlier opt-outs for vault cards.
+
+A card that started by itself shows "Started by itself" until the app restarts. A card that
+can't start because of its tag or its Bot says what is missing on the card. If no Bot holds
+the card's seat, choose **Open Bots** to open the Bots page. A code card needs the project
+switch, its one `project/<slug>` tag of a registered, trusted project, and a Bot of the vault
+that works its owner seat. A vault card needs your first **Start** (or a run from a routine
+you turned on, or from Decision), that Bot and a vault outside `bots.manual_vaults`.
 
 A card that already ran can start by itself again when the team passes it on. A card a Bot hands
 to another seat (its owner tag changed and a new Handoff line, in To do) starts that seat's Bot
@@ -1680,11 +1710,11 @@ only: it keeps the pinned model without a trailing `[...]` suffix when that is l
 first `-` part of it that is listed (`claude-opus-4-1-20250805` becomes `opus`), and shows no
 button when none is. The profile changes for every Bot that uses it, in every vault. The app reads
 Claude Code's version at launch, so after a Claude Code update a Bot is flagged once the app has
-seen the new version, after a restart or its version check. A start whose chat doesn't open is
-not the card's start: the claim is taken back, so the card still counts as never started. When
-the server refused the start because of the Bot's profile, the card starts by itself once the Bot
-is fixed; after any other failure, press **Start** or reload the window. A chat that did prepare
-still counts.
+seen the new version, after a restart or its version check. If a task chat fails to open,
+VIKI Agent gives back its claim on the card. Your approval stays if the claim was recorded.
+A chat that finished preparing counts as a start. Once you fix a Bot's profile, a card that
+already qualifies for automatic work can start again. After other failures, choose **Start**
+or reload the window.
 
 While a VIKI Agent window is open on the vault, VIKI Agent can push the commit the Checker
 started from and open a draft pull request without asking you. This can happen within about a
@@ -1761,6 +1791,8 @@ Vaults created with **Start with VIKI** include:
 - an empty `kanban/` folder and `_templates/card.md`;
 - an `AGENTS.md` whose Team section gives your own chats an overview of the team, and which lists
   `card` among the note types;
+- an empty `decisions/` folder, `_templates/decision.md` and the `/decide` skill, which [keep a
+  decision](using-the-app.md#keep-a-decision) for the next seat;
 - a `checker` agent with the tools Read, Glob and Grep;
 - the `/kanban` skill, which holds the card format and the rules every seat follows, and the
   `/standup` skill.
@@ -1784,6 +1816,8 @@ What the skills do:
 
 - **`/kanban`:** creates a card, picks up one card, asks the checker, hands off, passes a card to
   another seat, asks a seat for a part, or blocks with one question.
+- **`/decide`:** finds the decision already made, drafts a proposed one before a seat asks you, and
+  records your answer with its reason.
 - **`/standup`:** appends Needs you, Stuck and Done since yesterday to today's daily note, and
   changes no card.
 
@@ -1792,9 +1826,10 @@ Bot asks for the check the way `/kanban` says for that case, except an answer se
 a vault whose Kanban doesn't save to VIKI Agent. A
 send-back after a FAIL tells the Bot that a failed item it already met gets proof under the item
 and one question to you, not a change. The `/kanban` skill and the card template (`## Request`
-and the new Handoff field) come with starter 23, and passing a card on and asking a seat for a
-part come with starter 24; both reach an older vault through starter
-updates, as **Starter updates** in [Using the app](using-the-app.md) describes.
+and the new Handoff field) come with starter 23, passing a card on and asking a seat for a
+part come with starter 24, and looking up and recording decisions come with starter 30. All
+three reach an older vault through starter updates, as **Starter updates** in
+[Using the app](using-the-app.md) describes.
 
 Two ways let the team pass work on without you, both through the card:
 
@@ -1884,11 +1919,12 @@ To give a seat work that starts when a card waits for it:
    under **When a confirmation is needed**.
 7. Use **Test run**, review the run, then **Enable**.
 8. Add a card for the seat in `kanban/`, with `/kanban` or from `_templates/card.md`, with
-   `status: todo` and `tags: [owner/<seat>]`.
+   `status: todo` and `tags: [owner/<seat>]`. You need not choose **Start** on the card first:
+   the routine's run counts as it.
 9. To let VIKI start the seat between its scheduled times, turn on **Proactive VIKI** in
    **Decision** and set **Start Bots' work** in its **What VIKI may do**:
    - **Ask first:** offers **Start** in VIKI's launcher.
-   - **Allowed:** starts the routine at VIKI's next check.
+   - **Allowed:** can start the routine when a card is waiting at VIKI's next check.
 
 VIKI starts a seat only while it has exactly one enabled routine set to
 **Only when a card is waiting**, tested at its current version, in a vault whose policy is
@@ -1994,7 +2030,9 @@ you repeat is a skill instead.
 **Remove Bot** pauses the Bot's enabled routines, disables delivery and forgets the Bot's
 agent choice, conversation link and delivery receipts. **Reset Bots in this vault** does the same for all
 Bots in that vault. Both ask you to confirm first, with **Cancel** focused, and nothing changes
-until you do.
+until you do. Both actions end the affected Bots' live card runs and keep the run history.
+Other Bots keep any [web or MCP marks](#web-and-mcp-content) they inherited from a removed
+Bot. Their **Learning** lists show **(from a removed Bot)** beside those chats.
 
 - **What stays:** profiles, conversations, routine definitions, local run history and the Bot's
   token usage history stay available: in the usage dashboard, a removed Bot's calls keep showing

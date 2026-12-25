@@ -15,7 +15,7 @@ import type {
 import type { Envelope } from "../../protocol";
 import type { SessionHandoff } from "../../sessionHandoff";
 import { parseLayout, serializeLayout } from "../../state/paneFormat";
-import { groups, moveTab, openTab, type PaneLayout, singlePane } from "../../state/panes";
+import { groups, moveTab, openTab, type PaneLayout, pinTab, singlePane } from "../../state/panes";
 import { PANES_STORAGE_KEY } from "../../state/usePanes";
 import { createViki } from "../../state/viki";
 import { fakeDurable } from "../../testDurable";
@@ -581,3 +581,25 @@ test("Alt+N still opens a new session", async () => {
   expect(notPrevented).toBe(false);
   expect(fake.socket.sent.filter((frame) => frame.type === "session.open")).toHaveLength(1);
 });
+
+test.each([false, true])(
+  "Close pane keeps pins and closes only unpinned neighbors (pin selected: %s)",
+  async (selectPin) => {
+    stubViewport(1440);
+    const split = moveTab(openTab(openTab(singlePane(), A), C), B, { group: "g1", zone: "right" });
+    storeLayout(pinTab(split, A, true));
+    mount();
+    await settled();
+    const current = selectPin ? A : C;
+    fireEvent.click(document.getElementById(`session-tab-${current}`) as HTMLElement);
+    await settled();
+    expect(selectedTab()).toBe(current);
+    expect(tabIdsShown()).toEqual([A, C, B]);
+    fireEvent.click(screen.getByRole("button", { name: "Tab actions: Alpha" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Close pane" }));
+    await settled();
+    expect(tabIdsShown()).toEqual([A, B]);
+    expect(storedLayout()?.pinned).toEqual([A]);
+    expect(selectedTab()).toBe(A);
+  },
+);

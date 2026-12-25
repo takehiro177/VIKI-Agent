@@ -31,6 +31,7 @@ export const CANDIDATES = [
   "seat_report",
   "vault_recovery",
   "memory_drift",
+  "decision_notes",
   "bridge_stopped",
   "chat_waiting",
   "send_uncertain",

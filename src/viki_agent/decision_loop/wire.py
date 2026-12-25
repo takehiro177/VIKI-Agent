@@ -1816,6 +1816,15 @@ def _example_tune_draft() -> str:
     )
 
 
+# The decision notes' draft, as templates.py words it.
+_EXAMPLE_DECISIONS_DRAFT = (
+    "Go through the decisions in this vault that need me, one question at a time, your "
+    "recommendation first: each note in decisions/ that is still proposed, then each accepted one "
+    "whose revisit date has come. Use this vault's own decide skill if it has one. Change a note "
+    "only once I have answered."
+)
+
+
 def _example_items() -> tuple[ItemRecord, ...]:
     scope = _EXAMPLE_SCOPE
     garden = "10-projects/garden-planner/tasks.md"
@@ -1825,6 +1834,7 @@ def _example_items() -> tuple[ItemRecord, ...]:
     viewed = "fe07f4bf-5447-4a8d-9d58-b68385409b99"  # the chat in view: skill_offer's first session
     garden_note = "10-projects/garden/garden.md"
     garden_tasks = "10-projects/garden/tasks.md"
+    task_list = "decisions/The garden planner keeps one task list.md"
     return (
         _example_item(
             _EXAMPLE_KEY,
@@ -2161,6 +2171,22 @@ def _example_items() -> tuple[ItemRecord, ...]:
             (ActionSpec("open_vault", "Open vault", True, workspace_id=scope),),
         ),
         _example_item(
+            item_key("decision_notes", scope, ""),
+            "b0f7c6de-52a1-4c39-8e64-1f9d3a7b2c58",
+            "decision_notes",
+            "ask",
+            "list",
+            "A decision waits for your answer.",
+            "VIKI follows a decision only once you accept it.",
+            "2026-10-21T07:42:00.000Z",
+            (
+                EvidenceLabel(
+                    "The garden planner keeps one task list", workspace_id=scope, ref=task_list
+                ),
+            ),
+            (ActionSpec("draft_new", "Go through it", True, text=_EXAMPLE_DECISIONS_DRAFT),),
+        ),
+        _example_item(
             item_key("bridge_stopped", "slack", "connection_lost", "2026-10-21"),
             "f4a3be66-850e-49de-8814-67d91c3c09dd",
             "bridge_stopped",
@@ -2249,7 +2275,7 @@ def _example_items() -> tuple[ItemRecord, ...]:
             (
                 ActionSpec(
                     "open_code",
-                    "Open in Code",
+                    "Open project",
                     True,
                     workspace_id="e84e8a26-0fb1-43b5-8e8b-57f98ba18a62",
                 ),
@@ -2412,7 +2438,7 @@ def _example_items() -> tuple[ItemRecord, ...]:
             "2026-10-21T08:05:00.000Z",
             (),
             (
-                ActionSpec("open_code", "Open in Code", True, workspace_id=_EXAMPLE_CHECK_FOLDER),
+                ActionSpec("open_code", "Open project", True, workspace_id=_EXAMPLE_CHECK_FOLDER),
                 ActionSpec("run_checks", "Run checks", False, workspace_id=_EXAMPLE_CHECK_FOLDER),
             ),
         ),
@@ -2427,12 +2453,12 @@ def _example_items() -> tuple[ItemRecord, ...]:
             "inform",
             "list",
             "garden-api's saved checks are running on its new commit.",
-            "The project page's Checks tab shows their output.",
+            "Open a worktree's page in Projects, then its Checks tab, to see their output.",
             "2026-10-21T08:10:00.000Z",
             (),
             (
                 ActionSpec(
-                    "open_code", "Open in Code", True, workspace_id=_EXAMPLE_CHECK_FOLDER_RUNNING
+                    "open_code", "Open project", True, workspace_id=_EXAMPLE_CHECK_FOLDER_RUNNING
                 ),
                 ActionSpec(
                     "stop_checks", "Stop", False, workspace_id=_EXAMPLE_CHECK_FOLDER_RUNNING
@@ -2995,7 +3021,7 @@ def example_views() -> dict[str, dict[str, Any]]:
                 "Water the beds on a timer",
                 datetime(2026, 12, 9, 10, 5, tzinfo=UTC),
                 "github",
-                ActionSpec("open_code", "Open in Code", False, workspace_id=_EXAMPLE_SCOPE),
+                ActionSpec("open_code", "Open project", False, workspace_id=_EXAMPLE_SCOPE),
                 worktree="garden-plan",
                 count=1,
                 total=4,
@@ -3008,7 +3034,7 @@ def example_views() -> dict[str, dict[str, Any]]:
                 "seed-order",
                 datetime(2026, 12, 9, 7, 0, tzinfo=UTC),
                 "git",
-                ActionSpec("open_code", "Open in Code", False, workspace_id=_EXAMPLE_SCOPE),
+                ActionSpec("open_code", "Open project", False, workspace_id=_EXAMPLE_SCOPE),
                 count=3,
             ),
             PictureLine(

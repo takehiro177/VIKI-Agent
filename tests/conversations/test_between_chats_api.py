@@ -137,3 +137,13 @@ def test_the_route_is_registered(tmp_path: Path) -> None:
         response = app.client.get(PATH, headers=BEARER)
     assert response.status_code == 200
     assert response.json() == {"messages": [], "partial": False}
+
+
+def test_a_failed_decode_does_not_escape_the_route() -> None:
+    def failed() -> dict[str, object]:
+        raise ValueError("unreadable transcript")
+
+    with TestClient(_app(failed)) as client:
+        response = client.get(PATH, headers=AUTH)
+    assert response.status_code == 503
+    assert response.json()["error"]["code"] == "unavailable"

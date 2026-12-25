@@ -433,6 +433,37 @@ it("undo within the window writes the previous text back with the written sha, k
   expect(wake).not.toHaveBeenCalled();
 });
 
+it.each(["saved", "conflict"] as const)(
+  "a late Undo (%s) leaves the next card's lock and notice in place",
+  async (status) => {
+    const held = deferred<VaultSaveOutcome>();
+    const saveNote = vi
+      .fn<VaultApi["saveNote"]>()
+      .mockResolvedValueOnce(outcome("saved"))
+      .mockReturnValueOnce(held.promise)
+      .mockResolvedValue(outcome("saved"));
+    const { result } = renderHook(() =>
+      useCardAnswer({ write: writeOf(saveNote), onSettled: vi.fn(), nowMs: NOW_MS }),
+    );
+    await act(() => result.current.answer(card(REF), cardRead(SHA_READ), null, decide()));
+    let undo!: Promise<void>;
+    act(() => {
+      undo = result.current.undo();
+    });
+    const second = card("kanban/b.md", ["chief"], "Second");
+    await act(() => result.current.answer(second, cardRead(SHA_READ), null, decide()));
+    expect(result.current.lockedRef).toBe(second.ref);
+    await act(async () => {
+      held.resolve(outcome(status));
+      await undo;
+    });
+    expect(result.current.lockedRef).toBe(second.ref);
+    expect(result.current.notice).toEqual({ kind: "saved", title: second.title, undo: true });
+    await act(() => result.current.undo());
+    expect(saveNote.mock.lastCall?.[3]).toBe(second.ref);
+  },
+);
+
 it("settles undo_refused, with the card's own title, when the write-back does not report saved", async () => {
   const saveNote = vi
     .fn<VaultApi["saveNote"]>()

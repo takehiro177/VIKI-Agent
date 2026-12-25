@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import uuid
+from collections.abc import Callable
 from typing import Any
 
 from viki_agent.conversations.drafts import require_private_store
-from viki_agent.storage import SessionStore
+from viki_agent.storage import SessionStore, StateError
 
 COLORS = frozenset({"blue", "green", "orange", "purple", "red", "slate"})
 
@@ -30,9 +31,16 @@ def session_id(value: Any) -> str:
 
 
 class SessionMetadataService:
-    def __init__(self, store: SessionStore, scope: str) -> None:
+    def __init__(
+        self,
+        store: SessionStore,
+        scope: str,
+        *,
+        transcript_exists: Callable[[str], bool] | None = None,
+    ) -> None:
         self.store = store
         self.scope = scope
+        self._transcript_exists = transcript_exists
 
     def list(self) -> list[dict[str, Any]]:
         require_private_store(self.store)
@@ -99,14 +107,38 @@ class SessionMetadataService:
         require_private_store(self.store)
         return self._wire(self.store.update_session_metadata(self.scope, sid, change))
 
-    def delete(self, sid: str, expected_revision: Any) -> bool:
+    def delete(self, sid: str, expected_revision: Any, *, archive_only: bool = False) -> bool:
         sid = session_id(sid)
         if type(expected_revision) is not int or not 0 <= expected_revision < (1 << 53) - 1:
             raise SessionMetadataError("invalid_input")
 
         def guard(row: dict[str, Any] | None) -> None:
-            if row is not None and row["revision"] != expected_revision:
+            if row is None:
+                return
+            if row["revision"] != expected_revision or (
+                archive_only
+                and (
+                    not row["archived"]
+                    or row["title"]
+                    or row["pinned"]
+                    or row["unread"]
+                    or row["color"]
+                )
+            ):
                 raise SessionMetadataError("conflict", row["revision"])
 
         require_private_store(self.store)
-        return self.store.delete_session_metadata(self.scope, sid, guard)
+        if archive_only:
+            # A complete listing is a snapshot. A transcript can reappear before the window
+            # finishes inspecting the missing chat. Keep labels when we cannot check its source.
+            try:
+                if (
+                    self._transcript_exists is None
+                    or self._transcript_exists(sid)
+                    or self.store.session_origin(sid) == "profile"
+                    or self.store.codex_session(sid) is not None
+                ):
+                    raise SessionMetadataError("conflict")
+            except OSError as error:
+                raise StateError("unavailable") from error
+        return self.store.delete_session_metadata(self.scope, sid, guard, label_only=archive_only)

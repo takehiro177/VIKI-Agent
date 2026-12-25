@@ -65,7 +65,9 @@ no copy: the admission reads it as `kanban.work_card` does, and its Start answer
 `worktree_id` and `branch` with `made` false. A `worktree_cards` link of the card, in any copy
 state, refuses `card_changed`, after the automatic rules. An automatic Start of a plain card needs
 the vault not in `bots.manual_vaults` instead of the project switch, read from settings that read
-and are not read-only (`auto_vault_off`); the hold, the first-start rule, the cap of
+and are not read-only (`auto_vault_off`). It needs the owner's approval (`auto_unapproved`) before
+the history check, including for hand-offs and retries. The owner's Start records the approval
+in the same write as the claim. The hold, the first-start rule, the cap of
 `MAX_AUTO_CARDS` shared with code cards and the claim's give-back are the code card's.
 
 The dry run (`check`) answers Start's first refusal before the claim, owner's or automatic, by the
@@ -75,9 +77,9 @@ cap and either is `card_held` while a live run holds the card. It claims, copies
 remembers nothing.
 
 The give-back (`unclaim`), when a claimed session's chat did not open: in one write, the card's
-task run of that session is deleted only while it is live and the session was never prepared (no
-`session_profile_bindings` row), and the card is forgotten as started by itself by it. Its copy
-and link stay for the next Start, and the card still reads never started. A prepared session's
+task, check or fix run is deleted only while it is live and the session was never prepared (no
+`session_profile_bindings` row). An automatic Start by that session is forgotten. Its copy and
+link stay for the next Start. A prepared session's
 run is kept and ends through the card-run watch, so it still counts as a start; so does a run the
 watch already ended (its chat never turned), which a late give-back leaves as the card's start
 record.
@@ -126,6 +128,7 @@ then the scope by `kanban.work_card`'s read of the card: a code card needs its p
 `bots.auto_projects` as an automatic Start does, a plain card or one that cannot be read
 (`card_not_found`) needs the vault out of `bots.manual_vaults`, `vault_unavailable` is refused as
 it is and any other read code is `auto_off`; the bound hold is `auto_held`. In the claim's write,
+Ops needs the owner's approval unless the run reaches a bound project copy. Then
 a replay of its own live claim (a retry's) passes every cap; otherwise `owner_stopped` when the
 card's newest non-thread run of a Bot other than the caller (so Ops's own runs do not mask it)
 ended after a turn its owner stopped, then `ops_given` while a
@@ -172,6 +175,7 @@ from viki_agent.domain import CARD_VAULT_POLICIES
 from viki_agent.drivers.base import StartError
 from viki_agent.messaging import bot_episodes, card_claims, card_runs
 from viki_agent.messaging.card_run_watch import CardRunWatch
+from viki_agent.messaging.card_runs import MAX_CARD_STARTS
 from viki_agent.storage import BotCodeCopyRow, SessionStore, StateError, WorktreeCardRow
 from viki_agent.vaults.vault import VaultService
 from viki_agent.workspaces import WorkspaceError, WorkspaceService
@@ -187,13 +191,32 @@ _FINISHED = frozenset({"done", "cancelled"})  # the Kanban statuses whose copy l
 MAX_PENDING_RELEASES = 64
 MAX_AUTO_CARDS = 2  # cards started by themselves with a live run, at most
 MAX_AUTO_REMEMBERED = 64
-MAX_CARD_STARTS = 8  # task runs one card may have, for an automatic keyed start (`auto_budget`)
 RETRY_WAIT_S = 60  # seconds a card's last run must have ended before its retry (`retry_early`)
 MAX_OPS_RUNS_DAY = 6  # task runs an Ops Bot may start within `OPS_DAY_S` (`ops_capped`)
 OPS_DAY_S = 86_400
 _START_KEY = re.compile("[0-9a-f]{64}")
 # A copy's creation refusal, by `bot_code`'s fixed sentence, under its code.
 _MADE_CODES = {message: code for code, message in bot_code._MESSAGES.items()}
+
+
+def card_auto_approved(
+    connection: sqlite3.Connection, vault_id: str, key: str, *, copy_at: str | None = None
+) -> bool:
+    """Whether an automatic run has the owner's approval. Ops, check and fix make no copy.
+    They can continue project work in a copy already bound when their run starts (`copy_at`)."""
+    approval = connection.execute(
+        "SELECT 1 FROM card_approvals WHERE workspace_id=? AND card_key=?", (vault_id, key)
+    ).fetchone()
+    if approval is not None:
+        return True
+    if copy_at is None:
+        return False
+    copy = connection.execute(
+        "SELECT 1 FROM worktree_cards l JOIN bot_code_copies c ON c.worktree_id=l.worktree_id "
+        "WHERE l.vault_id=? AND l.card_key=? AND c.state='bound' AND l.linked_at<=?",
+        (vault_id, key, copy_at),
+    ).fetchone()
+    return copy is not None
 
 
 class CardLine:
@@ -327,6 +350,7 @@ class CardLine:
         auto: bool = False,
         start_key: str | None = None,
         retry: bool = False,
+        wake: bool = False,
     ) -> dict[str, Any]:
         """Claim `session_id` for the card's task run and give it the card's copy:
         `{run_id, worktree_id, branch, made}`, `made` false when the copy was reused; a plain
@@ -339,6 +363,8 @@ class CardLine:
         card may read `working` as well as `todo`; its extra refusals are `retry_early` and
         `retry_used` (module docstring)."""
         _require_body(vault_id, ref, bot_id, session_id, auto, start_key, retry)
+        if wake and auto:
+            raise CodeError("invalid_body")
         key = card_key(vault_id, ref)
         admitted = self._stop_count() if auto else None  # read before the hold is
         # A replay of this session's earlier automatic Start: that Start owns the claim.
@@ -360,6 +386,8 @@ class CardLine:
                     session_id,
                     ref,
                     (vault_id, key, rebind),
+                    project_start=folder_id is not None,
+                    wake=wake,
                     auto=auto,
                     start_key=start_key,
                     retry=retry,
@@ -435,6 +463,7 @@ class CardLine:
                     session_id,
                     ref,
                     (vault_id, key, None),
+                    project_start=False,
                     auto=True,
                     start_key=ops_key,
                     ops=True,
@@ -481,8 +510,7 @@ class CardLine:
         await _off_loop(self._check, vault_id, ref, bot_id, auto, start_key)
 
     async def unclaim(self, vault_id: str, ref: str, session_id: str) -> bool:
-        """Give back the claim of a session whose chat did not open: whether its task run of the
-        card was deleted (module docstring)."""
+        """Whether a live task, check or fix claim was given back before session preparation."""
         _require_ref(vault_id, ref)
         if not _canonical_uuid(session_id):
             raise CodeError("invalid_body")
@@ -493,7 +521,8 @@ class CardLine:
                 return (
                     connection.execute(
                         "DELETE FROM card_runs WHERE workspace_id=? AND card_key=? "
-                        "AND session_id=? AND kind='task' AND state='live' AND NOT EXISTS "
+                        "AND session_id=? AND kind IN ('task','check','fix') "
+                        "AND state='live' AND NOT EXISTS "
                         "(SELECT 1 FROM session_profile_bindings WHERE session_id=?)",
                         (vault_id, key, session_id, session_id),
                     ).rowcount
@@ -806,6 +835,8 @@ class CardLine:
                     raise CodeError("card_changed")
                 self.require_auto_vault(vault_id)
                 with self._store._connection() as connection:
+                    if not card_auto_approved(connection, vault_id, key):
+                        raise CodeError("auto_unapproved")
                     require(connection, vault_id, ref, key, auto, start_key)
             with self._store._connection() as connection:
                 linked = connection.execute(
@@ -1195,6 +1226,8 @@ class CardLine:
         ref: str,
         rebind: tuple[str, str, str | None],
         *,
+        project_start: bool,
+        wake: bool = False,
         auto: bool = False,
         start_key: str | None = None,
         retry: bool = False,
@@ -1202,7 +1235,8 @@ class CardLine:
     ) -> tuple[str, bool]:
         """Claim the task run: its id, and whether the claim replayed the session's own.
         `rebind` (vault id, card key, released copy or None) binds that copy to the session in
-        the same write. `auto`: first the start rule (`_require_start`, a retry's
+        the same write. A `project_start` makes or reuses the card's copy. Other Starts
+        record or check approval. `auto`: first the start rule (`_require_start`, a retry's
         `_require_retry`, a delivery to Ops's `_require_ops`, with `start_key` the Ops key) and
         the cap, then, once the claim holds, the card is remembered as started by itself before
         the write commits (a refused claim leaves the holder's memory alone; Start forgets it
@@ -1211,6 +1245,13 @@ class CardLine:
         vault_id, key, worktree_id = rebind
         live: set[tuple[str, str]] = set()
         with self._store._connection(write=True) as connection:
+            # A reply can wake an approved task. Only an explicit Start grants approval.
+            if (
+                (auto or wake)
+                and not project_start
+                and not card_auto_approved(connection, vault_id, key, copy_at=now if ops else None)
+            ):
+                raise CodeError("auto_unapproved")
             if auto:
                 if ops:
                     self._require_ops(connection, vault_id, ref, key, session_id, start_key, bot_id)
@@ -1233,6 +1274,12 @@ class CardLine:
                     raise card_runs.CardRunError("card_held")
                 if auto:  # only a claim that held: a refused one must not replace the holder's
                     self._remember((vault_id, key), session_id, live)
+                elif not project_start and not wake:
+                    connection.execute(
+                        "INSERT INTO card_approvals (workspace_id,card_key,approved_at) "
+                        "VALUES (?,?,?) ON CONFLICT(workspace_id,card_key) DO NOTHING",
+                        (vault_id, key, now),
+                    )
                 if worktree_id is not None:
                     self._store.rebind_card_copy(
                         connection, worktree_id=worktree_id, vault_id=vault_id, card_key=key,

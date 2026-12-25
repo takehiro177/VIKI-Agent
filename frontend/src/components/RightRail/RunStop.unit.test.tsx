@@ -1,5 +1,5 @@
 import { act, cleanup, fireEvent, render, renderHook, screen } from "@testing-library/react";
-import { type ReactElement, useMemo, useState } from "react";
+import { type ReactElement, StrictMode, useMemo, useState } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { type RunsApi, RunsApiError } from "../../clients/conversations/runsApi";
 import { RunStop, STOP_CONFIRM_MS, type StopPhase, useRunStops } from "./RunStop";
@@ -380,3 +380,18 @@ test.each(FAILURE_CASES)(
     expect(onCancel).toHaveBeenCalledTimes(1);
   },
 );
+
+test("useRunStops leaves 'sending' once the stop answered, under StrictMode", async () => {
+  const api = {
+    requests: () => Promise.resolve([]),
+    stop: () => Promise.resolve(),
+  } as unknown as RunsApi;
+  const keys = new Set(["k"]);
+  const { result } = renderHook(() => useRunStops(api, keys), { wrapper: StrictMode });
+  await act(async () => {
+    result.current.send("k", "s1", "b1");
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+  expect(result.current.phase("k")?.kind).toBe("sent");
+});

@@ -295,3 +295,12 @@ def test_tool_sources_route_with_a_foreign_origin_is_forbidden(tmp_path: Path) -
             json={"request_id": RID, "tool_use_ids": ["w1"]},
         )
     assert response.status_code == 403
+
+
+def test_a_malformed_tool_name_does_not_hide_other_sources(tmp_path: Path) -> None:
+    bad = {**_tool_use("bad", "WebFetch"), "name": ["WebFetch"]}
+    catalog = _catalog(tmp_path, [bad, _tool_use("good", "WebFetch", url="https://example.com/")])
+    result = ToolSources(catalog, lambda sid: (sid, None)).lookup(SID, ["good"])
+    assert result["items"] == [
+        {"tool_use_id": "good", "tool": "WebFetch", "url": "https://example.com/"}
+    ]

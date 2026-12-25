@@ -17,6 +17,11 @@ author: viki
 | Project | Status | Movement this week | Next action |
 |---|---|---|---|
 
+## Decisions
+- Made: <[[decision]], one line each>
+- Waiting for an answer: <proposed ones, with the question>
+- Due a second look: <accepted ones whose revisit date or condition has come>
+
 ## Triage
 - Stale tasks: <re-dated, delegated, or dropped — with reasons>
 - Done → archived: <list>

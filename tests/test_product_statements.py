@@ -43,6 +43,9 @@ NETWORK_MODULES = (
 # the hosts. A new path here must also update `frontend/src/productFacts.ts`'s `DATA_FLOWS` and
 # the Help topics that repeat those facts — not just this allowlist.
 ALLOWED: dict[str, str] = {
+    "viki_agent/app/cli_updates.py": (
+        "The npm registry's latest Claude Code and Codex versions, https only."
+    ),
     "viki_agent/llm/gateway.py": "User-selected model endpoint, bounded HTTPS or loopback HTTP.",
     "viki_agent/llm/magpie.py": "Authenticated readiness check of bundled Magpie on loopback HTTP.",
     "viki_agent/messaging/mattermost_http.py": (
@@ -217,6 +220,52 @@ def _src_files() -> dict[str, str]:
 def _data_flow_labels() -> set[str]:
     facts = (FRONTEND / "src" / "productFacts.ts").read_text(encoding="utf-8")
     return set(re.findall(r'label: "([^"]+)"', facts))
+
+
+def _uses_github_cli(source: str) -> bool:
+    """Literal program names in calls and assignments. A table of spellings is not a call."""
+    if not re.search(r"""["']gh(?:\.exe)?["']""", source):
+        return False
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.Call):
+            values = ast.walk(node)
+        elif isinstance(node, (ast.Assign, ast.AnnAssign, ast.NamedExpr)) and node.value:
+            value = node.value
+            values = iter(value.elts if isinstance(value, (ast.List, ast.Tuple)) else [value])
+        else:
+            continue
+        if any(isinstance(v, ast.Constant) and v.value in ("gh", "gh.exe") for v in values):
+            return True
+    return False
+
+
+def test_github_cli_detects_a_new_module() -> None:
+    files = {
+        "reader.py": 'resolve("gh.exe" if windows else "gh")',
+        "runner.py": 'program = "gh"',
+        "command.py": 'argv = ["gh", "pr", "list"]',
+        "names.py": 'names = (("git", "git"), ("gh.exe", "gh"))',
+        "docs.py": '# use "gh" here\nhelp = "install gh first"',
+    }
+    assert {path for path, source in files.items() if _uses_github_cli(source)} == {
+        "reader.py",
+        "runner.py",
+        "command.py",
+    }
+
+
+def test_gh_flow_is_named_in_the_projects_row() -> None:
+    files = _src_files()
+    users = {path for path, source in files.items() if _uses_github_cli(source)}
+    assert users == {"viki_agent/code/issues.py"}, (
+        "Review GitHub CLI use in productFacts.ts and help/topics/data.md"
+    )
+    facts = (FRONTEND / "src" / "productFacts.ts").read_text(encoding="utf-8")
+    row = re.search(r'label: "Projects",\s*fact:\s*"([^"]+)"', facts)
+    assert row is not None
+    assert "GitHub CLI" in row[1]
+    if "viki_agent/code/terminals.py" in files:
+        assert "terminal" in row[1].lower()
 
 
 def test_https_boundary_users_equal_reviewed_hosts() -> None:

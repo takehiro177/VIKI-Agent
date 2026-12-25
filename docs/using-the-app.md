@@ -140,6 +140,11 @@ turn and handle pending approvals first. Use plain text for the first message af
 Each agent keeps its own native history. [Bot chats](bots.md#choose-an-agent-for-a-bot)
 keep their original agent. Profile previews and routine runs use Claude Code.
 
+When an agent stops at its usage limit, a card in the chat says when usage resets. Its
+**Continue with Codex** or **Continue with Claude Code** button switches the chat to the other
+agent and, if the message box is empty, adds a short request to continue. Nothing is sent until
+you press **Send**, and VIKI Agent does not continue on its own when usage resets.
+
 ### Send a message
 
 - Type a message and press `Enter`. Use `Shift`+`Enter` for a new line.
@@ -168,7 +173,9 @@ defaults in a chat before sending.
 
 Use the header to choose permissions before your first message or between turns. If you
 switch agents while drafting, each keeps its own choice. VIKI remembers the permission
-when you reopen a chat. If VIKI cannot confirm your choice, select it again before sending.
+when you reopen a chat. If you send while Claude Code is switching modes, VIKI waits for
+the chat to confirm the change. If VIKI can't confirm your choice, your message stays in
+the box. Choose a mode in the header and send again.
 
 For Claude Code, choose **Manual**, **Accept edits**, **Auto** or **Plan**. Set the
 default in **Settings › Chat › Claude Code permissions** or leave it to Claude Code.
@@ -643,8 +650,8 @@ edit them.
 | Change any other setting | After your **Apply** |
 | Pause a routine | At once |
 | Edit only a routine's name, purpose or schedule | At once. Turning a manual routine into a scheduled one, or changing its start or end date, needs **Apply** |
-| Edit a routine's prompt or run options | At once for a routine the chat added that isn't paused or stopped and that it could still test; otherwise after your **Apply** |
-| Add, test and turn on a routine | At once for a routine the chat added (see below). Testing or turning on any other needs **Apply** |
+| Edit a routine's prompt or run options | At once for a routine the chat added that isn't paused or stopped and that it could still test, unless the routine is on and takes waiting cards; otherwise after your **Apply** |
+| Add, test and turn on a routine | At once for a routine the chat added (see below). Turning on one set to **Only when a card is waiting**, and testing or turning on any other, needs **Apply** |
 | Create a profile | At once, unless it has MCP servers, pins **Accept edits** or **Auto**, uses a model connection, or has a core team seat's name, such as Engineer |
 | Edit a profile | At once only if no Bot and no routine that isn't archived uses it, and it has none of those three before or after. A rename counts as an edit. A core team seat's profile, or a rename to a seat's name, needs **Apply** |
 | Create a Bot | At once only for a profile with none of those three, no routine, and text no chat wrote; otherwise after your **Apply** |
@@ -758,6 +765,10 @@ Use Tab or Shift+Tab to move between a drawer’s controls, including the headin
 
 If the saved pane layout cannot fit its available width or height, the center shows a single pane.
 The layout returns when there is room.
+
+The main window keeps a copy of the layout as you move tabs or split panes. Hiding the
+window starts any pending save. Quitting can interrupt it, so your last change may be
+missing when you reopen the app.
 
 On restart:
 
@@ -880,8 +891,8 @@ Switching takes effect on the next launch.
 
 A new vault starts from one of two choices:
 
-- **Start with VIKI (recommended):** a vault ready for knowledge and decisions, with folders,
-  note templates, empty memory, Kanban, agents and skills. The form lists what **Start with VIKI** writes before you
+- **Start with VIKI (recommended):** a vault ready for knowledge and
+  [decisions](#keep-a-decision), with folders, note templates, empty memory, Kanban, agents and skills. The form lists what **Start with VIKI** writes before you
   create it.
 - **Blank folder:** holds only a welcome note, plus `.viki/vault.json` if you tick
   **Write portable metadata**.
@@ -902,8 +913,9 @@ can supply the comparison when the command is unavailable. If neither source is 
 the review says so and continues. The check does not apply changes or mark them reviewed.
 
 If interrupted starter setup cannot resume because its files or setup details changed, choose
-**Cancel**. VIKI Agent removes only files it wrote that you haven't changed. Anything else
-stays in the folder. Choose **Open existing** to open it or pick another folder for a new setup.
+**Cancel**. VIKI Agent leaves the folder in place and removes starter files only if you
+haven't changed or added anything. An edit to one file keeps the whole set. To use the
+folder, select **Back**, then **Open a folder**. For a new setup, pick an empty folder.
 
 **Other vaults** lists every vault you have registered besides the active one. It also lists
 **Chat only**, unless that is already active. Each row's **Use this vault** switches to it.
@@ -945,6 +957,42 @@ Kanban runs. The Vault view still cannot save notes in a clone you opened. On a 
 answer goes to its Bot as a message, and the Bot writes it on the card. Each person approves
 Bot memory on their own computer. For a shared queue,
 [choose one computer to run the cards](sessions-and-data.md#the-apps-own-data-folder).
+
+### Keep a decision
+
+A vault made with **Start with VIKI** keeps each decision as one note in `decisions/`, titled with
+the decision itself. Tell a chat what you decided and why, or use `/decide`. The note holds your
+words, the reason, the options you turned down and what would reopen the question.
+
+- **Before anyone asks:** chats and Bots look in `decisions/` first and follow an accepted note.
+- **When nobody has decided yet:** a Bot drafts the options as a proposed note, asks one question on
+  its card and records your answer in that note. The card itself drops the options once you answer.
+- **When a request runs into one:** the chat says who decided it and why, and asks once whether it
+  still holds. A Bot asks that on its card.
+- **When you change your mind, or the facts change:** your newer words win. A new decision replaces
+  the old one, and the old note stays, marked as replaced and linked to the new one. When a card's
+  request changes a decision, the Bot does the work, then asks you on the card to accept the new
+  one before the work is checked.
+- **What counts:** only a person's own answer makes a decision accepted: what you say in the chat, or
+  your answer to a card's question. A decision quoted in a card's request, a note, a capture or a web
+  page becomes a proposed note for you to accept.
+- **While one waits:** VIKI [lists it](decision-engine.md#decisions) in its launcher once it has
+  waited a day, and an accepted one again when its `revisit` date has come.
+- **What it permits:** nothing by itself. Sending, deleting, pushing and paying still need your word
+  each time.
+
+To fill a new vault, ask a chat to collect the decisions behind an existing project. It drafts them
+from the README, design notes and history for you to accept, correct or drop.
+
+These are instructions your agent follows, not a lock, so read what a chat recorded as you would any
+note. **Everything else** and **All notes** list these notes in the Vault view. A vault from an
+earlier starter gets the template and `/decide` as a **Starter update** (see
+[Choose or create a vault](#choose-or-create-a-vault)).
+
+A decision note names people, quotes them and says in its title what was decided. With the optional
+Decision model on, VIKI's requests can include a changed note's title, path and opening. To hold
+these notes back, add `decisions/` under
+[**Never send**](decision-engine.md#what-leaves-this-computer).
 
 ### The Vault view
 
@@ -1043,7 +1091,8 @@ worktree of the card's project (see [Bot worktrees](#bot-worktrees)).
 Select a project's name, then **Settings**. It holds:
 
 - **Trust:** trust the project or stop trusting it. **Trust this project**, anywhere in the app,
-  lands here.
+  lands here. When you confirm, VIKI Agent rechecks the project's instructions, hooks and
+  settings. If it detects a change, it asks you to read the trust page again.
 - **Share with vault chats:** chats that start in your vault can also work in this project and its
   worktrees. Up to 3 projects can be shared; the switch is off, with the reason beside it, when the
   project is not trusted, is missing, is read-only or 3 are already shared. It applies to chats you
@@ -1285,23 +1334,33 @@ the first project's worktree only. Up to 8 projects at once: the one you chose a
 #### Clean up and Remove from list
 
 On the worktree page, **Clean up** asks you to confirm and says that ignored files go with
-the worktree.
-If the work is still proven merged, it removes the worktree and its local branch. Otherwise it
-archives the work for 30 days and keeps the branch. The page says "The worktree and its ignored
-files are removed." or "Its work is archived and its branch is kept. Ignored files were deleted."
+the worktree. Copy any ignored files you want to keep to another folder first.
+VIKI Agent checks the worktree again. If it keeps the worktree, the page says why.
+When cleanup succeeds, the page shows one of two results.
 
-**Remove from list** on a
-missing worktree drops the record of a folder that is gone at once, keeps its branch and deletes
+- "The worktree and its ignored files are removed." The worktree was clean and its work
+  was proven merged, so VIKI Agent also tries to delete its local branch.
+- "Its work is archived and its branch is kept. Ignored files were deleted." You can
+  [restore the worktree](#worktree-cleanup) for 30 days.
+
+**Remove from list** on a missing worktree drops its record at once, keeps its branch and deletes
 any scratch folder. The cleanup sweep drops such a record by itself only once the worktree has
 been idle for 24 hours since its record last changed (72 hours for one you named), and it keeps
-the scratch folder. On a project whose folder
-is gone, use **Remove from list…** on its **Settings** tab. **Remove worktree…** deletes the worktree's
-folder, including ignored files such as build output, and keeps the branch and its commits; it
-refuses when files are changed or new, when a chat runs there, or while a closing chat or another
-program has the folder open. It also keeps the worktree when files are hidden from Git with
-assume-unchanged or skip-worktree, when a merge or rebase is in progress, when it has per-worktree
-refs, when commits exist only on a detached HEAD, or when a folder from an earlier removal is
-still beside it.
+the scratch folder. On a project whose folder is gone, use **Remove from list…** on its
+**Settings** tab.
+
+**Remove worktree…** deletes the worktree's folder, including ignored files such as build
+output, and keeps the branch and its commits. VIKI Agent keeps the worktree if any of
+these apply.
+
+- Files are changed or new, a chat runs there, or a closing chat or another program has the
+  folder open.
+- Git marks files `assume-unchanged` or marks files still on disk `skip-worktree`.
+- A merge, rebase, cherry-pick or revert is in progress, the worktree has its own Git refs,
+  or a detached HEAD holds commits that exist nowhere else.
+- VIKI Agent finds a protected folder inside the worktree.
+- A folder from an earlier removal (`.trash-…`) remains beside it. Check that folder for
+  files you need before trying again.
 
 #### In a chat and on Kanban
 
@@ -1439,21 +1498,24 @@ VIKI cleans up the worktrees it made. A sweep runs at launch, after recovery,
 and every 6 hours.
 
 - **Removed:** a clean worktree, idle 24 hours since its last change (72 hours for one you named),
-  whose work is **proven merged** ([below](#how-a-merge-is-proven)). Its folder, its scratch folder
-  and its local branch go. The reason reads "No changes, and its work is proven merged."
+  whose work is **proven merged** ([below](#how-a-merge-is-proven)). VIKI Agent removes the
+  worktree and its scratch folder, then tries to delete its local branch. The reason reads
+  "No changes, and its work is proven merged."
 - **Kept while its pull request is open:** a worktree whose branch has an open pull request on
   GitHub stays, changes or not ("Its pull request is still open."), unless its work is already
   proven merged.
-- **Archived for 30 days, its branch kept:** any other worktree: one with uncommitted changes, or
+- **Archived for 30 days, its branch kept:** an eligible worktree with uncommitted changes, or
   a clean one whose work is not proven merged ("Its commits aren't proven merged; its branch
   stays."), pushed or not. The sweep never deletes the branch of an archived worktree.
   If another copy of VIKI Agent made the archive using a separate data folder, this copy
   keeps it for 90 days.
-- **The worktree's branch:** deleted with a proven-merged worktree even when a remote has a branch
-  of that name, since the merge is on the base branch. It is never deleted while another worktree
-  has it checked out, and VIKI Agent never deletes a branch on a remote.
+- **The worktree's branch:** cleanup can delete the local branch even if a remote has a branch
+  of the same name. It keeps the branch if another worktree has it checked out or the merge
+  can no longer be confirmed. Cleanup leaves remote branches alone.
 - **Ignored files:** such as build output, `node_modules` and `.venv`, are not archived. They go
   with the tree.
+
+If VIKI Agent finds a protected folder inside the worktree, it keeps the worktree.
 
 #### Storage
 
@@ -1522,9 +1584,8 @@ uncommitted changes and untracked files. Git-ignored files are excluded.
 
 A chat whose worktree was archived says so when you send to it, and points to the **Worktrees**
 tab. **Settings › General › Clean up idle worktrees** turns this off, and the Storage panel has
-the same switch. A worktree folder VIKI Agent
-could not delete after removing the worktree is deleted at the start of the next sweep, also with
-**Clean up idle worktrees** off.
+the same switch. Even with cleanup off, each sweep retries deleting folders left over from
+earlier removals. It keeps a folder that might hold the only copy of your work.
 
 A copy of a project that a Bot chat or Bot thread still uses is kept, and the **Worktrees** tab
 labels it **In use by a Bot chat**. A copy whose chat, thread or Bot was deleted is removed when
@@ -1645,8 +1706,10 @@ project list` shows them.
   - Open **Decision › Running chats** to open or stop a worker. **Stop all** ends them all.
 - An upgrade leaves one [backup](troubleshooting.md#read-only-recovery-window) at the database
   version it started from. Schema 49 added worker records, 50 added lesson scores, 51 added
-  actions and 55 added saved actions. An older VIKI Agent refuses a newer database. Restoring
-  the backup loses changes made since the upgrade.
+  actions and 55 added saved actions. Version 56 records approvals for vault cards and keeps
+  cards with recorded runs approved. An upgrade from 55 leaves
+  `app.sqlite3.v55-backup-<id>.sqlite3`. An older VIKI Agent refuses a newer database.
+  Restoring the backup loses changes made since the upgrade.
 - Going back to a version before schema 49 also drops every worker's record. Don't reopen worker
   chats there. They would start as ordinary chats with a `viki-agent` key.
 
@@ -1662,13 +1725,11 @@ rewritten refs, it contains another repository, it has files hidden
 from Git status (assume-unchanged or skip-worktree), it has large untracked files (over 50 MB in
 one file or 200 MB in total), or a change it holds is under a Git filter other than Git LFS's,
 which VIKI Agent's own Git does not run in a Bot worktree. The copy stays on disk and
-counts toward the limit of at most 32 worktrees until you remove it. **Remove** in the
-**Worktrees** tab works when Git status shows no changes in the copy, for a switched branch or an
-uninitialised submodule, for example. With changes, conflicts, untracked files or an initialised
-submodule the app refuses: clean the copy up in a terminal first (finish or abort the operation,
-commit or delete the files), or run `git worktree remove --force <copy path>` in the project,
-then select **Remove** to clear the row. Removing a copy discards whatever is only in it,
-including changes hidden from Git status.
+counts toward the limit of 32 worktrees until you remove it. **Remove** in the
+**Worktrees** tab can remove a clean copy with a switched branch or an uninitialised submodule.
+It refuses an initialised submodule and checks for
+[work Git status can hide](#clean-up-and-remove-from-list). Finish or abort any operation
+in progress and save your work before trying again. Copy out any ignored files you need.
 
 ### Worktrees made outside VIKI Agent
 
@@ -1724,16 +1785,16 @@ here runs by itself: reading the list changes no branch, file or worktree, and e
   hand. The window
   sends the rows one at a time ("Removing 3 of 10…") and ends with a count of removed, archived,
   forgotten and kept. Before a worktree goes, VIKI Agent looks at it again in full and asks the merge
-  proof again. A clean one proven merged is removed, and its local branch is deleted, even when a
-  remote has a branch of that name (a remote branch is never deleted), unless another worktree has
-  it checked out. A tree whose branch has an open pull request is kept. Any other worktree, one not
-  proven merged included, is first saved as an archive,
-  **archived for 30 days; its branch stays**, and then removed: restore it from **Archived
-  changes** in the **Worktrees** tab. The archive holds the committed work, the uncommitted
-  changes to tracked files and the untracked files, within the archive's size limits; it never
-  holds git-ignored files (see **Ignored files**).
-  The confirm counts the rows by outcome: "n proven merged: folders and local branches are
-  deleted.", "n not proven merged: archived for 30 days, branches stay.", "n with an open pull
+  proof again. VIKI Agent removes a clean worktree proven merged and tries to delete its local
+  branch unless another worktree has it checked out. A remote branch of the same name stays
+  on the remote. VIKI Agent keeps a tree if it finds a protected folder inside it, or if
+  the branch has an open pull request and its work isn't proven merged. It archives other
+  eligible worktrees for 30 days, removes their folders and keeps their branches. Select
+  **Restore** under **Archived worktrees** in the **Worktrees** tab. The archive holds the
+  committed work, uncommitted changes to tracked files and untracked files within the
+  archive's size limits. It excludes git-ignored files (see **Ignored files**).
+  The confirmation lists counts. It says "n proven merged: folders are removed and VIKI Agent
+  tries to delete the local branches.", "n not proven merged: archived for 30 days, branches stay.", "n with an open pull
   request: kept.", "n gone: Git forgets them." and "n locked: kept."
   The list reads GitHub once, before any row is probed, through your GitHub CLI (`gh`), and only
   while at least 20 seconds of its 40-second budget remain; a Remove reads it once for its own
@@ -2067,7 +2128,8 @@ stops early, the card shows "{Bot} stopped before finishing" with **Resume**
 With a window open on an ordinary or protected vault, Kanban can start eligible cards
 without a routine. Give the card a request, a list of checkable **Done when** items and
 an `owner/<seat>` tag. The specialist records evidence for each item. A Bot in the Checker
-seat can send failed work back for up to two repairs per card. See
+seat can send failed work back for up to two repairs per card. A seat routine can also pick
+up waiting cards: test and enable it and choose when it can start. See
 [From a card to automatic work](bots.md#from-a-card-to-automatic-work).
 
 **Code cards.** A todo card with one `project/<slug>` tag of a registered, trusted project, and a Bot
@@ -2098,8 +2160,9 @@ of the vault that works its owner seat, shows **Start**.
 
 **Vault cards.** A todo or working card with no `project/<slug>` tag, and a Bot of the vault that
 works its owner seat, shows **Start**. It opens that Bot's task chat in the vault, with no
-worktree. Vault cards start automatically in eligible vaults under the same rules. VIKI
-respects previous opt-outs. The task, check and fix chats run in auto mode.
+worktree. After your first **Start**, or a run from a routine you turned on or from Decision,
+other runs on that card can start automatically unless the vault has opted out. Automatic task,
+check and fix chats run in auto mode.
 
 When you enable **Bots work on their own** in project **Settings**, the task, check
 and repair chats run in auto mode unless the Bot's profile pins a mode. Claude Code's auto
@@ -2113,6 +2176,14 @@ With a window open on the vault, Kanban can start eligible `todo` cards within a
 a minute. At most two automatic cards run at once. Your own **Start** clicks don't count.
 A handoff or a resolved dependency can trigger another start once per handoff or change,
 up to eight task runs. A shared Bot thread that names a card does not count as a start.
+
+For a vault card without a project tag, choose **Start** on Kanban the first time, even if
+a chat or a Bot wrote it. A run from a routine you turned on, or from Decision, counts as that
+Start. Look in **Needs you** for “This card needs your first Start before a Bot can work on it
+automatically.” VIKI Agent remembers the card's path in this vault on this computer. Editing
+the card at the same path keeps that approval. Ops, Checker and fixes need your approval too
+unless the card already has a project worktree to use. A code card needs exactly one
+`project/<slug>` tag and **Bots work on their own** turned on for that project.
 
 If a run stops early or fails, Kanban can retry once after about a minute, then ask the
 Ops Bot for help. Ops can take six such cards per day. A card you stopped yourself skips
@@ -2183,9 +2254,9 @@ Routines run while VIKI Agent is open.
 
 Run options:
 
-- **Only when a card is waiting:** a daily or weekly routine can be set to run only when a card is
-  waiting for its seat on the vault's Kanban. Its run history reads **Skipped** for a time with no
-  card waiting.
+- **Only when a card is waiting:** a daily or weekly routine looks for cards
+  waiting for its seat on Kanban. A complete check with none waiting reads **Skipped** in
+  the run history. An incomplete check can start one run without a named card.
 - **Stop at a draft:** ends a run with a draft instead of waiting for your OK. Its run history
   reads **Stopped for your decision** for a run that ended at a draft.
 
@@ -2375,9 +2446,9 @@ explanation sits under **More about this**.
 
 The other settings there let VIKI start or offer more kinds of work:
 
-- **Start Bots' work:** lets VIKI start a Bot's tested routine set to
-  **Only when a card is waiting** when one of your `todo` cards waits for its seat. **Ask first**
-  by default. Capped by **Daily limit: Bot runs VIKI starts** (4 by default).
+- **Start Bots' work:** applies to a Bot's tested **Only when a card is waiting** routine.
+  **Ask first**, the default, offers **Start** for a waiting card. **Allowed** can start the
+  routine for a waiting card. A run from either counts as the card's first **Start**. **Daily limit: Bot runs VIKI starts** starts at 4.
 - **Look on my behalf:** lets VIKI start a chat in plan mode in a trusted project whose
   uncommitted changes have not changed for a day or more. Its aim is to look for what is half-done
   or risky. **Allowed** by default. Capped by **Daily limit: looks VIKI starts** (3 by default).

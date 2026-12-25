@@ -133,6 +133,7 @@ export const catalog = defineCatalog({
     "routines.preview.first_turn": "First message sent",
     "routines.preview.system_prompt": "Bot instructions (system prompt)",
     "routines.preview.next": "Next runs",
+    "routines.preview.none": "No upcoming runs. Check the start and end dates.",
     "routines.preview.manual": "Runs only by hand",
     "routines.preview.card":
       "Scheduled times run only when a todo card in kanban/ of this routine's vault is tagged owner/{seat}.",

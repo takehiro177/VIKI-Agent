@@ -1,8 +1,12 @@
+import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { createElement } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { DecisionLoopPage } from "../../components/DecisionLoop/DecisionLoopPage";
 import { createDecisionLoopApi } from "./decisionLoopApi";
 import { decisionLoopExamples } from "./fake";
 import {
   type DataQuery,
+  type DecisionLoopApi,
   DecisionLoopApiError,
   type FeedbackBody,
   type PreferenceBody,
@@ -15,6 +19,18 @@ const MISSION_ID = EXAMPLES.mission.mission_id;
 const ITEM_KEY = EXAMPLES.launcher.items[0]?.item_key ?? "";
 const PROPOSAL = EXAMPLES.question_proposal.proposal;
 const CHANGE = EXAMPLES.change_act.change;
+const DECISIONS: DataQuery = {
+  kind: "decisions",
+  ids: null,
+  topic: null,
+  shown: null,
+  answer: null,
+  state: null,
+  outcome: null,
+  since: null,
+  until: null,
+  before: null,
+};
 
 const reply = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
 const noBody = (status: number) => new Response(null, { status });
@@ -49,25 +65,13 @@ describe("Decision API routes: method, path, body and parser", () => {
       init: { method: "GET" },
     });
 
-    const query: DataQuery = {
-      kind: "decisions",
-      ids: null,
-      topic: null,
-      shown: null,
-      answer: null,
-      state: null,
-      outcome: null,
-      since: null,
-      until: null,
-      before: null,
-    };
     const records = setup(reply(EXAMPLES.data_decisions));
-    expect(await records.api.dataRecords(query)).toEqual(EXAMPLES.data_decisions);
+    expect(await records.api.dataRecords(DECISIONS)).toEqual(EXAMPLES.data_decisions);
     expect(sent(records.fetchImpl)).toMatchObject({
       route: "/api/v2/decision/data/records",
       init: { method: "POST" },
     });
-    expect(JSON.parse(sent(records.fetchImpl).init.body as string)).toEqual(query);
+    expect(JSON.parse(sent(records.fetchImpl).init.body as string)).toEqual(DECISIONS);
 
     const detail = setup(reply(EXAMPLES.data_decision));
     expect(await detail.api.dataRecord("decisions", EXAMPLES.data_decision.id)).toEqual(
@@ -83,12 +87,12 @@ describe("Decision API routes: method, path, body and parser", () => {
     });
 
     const deletion = setup(reply(EXAMPLES.data_deleted));
-    expect(await deletion.api.deleteData(query)).toEqual(EXAMPLES.data_deleted);
+    expect(await deletion.api.deleteData(DECISIONS)).toEqual(EXAMPLES.data_deleted);
     expect(sent(deletion.fetchImpl)).toMatchObject({
       route: "/api/v2/decision/data/delete",
       init: { method: "POST" },
     });
-    expect(JSON.parse(sent(deletion.fetchImpl).init.body as string)).toEqual(query);
+    expect(JSON.parse(sent(deletion.fetchImpl).init.body as string)).toEqual(DECISIONS);
   });
 
   it("validates record and delete ids before fetch", async () => {
@@ -575,6 +579,98 @@ describe("Decision API routes: method, path, body and parser", () => {
 });
 
 describe("Decision API response limits and shape", () => {
+  afterEach(cleanup);
+
+  it("renders the Decision rows including Data with long Japanese history and card text", async () => {
+    const page = EXAMPLES.page;
+    const text = "あ".repeat(400);
+    const card = page.picture?.lines.find((line) => line.kind === "card");
+    if (!card) throw new Error("Missing card example");
+    const episode = (index: number) => `69a85af7-0708-4498-9e54-${String(index).padStart(12, "0")}`;
+    const held_back = Array.from({ length: 10 }, (_, i) => ({
+      ...page.held_back[0],
+      episode_id: episode(i),
+      context: text,
+      reason: text,
+      why: text,
+    }));
+    const recent = Array.from({ length: 20 }, (_, i) => ({
+      ...page.recent[0],
+      episode_id: episode(10 + i),
+      reason: text,
+      why: text,
+    }));
+    const lines = Array.from({ length: 20 }, (_, i) => ({
+      ...card,
+      key: `${text}${i}`,
+      title: text,
+      detail: text,
+    }));
+    // The server's json_response escapes Japanese characters in the body.
+    const body = JSON.stringify({
+      ...page,
+      held_back,
+      recent,
+      picture: { ...page.picture, lines },
+    }).replaceAll("あ", "\\u3042");
+    expect(body.length).toBeGreaterThan(256 * 1024);
+    const { api } = setup(new Response(body));
+    render(
+      createElement(DecisionLoopPage, {
+        api,
+        values: {},
+        writable: true,
+        patch: vi.fn(async () => undefined),
+        onOpenUrl: vi.fn(),
+        onOpenContext: vi.fn(),
+        onOpenChat: vi.fn(),
+      }),
+    );
+    await waitFor(() => expect(screen.queryByText("Loading Decision…")).toBeNull());
+    expect(screen.getByRole("button", { name: "Data" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "What VIKI watches" })).toBeTruthy();
+  });
+
+  function sized(body: unknown, bytes: number, status = 200) {
+    const json = JSON.stringify(body);
+    return new Response(" ".repeat(bytes - new TextEncoder().encode(json).byteLength) + json, {
+      status,
+    });
+  }
+
+  it.each([
+    ["page", EXAMPLES.page, (api: DecisionLoopApi) => api.page()],
+    ["records", EXAMPLES.data_decisions, (api: DecisionLoopApi) => api.dataRecords(DECISIONS)],
+    [
+      "record",
+      EXAMPLES.data_decision,
+      (api: DecisionLoopApi) => api.dataRecord("decisions", EXAMPLES.data_decision.id),
+    ],
+    ["calls", EXAMPLES.calls, (api: DecisionLoopApi) => api.calls()],
+    ["call detail", EXAMPLES.call_detail, (api: DecisionLoopApi) => api.call(CALL_ID)],
+  ] as const)("reads %s up to and including 4 MiB", async (_name, view, read) => {
+    const cap = 4 << 20;
+    expect(await read(setup(sized(view, cap)).api)).toEqual(view);
+    const failure = await asError(read(setup(sized(view, cap + 1)).api));
+    expect(failure.code).toBe("invalid_response");
+  });
+
+  it("keeps summary and error bodies at 256 KiB, even when a page request fails", async () => {
+    const cap = 256 * 1024;
+    expect(await setup(sized(EXAMPLES.data_summary, cap)).api.dataSummary()).toEqual(
+      EXAMPLES.data_summary,
+    );
+    expect(
+      (await asError(setup(sized(EXAMPLES.data_summary, cap + 1)).api.dataSummary())).code,
+    ).toBe("invalid_response");
+    expect((await asError(setup(sized(EXAMPLES.error, cap, 503)).api.page())).code).toBe(
+      "unknown_item",
+    );
+    expect((await asError(setup(sized(EXAMPLES.error, cap + 1, 503)).api.page())).code).toBe(
+      "unavailable",
+    );
+  });
+
   it("reads a full launcher of escaped drafts on polling, opening and feedback", async () => {
     const draft = { type: "draft_new", label: "Draft", primary: true, text: '"'.repeat(4_000) };
     const items = Array.from({ length: 50 }, (_, index) => ({
@@ -602,7 +698,7 @@ describe("Decision API response limits and shape", () => {
     expect(failure.code).toBe("invalid_response");
   });
 
-  it("rejects a success body over the 256 KiB cap as invalid_response", async () => {
+  it("rejects a large body with the wrong page shape as invalid_response", async () => {
     const { api } = setup(reply({ padding: "x".repeat(300_000) }));
     const failure = await asError(api.page());
     expect(failure.code).toBe("invalid_response");
@@ -716,24 +812,7 @@ describe("Decision API data cancellation and busy responses", () => {
       "tok",
       vi.fn(async () => reply({}, 429)) as unknown as typeof fetch,
     );
-    expect(
-      (
-        await asError(
-          busy.dataRecords({
-            kind: "decisions",
-            ids: null,
-            topic: null,
-            shown: null,
-            answer: null,
-            state: null,
-            outcome: null,
-            since: null,
-            until: null,
-            before: null,
-          }),
-        )
-      ).code,
-    ).toBe("busy");
+    expect((await asError(busy.dataRecords(DECISIONS))).code).toBe("busy");
   });
 });
 

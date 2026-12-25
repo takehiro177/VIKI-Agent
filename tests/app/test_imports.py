@@ -7,6 +7,7 @@ import sys
 import threading
 import uuid
 from collections.abc import Mapping
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
@@ -649,14 +650,14 @@ def test_changed_settings_cannot_rebase_cached_import_eligibility(
     assert preview.changes[0].action == "apply"
     settings.patch("11111111-1111-4111-8111-111111111111", 0, {"appearance.theme": "light"})
     if try_original_revision:
-        with pytest.raises(SettingsConflict) as stale:
+        with pytest.raises(ImportServiceError) as stale:
             svc.apply(
                 preview.preview_id,
                 command_id="22222222-2222-4222-8222-222222222222",
                 expected_revision=0,
                 keys=["appearance.theme"],
             )
-        assert stale.value.current_revision == 1
+        assert stale.value.code == "preview_expired"
 
     with pytest.raises(ImportServiceError) as failure:
         svc.apply(
@@ -708,3 +709,144 @@ def test_unchanged_import_keeps_settings_cas_and_receipt(tmp_path: Path) -> None
     repeated, replayed = settings.patch(command_id, 0, {"appearance.theme": "dark"})
     assert replayed is True
     assert repeated.document == result.document
+
+
+def test_preview_refuses_connection_bundles_and_marks_permission_changes() -> None:
+    patch = FakePatch()
+    svc = ImportService(
+        settings_specs=KEYS,
+        current_settings=lambda: snapshot({"chat.llm_connections": "local-marker"}),
+        patch=patch,
+    )
+    preview = svc.preview(
+        "settings",
+        envelope(
+            {
+                "chat.llm_connections": "incoming-marker",
+                "privacy.hide_previews": True,
+                "appearance.theme": "dark",
+            }
+        ),
+    )
+    rows = {row.key: row for row in preview.changes}
+    refused = rows["chat.llm_connections"]
+    assert (
+        refused.action == "invalid_value" and refused.current is None and refused.incoming is None
+    )
+    assert rows["privacy.hide_previews"].safety and not rows["appearance.theme"].safety
+    with pytest.raises(ImportServiceError, match="Only rows"):
+        svc.apply(
+            preview.preview_id, command_id="no", expected_revision=0, keys=["chat.llm_connections"]
+        )
+    assert not patch.calls
+
+
+def test_layout_save_keeps_the_import_valid_at_the_original_revision(tmp_path: Path) -> None:
+    settings = SettingsService(
+        SessionStore(tmp_path / "app.sqlite3", lambda: {}),
+        provider_defaults=lambda: Prefs(),
+        on_chat_defaults=lambda _: None,
+    )
+    svc = ImportService(
+        settings_specs=KEYS, current_settings=settings.import_snapshot, patch=settings.patch
+    )
+    preview = svc.preview(
+        "settings", envelope({"appearance.theme": "dark", "privacy.hide_previews": True})
+    )
+    settings.patch("11111111-1111-4111-8111-111111111111", 0, {"privacy.hide_previews": True})
+    result, replay = svc.apply(
+        preview.preview_id,
+        command_id="22222222-2222-4222-8222-222222222222",
+        expected_revision=0,
+        keys=["appearance.theme"],
+    )
+    assert not replay and result.document.revision == 2
+    assert result.document.values == {"appearance.theme": "dark", "privacy.hide_previews": True}
+
+
+def test_import_retries_only_once_even_if_the_second_conflict_was_unrelated() -> None:
+    attempts = []
+
+    def stale(
+        command_id: str, expected: int, changes: Mapping[str, object]
+    ) -> tuple[EffectiveSettings, bool]:
+        attempts.append((command_id, expected))
+        current = EffectiveSettings(
+            document=snapshot({}, revision=expected + 1), effective={}, sources={}, keys=KEYS
+        )
+        raise SettingsConflict(expected + 1, current)
+
+    svc = ImportService(settings_specs=KEYS, current_settings=lambda: snapshot({}), patch=stale)
+    preview = svc.preview("settings", envelope({"appearance.theme": "dark"}))
+    with pytest.raises(ImportServiceError) as failure:
+        svc.apply(
+            preview.preview_id, command_id="same", expected_revision=0, keys=["appearance.theme"]
+        )
+    assert failure.value.code == "preview_expired" and attempts == [("same", 0), ("same", 1)]
+
+
+@pytest.mark.parametrize("first_fails", [False, True])
+def test_a_pending_import_excludes_a_second_selection_until_it_fails_or_commits(
+    tmp_path: Path, first_fails: bool
+) -> None:
+    settings = SettingsService(
+        SessionStore(tmp_path / "app.sqlite3", lambda: {}),
+        provider_defaults=lambda: Prefs(),
+        on_chat_defaults=lambda _prefs: None,
+    )
+    entered, release = threading.Event(), threading.Event()
+    first_id = str(uuid.uuid4())
+
+    def delayed(
+        command_id: str, expected: int, changes: Mapping[str, object]
+    ) -> tuple[EffectiveSettings, bool]:
+        if command_id == first_id:
+            entered.set()
+            assert release.wait(30)
+            if first_fails:
+                raise OSError("write failed")
+        return settings.patch(command_id, expected, changes)
+
+    svc = ImportService(
+        settings_specs=KEYS, current_settings=settings.import_snapshot, patch=delayed
+    )
+    preview = svc.preview(
+        "settings", envelope({"appearance.theme": "dark", "privacy.hide_previews": True})
+    )
+
+    def apply_privacy() -> None:
+        svc.apply(
+            preview.preview_id,
+            command_id=str(uuid.uuid4()),
+            expected_revision=0,
+            keys=["privacy.hide_previews"],
+        )
+
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        first = executor.submit(
+            svc.apply,
+            preview.preview_id,
+            command_id=first_id,
+            expected_revision=0,
+            keys=["appearance.theme"],
+        )
+        try:
+            assert entered.wait(30)
+            with pytest.raises(ImportServiceError) as pending:
+                apply_privacy()
+            assert pending.value.code == "preview_expired"
+            assert settings.import_snapshot().revision == 0
+        finally:
+            release.set()
+        if first_fails:
+            with pytest.raises(OSError, match="write failed"):
+                first.result(timeout=30)
+            apply_privacy()
+        else:
+            first.result(timeout=30)
+            with pytest.raises(ImportServiceError) as consumed:
+                apply_privacy()
+            assert consumed.value.code == "preview_expired"
+    expected = {"privacy.hide_previews": True} if first_fails else {"appearance.theme": "dark"}
+    assert settings.import_snapshot().values == expected
+    assert settings.import_snapshot().revision == 1

@@ -294,7 +294,8 @@ async def test_actor_cleanup_failure_attempts_all_owned_actors_and_closes_channe
             await conversation.bot.close()
         assert error.value.__context__ is None
         assert conversation.channel.closed and not conversation.bot._armed
-        assert actor in conversation.bot._owned and actor.live
+        # The close had committed, so the failed interrupt still ends the process.
+        assert actor in conversation.bot._owned and not actor.live
         assert healthy not in conversation.bot._owned and not healthy.live
         assert rig.manager.get(healthy.session_id) is None and unsubscribed == [True]
     finally:

@@ -281,3 +281,12 @@ CARD_RUN_INDEXES = {
     # other two here rather than becoming its own migration step).
     "card_runs_bot": "CREATE INDEX card_runs_bot ON card_runs(bot_id,started_at)",
 }
+
+# An approval belongs to the workspace and card, even after its earlier runs are pruned.
+CARD_APPROVAL_SCHEMA_STEP = 56
+CARD_APPROVAL_SCHEMA = """CREATE TABLE card_approvals (
+    workspace_id TEXT NOT NULL,
+    card_key TEXT NOT NULL,
+    approved_at TEXT NOT NULL,
+    PRIMARY KEY (workspace_id, card_key)
+) STRICT"""

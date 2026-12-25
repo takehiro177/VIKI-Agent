@@ -39,6 +39,7 @@ import { LineDiff } from "../Diff/LineDiff";
 import { Field } from "../Field/Field";
 import { Loading } from "../Loading/Loading";
 import type { AccountPicking } from "../Settings/claudeAccounts";
+import { valueLabel } from "../Settings/pages";
 import { rootScale } from "../Shell/useLayoutMode";
 import { BotClaudeAccount } from "./BotClaudeAccount";
 import { BotHueField } from "./BotHueField";
@@ -296,6 +297,7 @@ export function ProfilesView({
   agents,
   title = "Profiles",
   defaultModel,
+  defaultMode,
   accountPicking,
   inventoryApi,
   mcpServersApi,
@@ -311,6 +313,7 @@ export function ProfilesView({
   botSettings?: boolean;
   agents?: BotAgents | null;
   defaultModel?: string | null;
+  defaultMode?: unknown;
   /** Bot settings' Claude account select; absent while no extra account runs this launch. */
   accountPicking?: AccountPicking | null;
   onOpenBot?(botId: string): void;
@@ -427,7 +430,37 @@ export function ProfilesView({
       ? storedDefinition
       : null;
   const botAgents = botSettings && workspaceId && bots ? agents : null;
-  const team = useBotRows(botAgents ? bots : null);
+  const [botReload, setBotReload] = useState(0);
+  const refreshBots = () => setBotReload((value) => value + 1);
+  const team = useBotRows(
+    selectedId || botAgents ? bots : null,
+    json([selectedId, workspaceId, botReload]),
+    "clear",
+  );
+  const [archiveFor, setArchiveFor] = useState<ProfileDefinition | null>(null);
+  // A profile can serve Bots in more than one vault. Its link opens this vault's Bot,
+  // but archiving affects every vault, including any routines shared by those rows.
+  const linked =
+    team.state === "ready" && definition && !newId
+      ? team.bots.filter((row) => row.profile_id === definition.profile_id)
+      : [];
+  const names = linked.map((row) => {
+    const name =
+      row.profile && definition && row.profile.revision >= definition.revision
+        ? row.profile.identity.name
+        : definition?.document.identity.name;
+    return linked.length > 1 && row.workspace?.name ? `${name} (${row.workspace.name})` : name;
+  });
+  const routines = new Set(linked.flatMap((row) => row.routine_ids)).size;
+  const botNames = names.join(", ");
+  const users =
+    routines === 0
+      ? botNames
+      : tf(routines === 1 ? "profiles.usedByOne" : "profiles.usedByMany", {
+          bots: botNames,
+          count: routines,
+        });
+  const usage = users ? <p className="bot-agent-hint">{tf("profiles.usedBy", { users })}</p> : null;
   const botOf = (id: string) =>
     team.state === "ready"
       ? team.bots.find((bot) => bot.profile_id === id && bot.workspace_id === workspaceId)
@@ -437,7 +470,12 @@ export function ProfilesView({
   const readingAgent = botAgents && !newId && team.state === "loading";
   const unknownAgent = botAgents && !newId && (team.state === "error" || !botAgents.ids);
   const showClaude = !codex && !readingAgent && !unknownAgent;
-  const claudeBot = !!(bot && showClaude && definition?.document.runtime.provider === "claude");
+  const claudeBot = !!(
+    botAgents &&
+    bot &&
+    showClaude &&
+    definition?.document.runtime.provider === "claude"
+  );
   const providerName = showClaude ? (document?.runtime.provider ?? null) : null;
   const evidenceProfile = definition?.profile_id ?? null;
   const evidenceRevision = definition?.revision ?? null;
@@ -1025,9 +1063,14 @@ export function ProfilesView({
   )
     ? executionFieldReason("tools.mcp_configuration", preview, permissionMode)
     : null;
+  const mode =
+    typeof defaultMode === "string" ? valueLabel("chat.default_mode", defaultMode) : null;
+  const inherited = mode
+    ? tf("profiles.permission.inherited", { mode })
+    : t("profiles.permission.default");
   const permissionLabel =
     permissionMode === null
-      ? t("profiles.permission.default")
+      ? inherited
       : permissionMode === "plan"
         ? t("profiles.permission.plan")
         : problemText("runtime.permission_mode", { permissionMode });
@@ -1206,6 +1249,13 @@ export function ProfilesView({
             </div>
           </dl>
         )}
+        {showClaude && !permissionMode && (
+          <p className="bot-agent-hint">
+            {mode
+              ? tf("profiles.permission.defaultHelp", { mode })
+              : t("profiles.permission.defaultUnknown")}
+          </p>
+        )}
         {claudeBot && !document.runtime.model && (
           <p className="bot-agent-hint">{profileDefaultHelp(defaultModel, modelsForField)}</p>
         )}
@@ -1226,6 +1276,8 @@ export function ProfilesView({
         {bots && onOpenBot && workspaceId && definition && !newId ? (
           <ProfileBotLink
             api={bots}
+            team={team}
+            refresh={refreshBots}
             profileId={profileId}
             revision={definition.current_revision}
             workspaceId={workspaceId}
@@ -1295,6 +1347,20 @@ export function ProfilesView({
           </>
         ) : null}
       </header>
+      {archiveFor && archiveFor === definition && !newId && !definition.archived ? (
+        <ConfirmDialog
+          label={t("profiles.archive.title")}
+          body={users ? tf("profiles.archive.impact", { users }) : t("profiles.archive.unknown")}
+          confirmLabel={t("profiles.archive.action")}
+          cancelLabel={t("profiles.archive.keep")}
+          destructive
+          onConfirm={() => {
+            setArchiveFor(null);
+            if (!dirty && !mutating) void toggleArchived();
+          }}
+          onCancel={() => setArchiveFor(null)}
+        />
+      ) : null}
       {pendingDiscard ? (
         <ConfirmDialog
           label={t("bots.confirm.discard")}
@@ -1456,6 +1522,8 @@ export function ProfilesView({
               mcpOff ? (
                 <BotMcpServers
                   bots={bots}
+                  team={team}
+                  refresh={refreshBots}
                   profileId={profileId}
                   workspaceId={workspaceId}
                   {...(inventoryApi ? { inventoryApi } : {})}
@@ -1484,12 +1552,7 @@ export function ProfilesView({
               accountPicking &&
               definition &&
               !newId ? (
-                <BotClaudeAccount
-                  api={bots}
-                  profileId={profileId}
-                  workspaceId={workspaceId}
-                  picking={accountPicking}
-                />
+                <BotClaudeAccount bot={bot} picking={accountPicking} />
               ) : null}
               <form
                 className="profile-editor"
@@ -1750,7 +1813,7 @@ export function ProfilesView({
                             })
                           }
                         >
-                          <option value="">{t("profiles.permission.default")}</option>
+                          <option value="">{inherited}</option>
                           {permissionMode !== null && permissionMode !== "plan" ? (
                             <option value={permissionMode} disabled>
                               {permissionMode} —{" "}
@@ -1855,6 +1918,7 @@ export function ProfilesView({
                     </Field>
                   ) : null}
                 </fieldset>
+                {usage}
                 <button
                   type="submit"
                   disabled={mutating || Boolean(definition?.archived) || !(newId || dirty)}
@@ -1919,10 +1983,17 @@ export function ProfilesView({
                         </section>
                       ) : null}
                       {dirty ? <p>Save or discard this edit first.</p> : null}
+                      {usage}
                       <button
                         type="button"
-                        disabled={mutating || dirty}
-                        onClick={() => void toggleArchived()}
+                        disabled={
+                          mutating || dirty || (!definition.archived && team.state === "loading")
+                        }
+                        onClick={() => {
+                          if (!definition.archived && (users || team.state === "error"))
+                            setArchiveFor(definition);
+                          else void toggleArchived();
+                        }}
                       >
                         {definition.archived ? "Unarchive" : "Archive"}
                       </button>
@@ -2019,7 +2090,7 @@ export function ProfilesView({
                       effort: t(`profiles.effort.${definition.document.runtime.effort}`),
                       permission:
                         definition.document.runtime.permission_mode === null
-                          ? t("profiles.permission.default")
+                          ? inherited
                           : definition.document.runtime.permission_mode === "plan"
                             ? t("profiles.permission.plan")
                             : problemText("runtime.permission_mode", {

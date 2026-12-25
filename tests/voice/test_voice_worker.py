@@ -706,6 +706,19 @@ attempt("mkdir", lambda: os.mkdir("d"))
     assert (tmp_path / "r").read_bytes() == b"data"
 
 
+def test_guard_refuses_new_and_replacement_file_copies(tmp_path: Path) -> None:
+    (tmp_path / "source").write_bytes(b"new")
+    (tmp_path / "existing").write_bytes(b"old")
+    body = """
+import shutil
+attempt("create", lambda: shutil.copy2("source", "copy"))
+attempt("replace", lambda: shutil.copy2("source", "existing"))
+"""
+    assert run_guarded(tmp_path, body) == ["create refused", "replace refused"]
+    assert not (tmp_path / "copy").exists()
+    assert (tmp_path / "existing").read_bytes() == b"old"
+
+
 def test_guard_refuses_links_attributes_and_sqlite(tmp_path: Path) -> None:
     (tmp_path / "r").write_bytes(b"data")
     body = """
@@ -739,6 +752,11 @@ attempt(
     "event",
     [
         "_winapi.CreateFile",
+        "_winapi.CopyFile2",
+        "shutil.copyfile",
+        "shutil.copymode",
+        "shutil.copystat",
+        "shutil.chown",
         "os.chown",
         "_winapi.CreateJunction",
         "os.chflags",

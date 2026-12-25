@@ -89,6 +89,7 @@ export const CANDIDATE_LABELS: Readonly<Record<string, string>> & Readonly<{ unk
   seat_report: "Reports on Bot runs",
   vault_recovery: "Recovery in the vault",
   memory_drift: "Memories whose sources changed",
+  decision_notes: "Decisions that need you",
   bridge_stopped: "Stopped messaging bridges",
   chat_waiting: "Chats waiting for you",
   send_uncertain: "Messages that may not have arrived",

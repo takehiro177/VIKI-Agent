@@ -145,6 +145,15 @@ function api(overrides: Partial<ProfileApi> = {}): ProfileApi {
   };
 }
 
+function fakeBots(rows: BotRow[] = []): BotsApi {
+  return {
+    list: vi.fn(async () => ({
+      bots: rows,
+      scheduler: { state: "running" as const, attended: true, paused: false },
+    })),
+  } as unknown as BotsApi;
+}
+
 const prepared = (): PreparedProfilePreview => ({
   launchable: true,
   fields: [
@@ -383,7 +392,7 @@ describe("ProfilesView", () => {
     const set = vi.fn(async () => "saved" as const);
     render(
       <BotHuesContext.Provider value={{ hues: {}, icons: {}, set }}>
-        <ProfilesView api={profiles} bots={{} as BotsApi} botSettings />
+        <ProfilesView api={profiles} bots={fakeBots()} botSettings />
       </BotHuesContext.Provider>,
     );
     await settle();
@@ -417,7 +426,7 @@ describe("ProfilesView", () => {
   });
 
   it("keeps the regular avatar editor when Bots are present outside Bot settings", async () => {
-    render(<ProfilesView api={api()} bots={{} as BotsApi} />);
+    render(<ProfilesView api={api()} bots={fakeBots()} />);
     await settle();
     fireEvent.click(screen.getByRole("button", { name: "Alpha — claude — revision 1" }));
     await settle();
@@ -2769,7 +2778,7 @@ describe("ProfilesView", () => {
         render(
           <ProfilesView
             api={api({ list: vi.fn(async () => rows) })}
-            bots={{} as BotsApi}
+            bots={fakeBots()}
             workspaceId={WORKSPACE}
             workspaces={workspaces}
           />,
@@ -2796,7 +2805,7 @@ describe("ProfilesView", () => {
         render(
           <ProfilesView
             api={api({ list: vi.fn(() => new Promise<ProfileSummary[]>(() => {})) })}
-            bots={{} as BotsApi}
+            bots={fakeBots()}
             workspaceId={WORKSPACE}
             workspaces={[vault(WORKSPACE, "Main")]}
           />,
@@ -2875,7 +2884,7 @@ describe("ProfilesView model connections", () => {
         list,
         <ProfilesView
           api={api({ get: vi.fn(async () => savedWith("sonnet")) })}
-          bots={{} as BotsApi}
+          bots={fakeBots()}
           botSettings
           initialSelectedId={A}
         />,
@@ -2896,7 +2905,7 @@ describe("ProfilesView model connections", () => {
         agentsList,
         <ProfilesView
           api={api({ get: vi.fn(async () => savedWith("sonnet")) })}
-          bots={{} as BotsApi}
+          bots={fakeBots()}
           initialSelectedId={A}
         />,
       ),
@@ -3053,6 +3062,213 @@ describe("ProfilesView MCP servers section", () => {
     url: null,
     note: null,
   });
+  it("names the Bot and routines using a profile and waits for Archive confirmation", async () => {
+    const profiles = api();
+    const bots = botsApi();
+    const row = {
+      ...botRow(),
+      profile: { identity: document("Editor").identity, archived: false, revision: 1 },
+      routine_ids: [A, B],
+    };
+    vi.mocked(bots.list).mockResolvedValue({
+      bots: [row],
+      scheduler: { state: "running", attended: true, paused: false },
+    });
+    render(
+      <ProfilesView
+        api={profiles}
+        bots={bots}
+        initialSelectedId={A}
+        workspaceId={WORKSPACE}
+        onOpenBot={vi.fn()}
+      />,
+    );
+    await screen.findByRole("button", { name: "Open Bot" });
+    fireEvent.click(screen.getByText("Advanced"));
+    expect(screen.getAllByText("Used by Editor and 2 routines")).toHaveLength(2);
+    expect(bots.list).toHaveBeenCalledTimes(1);
+    const archive = screen.getByRole("button", { name: "Archive" });
+    fireEvent.click(archive);
+    const warning = screen.getByRole("alertdialog");
+    expect(warning.textContent).toContain("Editor and 2 routines");
+    expect(profiles.archive).not.toHaveBeenCalled();
+    fireEvent.click(within(warning).getByRole("button", { name: "Keep" }));
+    expect(profiles.archive).not.toHaveBeenCalled();
+    fireEvent.click(archive);
+    fireEvent.click(
+      within(screen.getByRole("alertdialog")).getByRole("button", { name: "Archive" }),
+    );
+    await waitFor(() => expect(profiles.archive).toHaveBeenCalledTimes(1));
+    expect(profiles.archive).toHaveBeenCalledWith(A, expect.any(String), 1, true);
+  });
+
+  it("returning to the same profile waits for a new roster before Archive", async () => {
+    const profiles = api({
+      list: vi.fn(async () => [summary(), summary(B, "Beta")]),
+      get: vi.fn(async (id) => definition(id, id === A ? "Alpha" : "Beta")),
+    });
+    const bots = fakeBots();
+    const scheduler = { state: "running" as const, attended: true, paused: false };
+    let ready!: (rows: Awaited<ReturnType<BotsApi["list"]>>) => void;
+    vi.mocked(bots.list)
+      .mockResolvedValueOnce({ bots: [], scheduler })
+      .mockImplementationOnce(() => new Promise(() => {}))
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            ready = resolve;
+          }),
+      );
+    render(
+      <ProfilesView
+        api={profiles}
+        bots={bots}
+        initialSelectedId={A}
+        workspaceId={WORKSPACE}
+        onOpenBot={vi.fn()}
+      />,
+    );
+    await settleAll();
+    fireEvent.click(screen.getByRole("button", { name: /^Beta —/ }));
+    await settleAll();
+    fireEvent.click(screen.getByRole("button", { name: /^Alpha —/ }));
+    await settleAll();
+    expect(bots.list).toHaveBeenCalledTimes(3);
+    fireEvent.click(screen.getByText("Advanced"));
+    const archive = screen.getByRole("button", { name: "Archive" });
+    expect(archive.hasAttribute("disabled")).toBe(true);
+    fireEvent.click(archive);
+    expect(profiles.archive).not.toHaveBeenCalled();
+    await act(async () => ready({ bots: [{ ...botRow(), routine_ids: [A] }], scheduler }));
+    await settleAll();
+    fireEvent.click(screen.getByRole("button", { name: "Archive" }));
+    expect(screen.getByRole("alertdialog").textContent).toContain("Alpha");
+    expect(profiles.archive).not.toHaveBeenCalled();
+  });
+
+  it("checks all vaults before archiving from chat-only and counts shared routines once", async () => {
+    const profiles = api();
+    const bots = fakeBots([
+      {
+        ...botRow(),
+        workspace: { name: "Main", policy: "ordinary", active: false },
+        routine_ids: [A, B],
+      },
+      {
+        ...botRow(),
+        bot_id: B,
+        workspace_id: FOLDER,
+        workspace: { name: "Other", policy: "ordinary", active: false },
+        routine_ids: [B],
+      },
+    ]);
+    render(<ProfilesView api={profiles} bots={bots} initialSelectedId={A} onOpenBot={vi.fn()} />);
+    await settleAll();
+    expect(screen.queryByRole("button", { name: "Open Bot" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Use as Bot" })).toBeNull();
+    fireEvent.click(screen.getByText("Advanced"));
+    fireEvent.click(screen.getByRole("button", { name: "Archive" }));
+    expect(profiles.archive).not.toHaveBeenCalled();
+    expect(screen.getByRole("alertdialog").textContent).toContain(
+      "Alpha (Main), Alpha (Other) and 2 routines",
+    );
+    expect(bots.list).toHaveBeenCalledTimes(1);
+  });
+
+  it("uses a renamed Bot's saved revision in the usage and Archive messages", async () => {
+    const { profiles } = service([]);
+    const bots = fakeBots([
+      {
+        ...botRow(),
+        profile: { identity: document().identity, archived: false, revision: 1 },
+        routine_ids: [A],
+      },
+    ]);
+    await show(profiles, { bots, botSettings: false });
+    fireEvent.change(profileName(), { target: { value: "Writer" } });
+    expect(screen.getAllByText("Used by Alpha and 1 routine")).toHaveLength(2);
+    fireEvent.click(saveButton());
+    await settleAll();
+    expect(profileName().value).toBe("Writer");
+    fireEvent.click(screen.getByText("Advanced"));
+    fireEvent.click(screen.getByRole("button", { name: "Archive" }));
+    expect(screen.getByRole("alertdialog").textContent).toContain("Writer and 1 routine");
+    expect(screen.getAllByText("Used by Writer and 1 routine")).toHaveLength(2);
+    expect(bots.list).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(["on mount", "after Refresh"])(
+    "shares the roster with MCP and the Claude account %s",
+    async (when) => {
+      const bots = fakeBots([{ ...botRow(), bot_id: A, workspace_id: FOLDER }, botRow()]);
+      if (when === "after Refresh")
+        vi.mocked(bots.list).mockRejectedValueOnce(new Error("not ready"));
+      const accountPicking = {
+        accounts: [{ id: B, label: "Work", folder_exists: true }],
+        picks: { [`bot:${BOT}`]: B },
+        disabled: false,
+        choose: vi.fn(),
+      };
+      await show(api(), { bots, agents: agents(), accountPicking, onOpenBot: vi.fn() });
+      if (when === "after Refresh") {
+        expect(bots.list).toHaveBeenCalledTimes(1);
+        expect(screen.queryByLabelText("Claude account")).toBeNull();
+        fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+        await settleAll();
+      }
+      expect(screen.getByRole("button", { name: "Open Bot" })).toBeTruthy();
+      expect(screen.getByRole("heading", { name: "MCP servers" })).toBeTruthy();
+      expect(screen.getByDisplayValue("Work")).toBe(screen.getByLabelText("Claude account"));
+      expect(bots.list).toHaveBeenCalledTimes(when === "on mount" ? 1 : 2);
+    },
+  );
+
+  it("archives an unused profile directly and shows the inherited mode", async () => {
+    const profiles = api();
+    const bots = botsApi();
+    vi.mocked(bots.list).mockResolvedValue({
+      bots: [],
+      scheduler: { state: "running", attended: true, paused: false },
+    });
+    render(
+      <ProfilesView
+        api={profiles}
+        bots={bots}
+        initialSelectedId={A}
+        workspaceId={WORKSPACE}
+        onOpenBot={vi.fn()}
+        defaultMode="auto"
+      />,
+    );
+    await screen.findByRole("button", { name: "Use as Bot" });
+    expect(screen.getByText(/default mode.*Auto.*Bots, tasks and routines/)).toBeTruthy();
+    expect(screen.getAllByText("Use my default (Auto)").length).toBeGreaterThanOrEqual(2);
+    fireEvent.click(screen.getByText("Advanced"));
+    fireEvent.click(screen.getByRole("button", { name: "Archive" }));
+    await waitFor(() => expect(profiles.archive).toHaveBeenCalledTimes(1));
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+  });
+
+  it("does not silently archive when the roster failed to load", async () => {
+    const profiles = api();
+    const bots = botsApi();
+    vi.mocked(bots.list).mockRejectedValueOnce(new Error("not ready"));
+    render(
+      <ProfilesView
+        api={profiles}
+        bots={bots}
+        initialSelectedId={A}
+        workspaceId={WORKSPACE}
+        onOpenBot={vi.fn()}
+      />,
+    );
+    await screen.findByRole("button", { name: "Refresh" });
+    fireEvent.click(screen.getByText("Advanced"));
+    fireEvent.click(screen.getByRole("button", { name: "Archive" }));
+    expect(screen.getByRole("alertdialog").textContent).toContain("could not check");
+    expect(profiles.archive).not.toHaveBeenCalled();
+  });
+
   const botRow = (): BotRow => ({
     bot_id: BOT,
     profile_id: A,
@@ -3068,13 +3284,7 @@ describe("ProfilesView MCP servers section", () => {
     delivery: { enabled: false, available: false, reason: "off" },
     latest_delivery: null,
   });
-  const botsApi = () =>
-    ({
-      list: vi.fn(async () => ({
-        bots: [botRow()],
-        scheduler: { state: "running" as const, attended: true, paused: false },
-      })),
-    }) as unknown as BotsApi;
+  const botsApi = () => fakeBots([botRow()]);
   const store = () => ({
     text: undefined,
     writable: true,

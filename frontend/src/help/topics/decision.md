@@ -1,6 +1,8 @@
 # Decision
 
-When you turn on Proactive VIKI, the Decision Engine can suggest a next step in the launcher or start work within your permissions and daily limits.
+The Decision Engine recognizes when action is needed, works out what should happen next and tells you why.
+
+With **Proactive VIKI** on, it suggests that step in the launcher or starts the work you allow, within daily limits. A call that needs your judgment comes back to you. The optional Decision model also weighs each item against your goals and feedback.
 
 ## Turning it on
 
@@ -54,7 +56,7 @@ Unmute a kind from **How VIKI may reach you**. An item that still offers a way t
 
 ### What VIKI watches
 
-**What VIKI watches** starts with **How often VIKI checks**: **About every minute** (the default), **Every 5 minutes** or **Every 15 minutes**. VIKI also checks soon after you switch chats or notes, open the launcher or come back to the window. Eleven switches, ten on by default, sit in three groups: **In your vault**, **In the app** and **Improvements**.
+**What VIKI watches** starts with **How often VIKI checks**: **About every minute** (the default), **Every 5 minutes** or **Every 15 minutes**. VIKI also checks soon after you switch chats or notes, open the launcher or come back to the window. Twelve switches, eleven on by default, sit in three groups: **In your vault**, **In the app** and **Improvements**.
 
 | Switch | What VIKI lists while it is on |
 |---|---|
@@ -66,6 +68,7 @@ Unmute a kind from **How VIKI may reach you**. An item that still offers a way t
 | **Routines** | Your routines, and your Bots' routine runs waiting for your OK or your answer; the Bot runs VIKI starts or offers follow **Start Bots' work** instead |
 | **Self-improvement** | Offers to improve VIKI and your vault, below |
 | **Kanban** | Kanban cards that need you or stopped moving |
+| **Decisions** | Decisions that wait for your answer or are due a second look |
 | **Vault health** | Stopped saves, deleted notes about to expire, a nearly full store for deleted notes and memories to review |
 | **Messaging** | Messaging bridges that stopped |
 | **Pull requests** | Pull requests and checks of your worktrees' branches, read with your `gh`; off by default |
@@ -81,11 +84,12 @@ The row **What VIKI sees** shows counts and only the lines that need you, each w
 - Failed checks and overdue tasks
 - Worktrees with a conflict, changes left uncommitted for 2 hours or 10 or more commits behind
 
-With **Pull requests** on, the row also lists failed checks and changes requested, and a worktree whose pull request is merged. **Chats and runs** also turns off the terminals and the git reads of worktrees; a worktree whose pull request is merged still shows while **Pull requests** is on. Card and pull request text shows as text only. It says when VIKI last looked ("As of" a time), and keeps the last picture while Proactive VIKI is paused. A part Decision does not read counts 0 and lists nothing. VIKI's read-only runs, Decision's own chats and VIKI's chat in the launcher are left out; Bot chats are listed like yours. The picture stays on this computer and is not part of what is sent to the Decision model.
+With **Pull requests** on, the row also lists failed checks and changes requested, and a worktree whose pull request is merged. **Chats and runs** also turns off the terminals and the git reads of worktrees; a worktree whose pull request is merged still shows while **Pull requests** is on. Card and pull request text shows as text only. It says when VIKI last looked ("As of" a time), and keeps the last picture while Proactive VIKI is paused. A part Decision does not read counts 0 and lists nothing. VIKI's read-only runs, Decision's own chats and VIKI's chat in the launcher are left out; Bot chats are listed like yours. The picture is not sent to the Decision model. An Ideas run sends Claude a short digest of it.
 
 ### What else VIKI lists
 
 - Kanban cards: a `blocked` card as a **Question**, a `review` card as **Ready for you**, and a card left `working` for a day or `todo` for three days as a **Report**.
+- Decisions: the notes in `decisions/` still `proposed` after a day, and the `accepted` ones whose `revisit` date has come, together as one **Question**. **Go through them** drafts a message that asks a chat to take them one at a time; a note changes only after you answer.
 - Bot runs: a routine run that waits for your OK or your answer, as a **Question** with **Open session**. While **Start Bots' work** is not **Off**, also the runs VIKI started (with **Stop**), the seats it could start (with **Start**) and why it held a start back.
 - Vault, chats and bridges: stopped saves, deleted notes about to expire, a memory that cites a changed note, a chat whose card has waited five minutes or more, and a stopped messaging bridge. Each has the place that answers it, such as **Open vault** or **Open chat**.
 - Projects: a trusted project whose uncommitted changes have sat for a day, with **Open project** and **Take a look**.
@@ -160,7 +164,7 @@ Plan-mode chats wait for your approval before making changes. **Approve** lets t
 
 Decision can run up to two chats at once. Each counts against its own daily limit. While one is open, Decision waits to start another chat on its own. Saved checks and inbox suggestions can still run. Look for **Started by VIKI** in your session list. **Stop** ends one chat and **Stop all** ends them all. Once you stop a chat, Decision won't restart that item on its own.
 
-Decision starts a Bot through its tested routine under **Start Bots' work**. Kanban can run up to two automatic cards at once without a routine. Vault cards start by default in eligible vaults unless you opted out. Code cards require **Bots work on their own** for automatic starts. Apart from the notice of a Bot whose delivery you turned on, VIKI does not message other chats or people or send to your phone.
+Decision starts a Bot through its tested routine under **Start Bots' work**. Kanban can run up to two automatic cards at once without a routine. A vault card needs your first **Start** before Kanban runs it by itself. A run from a routine you turned on, or from Decision, counts as that Start. Code cards require **Bots work on their own** for automatic starts. Apart from the notice of a Bot whose delivery you turned on, VIKI does not message other chats or people or send to your phone.
 
 When Decision holds a chat under **Allowed**, **Why now** tells you why. You can start it yourself as under **Ask first**. Once you reach the daily limit for that kind of chat, the item offers no start. Chats you start from those items count too.
 

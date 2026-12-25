@@ -40,6 +40,7 @@ from viki_agent import (
 )
 from viki_agent.accounts import ClaudeAccounts
 from viki_agent.app import diagnostics, window_icon
+from viki_agent.app.cli_updates import CliUpdates
 from viki_agent.app.codex_login import CodexLogin
 from viki_agent.app.data_api import LocationsService, ResetService
 from viki_agent.app.diagnostics import ProviderChecks, Readiness
@@ -599,7 +600,7 @@ if sys.platform != "win32":
 
 def _server(server_config: uvicorn.Config, *, before_exit: Callable[[], None]) -> uvicorn.Server:
     """The app's uvicorn server; on macOS and Linux one that no signal can end ungracefully.
-    `before_exit` runs once, on the event loop, before any stop drains the server."""
+    On those platforms `before_exit` runs on the event loop before shutdown drains the server."""
     if sys.platform == "win32":
         return uvicorn.Server(server_config)
     return _GracefulServer(server_config, before_exit=before_exit)
@@ -613,9 +614,10 @@ def _stop_opening(windows: window.WindowManager) -> None:
     The open-window signal itself stays open until `_serve`'s finally, after the lifespan has
     joined the watcher: closing it under the watcher's wait races the watcher's read.
 
-    This hook runs when uvicorn's main loop next checks `should_exit`, up to one server tick
-    (0.1 s) after a stop signal, not inside the signal handler itself — once serving has
-    begun. A signal caught during uvicorn's own start-up, before that loop runs
+    On every platform the last window's close stops admission before requesting exit.
+    On macOS and Linux a signal stop runs this hook when uvicorn's main loop next checks
+    `should_exit`, up to one server tick (0.1 s) after the signal once serving has begun.
+    A signal caught during uvicorn's own start-up, before that loop runs
     (uvicorn/server.py:96-100), is not bound by this tick. A wake that lands inside the tick
     can still open a window on the app that is stopping, and the stop then kills it; a
     relaunch started at the signal loses that race, because its own imports take longer than
@@ -897,6 +899,7 @@ def _serve_on(
             # nothing is running, so "closed it by accident, reopened it straight away" is the
             # ordinary way in). Exiting here would kill the window that just opened.
             if uvi is not None and windows.admitted_count == 0:
+                _stop_opening(windows)
                 uvi.should_exit = True
 
     host = (
@@ -950,6 +953,12 @@ def _serve_on(
         window_host=host,
         accounts=accounts,
         codex_login=CodexLogin(cfg.data_dir),
+        cli_updates=CliUpdates(
+            readiness=readiness,
+            chat_cli=cfg.cli,
+            version=cli_version,
+            check_latest=lambda: services.settings.flag("updates.check"),
+        ),
     )
 
     def stop_magpie() -> None:
@@ -1029,6 +1038,7 @@ def _serve_recovery(
 
     async def last_window_closed() -> None:
         if uvi is not None and windows.admitted_count == 0:
+            _stop_opening(windows)
             uvi.should_exit = True
 
     host = (
@@ -1143,12 +1153,12 @@ def build_services(
     owner = str(uuid.uuid4())
     settings = SettingsService(
         state.store,
-        # Read when called, never now: `user_defaults` probes the provider home, which is the
-        # kind of work a launch should not repeat on every read.
+        # Settings and new chats both see provider edits made since launch.
         provider_defaults=lambda: user_defaults(cfg.claude_home, cfg.vault, env=env),
         on_chat_defaults=state.set_defaults,
     )
     state.set_defaults(settings.chat_defaults())
+    state.bind_defaults(settings.chat_defaults)
     # The single spawn predicate: with anything wrong on the provider side the argv is
     # empty, the version probe is skipped, and a session start is refused before any spawn.
     argv_cli = cli_argv(cfg.cli if readiness.may_spawn() else None, env)

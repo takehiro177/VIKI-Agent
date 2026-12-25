@@ -1,4 +1,4 @@
-"""A paused transport cannot retain the shared dictation capture slot."""
+"""Dictation deadlines for transport writes and final results."""
 
 from __future__ import annotations
 
@@ -57,17 +57,25 @@ async def unused_app(_scope: Scope, _receive: Receive, _send: Send) -> None:
 
 
 class Wire:
-    def __init__(self, *, blocked: bool = False, block_close: bool = False) -> None:
+    def __init__(
+        self,
+        *,
+        blocked: bool = False,
+        block_close: bool = False,
+        commands: tuple[str, ...] = ("begin", "cancel"),
+        capture_id: str = CAPTURE,
+    ) -> None:
         incoming: asyncio.Queue[Message] = asyncio.Queue()
         incoming.put_nowait({"type": "websocket.connect"})
         incoming.put_nowait({"type": "websocket.receive", "text": '{"type":"auth"}'})
-        for kind in ("begin", "cancel"):
+        for kind in commands:
             incoming.put_nowait(
                 {
                     "type": "websocket.receive",
-                    "text": json.dumps({"type": kind, "capture_id": CAPTURE}),
+                    "text": json.dumps({"type": kind, "capture_id": capture_id}),
                 }
             )
+        self.incoming = incoming
         self.socket = WebSocket({"type": "websocket"}, incoming.get, self.send)
         self.attempts: list[Message] = []
         self.interrupted: list[str] = []
@@ -94,6 +102,59 @@ class Wire:
 
 async def authenticate(websocket: WebSocket) -> bool:
     return (await websocket.receive()).get("text") == '{"type":"auth"}'
+
+
+@pytest.mark.parametrize(("segments", "terminal"), [(4, "done"), (8, "error")])
+async def test_progress_extends_the_final_deadline_up_to_four_intervals(
+    monkeypatch: pytest.MonkeyPatch, segments: int, terminal: str
+) -> None:
+    loop = asyncio.get_running_loop()
+    clock = loop.time
+    elapsed = 0
+    monkeypatch.setattr(loop, "time", lambda: clock() + elapsed)
+
+    def advance() -> None:
+        nonlocal elapsed
+        elapsed += 6
+
+    class Decoder(Service):
+        aborted = False
+
+        async def end(self, capture_id: str) -> None:
+            for segment in range(segments):
+                result = VoiceResult("final", capture_id, segment, text=f"words {segment}")
+                loop.call_later(6 * (segment + 1), self.queue.put_nowait, result)
+            loop.call_later(
+                6 * (segments + 1), self.queue.put_nowait, VoiceResult("done", capture_id)
+            )
+            loop.call_soon(advance)
+
+        async def abort(self) -> None:
+            self.aborted = True
+
+    class Client(Wire):
+        async def send(self, message: Message) -> None:
+            await super().send(message)
+            if (
+                message["type"] == "websocket.send"
+                and json.loads(message["text"])["type"] == "final"
+            ):
+                loop.call_soon(advance)
+
+    service = Decoder()
+    route = voice_socket.voice_socket_route(
+        cast(VoiceService, service), authenticate=authenticate, final_timeout_s=10
+    )
+    client = Client(commands=("begin", "end"))
+    async with asyncio.timeout(3 * HANG_GUARD_S):
+        await route.endpoint(client.socket)
+    messages = [json.loads(message["text"]) for message in client.attempts[1:-1]]
+    # A final every six seconds resets the ten-second timer, up to forty seconds total.
+    assert [m["type"] for m in messages] == ["capturing", *(["final"] * min(segments, 6)), terminal]
+    if terminal == "error":
+        assert messages[-1]["code"] == "final_timeout"
+    assert service.aborted == (terminal == "error")
+    assert service.finishes == 1 and client.attempts[-1]["code"] == 1000
 
 
 @pytest.mark.parametrize("block_close", [False, True])

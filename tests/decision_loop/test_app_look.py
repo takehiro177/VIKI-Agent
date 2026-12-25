@@ -242,6 +242,19 @@ async def test_the_ledger_is_read_once_per_launch() -> None:
     assert main not in commands.threads  # the ledger is read off the event loop
 
 
+async def test_cached_uncertain_sends_expire_a_day_after_each_update() -> None:
+    now = WALL
+    commands = Commands(summary("a", S1, at(-60)), summary("b", S2, at(-90)))
+    reader = AppLookReader(Sessions(), cast(Any, commands), wall=lambda: now)
+
+    assert len((await read_all(reader)).sends) == 2
+    now = WALL + timedelta(hours=23)
+    assert (await read_all(reader)).sends == (UncertainSend("a", S1, moment(-60)),)
+    now = WALL + timedelta(days=2)
+    assert (await read_all(reader)).sends == ()
+    assert len(commands.calls) == 1
+
+
 async def test_a_read_that_does_not_ask_for_sends_leaves_the_ledger_alone() -> None:
     commands = Commands(summary("c1", S1, at(-60)))
 

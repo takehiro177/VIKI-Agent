@@ -498,6 +498,17 @@ button.settings-pill {
   padding-block: 4px;
 }
 
+/* Update all: commands and updater output wrap instead of widening a narrow or zoomed card. */
+.cli-updates code,
+.cli-updates pre {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.cli-updates pre {
+  white-space: pre-wrap;
+}
+
 .provider-pair {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));

@@ -314,6 +314,62 @@ test("start() resolves { code: 'unavailable' } after timeoutMs with no reply", a
   expect(await promise).toEqual({ code: "unavailable" });
 });
 
+function startReply(requestId: string, terminalId: string | null) {
+  return {
+    v: 2,
+    type: terminalId === null ? "terminal.refused" : "terminal.started",
+    session_id: "",
+    generation: "gen-1",
+    request_id: requestId,
+    seq: 1,
+    data: terminalId === null ? { code: "terminal_limit" } : { terminal_id: terminalId },
+  };
+}
+
+test("a late start closes once without closing the user's retry", async () => {
+  const { client, socket } = connected();
+  const terminals = createTerminals(client, { timeoutMs: 1_000 });
+  socket.open();
+  const pending = terminals.start(START_ARGS);
+  const first = lastSentRequestId(socket);
+  vi.advanceTimersByTime(1_000);
+  expect(await pending).toEqual({ code: "unavailable" });
+
+  const retry = terminals.start(START_ARGS);
+  const second = lastSentRequestId(socket);
+  socket.receive({ ...startReply(first, "late"), data: {} });
+  socket.receive(startReply(first, "late"));
+  socket.receive(startReply(first, "late"));
+  socket.receive(startReply(second, "retry"));
+  expect(await retry).toEqual({ terminalId: "retry" });
+  expect(socket.sent.filter((item) => item.type === "terminal.close")).toEqual([
+    { type: "terminal.close", terminal_id: "late" },
+  ]);
+});
+
+test("only the last 16 timed-out starts are remembered and a refusal retires its id", async () => {
+  const { client, socket } = connected();
+  const terminals = createTerminals(client, { timeoutMs: 1_000 });
+  socket.open();
+  const calls = Array.from({ length: 17 }, () => ({
+    start: terminals.start(START_ARGS),
+    id: lastSentRequestId(socket),
+  }));
+  const agents = terminals.agents();
+  const agentsId = lastSentRequestId(socket);
+  vi.advanceTimersByTime(1_000);
+  expect(await agents).toBeNull();
+  socket.receive(startReply(agentsId, "unrelated"));
+  for (const [index, { id, start }] of calls.entries()) {
+    expect(await start).toEqual({ code: "unavailable" });
+    if (index === 2) socket.receive(startReply(id, null));
+    socket.receive(startReply(id, String(index)));
+  }
+  expect(
+    socket.sent.filter((item) => item.type === "terminal.close").map((m) => m.terminal_id),
+  ).toEqual(["1", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16"]);
+});
+
 test("start() resolves { code: 'unavailable' } at once when the send fails", async () => {
   const { client } = connected(); // never opened: send() fails
   const terminals = createTerminals(client, { timeoutMs: 10_000 });

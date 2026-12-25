@@ -48,7 +48,7 @@ from viki_agent.domain import (
     Workspace,
 )
 from viki_agent.state import AppState, Prefs
-from viki_agent.storage import SessionStore
+from viki_agent.storage import SessionStore, StateError
 from viki_agent.winproc import run as winproc_run
 
 BASE = "http://127.0.0.1:8765"
@@ -572,7 +572,11 @@ def test_a_refused_commands_deletion_does_not_notify(tmp_path: Path) -> None:
         tmp_path, owner="", copies_released=lambda: calls.append("x")
     )
     _finished_command(state, vault)
-    assert _reset(TestClient(app, base_url=BASE), "commands").status_code == 400
+    response = _reset(TestClient(app, base_url=BASE), "commands")
+    assert response.status_code == 200
+    assert response.json()["results"]["commands"]["status"] == "refused"
+    finished = CommandInput(FINISHED_ID, OTHER_SESSION_ID, GENERATION_ID, 1)
+    assert CommandService(state, vault, owner=OWNER_ID).lookup(finished) is not None
     assert calls == []
 
 
@@ -640,8 +644,12 @@ def test_reset_service_refuses_a_malformed_owner(tmp_path: Path) -> None:
     )
     # An owner that matches no row would widen the DELETE back over every in-flight row and
     # report them as deleted; a typed refusal is the only safe answer.
-    assert response.status_code == 400
-    assert response.json()["error"]["code"] == "invalid_input"
+    assert response.status_code == 200
+    assert response.json()["results"]["commands"] == {
+        "status": "refused",
+        "reason": "invalid_input",
+        "count": 0,
+    }
 
 
 def test_reset_refuses_unknown_and_registrations_categories(tmp_path: Path) -> None:
@@ -937,7 +945,7 @@ def test_import_preview_refuses_rebase_and_allows_a_fresh_selection(tmp_path: Pa
     assert applied.json()["values"] == {"appearance.theme": "light", "privacy.hide_previews": True}
 
 
-def test_import_apply_conflict_and_invalid_settings_carry_the_patch_details(
+def test_changed_import_expires_and_invalid_settings_carry_the_patch_details(
     tmp_path: Path,
 ) -> None:
     def stale(command_id: str, expected_revision: int, changes: Mapping[str, object]):
@@ -946,12 +954,8 @@ def test_import_apply_conflict_and_invalid_settings_carry_the_patch_details(
     app, *_ = build(tmp_path, patch=stale)
     client = TestClient(app, base_url=BASE)
     response = import_apply(client, {"appearance.theme": "dark"})
-    assert response.status_code == 409
-    error = response.json()["error"]
-    assert error["code"] == "stale_revision"
-    assert error["current_revision"] == 7
-    assert error["current"]["revision"] == 7
-    assert error["current"]["values"] == {"appearance.theme": "light"}
+    assert response.status_code == 404
+    assert response.json()["error"]["code"] == "preview_expired"
 
     def invalid(command_id: str, expected_revision: int, changes: Mapping[str, object]):
         raise SettingsError("invalid_settings", fields={"command_id": "invalid_type"})
@@ -1096,3 +1100,37 @@ def test_locations_share_one_time_budget_over_every_measured_item(
     del vaults[1:]
     asyncio.run(locations.document())
     assert budgets == [min(data_api.MEASURE_TIMEOUT_S, data_api.MEASURE_TOTAL_TIMEOUT_S / 6)] * 6
+
+
+def test_late_store_error_returns_each_reset_result_and_continues(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    saved = []
+    app, store, *_ = build(tmp_path, on_settings=lambda: saved.append(True))
+    original = store.delete_scope_rows
+
+    def sometimes_busy(category, *args, **kwargs):
+        if category == "drafts":
+            raise StateError("busy")
+        return original(category, *args, **kwargs)
+
+    monkeypatch.setattr(store, "delete_scope_rows", sometimes_busy)
+    response = _reset(TestClient(app, base_url=BASE), "settings", "drafts", "approvals")
+    assert saved == [True]
+    assert response.status_code == 200
+    results = response.json()["results"]
+    assert results["settings"] == {"status": "done", "count": 1}
+    assert results["drafts"] == {"status": "refused", "reason": "busy", "count": 0}
+    assert results["approvals"]["status"] == "done"
+
+
+def test_backup_sizes_count_the_kept_database_and_journal_as_a_pair(tmp_path: Path) -> None:
+    app, *_, directory = build(tmp_path)
+    name = "app.sqlite3.hot-journal-11111111-1111-4111-8111-111111111111.sqlite3"
+    (directory / name).write_bytes(b"data")
+    (directory / (name + "-journal")).write_bytes(b"log")
+    (directory / (name + ".part")).write_bytes(b"unfinished")
+    response = TestClient(app, base_url=BASE).get("/api/v2/data/locations", headers=AUTH)
+    data = next(group for group in response.json()["categories"] if group["id"] == "app_data")
+    backups = next(item for item in data["items"] if item["kind"] == "backups")
+    assert (backups["count"], backups["bytes"]) == (1, 7)

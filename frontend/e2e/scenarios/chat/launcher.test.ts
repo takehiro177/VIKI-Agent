@@ -1,3 +1,8 @@
+// The harness owns `e2e/node.d.ts`; these modules are this file's own business.
+// @ts-expect-error see above
+import { mkdirSync, utimesSync, writeFileSync } from "node:fs";
+// @ts-expect-error see above
+import { join } from "node:path";
 import type { Browser, Page } from "playwright-core";
 import { afterAll, beforeAll, expect, test } from "vitest";
 import { decisionLoopExamples } from "../../../src/clients/decisionLoop/fake";
@@ -238,6 +243,44 @@ test("a Checker and recent VIKI chats share one stable launcher", async () => {
     expect(await launcher.count()).toBe(1);
     expect(await original?.evaluate((button) => button.isConnected)).toBe(true);
     expect(reads).toBeLessThanOrEqual(3);
+  } finally {
+    await page.close();
+    await vault.stop();
+  }
+});
+
+test("a decision left open for a day is listed, and going through it only fills the message box", async () => {
+  const vault = await startServer({
+    bots: true,
+    fixture: "tests/fixtures/claude/text-two-turns.jsonl",
+  });
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  try {
+    const folder = join(vault.scratch, "workspaces", "vault", "decisions");
+    mkdirSync(folder, { recursive: true });
+    const note = (title: string, status: string) => {
+      const path = join(folder, `${title}.md`);
+      writeFileSync(path, `---\ntype: decision\nstatus: ${status}\n---\n\n# ${title}\n`, "utf-8");
+      const twoDaysAgo = new Date(Date.now() - 2 * 24 * 60 * 60 * 1000);
+      utimesSync(path, twoDaysAgo, twoDaysAgo);
+    };
+    note("Invoices go out on the first working day", "proposed");
+    note("Refunds need a second person", "accepted");
+
+    await page.goto(appUrl(vault.port));
+    await page.locator('html[data-app-ready="true"]').waitFor();
+    await page.getByRole("button", { name: "Decision", exact: true }).click();
+    await page.getByRole("button", { name: "Turn proactive VIKI on" }).click();
+    await page.locator(".dloop-launcher").click();
+    const panel = page.getByRole("dialog", { name: "VIKI" });
+    await panel.getByText("A decision waits for your answer.").waitFor();
+    await panel.getByRole("button", { name: /Invoices go out on the first working day/ }).waitFor();
+    expect(await panel.getByText(/Refunds need a second person/).count()).toBe(0);
+    await panel.getByRole("button", { name: "Go through it", exact: true }).click();
+    const main = page.getByRole("textbox", { name: "Message", exact: true });
+    await main.waitFor();
+    expect(await main.inputValue()).toContain("Go through the decisions in this vault");
+    expect(await page.locator(".user-turn").count()).toBe(0);
   } finally {
     await page.close();
     await vault.stop();

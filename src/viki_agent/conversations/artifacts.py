@@ -181,14 +181,15 @@ def classify_artifact(
     *,
     workspace: str | Path,
 ) -> ArtifactStart | None:
-    """Classify exact structured Read/Write/Edit input, otherwise make no artifact claim."""
+    """Classify structured file tool input, otherwise make no artifact claim."""
     if not _bounded_text(
         artifact_id, chars=MAX_ARTIFACT_ID_CHARS, encoded=MAX_ARTIFACT_ID_BYTES
     ) or not isinstance(tool_input, dict):
         return None
 
     typed: dict[str, Any] = tool_input
-    if not isinstance(typed.get("file_path"), str):
+    path_field = "notebook_path" if tool == "NotebookEdit" else "file_path"
+    if not isinstance(typed.get(path_field), str):
         return None
     if tool == "Read":
         kind: ArtifactKind = "file"
@@ -201,10 +202,26 @@ def classify_artifact(
         and isinstance(typed.get("new_string"), str)
     ):
         kind, operation = "diff", "edit"
+    elif tool == "MultiEdit":
+        edits = typed.get("edits")
+        if (
+            not isinstance(edits, list)
+            or not edits
+            or not all(
+                isinstance(edit, dict)
+                and isinstance(edit.get("old_string"), str)
+                and isinstance(edit.get("new_string"), str)
+                for edit in edits
+            )
+        ):
+            return None
+        kind, operation = "file_change", "edit"
+    elif tool == "NotebookEdit" and isinstance(typed.get("new_source"), str):
+        kind, operation = "file_change", "edit"
     else:
         return None
 
-    path, path_state = _workspace_path(typed.get("file_path"), workspace)
+    path, path_state = _workspace_path(typed.get(path_field), workspace)
     return ArtifactStart(
         artifact_id=artifact_id,
         kind=kind,

@@ -936,11 +936,11 @@ it(
 const ARCHIVED = "90-archive/kanban/Old card.md";
 /** One todo card waiting on an archived card and a live one; the archive also holds a card of the
  * live name, which must not be read. */
-const waitsApi = (archiveMeta: NonNullable<VaultApi["metadata"]>) => {
+const waitsApi = (archiveMeta: NonNullable<VaultApi["metadata"]>, archived = ARCHIVED) => {
   const entries = vi
     .fn<VaultApi["entries"]>()
     .mockResolvedValue(
-      listingOf(["kanban/a.md", "kanban/b.md", ARCHIVED, "90-archive/kanban/b.md"]),
+      listingOf(["kanban/a.md", "kanban/b.md", archived, "90-archive/kanban/b.md"]),
     );
   const note = vi.fn<NonNullable<VaultApi["note"]>>().mockResolvedValue({
     note: { source: '---\nwaits: "[[Old card]] [[b]]"\n---\n', sha256: SHA },
@@ -977,6 +977,83 @@ it("reads the archived cards a body waits on with one metadata call and holds re
     asked.some((ref) => ref.startsWith("90-archive/")),
   );
   expect(archiveCalls.map(([, asked]) => asked)).toEqual([[ARCHIVED]]);
+});
+
+it("matches an archived wait by its trimmed name and reads the original ref", async () => {
+  const ref = "90-archive/kanban/ Old card .MarkDown";
+  const api = waitsApi(async () => batchOf([item(ref, { status: "done" })]), ref);
+  const { result } = setup({ api });
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(0);
+  });
+  const done = result.current.state;
+  if (done.phase !== "ready") throw new Error("expected ready");
+  expect([...done.archive]).toEqual([["Old card", { ref, status: "done" }]]);
+});
+
+it.each([true, false])(
+  "prefers the exact archived wait even if an alias is listed last (%s)",
+  async (first) => {
+    const alias = "90-archive/kanban/ Old card .markdown";
+    const api = waitsApi(async (_id, asked) =>
+      batchOf(asked.map((ref) => item(ref, { status: ref === ARCHIVED ? "working" : "done" }))),
+    );
+    const refs = first ? [ARCHIVED, alias] : [alias, ARCHIVED];
+    api.entries.mockResolvedValue(listingOf(["kanban/a.md", "kanban/b.md", ...refs]));
+    const { result } = setup({ api });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    const done = result.current.state;
+    if (done.phase !== "ready") throw new Error("expected ready");
+    expect([...done.archive]).toEqual([["Old card", { ref: ARCHIVED, status: "working" }]]);
+  },
+);
+
+it("does not choose a completed archive arbitrarily among ambiguous aliases", async () => {
+  const api = waitsApi(async (_id, asked) =>
+    batchOf(asked.map((ref) => item(ref, { status: "done" }))),
+  );
+  api.entries.mockResolvedValue(
+    listingOf([
+      "kanban/a.md",
+      "kanban/b.md",
+      "90-archive/kanban/ Old card.md",
+      "90-archive/kanban/Old card .md",
+    ]),
+  );
+  const { result } = setup({ api });
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(0);
+  });
+  const done = result.current.state;
+  if (done.phase !== "ready") throw new Error("expected ready");
+  expect(done.archive.get("Old card")).toBeUndefined();
+});
+
+it("a changed archive ref cannot reuse the old completion when metadata fails", async () => {
+  const alias = "90-archive/kanban/ Old card .markdown";
+  let fail = false;
+  const api = waitsApi(async () => {
+    if (fail) throw new Error("offline");
+    return batchOf([item(alias, { status: "done" })]);
+  }, alias);
+  const { result } = setup({ api });
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(0);
+  });
+  const previous = result.current.state;
+  if (previous.phase !== "ready") throw new Error("expected ready");
+  expect(previous.archive.get("Old card")?.ref).toBe(alias);
+  fail = true;
+  api.entries.mockResolvedValue(listingOf(["kanban/a.md", "kanban/b.md", ARCHIVED]));
+  act(() => result.current.request());
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(0);
+  });
+  const now = result.current.state;
+  if (now.phase !== "ready") throw new Error("expected ready");
+  expect(now.archive.get("Old card")).toBeUndefined();
 });
 
 it("a failed archive call keeps the previous archive map", async () => {

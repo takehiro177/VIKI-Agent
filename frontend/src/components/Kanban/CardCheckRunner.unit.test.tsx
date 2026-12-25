@@ -565,6 +565,29 @@ describe("CardCheckRunner publish", () => {
 });
 
 describe("CardCheckRunner", () => {
+  it("a replacement Checker can try an unfinished handoff once in the same window", async () => {
+    const api = vault([{ ref: REF, source: cardSource(LINE) }]);
+    const replacement = botRow("New checker", seatProfileId("checker"));
+    let bots = [CHECKER, ENGINEER];
+    const botsApi: Pick<BotsApi, "list"> = { list: vi.fn(async () => ({ bots, scheduler })) };
+    const launch = vi.fn<Launch>().mockResolvedValue("started");
+    const view = render(<CardCheckRunner {...props({ api, botsApi, launch })} />);
+    await waitFor(() => expect(launch).toHaveBeenCalledTimes(1));
+    await flush();
+    bots = [replacement, ENGINEER];
+    view.rerender(<CardCheckRunner {...props({ api, botsApi, launch, changes: 1 })} />);
+    await waitFor(() => expect(api.note).toHaveBeenCalledTimes(2));
+    await flush();
+    expect(launch.mock.calls.map(([action]) => action.bot.bot_id)).toEqual([
+      CHECKER.bot_id,
+      replacement.bot_id,
+    ]);
+    view.rerender(<CardCheckRunner {...props({ api, botsApi, launch, changes: 2 })} />);
+    await waitFor(() => expect(api.note).toHaveBeenCalledTimes(3));
+    await flush();
+    expect(launch).toHaveBeenCalledTimes(2);
+  });
+
   it("one review starts one claimed Checker thread, a second read starts none", async () => {
     const api = vault([{ ref: REF, source: cardSource(LINE) }]);
     const botsApi = botsOf([CHECKER, ENGINEER]);

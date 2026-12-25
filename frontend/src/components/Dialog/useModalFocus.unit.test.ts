@@ -8,11 +8,12 @@
  * pass this file's first test and silently break keyboard reachability, which the second test
  * guards against.
  */
-import { fireEvent, renderHook } from "@testing-library/react";
+import { cleanup, fireEvent, renderHook } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { useModalFocus } from "./useModalFocus";
 
 afterEach(() => {
+  cleanup();
   document.body.innerHTML = "";
 });
 
@@ -155,6 +156,43 @@ test("closing restores the opener's focus with preventScroll too, not just entry
   unmount();
 
   expect(openerFocus).toHaveBeenCalledWith({ preventScroll: true });
+});
+
+test("a new sibling dialog stays active while both dialogs share the page background", async () => {
+  const { dialog, close } = mountDialog();
+  const lower = renderHook(() =>
+    useModalFocus({
+      active: true,
+      dialogRef: { current: dialog },
+      initialFocusRef: { current: close },
+      onDismiss: vi.fn(),
+    }),
+  );
+  const sibling = document.createElement("div");
+  const button = document.createElement("button");
+  sibling.append(button);
+  const page = document.createElement("main");
+  document.body.append(sibling, page);
+  const upper = renderHook(() =>
+    useModalFocus({
+      active: true,
+      dialogRef: { current: sibling },
+      initialFocusRef: { current: button },
+      onDismiss: vi.fn(),
+    }),
+  );
+  await Promise.resolve();
+  expect(button.closest("[inert]")).toBeNull();
+  expect(document.activeElement).toBe(button);
+  expect(dialog.hasAttribute("inert")).toBe(true);
+  expect(page.hasAttribute("inert")).toBe(true);
+
+  upper.unmount();
+  expect(dialog.hasAttribute("inert")).toBe(false);
+  expect(document.activeElement).toBe(close);
+  expect(page.hasAttribute("inert")).toBe(true);
+  lower.unmount();
+  expect(page.hasAttribute("inert")).toBe(false);
 });
 
 // A resize handle's own window keydown listener (ResizeHandle.tsx, added only for a drag's
