@@ -39,6 +39,14 @@ def _line(text: str, limit: int) -> str:
     return one if len(one) <= limit else one[: limit - 1] + "…"
 
 
+def takes_seat(profile_id: str, name: str) -> bool:
+    """Whether the window would fill a seat from this profile (`seatProfile` in `seatBots.ts`): by
+    its fixed id, or by its name as `seatOf` matches it. JavaScript's `trim` also drops U+FEFF,
+    which `strip` keeps."""
+    key = name.replace("\ufeff", " ").strip().lower()
+    return any(profile_id == fixed or key == seat for seat, _name, fixed in SEATS)
+
+
 def roster(bots: Sequence[tuple[str, str, str]]) -> dict[str, tuple[str, str, str]]:
     """Seat to `(bot_id, profile_id, name)`: a fixed profile id claims first, then the name."""
     claimed: dict[str, tuple[str, str, str]] = {}

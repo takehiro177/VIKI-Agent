@@ -261,7 +261,7 @@ describe("a recorded denial (WebFetch)", () => {
     await page.locator(".card .btn.alt", { hasText: "Deny" }).dblclick();
     const receipt = await (await accepted).json();
     await waitForCount(page, ".card", 0);
-    await waitForText(page, ".tool-row--error", "WebFetch");
+    await waitForText(page, ".tool-row--error", "Tried to fetch");
 
     expect(posts).toHaveLength(1);
     const recorded = await approvals(page, server);

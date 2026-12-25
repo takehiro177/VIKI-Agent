@@ -2,7 +2,9 @@
 
 ## Unreleased
 
+- **Manage from a chat.** Ask a chat to edit, pause or delete a routine, create or delete a Bot, or change a Bot's profile. Deleting and higher-risk changes wait for your Apply.
 - **Chat replies.** Claude Code and Codex keep recent tool calls and open results in view between steps.
+- **Chat activity.** Each step has its own icon and says what it did, and a long run of steps sums up in one sentence.
 - **Worker chats.** Choose Claude Code or Codex for new workers in Settings › Chat › Worker chats.
 - **Chat skills.** Choose a skill with `/` before your first message. Claude Code, Codex and local LLM chats all use `/<name>` in your draft.
 - **Capabilities.** Search a running chat's skills and check its tools and plugins.

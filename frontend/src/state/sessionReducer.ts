@@ -314,6 +314,7 @@ export function applySnapshot(before: SessionView, snapshot: SessionSnapshot): S
     historyLoading: sameGeneration && before.historyLoading,
     historyRequestId: null,
     historyError: sameGeneration ? before.historyError : null,
+    historyRetryCursor: sameGeneration ? before.historyRetryCursor : undefined,
   };
 }
 
@@ -339,6 +340,9 @@ export function applyHistoryPage(view: SessionView, page: HistoryPage["data"]): 
       // paging; every other error is terminal for this view.
       historyCursor: page.error === "busy" ? view.historyCursor : null,
       historyError: page.error,
+      ...(page.error === "unavailable"
+        ? { historyRetryCursor: view.historyCursor ?? undefined }
+        : {}),
     };
   const prefix = `h-${page.next_before_uuid ?? "start"}`;
   let oldestSkillCallOrder = 0;
@@ -388,6 +392,9 @@ export function applyHistoryPage(view: SessionView, page: HistoryPage["data"]): 
       ),
     }),
   );
+  const oldest = finished[0];
+  if (oldest && page.omitted_steps && page.omitted_steps > 0)
+    finished[0] = { ...oldest, omittedSteps: page.omitted_steps };
   return {
     ...view,
     turns: mergeHistory(finished, view.turns),

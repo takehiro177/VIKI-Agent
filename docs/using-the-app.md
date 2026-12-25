@@ -1,7 +1,8 @@
 # Using VIKI Agent
 
-Keep field notes, examples, lessons and decisions in your Markdown vault.
-[Decision](#decision) can suggest a next step or start work you allow.
+VIKI Agent is the Decision Engine for an autonomous software factory. Your organization keeps
+what it knows, what it decided and why in one Markdown vault.
+[Decision](#decision) works out the next step and can start work you allow.
 [Bots](#bots) can take a card from a request to a verified result.
 To guide the work yourself, start a chat with **Claude Code** or **Codex**
 in a vault, a trusted project or worktree, or without a folder. A chat uses the selected
@@ -130,8 +131,8 @@ received or the start of your first message. You can still open a chat listed as
 To change agents, open the agent menu and choose **Continue with Codex** or **Continue with
 Claude Code**. Your draft stays as you typed it. You can choose the new agent's model and
 effort before you send. These choices leave the original chat's settings intact.
-On the next **Send**, VIKI passes up to six recent completed exchanges as background
-to the selected agent in the same tab. Long messages are shortened to 1,600 characters each.
+On the next **Send**, VIKI passes up to six recent exchanges, including failed and
+stopped replies labelled as such, as background to the selected agent in the same tab. Long messages are shortened to 1,600 characters each.
 VIKI leaves out attached vault excerpts and drops the oldest exchanges first if space runs
 short. If even the most recent exchange will not fit, shorten your new message.
 Switching agents keeps the permission mode and the same trusted folders. Finish the active
@@ -292,7 +293,7 @@ the folder label, and one line worked out from what the window already holds, wi
 by the agent for it: the waiting request, why the chat failed to start or stopped, the running tool
 and its target, **Thinking** or **Writing**, how many background agents run, or else the last
 finished reply text (for a failed reply with none, its error). The line is cut at 120 characters. A
-chat's row leads with VIKI's mark, or with its saved connection's letter, and a terminal's row with
+chat's row leads with its agent's logo, or with its saved connection's letter, and a terminal's row with
 its agent's icon; Bot and routine rows keep their own icons.
 A row shows as much of that as fits, and pointing at the line shows all of it. Selecting a row opens
 that chat, from another page too, and closes the drawer in a narrow window. A page with unsaved
@@ -616,9 +617,18 @@ A Bot's own servers are added and removed in **Bot settings › MCP servers** on
 
 ### Ask a chat to change settings
 
-A chat you opened in the VIKI Agent window can read and change your settings, add and test
-routines, and create Bots, if you ask it to, by running its own command. It answers four kinds of
-request: **status**, **settings**, **routines** and **bots**.
+A chat you opened in the VIKI Agent window can change your settings and manage your routines, Bots
+and Bot profiles when you ask it to, by running its own command. It can:
+
+- read status and settings, and change settings;
+- list, show, add, edit, test, turn on, pause and delete routines;
+- show, create and delete Bots;
+- list, show, create and edit Bot profiles, which is also how it renames a Bot or changes its
+  instructions, model, permission mode or MCP servers. A Bot's main chat uses the change after
+  **New chat**.
+
+Showing a routine or a profile gives the chat its whole prompt or instructions, which it needs to
+edit them.
 
 - **New vaults:** **Start with VIKI** ships the skill that teaches a chat to use this. A Start
   with VIKI vault made earlier gets it through a starter update. **status** shows the starter
@@ -626,15 +636,31 @@ request: **status**, **settings**, **routines** and **bots**.
   without a starter record. A vault's own update state is separate.
 - **Permission:** running it is an ordinary tool call, so it shows the chat's usual permission
   card in every mode except **Auto**.
-- **What changes right away:** how the window looks (theme, density, font scale, reduced
-  motion), the sidebars' and launcher's layout, the code editor's font and wrap, a Bot's color and
-  icon, and read-aloud speed and voice.
-- **Everything else waits for your Apply:** every other setting, and turning on a routine the
-  chat didn't add, adds a banner with **Apply** and **Reject**. The banner names the chat and the
-  exact change: a setting's whole current and new value (for a reset, the value it discards), or
-  a routine's schedule, profile, vault and whole prompt. A long value scrolls in its own box, and
-  a hidden or text-reordering character shows as its code, for example `<U+202E>`. **Reject**,
-  or leaving it for 10 minutes, changes nothing.
+
+| The chat asks to | When it takes effect |
+|---|---|
+| Change how the window looks (theme, density, font scale, reduced motion), the sidebars' and launcher's layout, the code editor's font and wrap, a Bot's color and icon, or read-aloud speed and voice | At once |
+| Change any other setting | After your **Apply** |
+| Pause a routine | At once |
+| Edit only a routine's name, purpose or schedule | At once. Turning a manual routine into a scheduled one, or changing its start or end date, needs **Apply** |
+| Edit a routine's prompt or run options | At once for a routine the chat added that isn't paused or stopped and that it could still test; otherwise after your **Apply** |
+| Add, test and turn on a routine | At once for a routine the chat added (see below). Testing or turning on any other needs **Apply** |
+| Create a profile | At once, unless it has MCP servers, pins **Accept edits** or **Auto**, uses a model connection, or has a core team seat's name, such as Engineer |
+| Edit a profile | At once only if no Bot and no routine that isn't archived uses it, and it has none of those three before or after. A rename counts as an edit. A core team seat's profile, or a rename to a seat's name, needs **Apply** |
+| Create a Bot | At once only for a profile with none of those three, no routine, and text no chat wrote; otherwise after your **Apply** |
+| Delete a routine or a Bot | Always after your **Apply**. It can't be undone |
+
+- **Apply:** a change that waits adds a banner with **Apply** and **Reject**. The banner names the
+  chat and shows the whole change: current and new values, the prompt or instructions, and the Bots
+  and routines a profile edit reaches. A long value scrolls in its own box, and a hidden or
+  text-reordering character shows as its code, for example `<U+202E>`. **Reject**, or leaving it for
+  10 minutes, changes nothing. If the setting, routine, profile or Bot it would change has itself
+  changed since, **Apply** refuses and the chat has to ask again. Deleting a Bot also pauses a
+  routine you added to it after the banner appeared, and a new Bot takes its profile's routines with
+  the prompts they have by then.
+- **Changes made at once:** a routine's edit or pause, a profile's create or edit, and a new Bot
+  also show in the Apply list, as cards you can dismiss. A card about a routine has **Pause**. A
+  setting changed at once shows no card.
 - **Adding a routine:** a chat can add a routine, test it and turn it on by itself, with no
   Apply, for a profile with no MCP servers and no pinned permission mode that skips asking
   (**Accept edits** or **Auto**), or for a Bot's profile in that Bot's own vault. A profile
@@ -649,12 +675,14 @@ request: **status**, **settings**, **routines** and **bots**.
   When it can't (after a reload, for example), it says "The chat can't run it or turn it on."
   and keeps **Pause** available, so you can still pause a routine that is on. **Remove** archives the routine and can't be undone.
   **Dismiss** closes the card. The card stays until you dismiss it or the app restarts, and the
-  window keeps the 32 newest cards: an older one drops off when a 33rd arrives. The routine stays
+  window keeps 32 cards and drops the oldest one that isn't for an added routine first. The routine stays
   in **Routines** either way, unless you removed it.
-- **What a chat can't do here:** test a routine it didn't add itself, or one it added before
-  VIKI Agent last started (turning that one on waits for your Apply); add or test a routine for
-  a profile with MCP servers or such a pinned mode outside that Bot's own vault; or create a Bot
-  for a profile that already runs routines. Do those from **Routines** or **Agents** yourself.
+- **After a restart:** VIKI Agent no longer knows which chat added a routine, so testing it, turning
+  it on and editing its prompt wait for your **Apply**.
+- **What a chat can't do here:** move a routine to another profile or vault; add a routine for a
+  profile with MCP servers or such a pinned mode outside that Bot's own vault; set a profile's
+  allowed folders, denied tools, memory or limits; archive or delete a profile; or give an MCP
+  server a key, header or environment value. Do those from **Routines** or **Agents** yourself.
 - **Which chats can do this:** a chat you opened in the window. A chat VIKI starts and runs on
   its own (a Decision mission, an inbox suggestion run, a messaging bridge's conversation) gets
   none of its own while VIKI runs it, but behaves like any other chat you opened once you reopen
@@ -683,7 +711,7 @@ chat's title.
 A chat's tab shows a state mark after its title while the chat needs you, is working, has failed,
 or finished since you last opened it: the same mark as in [Live now](#live-now). The tab of a
 Bot's chat or task thread shows that Bot's icon before the title; a routine run's tab does not. A
-chat's tab leads with VIKI's mark, or with the first letter of its saved model connection's name
+chat's tab leads with its agent's logo, or with the first letter of its saved model connection's name
 when it runs on one; a Bot's chat leads with the Bot's face and a terminal with its agent's icon.
 Hover a chat's tab, or open its **Home** in the right sidebar, to see the model it runs on.
 
@@ -837,8 +865,9 @@ contents.
 
 ## Vaults, notes and projects
 
-A vault is a folder of Markdown notes. Keep what you learn alongside the decisions it led
-to and the sources that shaped them. A chat can use those notes when you return to a project.
+A vault is a folder of Markdown notes that holds what your organization knows, what it decided
+and why, beside the sources behind it. Chats and Bots can read it. A personal vault works the
+same way.
 
 ### Choose or create a vault
 
@@ -851,8 +880,8 @@ Switching takes effect on the next launch.
 
 A new vault starts from one of two choices:
 
-- **Start with VIKI (recommended):** a ready second brain with folders, note templates, empty
-  memory, Kanban, agents and skills. The form lists what **Start with VIKI** writes before you
+- **Start with VIKI (recommended):** a vault ready for knowledge and decisions, with folders,
+  note templates, empty memory, Kanban, agents and skills. The form lists what **Start with VIKI** writes before you
   create it.
 - **Blank folder:** holds only a welcome note, plus `.viki/vault.json` if you tick
   **Write portable metadata**.
@@ -912,8 +941,10 @@ and ask, “How should we resume an interrupted import without losing identical 
 
 An existing clone opens as **Read-only (existing folder)** unless it inherits protection.
 In **Settings › Vault › Details**, changing an eligible clone to **Ordinary** can enable
-Kanban runs. The Vault view still cannot save notes in a clone you opened. For a shared
-queue, [choose one computer to run the cards](sessions-and-data.md#the-apps-own-data-folder).
+Kanban runs. The Vault view still cannot save notes in a clone you opened. On a card there, your
+answer goes to its Bot as a message, and the Bot writes it on the card. Each person approves
+Bot memory on their own computer. For a shared queue,
+[choose one computer to run the cards](sessions-and-data.md#the-apps-own-data-folder).
 
 ### The Vault view
 
@@ -1126,7 +1157,8 @@ A chat can read every worktree's pull request in one project with `viki-agent pr
 A project's page has the tabs **Worktrees** (a table with stage, worktree, branch and base, Git state,
 pull request, size and the main button, plus **Archived worktrees** with **Restore**, and
 [worktrees made outside VIKI Agent](#worktrees-made-outside-viki-agent)), **Files** (the folder's
-tree and quick open; a file opens read-only), **Issues** and **Settings** (see
+tree and quick open; in a trusted project, **Edit** changes an open file), **Issues** and
+**Settings** (see
 [A project's Settings tab](#a-projects-settings-tab)).
 
 A worktree's page shows its stage, one line of why, the main button, its branch and base, and the
@@ -1939,8 +1971,9 @@ one.
 
 ## Bots
 
-The Bots page (**Manage Bots** under **Add or manage Bots** in the left sidebar) lists your team
-first: Chief, Ops, Research, Writer, Engineer, Desk and Checker. The sidebar's **Bots** section
+Bots carry out work: Chief routes a request, a specialist does it and Checker tests it. The Bots
+page (**Manage Bots** under **Add or manage Bots** in the left sidebar) lists your team first:
+Chief, Ops, Research, Writer, Engineer, Desk and Checker. The sidebar's **Bots** section
 lists each Bot with its chats; selecting a Bot's row there opens its main chat as a tab.
 
 - **A Start with VIKI vault:** already has the seven Bots.
@@ -2024,7 +2057,8 @@ do in a copy.
 
 ### Kanban
 
-Open **Kanban** in the sidebar. It shows the notes directly in `kanban/` and updates as
+Bots take cards on Kanban to a checked result and bring back the questions only a person can
+settle. Open **Kanban** in the sidebar. It shows the notes directly in `kanban/` and updates as
 cards change. Select a card to open its note. Edit the note or ask a Bot to change it.
 On a card a Bot has worked on, choose **Open chat** to open that run in a tab. If the Bot
 stops early, the card shows "{Bot} stopped before finishing" with **Resume**
@@ -2184,7 +2218,8 @@ When Claude Code reports that a stopped agent is running again:
 
 ### Skills and memory
 
-A vault `SKILL.md` note is just a note; it installs nothing on its own.
+Put what a chat learned back in the vault for the next one: ask for a note, or approve a skill or
+memory record. A vault `SKILL.md` note is just a note; it installs nothing on its own.
 
 - **Make this a skill:** drafts a request in chat.
 - **Propose this skill:** opens its exact text for review in Approvals. Approving it creates a
@@ -2236,8 +2271,8 @@ after a process restart. The Codex ring updates when Codex reports context use.
 
 ## Decision
 
-Use **Decision** to choose when VIKI should suggest a next step, ask first or act on its
-own. For example, you can let VIKI prepare plans for stalled projects and ask before it
+**Decision** is the page of VIKI's Decision Engine, which works out what should happen next and
+why. Use it to choose when VIKI suggests a step, asks first or acts on its own. For example, you can let VIKI prepare plans for stalled projects and ask before it
 runs your saved checks. Open the launcher to see what VIKI suggests and why.
 
 ### VIKI's launcher and panel

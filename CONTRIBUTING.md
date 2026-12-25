@@ -64,34 +64,40 @@ On every page:
 
 On the README and the guide's front page:
 
-9. Lead with what only VIKI Agent does. A feature earns a place when it is unique to VIKI Agent or
-   answers a rival's headline feature. What every chat app or coding agent already has, such as
-   attachments, permission prompts, saving and exporting, stays in the manuals.
-10. Sell a feature by its outcome ("Checker tests the result before it reaches you"), not by a
+9. Say what VIKI Agent is first: the Decision Engine for an autonomous software factory. Group its
+   features under the three capabilities of [the vision](docs/concepts.md#the-vision):
+   collective memory, decision intelligence and proactive execution. A feature that serves none of
+   them comes last or stays in the manuals. Keep the vision and what the app does today apart, so
+   no page presents a goal as a feature.
+10. Lead with what only VIKI Agent does. A feature earns a place when it is unique to VIKI Agent or
+    answers a rival's headline feature. What every chat app or coding agent already has, such as
+    attachments, permission prompts, saving and exporting, stays in the manuals.
+11. Sell a feature by its outcome ("Checker tests the result before it reaches you"), not by a
     scheme the reader must learn first ("pick a workflow", "one loop, four moves").
-11. Show the product. A current picture of the app replaces a paragraph that lists its controls.
+12. Show the product. A current picture of the app replaces a paragraph that lists its controls.
     Retake a picture when the screen it shows changes.
-12. No films, videos or audio, embedded or linked (the Project Owner's decision, 2026-12-17). Use
+13. No films, videos or audio, embedded or linked (the Project Owner's decision, 2026-12-17). Use
     short silent clips of the app as animated WebP, and still pictures, each with alt text that
     says what it shows.
-13. Keep limits, caveats, matrices and recovery steps in the manuals, one link away. On the front
+14. Keep limits, caveats, matrices and recovery steps in the manuals, one link away. On the front
     page say the simple true thing ("Your data stays on your computer") and link to the detail.
-14. Keep the page quiet: no small label above a heading, no decorative numbering (real steps keep
+15. Keep the page quiet: no small label above a heading, no decorative numbering (real steps keep
     their numbers), no badge or dot without live state, no icon added for decoration, no
     gradients, glows, edge stripes or looping motion.
-15. Run the swap test. Put another product's name into the sentence. If it still reads true,
+16. Run the swap test. Put another product's name into the sentence. If it still reads true,
     rewrite it with VIKI Agent's own nouns or cut it.
 
 In the manuals and Help:
 
-16. A page is for lookup. Open each section with what the reader can do or what happens, then give
+17. A page is for lookup. Open each section with what the reader can do or what happens, then give
     the limits and exceptions.
-17. Bold only what the app shows, spelled as the app spells it.
-18. Removing a sentence never removes a fact. Move the fact to the page that owns it.
+18. Bold only what the app shows, spelled as the app spells it.
+19. Removing a sentence never removes a fact. Move the fact to the page that owns it.
 
-These rules come from the Project Owner's review of the README and the guide (2026-12-17) and from
-two skills applied to this documentation: unslop by Damir Sokolovsky (CC BY 4.0) and unslop-ui by
-Felipe Basurto (MIT), whose writing rules adapt Lauren Tan's unslop (MIT).
+These rules come from the Project Owner's review of the README and the guide (2026-12-17), the
+Project Owner's product vision (rule 9, 2026-12-24) and two skills applied to this documentation:
+unslop by Damir Sokolovsky (CC BY 4.0) and unslop-ui by Felipe Basurto (MIT), whose writing rules
+adapt Lauren Tan's unslop (MIT).
 
 ## Accept the agreement
 
