@@ -99,6 +99,7 @@ _SHELL_OPTIONS = {
 # Codex shows this in place of a command it cannot write out.
 _UNWRITABLE = "<command included NUL byte>"
 _MAX_TYPED_PROGRAMS = 64  # with an unfinished input line at once
+_MAX_ENDED_PROGRAMS = 256  # remembered, because Codex can report their last input late
 # The end of a typed line. A line break after a shell's continuation mark joins two lines.
 _TYPED_LINE_END = re.compile(r"(?<![\\`^\r\n])[\r\n]+")
 # Match the composer's isSkillName. Only spaces and tabs can join adjacent skills.
@@ -566,6 +567,7 @@ class CodexDriver:
         self._command_approvals: dict[int | str, _CommandApproval] = {}
         # Each running program's unfinished input line. A program can outlive its turn.
         self._typed: dict[str, str] = {}
+        self._ended: dict[str, None] = {}  # oldest first
         self._preparing: _Turn | None = None
         self._turn: _Turn | None = None
         self._last_turn_id = ""
@@ -1434,8 +1436,16 @@ class CodexDriver:
             await self._observed_command(turn, line, typed=True)
         if rest := _TYPED_LINE_END.split(line)[-1]:
             self._typed[item_id] = rest
-            if len(self._typed) > _MAX_TYPED_PROGRAMS:
+            if sum(program not in self._ended for program in self._typed) > _MAX_TYPED_PROGRAMS:
                 self._stop_unreviewed(turn)
+
+    def _program_ended(self, item_id: str) -> None:
+        self._typed.pop(item_id, None)
+        self._ended[item_id] = None
+        if len(self._ended) > _MAX_ENDED_PROGRAMS:
+            oldest = next(iter(self._ended))
+            del self._ended[oldest]
+            self._typed.pop(oldest, None)
 
     def _notification(self, method: str, data: Object) -> Awaitable[None] | None:
         turn = self._turn
@@ -1457,7 +1467,9 @@ class CodexDriver:
             self._token_usage(data)
             return
         if method == "item/completed":  # of any turn: a program can end after its own
-            self._typed.pop(_identifier(_object(data.get("item")).get("id")), None)
+            item = _object(data.get("item"))
+            if item.get("type") == "commandExecution":
+                self._program_ended(_identifier(item.get("id")))
         if turn is None:
             return
         if method in ("turn/started", "turn/completed"):
