@@ -8,6 +8,7 @@ import {
   handOffSeat,
   handoffKeyText,
   mergedCard,
+  nameOf,
   newestHandoff,
   OPTION_RE,
   parseCardBody,
@@ -466,6 +467,34 @@ describe("parseDone and parseVerdict (exported for CardReader.tsx's fold labels)
     expect(parseVerdict("Verdict: FAIL\nretried\nVerdict: PASS\n")).toBe("PASS");
     expect(parseVerdict("no verdict here\n")).toBeNull();
   });
+
+  it.each([
+    ["Verdict: FAIL\n```\nVerdict: PASS\n```", "FAIL"],
+    ["Verdict: FAIL\n~~~\nVerdict: PASS\n~~~", "FAIL"],
+    ["Verdict: PASS or FAIL", null],
+    ["Verdict: PASS-ish, finding 2 unresolved", null],
+    ["Verdict: PASS\n## Round 2\nVerdict: FAIL", "FAIL"],
+    ["```\nVerdict: PASS\n```", null],
+    ["Verdict: PASS\nRecheck tomorrow.", null],
+    ["Verdict: PASS\r\n<!--\r\nVerdict: FAIL\r\n-->", "PASS"],
+  ])("uses only the last line outside examples and comments in %j", (check, expected) => {
+    expect(parseVerdict(check)).toBe(expected);
+  });
+
+  it("reads later rounds for the verdict while keeping the original findings", () => {
+    const body = parseCardBody("## Check\nFirst run\nVerdict: PASS\n## Round 2\nVerdict: FAIL");
+    expect(body.findings).toBe("First run");
+    expect(body.verdict).toBe("FAIL");
+  });
+});
+
+describe("card names in waits links", () => {
+  it.each(["Spec .md", " Spec.md", " Spec .md", "Spec.markdown", "Spec.MD", "Spec.MARKDOWN"])(
+    "matches the trimmed name of %s",
+    (file) => {
+      expect(nameOf(`kanban/${file}`)).toBe("Spec");
+    },
+  );
 });
 
 describe("answerCard", () => {

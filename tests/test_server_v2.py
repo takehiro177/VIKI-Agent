@@ -713,10 +713,11 @@ def test_connection_limit_is_released_after_socket_cleanup(
     with running(tmp_path) as app, connected(app.client):
         with (
             connected(app.client),
+            app.client.websocket_connect("/ws", headers=WS_HEADERS) as third,
             pytest.raises(WebSocketDisconnect) as refused,
-            app.client.websocket_connect("/ws", headers=WS_HEADERS),
         ):
-            raise AssertionError("a third connection was admitted")
+            third.send_json({"type": "auth", "token": TOKEN, "v": 2})
+            recv(third, timeout=HANG_GUARD_S)
         assert refused.value.code == 1013
         with connected(app.client) as (_, frame):
             assert frame["type"] == "vault.sessions"

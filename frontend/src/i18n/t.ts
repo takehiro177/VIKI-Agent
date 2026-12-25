@@ -32,6 +32,9 @@ export function tf(key: Key, vars: Readonly<Record<string, unknown>>): string {
  * this string's tail; this module has no JSX to do that with.
  */
 export function errorText(error: ShellApiError): string {
+  if (error.code === "protected_moved" && error.extra.in_bin === true) {
+    return tf("error.protected_moved_in_bin", error.extra);
+  }
   const key = `error.${error.code}` as Key;
   return key in en ? tf(key, error.extra) : tf("error.unknown" as Key, { code: error.code });
 }

@@ -349,6 +349,22 @@ describe("BotUsage", () => {
     expect(onOpenSession).toHaveBeenCalledWith("session-1");
   });
 
+  test("a failed trace shows an alert until the next request", async () => {
+    const { api, summaryDeferreds, traceDeferreds } = fakeApi();
+    render(<BotUsage api={api} onOpenSession={() => {}} />);
+    summaryDeferreds[0]?.resolve(summaryFixture(30, 900));
+    await flush();
+    const button = screen.getByRole("button", { name: "Trace Research Bot" });
+    fireEvent.click(button);
+    traceDeferreds[0]?.reject(new Error("offline"));
+    await flush();
+    expect(screen.getByRole("alert").textContent).toBe(
+      "Conversation trace could not be loaded. Try again.",
+    );
+    fireEvent.click(button);
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
   test("Trace loads the session trace below the tables; Close returns focus to the Trace button", async () => {
     const { api, summaryDeferreds, traceCalls, traceDeferreds } = fakeApi();
     render(<BotUsage api={api} onOpenSession={() => {}} />);

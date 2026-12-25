@@ -56,7 +56,12 @@ export interface LearningOverview {
   runs: LearningRun[];
   proposals: LearningProposal[];
   records: LearnedRecord[];
-  tainted_sessions: { session_id: string; sources: string; tainted_at: string }[];
+  tainted_sessions: {
+    session_id: string;
+    sources: string;
+    tainted_at: string;
+    removed_bot?: boolean;
+  }[];
   episodes: { unreflected: number; last_finished_at: string | null };
   legacy_files: number;
 }
@@ -187,6 +192,7 @@ export function parseOverview(value: unknown): LearningOverview {
         session_id: text(entry.session_id),
         sources: text(entry.sources),
         tainted_at: text(entry.tainted_at),
+        removed_bot: entry.removed_bot === true,
       };
     }),
     episodes: {

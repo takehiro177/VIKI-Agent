@@ -209,6 +209,19 @@ describe("Add", () => {
     );
   });
 
+  it.each(["needs_key", "secret_value"])("clears the input after a %s refusal", async (reason) => {
+    const parseMcpServers = vi.fn(async () => {
+      throw new ProfileApiError(422, "invalid_document", { field: null, reason });
+    });
+    mount(fakeApi({ parseMcpServers }), definition([]));
+    paste("example --flag private-marker");
+    await press("Add");
+    expect(
+      (screen.getByRole("textbox", { name: "Add a server" }) as HTMLTextAreaElement).value,
+    ).toBe("");
+    expect(screen.getByRole("alert").textContent).not.toContain("private-marker");
+  });
+
   const needsKey = () =>
     vi.fn(async () => {
       throw new ProfileApiError(422, "invalid_document", { field: null, reason: "needs_key" });

@@ -67,7 +67,7 @@ import { spokenAnswer, withSpokenAnswerRequest } from "./spokenAnswer";
 import { useEarlySpeech } from "./useEarlySpeech";
 import type { VoiceboxSettings } from "./voiceboxApi";
 import type { VoiceboxFeed } from "./voiceboxFeed";
-import { type PackState, VoicePackContext, type VoicePackServices } from "./voicePackApi";
+import { packFilesInstalled, VoicePackContext, type VoicePackServices } from "./voicePackApi";
 
 export const HANDS_FREE_LANGUAGE = "en";
 
@@ -122,11 +122,6 @@ async function hasLocalVoice(
   return voices.length > 0;
 }
 
-/** States in which the pack's own server is up enough to speak through, even "stopped" (not yet
- * started: Enter warms it from there). Anything else — not reached that point yet, torn down, or
- * "failed" — counts as down. */
-const PACK_UP_STATES: readonly PackState[] = ["stopped", "starting", "ready"];
-
 /** Failure codes that mean the engine itself is unreachable this session, not just this one reply:
  * once seen, the rest of the session falls back to the system voice. */
 const ENGINE_DOWN_CODES: readonly string[] = [
@@ -147,7 +142,7 @@ async function voiceboxUp(
     if (!pack) return false;
     try {
       const status = await pack.api.status();
-      if (!PACK_UP_STATES.includes(status.state)) return false;
+      if (!packFilesInstalled(status) || status.state === "failed") return false;
       void pack.api.act("warm").catch(() => {});
       return true;
     } catch {
@@ -321,17 +316,22 @@ export function useHandsFree(options: UseHandsFreeOptions): UseHandsFree {
   const on = state.phase !== "off";
   // biome-ignore lint/correctness/useExhaustiveDependencies: leave only closes over refs, report and dispatch, so a fresh identity each render changes nothing.
   useEffect(() => {
-    if (!on) return;
+    if (!on && !state.noticeOpen) return;
     function onKeyDown(event: KeyboardEvent): void {
       if (event.key !== "Escape" || event.defaultPrevented) return;
       if (event.isComposing || event.keyCode === 229) return;
       if (document.querySelector('[role="menu"]')) return;
       event.preventDefault();
+      if (state.noticeOpen) event.stopImmediatePropagation();
       leave("esc");
+    }
+    if (state.noticeOpen) {
+      window.addEventListener("keydown", onKeyDown, true);
+      return () => window.removeEventListener("keydown", onKeyDown, true);
     }
     document.addEventListener("keydown", onKeyDown);
     return () => document.removeEventListener("keydown", onKeyDown);
-  }, [on]);
+  }, [on, state.noticeOpen]);
 
   // Keeps the pack warm while hands-free is on with the pack engine, so the pack's own idle stop
   // never catches it between turns; errors ignored, as Enter's and sendAccepted's own warms
@@ -495,21 +495,14 @@ export function useHandsFree(options: UseHandsFreeOptions): UseHandsFree {
           return;
         }
         if (result === "playing") fallbackRef.current = { owner, fallback, feed };
-        // A fallback whose own play failed still holds its begin, with nothing playing.
-        const failure =
-          result === "failed"
-            ? (code ?? "unavailable")
-            : result === "fallback" && controller.statusOf(owner) === "idle"
-              ? "synth_failed"
-              : null;
-        if (result === "fallback" && failure === null) {
+        if (result === "fallback") {
           setNote(code === "voicebox_timeout" ? "voice_slow" : "voice_fallback");
           report("fallback", code ?? "unavailable");
         }
         dispatch({ type: "turnFinished", turnId, outcome: "speakable" });
         // Voicebox failed before any audio and no system voice reads the reply: the mode ends.
-        if (failure !== null) {
-          report("failed", failure);
+        if (result === "failed") {
+          report("failed", fallback === null ? (code ?? "unavailable") : "synth_failed");
           controller.stopIf(owner);
           dispatch({ type: "speechFailed", turnId });
         }

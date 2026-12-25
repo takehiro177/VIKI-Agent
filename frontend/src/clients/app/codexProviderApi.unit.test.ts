@@ -35,6 +35,37 @@ test("Codex status and native sign-in use separate authenticated calls", async (
   ]);
 });
 
+test("Codex status preserves only the notify reason and a bounded config path", async () => {
+  const status = {
+    state: "unavailable",
+    models: [],
+    version: null,
+    login_pending: false,
+    login_failed: false,
+    reason: "notify",
+    config_path: "/app data/codex/config.toml",
+  };
+  const fetchImpl = vi.fn<typeof fetch>();
+  const api = createCodexProviderApi("", fetchImpl);
+  for (const config_path of [status.config_path, "C:\\app data\\codex\\config.toml"]) {
+    fetchImpl.mockResolvedValueOnce(Response.json({ ...status, config_path, message: "detail" }));
+    expect(await api.status()).toEqual({ ...status, config_path });
+  }
+  for (const change of [
+    { reason: "other" },
+    { state: "ready" },
+    { login_pending: true },
+    { config_path: null },
+    { config_path: "config.toml" },
+    { config_path: "/app data/codex/other" },
+    { config_path: "/app\ndata/codex/config.toml" },
+    { config_path: `/${"x".repeat(32_768)}/codex/config.toml` },
+  ]) {
+    fetchImpl.mockResolvedValueOnce(Response.json({ ...status, ...change }));
+    await expect(api.status()).rejects.toThrow("codex_invalid_response");
+  }
+});
+
 test("Codex status refuses malformed catalogs and exposes no server error details", async () => {
   const fetchImpl = vi.fn<typeof fetch>();
   fetchImpl.mockResolvedValueOnce(

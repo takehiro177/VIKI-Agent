@@ -1,11 +1,16 @@
 /**
- * The "Open a folder" form: one path field, registered `existing_readonly`. On success the
+ * The "Open a folder" form: one path field, new folders registered `existing_readonly`. On success the
  * inspection is rendered through the `renderInspection` render prop the Settings PolicyPanel
  * supplies — this form never imports a Settings file — then the folder is selected through the
  * same guarded switch as Create.
  */
 import { type ReactElement, type ReactNode, useRef, useState } from "react";
-import { type PolicyInspection, type ShellApi, ShellApiError } from "../../clients/app/shellApi";
+import {
+  type PolicyInspection,
+  pendingVaultId,
+  type ShellApi,
+  ShellApiError,
+} from "../../clients/app/shellApi";
 import { errorText, t } from "../../i18n/t";
 import type { ShellStore } from "../../state/shell";
 import { PathForm } from "./PathForm";
@@ -29,16 +34,22 @@ export interface OpenVaultFormProps {
 
 type Refusal =
   | { kind: "field"; message: string }
-  | { kind: "form"; message: string; retryable: boolean };
+  | { kind: "stalled"; workspaceId: string }
+  | { kind: "recreated"; message: string }
+  | { kind: "form"; message: string; retryId: string | null };
 
-function classify(error: ShellApiError): Refusal {
+function classify(error: ShellApiError, commandId: string | null): Refusal {
+  const pending = pendingVaultId(error);
+  if (pending !== null) return { kind: "stalled", workspaceId: pending };
+  if (error.status === 409 && error.code === "protected_recreated")
+    return { kind: "recreated", message: fieldMessage(error) };
   // 429 is the backend saying try again later; ambiguousFailure (status 0 apart from the
   // client's own invalid_input, any 5xx, or 408) is the client not knowing whether the write
   // landed at all — a dropped connection or a timed-out POST may have completed on the server.
   // Both get the same form-level, same-command-id retry rather than a false accusation against
   // the one path field.
   if (error.status === 429 || ambiguousFailure(error))
-    return { kind: "form", message: fieldMessage(error), retryable: true };
+    return { kind: "form", message: fieldMessage(error), retryId: commandId };
   return { kind: "field", message: fieldMessage(error) };
 }
 
@@ -58,34 +69,47 @@ export function OpenVaultForm({
     workspaceId: string;
     inspection: PolicyInspection;
   } | null>(null);
-  const commandIdRef = useRef(crypto.randomUUID());
-  // The path last submitted, kept so a same-path resubmission after an ambiguous failure reuses
-  // its command_id instead of minting a fresh one the backend cannot replay against.
-  const lastAttemptPathRef = useRef<string | null>(null);
+  const [released, setReleased] = useState(false);
+  const busy = useRef(false);
   const select = useSelectAfterVaultAction(api, store);
 
-  async function submit(reuseCommandId: boolean): Promise<void> {
-    if (path === "") return;
-    if (!reuseCommandId || lastAttemptPathRef.current !== path) {
-      // Same reasoning as CreateVaultForm's submit: reuse the id when the user presses
-      // Open/Enter again with the exact path that just failed ambiguously, so a resubmission
-      // that never touched the labelled Retry button still replays instead of minting anew.
-      const sameAsFailedAttempt =
-        refusal?.kind === "form" && refusal.retryable && lastAttemptPathRef.current === path;
-      if (!sameAsFailedAttempt) commandIdRef.current = crypto.randomUUID();
-    }
+  // An ordinary retry (including Enter) replays only the same request. Neither confirmation
+  // nor cancellation carries over to a retry, even if we lost the reply.
+  async function submit(action: "open" | "cancel" | "replace" = "open"): Promise<void> {
+    if (path === "" || busy.current) return;
+    if (action === "replace" && refusal?.kind !== "recreated") return;
+    const cancelId =
+      action === "cancel" && refusal?.kind === "stalled" ? refusal.workspaceId : null;
+    if (action === "cancel" && cancelId === null) return;
+    const commandId = (refusal?.kind === "form" ? refusal.retryId : null) ?? crypto.randomUUID();
+    busy.current = true;
     setSubmitting(true);
     setRefusal(null);
     try {
-      const result = await api.openVault(commandIdRef.current, path);
+      if (cancelId !== null) {
+        try {
+          await api.cancelBootstrap(crypto.randomUUID(), cancelId);
+        } catch (error) {
+          const failure =
+            error instanceof ShellApiError ? error : new ShellApiError(0, "unavailable");
+          setRefusal({ kind: "field", message: fieldMessage(failure) });
+          return;
+        }
+        setReleased(true);
+      }
+      const result =
+        action === "replace"
+          ? await api.openVault(commandId, path, true)
+          : await api.openVault(commandId, path);
       setOpened({ workspaceId: result.workspace.workspace_id, inspection: result.inspection });
       select.run(result.workspace.workspace_id);
     } catch (error) {
       const shellError =
         error instanceof ShellApiError ? error : new ShellApiError(0, "unavailable");
-      lastAttemptPathRef.current = path;
-      setRefusal(classify(shellError));
+      setRefusal(classify(shellError, action === "replace" ? null : commandId));
     } finally {
+      busy.current = false;
+      setReleased(false);
       setSubmitting(false);
     }
   }
@@ -96,7 +120,13 @@ export function OpenVaultForm({
     const outcome = select.outcome;
     return (
       <div className="onboarding-form" data-region="open-vault-result">
-        <p>{t("onboarding.open.registered_readonly")}</p>
+        <p>
+          {opened.inspection.policy === "protected"
+            ? t("onboarding.open.protected")
+            : opened.inspection.policy === "ordinary"
+              ? t("onboarding.open.ordinary")
+              : t("onboarding.open.registered_readonly")}
+        </p>
         {renderInspection(opened.inspection, opened.workspaceId)}
         {outcome === null || outcome.kind === "pending" ? (
           <p role="status" aria-live="polite">
@@ -157,29 +187,50 @@ export function OpenVaultForm({
         id="open-path"
         label={t("onboarding.open.path_label")}
         value={path}
-        onChange={setPath}
-        onEnter={() => void submit(false)}
+        onChange={(value) => {
+          if (busy.current || value === path) return;
+          // Keep Retry available for a transport error. A different path needs a fresh command.
+          setRefusal((previous) =>
+            previous?.kind === "form" ? { ...previous, retryId: null } : null,
+          );
+          setPath(value);
+        }}
+        onEnter={() => void submit()}
         browse
         error={refusal?.kind === "field" ? refusal.message : undefined}
         disabled={submitting}
       />
 
+      {released ? <p role="status">{t("onboarding.open.released")}</p> : null}
+      {refusal?.kind === "stalled" || refusal?.kind === "recreated" ? (
+        <div role="alert" className="onboarding-stalled">
+          <p>{refusal.kind === "stalled" ? t("onboarding.open.stalled") : refusal.message}</p>
+          <button
+            type="button"
+            className="btn alt"
+            disabled={submitting}
+            onClick={() => void submit(refusal.kind === "stalled" ? "cancel" : "replace")}
+          >
+            {refusal.kind === "stalled"
+              ? t("onboarding.open.cancel_stalled")
+              : t("onboarding.open.confirm_recreated")}
+          </button>
+        </div>
+      ) : null}
       {refusal?.kind === "form" ? (
         <div role="alert" className="onboarding-form-error">
           <p>{refusal.message}</p>
-          {refusal.retryable ? (
-            <button
-              type="button"
-              className="btn go"
-              aria-disabled={submitting}
-              onClick={() => {
-                if (submitting) return;
-                void submit(true);
-              }}
-            >
-              {t("common.button.retry")}
-            </button>
-          ) : null}
+          <button
+            type="button"
+            className="btn go"
+            aria-disabled={submitting}
+            onClick={() => {
+              if (submitting) return;
+              void submit();
+            }}
+          >
+            {t("common.button.retry")}
+          </button>
         </div>
       ) : null}
 
@@ -189,7 +240,7 @@ export function OpenVaultForm({
         aria-disabled={submitting || path === ""}
         onClick={() => {
           if (submitting || path === "") return;
-          void submit(false);
+          void submit();
         }}
       >
         {t("onboarding.open.submit")}

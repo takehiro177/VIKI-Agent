@@ -1011,9 +1011,10 @@ def test_last_attempt_is_the_newest_run_with_an_attempt_behind_a_newer_skip(rig:
 
 
 class FakeWindows:
-    """The app windows the scheduler asks about: only how many are open."""
+    """The scheduler checks for an open window and whether shutdown has begun."""
 
     count = 0
+    closing = False
 
     def __init__(self) -> None:
         self.admission_lock = asyncio.Lock()
@@ -1485,8 +1486,9 @@ async def test_a_foreign_host_reads_nothing_and_logs_hold_no_routine_text(
     assert not [marker for marker in markers if marker in logged]
 
 
+@pytest.mark.parametrize("closing", [False, True])
 async def test_without_a_window_a_due_slot_waits_until_one_opens(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, closing: bool
 ) -> None:
     clock = FakeClock(NOW)
     windows = FakeWindows()
@@ -1512,9 +1514,13 @@ async def test_without_a_window_a_due_slot_waits_until_one_opens(
         await _waits(clock, 2)
         assert started == [] and _claimed(launch) == []
         windows.count = 1
+        windows.closing = closing
         app.state.scheduler.wake()
         await _waits(clock, 3)
-    assert [attempt.routine_id for attempt in started] == [routine_id]
+    if closing:
+        assert started == [] and _claimed(launch) == []
+    else:
+        assert [attempt.routine_id for attempt in started] == [routine_id]
 
 
 async def test_the_first_window_wakes_the_scheduler_for_a_slot_already_due(

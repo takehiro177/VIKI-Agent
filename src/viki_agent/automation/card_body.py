@@ -6,13 +6,15 @@ same cases (`cardBody.cases.json`), so a rule changed on one side fails the othe
 The text is written by owners and Bots, so this is a parser over untrusted input: pure, linear in
 the text's size (no regex that can backtrack over a long run), never raises, logs nothing and
 keeps no state. The JavaScript rules are spelled out because Python's differ: `trim` and `\\s` use
-`_WS` (not `str.strip()`, which also trims U+001C to U+001F and U+0085), `\\b` is ASCII, `\\d` is
+`_WS` (not `str.strip()`, which also trims U+001C to U+001F and U+0085), `\\d` is
 `[0-9]`, and a line is cut at `\\n` only after CR and CRLF became `\\n`.
 """
 
 from __future__ import annotations
 
+import hashlib
 import re
+from collections.abc import Iterator
 from dataclasses import dataclass
 
 # JS `String.prototype.trim` and regex `\s`: white space and line terminators, U+FEFF included.
@@ -32,7 +34,8 @@ _OPTION_HEAD = re.compile(rf"-{_S}+[A-Z]\.")
 _OPTION_LOOKALIKE = re.compile(rf"-{_S}+\**[A-Z][.)]")
 _OWNER_LINE = re.compile(r"\*\*Owner, [0-9]{4}-[0-9]{2}-[0-9]{2}:\*\*")
 _DONE_ITEM = re.compile(rf"-{_S}*\[([ xX])\]")
-_VERDICT = re.compile(r"Verdict: (PASS|FAIL)\b", re.ASCII)
+_CARD_SECTIONS = {"summary", "request", *_NEEDS_NAMES, "done when", "handoff", "check"}
+_FENCE = re.compile(r"`{3,}|~{3,}")
 _LINE_TERMINATOR = re.compile("[\n\r\u2028\u2029]")
 
 
@@ -40,7 +43,7 @@ _LINE_TERMINATOR = re.compile("[\n\r\u2028\u2029]")
 class CardFacts:
     """`asks`: the card has a Needs you (or Needs decision) section. `question`: that section's
     first line of text, "" when it holds none. `done`, `total`: the Done when items ticked and
-    all, None without items. `verdict`: the last `Verdict:` line of the Check section."""
+    all, None without items. `verdict`: an exact verdict ending the Check section."""
 
     asks: bool
     question: str
@@ -49,9 +52,36 @@ class CardFacts:
     verdict: str | None
 
 
-def parse_card_body(source: str) -> CardFacts:
+def _body_lines(source: str) -> list[str]:
     text = _EOL.sub("\n", source[1:] if source.startswith("\ufeff") else source)
-    lines = _without_front_matter(text.split("\n"))
+    return _without_front_matter(text.split("\n"))
+
+
+def review_handoff_key(source: str) -> str | None:
+    """Match the window's newestHandoff and handoffKeyText for a worker's review."""
+    lines = _body_lines(source)
+    section = _find_section(lines, "handoff")
+    if section is None:
+        return None
+    entries: list[str] = []
+    for raw in lines[section[0] + 1 : section[1]]:
+        line = raw.strip(_WS)
+        if not line.startswith("- "):
+            continue
+        fields = line.split(" · ", 3)
+        if not entries and (
+            len(fields) < 3
+            or fields[1].strip(_WS) in {"owner", "checker"}
+            or fields[2].strip(_WS) != "review"
+        ):
+            return None
+        if len(fields) >= 3 and fields[1].strip(_WS) != "checker":
+            entries.append(line)
+    return hashlib.sha256("\n".join(entries).encode()).hexdigest() if entries else None
+
+
+def parse_card_body(source: str) -> CardFacts:
+    lines = _body_lines(source)
     needs = _needs_section(lines)
     done = _done(_section_text(lines, _find_section(lines, "done when")))
     return CardFacts(
@@ -59,7 +89,7 @@ def parse_card_body(source: str) -> CardFacts:
         question="" if needs is None else _question(_section_text(lines, needs)),
         done=None if done is None else done[0],
         total=None if done is None else done[1],
-        verdict=_verdict(_section_text(lines, _find_section(lines, "check"))),
+        verdict=_verdict(lines),
     )
 
 
@@ -175,10 +205,33 @@ def _done(text: str) -> tuple[int, int] | None:
     return None if total == 0 else (done, total)
 
 
-def _verdict(text: str) -> str | None:
-    verdict = None
-    for line in text.split("\n"):
-        found = _VERDICT.match(line.strip(_WS))
-        if found is not None:
-            verdict = found.group(1)
-    return verdict
+def _verdict_span(lines: list[str]) -> Iterator[str]:
+    """Check can have round headings. Only another named card section ends it."""
+    checking = False
+    fence = ""
+    for line in _without_comments("\n".join(lines)).split("\n"):
+        content = line.lstrip(_WS)
+        run = _FENCE.match(content)
+        if fence:
+            if run and run[0].startswith(fence) and not content[run.end() :].strip(" \t"):
+                fence = ""
+            continue
+        if run:
+            fence = run[0]
+            continue
+        if line.startswith(("# ", "## ")):
+            name = line.split(" ", 1)[1].strip(_WS).lower()
+            if checking and name in _CARD_SECTIONS:
+                return
+            if not checking and line.startswith("## ") and name == "check":
+                checking = True
+                continue
+        if checking:
+            yield line
+
+
+def _verdict(lines: list[str]) -> str | None:
+    last = ""
+    for line in _verdict_span(lines):
+        last = line.strip(" \t\v\f") or last
+    return {"Verdict: PASS": "PASS", "Verdict: FAIL": "FAIL"}.get(last)

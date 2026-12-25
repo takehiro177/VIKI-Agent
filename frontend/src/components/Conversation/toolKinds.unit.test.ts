@@ -104,3 +104,10 @@ test("a comma in a known path is one file", () => {
   } as never;
   expect(runSentence([row("Read", { artifactStart })], false)).toBe("Read 1 file");
 });
+
+test("only a patch splits its names, and a cut list says there may be more", () => {
+  const read = row("Read", { row: { head: "Read", rest: "docs/a, b.md", tail: "" } });
+  expect(runSentence([read], false)).toBe("Read 1 file");
+  const patch = row("Edit", { row: { head: "Edit", rest: "a.md, very-long-na…", tail: "" } });
+  expect(runSentence([patch], false)).toBe("Edited 2+ files");
+});

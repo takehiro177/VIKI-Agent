@@ -2,7 +2,7 @@
  * removing the pick, and nothing shown until that Bot's row is read. */
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
-import type { BotRow, BotsApi } from "../../clients/messaging/botsApi";
+import type { BotRow } from "../../clients/messaging/botsApi";
 import type { AccountPicking } from "../Settings/claudeAccounts";
 import { BotClaudeAccount } from "./BotClaudeAccount";
 
@@ -30,15 +30,6 @@ const row: BotRow = {
   latest_delivery: null,
 };
 
-function bots(rows: BotRow[] = [row]): BotsApi {
-  return {
-    list: vi.fn(async () => ({
-      bots: rows,
-      scheduler: { state: "running" as const, attended: true, paused: false },
-    })),
-  } as unknown as BotsApi;
-}
-
 function picking(picks: Record<string, string> = {}) {
   const choose = vi.fn<AccountPicking["choose"]>(async () => {});
   const value: AccountPicking = {
@@ -50,14 +41,9 @@ function picking(picks: Record<string, string> = {}) {
   return { value, choose };
 }
 
-async function settle(): Promise<void> {
-  await act(async () => Promise.resolve());
-}
-
 test("writes the pick under the Bot's own id, and Default removes it", async () => {
   const { value, choose } = picking({ [`bot:${BOT}`]: WORK });
-  render(<BotClaudeAccount api={bots()} profileId={PROFILE} workspaceId={VAULT} picking={value} />);
-  await settle();
+  render(<BotClaudeAccount bot={row} picking={value} />);
   const select = screen.getByRole("combobox", { name: "Claude account" }) as HTMLSelectElement;
   expect(select.value).toBe(WORK);
   expect(select.options[0]?.text).toBe("Default: the folder's choice");
@@ -72,11 +58,8 @@ test("writes the pick under the Bot's own id, and Default removes it", async () 
   expect(choose.mock.calls.every(([target]) => target !== `bot:${PROFILE}`)).toBe(true);
 });
 
-test("no Bot for this profile and workspace: nothing to pick for", async () => {
+test("no Bot for this profile and workspace: nothing to pick for", () => {
   const { value } = picking();
-  const { container } = render(
-    <BotClaudeAccount api={bots([])} profileId={PROFILE} workspaceId={VAULT} picking={value} />,
-  );
-  await settle();
+  const { container } = render(<BotClaudeAccount bot={undefined} picking={value} />);
   expect(container.textContent).toBe("");
 });

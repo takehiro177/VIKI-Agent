@@ -17,6 +17,7 @@ from pathlib import Path
 import pytest
 
 from viki_agent import state as state_module
+from viki_agent.app.settings import SettingsService
 from viki_agent.state import AppState, Prefs, user_defaults
 from viki_agent.storage import StateError
 
@@ -78,6 +79,76 @@ def test_set_defaults_replaces_what_a_new_session_inherits(tmp_path: Path) -> No
 
     state.set_defaults(Prefs(mode="bypassPermissions", effort="nonsense", model=""))
     assert state.prefs(SID) == Prefs(mode="default", effort="high", model=None)
+
+
+def test_new_chat_uses_the_mode_settings_shows_after_a_provider_edit(tmp_path: Path) -> None:
+    home, vault = _home_and_vault(tmp_path)
+    path = home / "settings.json"
+    path.write_text('{"permissions":{"defaultMode":"acceptEdits"}}', encoding="utf-8")
+    state = AppState(tmp_path / "state.json", user_defaults(home, vault))
+    settings = SettingsService(
+        state.store,
+        provider_defaults=lambda: user_defaults(home, vault),
+        on_chat_defaults=state.set_defaults,
+    )
+    state.set_defaults(settings.chat_defaults())
+    state.bind_defaults(settings.chat_defaults)
+    state.bind_default_model_guard(settings.chat_defaults_available)
+    saved = state.remember(SID, new_session=True)
+    assert saved.mode == "acceptEdits"
+
+    path.write_text('{"permissions":{"defaultMode":"default"}}', encoding="utf-8")
+    shown = settings.read().effective["chat.default_mode"]
+    assert shown == "default"
+    launched = state.launch_prefs("new")
+    assert launched.mode == shown
+    assert state.launch_prefs("new") == launched
+    assert state.launch_prefs(SID) == saved
+
+    # A preview and a first save must each see changes made since the previous read.
+    path.write_text('{"model":"opus"}', encoding="utf-8")
+    assert state.prefs("new").model == "opus"
+    assert state.defaults.model == "opus"
+    path.write_text('{"permissions":{"defaultMode":"plan"}}', encoding="utf-8")
+    assert state.remember("new", new_session=True) == Prefs(mode="plan")
+    assert state.prefs(SID) == saved
+
+
+@pytest.mark.parametrize(("code", "expected"), [("busy", "busy"), ("corrupt", "unavailable")])
+def test_unreadable_defaults_refuse_only_unstored_sessions(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, code: str, expected: str
+) -> None:
+    state = AppState(tmp_path / "state.json", Prefs(mode="acceptEdits"))
+    saved = state.remember(SID, mode="plan")
+    settings = SettingsService(
+        state.store, provider_defaults=Prefs, on_chat_defaults=state.set_defaults
+    )
+    state.bind_defaults(settings.chat_defaults)
+    state.bind_default_model_guard(settings.chat_defaults_available)
+
+    def failed_read() -> None:
+        raise StateError(code)
+
+    monkeypatch.setattr(state.store, "get_settings", failed_read)
+    for read in (state.launch_prefs, state.prefs, state.remember):
+        with pytest.raises(StateError) as failure:
+            read("new")
+        assert failure.value.code == expected
+        assert read(SID) == saved
+    assert not state.ours("new")
+
+
+def test_model_choice_uses_the_current_default_for_unstored_history(tmp_path: Path) -> None:
+    state = AppState(tmp_path / "state.json", Prefs())
+    state.bind_defaults(lambda: Prefs(model="viki-llm/connection"))
+    with pytest.raises(StateError) as launch:
+        state.launch_prefs(SID)
+    assert launch.value.code == "model_choice_required"
+    state.set_defaults(Prefs())
+    with pytest.raises(StateError) as save:
+        state.remember(SID, effort="low")
+    assert save.value.code == "model_choice_required"
+    assert not state.ours(SID)
 
 
 def test_a_state_file_written_with_a_utf8_bom_still_loads(tmp_path: Path) -> None:

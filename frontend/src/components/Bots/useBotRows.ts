@@ -1,5 +1,5 @@
 /** useBotRows: one read of the Bots list per api, aborted when the api changes or the component unmounts. */
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type { BotProject, BotRow, BotsApi } from "../../clients/messaging/botsApi";
 
 export type BotRowsState =
@@ -11,19 +11,24 @@ export type BotRowsState =
 export function useBotRows(
   api: Pick<BotsApi, "list"> | null | undefined,
   refreshKey?: string,
+  whileRefreshing: "keep" | "clear" = "keep",
 ): BotRowsState {
-  const [result, setResult] = useState<{ api: Pick<BotsApi, "list">; value: BotRowsState } | null>(
-    null,
-  );
-  // biome-ignore lint/correctness/useExhaustiveDependencies: refresh launch diagnostics after a settings change
+  // Returning to the same profile before the intervening read settles still starts
+  // a new request. Its previous roster cannot enable Archive while we wait.
+  const request = useMemo(() => ({ api, refreshKey }), [api, refreshKey]);
+  const [result, setResult] = useState<{
+    request: typeof request;
+    value: BotRowsState;
+  } | null>(null);
   useEffect(() => {
+    const { api } = request;
     if (!api) return;
     const controller = new AbortController();
     api.list(controller.signal).then(
       (list) => {
         if (!controller.signal.aborted)
           setResult({
-            api,
+            request,
             value: {
               state: "ready",
               bots: list.bots,
@@ -32,11 +37,14 @@ export function useBotRows(
           });
       },
       () => {
-        if (!controller.signal.aborted) setResult({ api, value: { state: "error" } });
+        if (!controller.signal.aborted) setResult({ request, value: { state: "error" } });
       },
     );
     return () => controller.abort();
-  }, [api, refreshKey]);
+  }, [request]);
   if (!api) return { state: "unavailable" };
-  return result?.api === api ? result.value : { state: "loading" };
+  // Settings keeps its mounted edits during a refresh. A new profile waits for its own roster.
+  return result?.request.api === api && (whileRefreshing === "keep" || result.request === request)
+    ? result.value
+    : { state: "loading" };
 }

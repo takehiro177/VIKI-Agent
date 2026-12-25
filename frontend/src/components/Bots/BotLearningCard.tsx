@@ -142,7 +142,11 @@ export function BotLearningCard({
   const off = disabled || busy;
   const appKept = ready.records_kept === "app";
   const decide = (item: LearningProposal, action: ProposalAction) =>
-    void act(() => api.decide(item.proposal_id, action).finally(onDecided));
+    void act(async () => {
+      const state = await api.decide(item.proposal_id, action).finally(onDecided);
+      if (current.current === botId && action === "apply" && state === "stale")
+        setError(t("bots.learning.stale"));
+    });
 
   return (
     <section
@@ -224,7 +228,10 @@ export function BotLearningCard({
             {item.claim ? <p className="bot-learning-claim">{item.claim}</p> : null}
             {item.target_claim ? (
               <p className="bot-learning-old">
-                {tf("bots.learning.replaces", { claim: item.target_claim })}
+                {tf(
+                  item.op === "record_retire" ? "bots.learning.retire" : "bots.learning.replaces",
+                  { claim: item.target_claim },
+                )}
               </p>
             ) : null}
             {item.why ? <small>{tf("bots.learning.why", { why: item.why })}</small> : null}
@@ -342,6 +349,7 @@ export function BotLearningCard({
             {ready.tainted_sessions.map((item) => (
               <li key={item.session_id}>
                 <code>{item.session_id}</code> <small>{item.sources}</small>
+                {item.removed_bot ? <small>{t("bots.learning.removed_bot")}</small> : null}
                 <button
                   type="button"
                   className="btn alt sm"

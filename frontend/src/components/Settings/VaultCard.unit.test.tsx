@@ -175,6 +175,10 @@ test("Change vault… opens then selects", async () => {
   ]);
   expect(api.calls.find((c) => c.method === "openVault")?.args[1]).toBe("D:\\Vaults\\Picked");
   expect(api.calls.find((c) => c.method === "selectWorkspace")?.args[1]).toBe(FAKE_WORKSPACE_ID);
+  expect(
+    await screen.findByText("Selection saved. The change takes effect when VIKI Agent restarts."),
+  ).toBeTruthy();
+  expect(screen.queryByText("Selecting…")).toBeNull();
 });
 
 test("Change vault… never falls back to typed input", () => {

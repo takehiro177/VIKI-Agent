@@ -95,9 +95,10 @@ if sys.platform == "win32":
     def _load(icon: Path, size: int) -> int:
         key = (str(icon), size)
         if key not in _icons:
-            _icons[key] = (
-                _LoadImageW(None, str(icon), _IMAGE_ICON, size, size, _LR_LOADFROMFILE) or 0
-            )
+            handle = _LoadImageW(None, str(icon), _IMAGE_ICON, size, size, _LR_LOADFROMFILE)
+            if not handle:
+                return 0
+            _icons[key] = handle
         return _icons[key]
 
     def _send(hwnd: int, message: int, wparam: int, lparam: int) -> int | None:

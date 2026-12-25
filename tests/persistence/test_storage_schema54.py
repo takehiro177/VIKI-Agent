@@ -19,7 +19,6 @@ def test_step_54_preserves_unknown_marks_and_fences_older_builds(tmp_path: Path)
     database = state.database_path
     row = (SID, OTHER, SID, "web", _STAMP)
     with contextlib.closing(sqlite3.connect(database)) as old:
-        old.execute("DROP TABLE decision_saved_actions")
         _downgrade_taint_origin(old)
         old.execute("INSERT INTO bot_session_taint VALUES (?,?,?,?,?)", row)
         old.execute("PRAGMA user_version=53")
@@ -27,7 +26,7 @@ def test_step_54_preserves_unknown_marks_and_fences_older_builds(tmp_path: Path)
         state.store._validate(old, (53,))
     store = AppState(path, Prefs()).store
     with store._connection() as connection:
-        assert connection.execute("PRAGMA user_version").fetchone() == (55,)
+        assert connection.execute("PRAGMA user_version").fetchone() == (56,)
         assert connection.execute("SELECT * FROM bot_session_taint").fetchall() == [(*row, 0)]
     with pytest.raises(storage.StateError) as error, store._connection(versions=(53,)):
         pytest.fail("An older build cannot safely use this store")

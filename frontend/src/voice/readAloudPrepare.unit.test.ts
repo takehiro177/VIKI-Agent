@@ -258,6 +258,24 @@ test("playVoicebox falls back to the system voice on voicebox_unreachable", asyn
   ]);
 });
 
+test("playVoicebox reports failure when the system fallback cannot start", async () => {
+  const t = fakeVoiceboxController();
+  t.begin(1);
+  t.controller.play = vi.fn(() => false);
+  const api: VoiceboxApi = {
+    status: vi.fn(),
+    speech: async () => {
+      throw new VoiceboxError("voicebox_unreachable");
+    },
+  };
+  const fallback: PreparedSpeech = { lang: "en", chunks: ["Hello"], voice: ZIRA, installed: 1 };
+  const speech = { lang: "en", chunks: ["Hello"], fallback };
+  const outcome = await playVoicebox(t.controller, 1, "owner", speech, api, 1);
+  expect(t.controller.play).toHaveBeenCalledTimes(1);
+  expect(outcome.result).toBe("failed");
+  expect(outcome.code).toBe("voicebox_unreachable");
+});
+
 test("playVoicebox reports failed, with no fallback, when none is installed", async () => {
   const t = fakeVoiceboxController();
   t.begin(1);

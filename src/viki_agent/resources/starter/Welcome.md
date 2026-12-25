@@ -1,6 +1,6 @@
 # Welcome
 
-This vault was set up from the VIKI starter v29. It is one place for what your organization knows, what it decided and why, so no person, chat or Bot has to ask the same question twice. A vault for one person works the same way.
+This vault was set up from the VIKI starter v30. It is one place for what your organization knows, what it decided and why, so no person, chat or Bot has to ask the same question twice. A vault for one person works the same way.
 
 The assistant `{{viki.assistant_name}}` reads `AGENTS.md` and `.claude/` when a chat starts here.
 

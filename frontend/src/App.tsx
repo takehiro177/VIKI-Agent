@@ -144,7 +144,11 @@ import {
   REQUEST_OVER,
   UNCERTAIN_RESULT,
 } from "./components/Cards/Cards";
-import { CodexAccountControls, CodexAccountMessage } from "./components/Cards/CodexSignIn";
+import {
+  CodexAccountControls,
+  CodexAccountMessage,
+  codexNotifyMessage,
+} from "./components/Cards/CodexSignIn";
 import { ErrorCard, RateLimitCard } from "./components/Cards/ErrorCard";
 import { SignInStrip } from "./components/Cards/SignInStrip";
 import { AgentChip } from "./components/Composer/AgentChip";
@@ -731,7 +735,8 @@ const CARD_START_WAITS = [
  * `held` for `auto_held`, `auto_full`, `ops_busy` and `ops_capped`, which every card of that kind
  * would get; `busy` (the session is kept) for `retry_early`, `CARD_START_WAITS` and a lost answer,
  * any error that is not the client's own; `used` for `retry_used` and `ops_given`; `spent` for
- * `auto_budget`; `stopped` for `owner_stopped`; `failed` for `no_thread` (the claim landed but no
+ * `auto_budget`; `unapproved` for a first Start still waiting on the owner;
+ * `stopped` for `owner_stopped`; `failed` for `no_thread` (the claim landed but no
  * thread started); `refused` for every other code. */
 function healAnswer(error: unknown): HealLaunchResult {
   if (!(error instanceof CardLineApiError)) return "busy";
@@ -740,6 +745,7 @@ function healAnswer(error: unknown): HealLaunchResult {
   if (["auto_held", "auto_full", "ops_busy", "ops_capped"].includes(code)) return "held";
   if (code === "retry_used" || code === "ops_given") return "used";
   if (code === "auto_budget") return "spent";
+  if (code === "auto_unapproved") return "unapproved";
   if (code === "owner_stopped") return "stopped";
   return code === "retry_early" || CARD_START_WAITS.includes(code) ? "busy" : "refused";
 }
@@ -2580,6 +2586,20 @@ export function App({
   // ref, shown under that card until a later check of it is claimed.
   const [kanbanBump, setKanbanBump] = useState(0);
   const [checkNotes, setCheckNotes] = useState<ReadonlyMap<string, string>>(new Map());
+  // Keep the server's answer even when Kanban isn't open or the card falls outside its dry run.
+  const [awaitingStart, setAwaitingStart] = useState<ReadonlyMap<string, ReadonlySet<string>>>(
+    new Map(),
+  );
+  function waitForStart(vaultId: string, ref: string, waiting: boolean) {
+    setAwaitingStart((previous) => {
+      const refs = previous.get(vaultId);
+      if ((refs?.has(ref) ?? false) === waiting) return previous;
+      const next = new Set(refs);
+      if (waiting) next.add(ref);
+      else next.delete(ref);
+      return new Map(previous).set(vaultId, next);
+    });
+  }
   // The heal runner's view of the stopped cards: which are healing, and their chips. Null while
   // the runner is unmounted (scope off, offline), so Kanban, the badge and Home keep today's
   // rule; each takes it only for its own vault (`healFor`).
@@ -5226,6 +5246,8 @@ export function App({
     if (was === "bots" && nav.view !== was) setBotsChanged((count) => count + 1);
   }, [nav.view]);
   const railBotsOn = Boolean(botsApi && botsAvailable);
+  // A card change reads the list again too, so a routine's run is seen while it is the newest one.
+  const kanbanChanges = teamVaultId ? (appSnapshot.kanban?.[teamVaultId] ?? 0) : 0;
   // The refresh key: the Bot-owned rows as one stable string (the list is read again when one
   // appears or changes owner, whatever order the rows come in), and the count of times the Bots
   // page showed a list that differs from the rail's own, or changed a Bot without giving one (a Bot
@@ -5243,7 +5265,7 @@ export function App({
   const railBots = useRailBots(
     botsApi && botsAvailable && typeof teamVaultId === "string" ? botsApi : null,
     teamVaultId,
-    `${ownerKey}|${botsChanged}`,
+    `${ownerKey}|${botsChanged}|${kanbanChanges}`,
     nav.view !== "bots" || botsSection !== "team",
   );
   // A thread's first send can make its Bot (the relay's `fillSeat`) and bind the member to it: no
@@ -5267,6 +5289,15 @@ export function App({
     .sort()
     .join(",");
   const railBotRows = railBots.bots;
+  // The server counts a routine's or Decision's run of a card as its first Start, so the card no
+  // longer waits here either: its check, retry and hand-offs can ask again. A thread run gives no
+  // approval, and a task run made by a Start is cleared where the window makes it.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: waitForStart only sets state
+  useEffect(() => {
+    for (const bot of railBotRows ?? [])
+      for (const run of bot.card_runs ?? [])
+        if (run.kind === "routine") waitForStart(bot.workspace_id, run.ref, false);
+  }, [railBotRows]);
   const copies = useMemo(
     () =>
       taskCopies(
@@ -7639,7 +7670,7 @@ export function App({
     if (modePending.has(key)) return t("codex.access.change_pending");
     if (hasImages) return t("codex.send.text_only");
     if (codexAccount.status?.state !== "ready" || codexAccount.status.login_pending)
-      return t("codex.send.account_required");
+      return codexNotifyMessage(codexAccount) ?? t("codex.send.account_required");
     const pick =
       mintedRef.current.has(key) || agentDrafts.choices.has(key)
         ? agentDrafts.codexPick(key).model
@@ -8797,6 +8828,7 @@ export function App({
             }
           : {})}
         accountPicking={accountPicking(shellStore, shellSnapshot)}
+        defaultMode={shellSnapshot.settings?.effective["chat.default_mode"]}
         defaultModel={
           typeof shellSnapshot.settings?.effective["chat.default_model"] === "string"
             ? shellSnapshot.settings.effective["chat.default_model"]
@@ -8891,6 +8923,7 @@ export function App({
     if (room === 0) return "full";
     if (!profileLaunchApi) return "failed";
     const claim = await claimCodeCard(bot, ref);
+    if (claim === "unapproved") return "unapproved";
     if (claim === "held") return "busy";
     if (claim === "failed") return "failed";
     const result = await startTaskThreads(
@@ -8922,7 +8955,8 @@ export function App({
 
   /** A busy wake's or a Resume's card, plain cards too: claims its task run through the card
    * line's Start for a fresh session id, which makes or reuses the card's worktree (a plain card
-   * has none), and answers that id. Null when the
+   * has none), and answers that id. A wake never grants first-start approval. A refusal of
+   * `unapproved` leaves the saved answer on the card and offers Start in Needs you. Null when the
    * wake goes the old way: no card-line client, or a Start the server refuses with
    * `several_projects`, `unknown_project`, `untrusted`, `not_found`,
    * `card_changed` or `vault_not_ordinary` (it refuses those before any write). `held` while another Bot works the card; `failed` for any other
@@ -8930,7 +8964,7 @@ export function App({
   async function claimCodeCard(
     bot: BotRow,
     ref: string,
-  ): Promise<string | "held" | "failed" | null> {
+  ): Promise<string | "held" | "failed" | "unapproved" | null> {
     if (!cardLineApi) return null;
     const sessionId = crypto.randomUUID();
     try {
@@ -8938,10 +8972,15 @@ export function App({
         ref,
         bot_id: bot.bot_id,
         session_id: sessionId,
+        wake: true,
       });
       return sessionId;
     } catch (error) {
       const code = error instanceof CardLineApiError ? error.code : "";
+      if (code === "auto_unapproved") {
+        waitForStart(bot.workspace_id, ref, true);
+        return "unapproved";
+      }
       if (
         [
           "not_code_card",
@@ -9027,7 +9066,7 @@ export function App({
     if (room === 0) return "full";
     if (!profileLaunchApi) return "failed";
     const claim = await claimCodeCard(bot, ref);
-    if (claim === "held" || claim === "failed") return "failed";
+    if (claim === "held" || claim === "failed" || claim === "unapproved") return "failed";
     const result = await startTaskThreads(
       {
         launch: profileLaunchApi,
@@ -9061,8 +9100,9 @@ export function App({
    * sessions cannot start, with no task-thread room (or `bots.max_tasks` unreadable), or when the
    * claim fails in any way but a refusal (`card_held`, an aborted or lost request, a timeout, a
    * server error), since a lost claim that did land is refused on a later try; `refused` only for
-   * the refusals `checked`, `capped`, `invalid_input`, `not_found` and `main_chat`; then
-   * `started` once the thread is sent, else `failed`. An `ungranted` refusal (a code card whose
+   * the refusals `checked`, `capped`, `invalid_input`, `not_found` and `main_chat`. An
+   * `unapproved` answer waits for Start and lets the same handoff be checked afterwards.
+   * A claim answers `started` once the thread is sent, else `failed`. An `ungranted` refusal (a code card whose
    * project is untrusted or removed) answers `busy`, so a retry goes through once the project is
    * trusted again, and puts its words under the card on Kanban; a later claim of that card clears
    * them. Never selects or shows the thread. */
@@ -9098,12 +9138,18 @@ export function App({
         putCheckNote(t("kanban.check.ungranted"));
         return "busy";
       }
+      if (error instanceof BotsApiError && error.code === "auto_unapproved") {
+        putCheckNote(null);
+        waitForStart(bot.workspace_id, ref, true);
+        return "unapproved";
+      }
       const refused =
         error instanceof BotsApiError &&
         ["checked", "capped", "invalid_input", "not_found", "main_chat"].includes(error.code);
       return refused ? "refused" : "busy";
     }
     putCheckNote(null);
+    waitForStart(bot.workspace_id, ref, false);
     const result = await startTaskThreads(
       {
         launch: profileLaunchApi,
@@ -9225,6 +9271,7 @@ export function App({
       },
       auto?.signal,
     );
+    waitForStart(vaultId, card.ref, false);
     const result = await startTaskThreads(
       {
         launch: profileLaunchApi,
@@ -9280,6 +9327,7 @@ export function App({
       return "started";
     } catch (error) {
       if (!(error instanceof CardLineApiError)) return "busy";
+      if (error.code === "auto_unapproved") waitForStart(action.bot.workspace_id, action.ref, true);
       if (error.code === "no_thread") return "failed";
       if (error.code === "auto_held" || error.code === "auto_full") return "held";
       return CARD_START_WAITS.includes(error.code) ? "busy" : "refused";
@@ -9304,6 +9352,8 @@ export function App({
       });
       return "started";
     } catch (error) {
+      if (error instanceof CardLineApiError && error.code === "auto_unapproved")
+        waitForStart(action.bot.workspace_id, action.ref, true);
       return healAnswer(error);
     }
   }
@@ -9364,6 +9414,8 @@ export function App({
       }
       return "started";
     } catch (error) {
+      if (error instanceof CardLineApiError && error.code === "auto_unapproved")
+        waitForStart(action.bot.workspace_id, action.ref, true);
       return healAnswer(error);
     }
   }
@@ -10006,6 +10058,8 @@ export function App({
               }}
               asking={askingSessions}
               cardChip={(ref: string) => cardExtras(activeVault.workspace_id, ref)}
+              awaitingStart={awaitingStart.get(activeVault.workspace_id)}
+              onStartWait={waitForStart}
               heal={healFor(activeVault.workspace_id)}
               {...(cardLineApi ? cardLineProps(activeVault.workspace_id, cardLineApi) : {})}
             />
@@ -12204,6 +12258,7 @@ export function App({
         workspaceId={homeVault.workspace_id}
         bots={railBots.bots ?? []}
         asking={askingSessions}
+        awaitingStart={awaitingStart.get(homeVault.workspace_id)}
         changes={appSnapshot.kanban?.[homeVault.workspace_id] ?? 0}
         online={online}
         heal={healFor(homeVault.workspace_id)}
@@ -13332,6 +13387,7 @@ export function App({
         changes={appSnapshot.kanban?.[lineScope.workspaceId] ?? 0}
         online={online}
         launch={launchCardCheck}
+        awaitingStart={awaitingStart.get(lineScope.workspaceId)}
         {...(cardLineApi && autoIds.size > 0
           ? { publish: { autoIds, copyOf: cardCopyOf, launch: launchCardPublish } }
           : {})}
@@ -13361,6 +13417,7 @@ export function App({
         autoIds={autoIds}
         autoVault={autoVault}
         launch={launchCardStart}
+        awaitingStart={awaitingStart.get(lineScope.workspaceId)}
       />
     ) : null;
 
@@ -13388,6 +13445,7 @@ export function App({
         autoVault={autoVault}
         retry={launchCardRetry}
         ops={launchCardOps}
+        awaitingStart={awaitingStart.get(lineScope.workspaceId)}
         onHeal={setHeal}
       />
     ) : null;
