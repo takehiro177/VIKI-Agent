@@ -455,8 +455,9 @@ def test_the_kanban_skill_holds_the_card_format_and_every_seats_rules(
         "Card work starts from a card. Work that goes to another seat, or that needs "
         "the owner's decision, goes on a card",
         "Any other request without a card goes to Chief first.",
-        "A new card without a `project/` tag waits for the owner's first Start, unless a routine "
-        "they turned on picks it up: say so in that reply.",
+        "Unless you hand it on in a shared Bot thread or a routine the owner turned on picks it "
+        "up, a new card without a `project/` tag waits for the owner's first Start: say so in "
+        "that reply.",
         "Work one card at a time.",
         "The next seat reads the card, not your chat",
         "stop at the first that cannot",
