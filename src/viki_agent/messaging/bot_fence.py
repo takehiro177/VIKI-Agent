@@ -96,6 +96,8 @@ from claude_agent_sdk import HookContext, HookInput, HookJSONOutput, HookMatcher
 from claude_agent_sdk.types import HookEvent
 
 from viki_agent.app.settings import McpOff
+from viki_agent.drivers.codex.record import CODEX
+from viki_agent.drivers.roster import PROVIDER_HOMES
 from viki_agent.messaging.bot_taint import MCP_RESOURCE_TOOLS, taint_source
 from viki_agent.messaging.push_guard import MSG_GUARD_FAILED, command_of, push_reason
 from viki_agent.messaging.shell_paths import SESSION_TMP, folder_reason, vault_reason
@@ -121,10 +123,10 @@ GUARD_DEADLINE_S = 20.0
 INSTRUCTION_NAMES = frozenset(
     {"claude.md", "claude.local.md", "agents.md", "agents.override.md", "gemini.md"}
 )
-# The folders Codex loads settings, rules and skills from, and Claude Code's beside them. Codex
+# The folders Codex loads settings, rules and skills from, and every provider's beside them. Codex
 # reads its skills through the shell, so the shell rule keeps its folders only in a tainted session.
-CODEX_FOLDERS = frozenset({".agents", ".codex"})
-AGENT_FOLDERS = CODEX_FOLDERS | {".claude"}
+CODEX_FOLDERS = frozenset({".agents", CODEX.home})
+AGENT_FOLDERS = CODEX_FOLDERS | PROVIDER_HOMES
 
 MSG_BOT_MEMORY = (
     "VIKI Agent keeps Bot memory itself, so Bots don't write memory files. Say in your reply "

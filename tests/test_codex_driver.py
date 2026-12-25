@@ -1326,6 +1326,25 @@ async def test_codex_bot_stops_past_its_limit_of_unfinished_lines(
     assert stops == [turn]
 
 
+async def test_codex_bot_input_reported_after_its_program_ended_uses_no_limit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    driver = _bot(tmp_path, thread_id=THREAD)
+    turn = driver._turn = codex_driver._Turn(id=TURN)
+    stops: list[object] = []
+    monkeypatch.setattr(driver, "_stop_unreviewed", stops.append)
+    for number in range(codex_driver._MAX_ENDED_PROGRAMS + 100):
+        item = {"id": str(number), "type": "commandExecution", "status": "completed"}
+        driver._notification("item/completed", {"threadId": THREAD, "turnId": "old", "item": item})
+        await driver._typed_text(turn, str(number), "q")
+    assert stops == []
+    assert len(driver._typed) == len(driver._ended) == codex_driver._MAX_ENDED_PROGRAMS
+    # Late input is still judged as one line.
+    await driver._typed_text(turn, str(number), "\ngit")
+    await driver._typed_text(turn, str(number), " push\n")
+    assert stops == [turn]
+
+
 async def test_a_folder_replaced_during_the_last_check_declines_an_allowed_command(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

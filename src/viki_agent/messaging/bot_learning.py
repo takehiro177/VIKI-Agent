@@ -34,6 +34,7 @@ from viki_agent.app.settings import McpOff
 from viki_agent.automation.routines import stamp
 from viki_agent.decision_loop.improve import match_tokens
 from viki_agent.domain import CanonicalRoot, PolicyKind
+from viki_agent.drivers.roster import PROVIDERS
 from viki_agent.messaging import card_runs
 from viki_agent.messaging.bot_episodes import EpisodeRecorder, EpisodeStore
 from viki_agent.messaging.bot_fence import FenceRoots, WriteFence
@@ -157,17 +158,16 @@ class BotLearning:
             raise LearningError("binding_unavailable") from None
         if info is None:
             return None
-        if info.runtime not in ("claude", "codex"):
+        agent = next((record for record in PROVIDERS if record.id == info.runtime), None)
+        if agent is None:
             raise LearningError("binding_unavailable")
         try:
             workspace = self.workspaces.get(info.workspace_id)
         except WorkspaceError:
             raise LearningError("workspace_missing") from None
         vault = Path(workspace.root.display)
-        if info.runtime == "codex":
-            # Unwatched Codex turns already go to EpisodeRecorder._observe_codex.
-            names: frozenset[str] = frozenset()
-        else:
+        names: frozenset[str] = frozenset()
+        if agent.watches_bot_chats:  # else EpisodeRecorder observes its turns by itself
             names = own(session_id)
             with self._lock:
                 lessons = self._recalled.get(session_id, ())
