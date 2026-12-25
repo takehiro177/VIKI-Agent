@@ -1296,7 +1296,8 @@ and the cap of 2 bound it. An automatic Start of a code card whose Bot worktree 
 another Bot is <code>card_seat</code>, keyed or not; the card waits for your Start.</div></li>
 <li><strong class="label-term">Refusals</strong><div class="label-body"><code>auto_off</code> (project not switched on or not trusted, or settings unreadable or
 read-only), <code>auto_vault_off</code> (vault&#x27;s Bots don&#x27;t work on their own, or settings unreadable or read-only),
-<code>auto_held</code>, <code>auto_full</code>, <code>card_started</code>, <code>auto_budget</code> and <code>card_seat</code>. A card that is no longer <code>todo</code> gets
+<code>auto_unapproved</code> (a vault card that has not had its first <strong>Start</strong>), <code>auto_held</code>, <code>auto_full</code>,
+<code>card_started</code>, <code>auto_budget</code> and <code>card_seat</code>. A card that is no longer <code>todo</code> gets
 <code>card_changed</code>. The profile check adds <code>provider_unavailable</code>, <code>models_unread</code>, <code>model_unlisted</code>
 and <code>launch_blocked</code>; they carry codes only, never a path or id.</div></li>
 <li><strong class="label-term">The dry run</strong><div class="label-body"><code>POST /api/v2/kanban/{vault_id}/check</code> takes the window token only, 1 to 16
