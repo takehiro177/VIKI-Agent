@@ -2694,6 +2694,9 @@ export function App({
   const [excerptsByEditor, setExcerptsByEditor] = useState<
     Readonly<Record<string, readonly VaultExcerptPart[]>>
   >({});
+  // Read by code that resumes after an await, where its render's excerptsByEditor is old.
+  const latestExcerpts = useRef(excerptsByEditor);
+  latestExcerpts.current = excerptsByEditor;
   function setEditorExcerpts(
     key: string,
     parts:
@@ -7539,7 +7542,8 @@ export function App({
       // Enter may have started the send while the source draft loaded.
       if (sendingKeys.current.has(forkId)) return;
       const { [sourceId]: source, [forkId]: fork } = editors.getSnapshot().editors;
-      const held = excerptsByEditor[sourceId] ?? [];
+      const held = latestExcerpts.current[sourceId] ?? [];
+      const moved = latestExcerpts.current[forkId] ?? [];
       const text = [source?.text, fork?.text].filter(Boolean).join("\n\n");
       const attachments = [
         ...(source?.attachments ?? []),
@@ -7554,7 +7558,7 @@ export function App({
         source.submitting ||
         new TextEncoder().encode(text).byteLength > 1 << 20 ||
         !parseAttachments(attachments) ||
-        held.length + excerpts.length > EXCERPTS_PER_TURN
+        held.length + moved.length > EXCERPTS_PER_TURN
       ) {
         setSendRefusals((current) => ({
           ...current,
@@ -7564,7 +7568,7 @@ export function App({
       }
       editors.edit(sourceId, text);
       editors.attach(sourceId, attachments);
-      setEditorExcerpts(sourceId, excerpts.reduce(withExcerpt, held));
+      setEditorExcerpts(sourceId, moved.reduce(withExcerpt, held));
       editors.edit(forkId, "");
       editors.attach(forkId, []);
       setEditorExcerpts(forkId, []);

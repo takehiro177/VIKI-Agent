@@ -3,6 +3,7 @@
  * visible way out, the tools panel closes from itself, and an armed fork can be cancelled.
  */
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import type { ComponentProps } from "react";
 import { afterEach, expect, test, vi } from "vitest";
 import { App } from "../../App";
 import { fakeRest, fakeViki, GENERATION, sessionRow } from "../../accept/m3b/fakes";
@@ -10,9 +11,11 @@ import type { CodeApi } from "../../clients/code/codeApi";
 import type { ChatArchivesApi } from "../../clients/conversations/chatArchivesApi";
 import type { SessionMetadataApi } from "../../clients/conversations/sessionMetadataApi";
 import type { AssetsApi } from "../../clients/media/assetsApi";
+import type { VaultExcerptPart } from "../../state/excerptApi";
 import { serializeLayout } from "../../state/paneFormat";
 import { moveTab, openFile, openTab, type PaneLayout, singlePane } from "../../state/panes";
 import { PANES_STORAGE_KEY } from "../../state/usePanes";
+import type { VaultApi } from "../../state/vaultApi";
 import { type FakeDurable, fakeDurable } from "../../testDurable";
 import {
   capabilitiesFixture,
@@ -22,6 +25,27 @@ import {
   workspaceFixture,
 } from "../../testShell";
 import type { Attachment } from "../../turnInput";
+
+// Stands in for the vault view's Attach excerpt, so no vault has to be read.
+vi.mock("../../components/VaultBrowser/VaultBrowser", () => ({
+  VaultBrowser: ({ onAttachExcerpt }: { onAttachExcerpt?: (part: VaultExcerptPart) => void }) => (
+    <button
+      type="button"
+      onClick={() =>
+        onAttachExcerpt?.({
+          kind: "vault_excerpt",
+          vault_id: "55555555-5555-4555-8555-555555555555",
+          ref: "notes/example.md",
+          start_line: 1,
+          end_line: 1,
+          sha256: "e".repeat(64),
+        })
+      }
+    >
+      Attach test excerpt
+    </button>
+  ),
+}));
 
 afterEach(() => {
   cleanup();
@@ -119,7 +143,12 @@ function box(): HTMLTextAreaElement {
 
 /** `code` mounts a registered code folder, so a stored file tab can show its file. */
 async function openChat(
-  options: { durable?: FakeDurable; stored?: PaneLayout; code?: boolean } = {},
+  options: {
+    durable?: FakeDurable;
+    stored?: PaneLayout;
+    code?: boolean;
+    props?: Partial<ComponentProps<typeof App>>;
+  } = {},
 ) {
   if (options.stored) sessionStorage.setItem(PANES_STORAGE_KEY, serializeLayout(options.stored));
   const { viki, socket } = fakeViki();
@@ -139,6 +168,7 @@ async function openChat(
       assets={assets}
       organization={organization}
       {...(options.code ? codeProps() : {})}
+      {...options.props}
     />,
   );
   act(() => socket.open());
@@ -395,6 +425,53 @@ test("a fork being sent cannot be cancelled, and can be again when the send fail
   await press("Cancel");
   expect(container.querySelector(".fork-note")).toBeNull();
   await waitFor(() => expect(box().value).toBe("for the fork"));
+});
+
+test("an excerpt added while Cancel waits for the source draft moves with the words", async () => {
+  const shell = fakeShellApi({
+    settings: settingsFixture({ "onboarding.completed": true }),
+    workspaces: { ...listingFixture([workspaceFixture()]), active_id: W, chat_only: false },
+  });
+  const { container, rowAction } = await openChat({
+    props: {
+      shell,
+      vaultApi: {} as VaultApi,
+      excerpts: { excerpt: () => new Promise(() => {}) },
+    },
+  });
+  await rowAction("Fork");
+  fireEvent.change(box(), { target: { value: "for the fork" } });
+
+  // No await between these: all of them land before the source draft's load resolves.
+  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  fireEvent.click(screen.getByRole("button", { name: "Vault" }));
+  fireEvent.click(screen.getByRole("button", { name: "Attach test excerpt" }));
+  await act(async () => {});
+  await press("Chat");
+
+  expect(container.querySelector(".fork-note")).toBeNull();
+  await waitFor(() => expect(box().value).toBe("for the fork"));
+  expect(screen.getByLabelText("Excerpts to send").textContent).toContain("example.md");
+});
+
+test("Enter pressed while Cancel waits for the source draft sends the fork once", async () => {
+  const { container, socket, rowAction, durable } = await openChat();
+  await rowAction("Fork");
+  fireEvent.change(box(), { target: { value: "for the fork" } });
+
+  // No await between these: the send begins before the source draft's load resolves.
+  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  fireEvent.keyDown(box(), { key: "Enter" });
+  expect(container.querySelector(".fork-note")).not.toBeNull();
+
+  await waitFor(() => expect(durable.submissions).toHaveLength(1));
+  await act(async () => {});
+  expect(socket.sent.filter((frame) => frame.type === "session.fork")).toHaveLength(1);
+  expect(durable.submissions).toHaveLength(1);
+  await act(async () =>
+    fireEvent.click(document.querySelector(`[data-session-id="${CHAT}"]`) as Element),
+  );
+  expect(box().value).toBe("");
 });
 
 async function selecting(options: { stored: PaneLayout; width: number }) {

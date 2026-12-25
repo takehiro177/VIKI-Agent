@@ -154,24 +154,26 @@ export function SelectionBar({
   const actions = useArchiveActions();
   return (
     <section className="selection-bar" aria-label="Selection" ref={barRef} tabIndex={-1}>
-      <div className="selection-bar-row">
-        <span role="status">{count} selected</span>
-        {count === 0 ? <span>Tick the replies to export</span> : null}
-        <button type="button" onClick={onSelectAll}>
-          Select all
-        </button>
-        <ExportButtons archive={archive} assets={assets} actions={actions} />
-        <button
-          type="button"
-          className="selection-bar-close"
-          aria-label="Close selection"
-          title="Close selection"
-          onClick={onClose}
-        >
-          ×
-        </button>
+      <div className="selection-bar-body">
+        <div className="selection-bar-row">
+          <span role="status">{count} selected</span>
+          {count === 0 ? <span>Tick the replies to export</span> : null}
+          <button type="button" onClick={onSelectAll}>
+            Select all
+          </button>
+          <ExportButtons archive={archive} assets={assets} actions={actions} />
+        </div>
+        <ArchiveStatus archive={archive} recordMissing={recordMissing} actions={actions} />
       </div>
-      <ArchiveStatus archive={archive} recordMissing={recordMissing} actions={actions} />
+      <button
+        type="button"
+        className="selection-bar-close"
+        aria-label="Close selection"
+        title="Close selection"
+        onClick={onClose}
+      >
+        ×
+      </button>
     </section>
   );
 }

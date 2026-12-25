@@ -357,3 +357,80 @@ test("held session Close remains pointer-accessible in a short scaled drawer", a
     await page.close();
   }
 });
+
+const FIT_SIZES = [
+  [1440, 900, 1],
+  [1440, 900, 1.5],
+  [400, 700, 1],
+  [400, 700, 1.5],
+  [320, 600, 1],
+  [320, 600, 1.5],
+] as const;
+
+test.each(FIT_SIZES)(
+  "the message box stays in view with the tools panel and selection bar at %s×%s, scale %s",
+  async (width, height, scale) => {
+    const { page, update } = await open(width, height, scale);
+    try {
+      await (await rail(page)).click();
+      update([
+        events.userMessage("Synthetic question"),
+        events.turnStarted,
+        events.turnDone(),
+      ] as unknown as SnapshotItem[]);
+      const opener = page.getByRole("button", { name: "Find, select and export (Ctrl+F)" });
+      const panel = page.getByRole("region", { name: "Find, select and export" });
+      const bar = page.getByRole("region", { name: "Selection" });
+      const fits = async (state: string) => {
+        const probe = await page.evaluate(async () => {
+          await new Promise<void>((resolve) =>
+            requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+          );
+          const rect = (selector: string) => {
+            const box = document.querySelector(selector)?.getBoundingClientRect();
+            return box?.height ? [Math.round(box.top), Math.round(box.bottom)] : null;
+          };
+          // A button counts only when a pointer at its centre lands on it.
+          const reachable = (selector: string) => {
+            const node = document.querySelector(selector);
+            const box = node?.getBoundingClientRect();
+            if (!node || !box?.height) return null;
+            return node.contains(
+              document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2),
+            );
+          };
+          return {
+            message: rect('textarea[aria-label="Message"]'),
+            panel: rect(".conversation-tools"),
+            bar: rect(".selection-bar"),
+            panelClose: reachable('.conversation-tools button[aria-label="Close"]'),
+            barClose: reachable('button[aria-label="Close selection"]'),
+            viewport: innerHeight,
+          };
+        });
+        const note = `${state} ${width}x${height}@${scale} ${JSON.stringify(probe)}`;
+        console.log(note);
+        expect.soft(probe.message?.[0], note).toBeGreaterThanOrEqual(0);
+        expect.soft(probe.message?.[1], note).toBeLessThanOrEqual(height + 1);
+        expect.soft(probe.panelClose, note).not.toBe(false);
+        expect.soft(probe.barClose, note).not.toBe(false);
+      };
+
+      await page.getByRole("textbox", { name: "Message", exact: true }).waitFor();
+      await fits("plain");
+      await opener.click();
+      await panel.waitFor();
+      await fits("panel");
+      await panel.getByRole("button", { name: "Close", exact: true }).click();
+      await page.getByRole("button", { name: "More actions" }).click();
+      await page.getByRole("menuitemcheckbox", { name: "Select for export" }).press("Enter");
+      await bar.waitFor();
+      await fits("bar");
+      await opener.click();
+      await panel.waitFor();
+      await fits("both");
+    } finally {
+      await page.close();
+    }
+  },
+);

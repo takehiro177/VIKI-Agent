@@ -3,14 +3,29 @@
   padding: 8px 16px;
   max-height: 35vh;
   overflow: auto;
-  flex-shrink: 0;
+  /* 35vh does not shrink under the root zoom of the font scale, so a short or scaled window
+     takes the room back from this panel, not from the message box. The floor keeps its title
+     row and Close in view. */
+  flex-shrink: 1;
+  min-height: 40px;
   font-size: 12px;
 }
 .selection-bar {
+  display: flex;
+  align-items: flex-start;
   border-bottom: 1px solid var(--line);
   padding: 4px 12px;
-  flex-shrink: 0;
+  /* A short or scaled window shrinks the bar rather than pushing the message box off screen.
+     Close stays outside the scrolling part, so it is always in reach. */
+  flex-shrink: 1;
+  min-height: 40px;
   font-size: 12px;
+}
+.selection-bar-body {
+  flex: 1;
+  min-width: 0;
+  max-height: 100%;
+  overflow: auto;
 }
 .selection-bar-row {
   display: flex;
@@ -25,7 +40,7 @@
   opacity: 0.5;
 }
 .selection-bar .selection-bar-close {
-  margin-left: auto;
+  flex: none;
   font-size: 14px;
   line-height: 1;
 }
@@ -33,6 +48,11 @@
   display: flex;
   justify-content: space-between;
   align-items: center;
+  /* Close stays in reach while the shrunken panel scrolls. */
+  position: sticky;
+  top: -8px;
+  z-index: 1;
+  background: var(--g1);
 }
 .conversation-tools-head h2 {
   margin: 0;
