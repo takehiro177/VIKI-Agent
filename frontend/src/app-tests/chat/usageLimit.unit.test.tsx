@@ -14,7 +14,10 @@ import {
 import { t, tf } from "../../i18n/t";
 import type { AgentProvider, Envelope, EventMap } from "../../protocol";
 import type { VaultExcerptPart } from "../../state/excerptApi";
+import { serializeLayout } from "../../state/paneFormat";
+import { moveTab, openTab, singlePane } from "../../state/panes";
 import { resetRoots } from "../../state/sessionRoots";
+import { PANES_STORAGE_KEY } from "../../state/usePanes";
 import type { VaultApi } from "../../state/vaultApi";
 import { fakeDurable } from "../../testDurable";
 import { HANG_GUARD_MS, TEST_HANG_GUARD_MS } from "../../testing/hangGuard";
@@ -75,6 +78,8 @@ interface Setup {
   status?: "error" | "success";
   /** A Codex chat beside it in the list. */
   codexChat?: boolean;
+  /** Another Claude Code chat in a pane beside it, which has the focus when the limit comes. */
+  beside?: boolean;
   /** A picture already stored with the chat's draft. */
   picture?: boolean;
   /** A stopped reply the agent started by itself, so no message to carry over. */
@@ -84,6 +89,16 @@ interface Setup {
 async function stopped(agent: AgentProvider, setup: Setup = {}) {
   const { viki, socket } = fakeViki();
   const durable = fakeDurable();
+  if (setup.beside) {
+    vi.stubGlobal("matchMedia", (media: string) => ({
+      media,
+      matches: media.includes("min-width"),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    }));
+    const beside = moveTab(openTab(singlePane(), ID), OTHER_ID, { group: "g1", zone: "right" });
+    window.sessionStorage.setItem(PANES_STORAGE_KEY, serializeLayout(beside));
+  }
   if (setup.picture)
     durable.drafts.set(ID, {
       key: ID,
@@ -177,8 +192,14 @@ async function stopped(agent: AgentProvider, setup: Setup = {}) {
       rest={fakeRest({
         sessions: [
           sessionRow({ session_id: ID, title: "Long job", provider: agent }),
-          ...(setup.codexChat
-            ? [sessionRow({ session_id: OTHER_ID, title: "Other job", provider: "codex" })]
+          ...(setup.codexChat || setup.beside
+            ? [
+                sessionRow({
+                  session_id: OTHER_ID,
+                  title: "Other job",
+                  provider: setup.codexChat ? "codex" : "claude",
+                }),
+              ]
             : []),
         ],
       })}
@@ -231,7 +252,7 @@ async function stopped(agent: AgentProvider, setup: Setup = {}) {
   fireEvent.click(
     setup.bot
       ? await screen.findByRole("button", { name: "Open Linden" }, wait)
-      : await screen.findByText("Long job", { selector: "span" }, wait),
+      : ((await screen.findAllByText("Long job", { selector: "span" }, wait))[0] as HTMLElement),
   );
   await waitFor(
     () =>
@@ -240,6 +261,14 @@ async function stopped(agent: AgentProvider, setup: Setup = {}) {
       ).toBe(true),
     wait,
   );
+  if (setup.beside) {
+    // Once its agent menu is there, the chat is loaded; then the other pane takes the focus.
+    const [left, right] = panes() as [HTMLElement, HTMLElement];
+    fireEvent.pointerDown(right);
+    fireEvent.pointerDown(left);
+    await within(left).findByRole("button", { name: "Agent: Claude Code" }, wait);
+    fireEvent.pointerDown(right);
+  }
   const event = <K extends keyof EventMap>(seq: number, type: K, data: EventMap[K]) =>
     socket.receive({
       v: 2,
@@ -279,6 +308,7 @@ async function stopped(agent: AgentProvider, setup: Setup = {}) {
 }
 
 const OTHER = { codex: "Claude Code", claude: "Codex" } as const;
+const panes = () => [...document.querySelectorAll<HTMLElement>("section.conversation.pane")];
 const button = (agent: AgentProvider) =>
   screen.findByRole("button", { name: `Continue with ${OTHER[agent]}` }, wait);
 const box = () => screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Message" });
@@ -289,6 +319,7 @@ test.each(["codex", "claude"] as const)(
     const { durable, socket } = await stopped(agent);
     expect(document.querySelectorAll(".error-card")).toHaveLength(1);
     const go = await button(agent);
+    expect(screen.getAllByRole("button", { name: /^Continue with/ })).toHaveLength(1);
     await waitFor(() => expect(go.getAttribute("aria-disabled")).toBeNull(), wait);
     const opened = socket.sent.filter((message) => message.type === "session.open").length;
     fireEvent.click(go);
@@ -528,6 +559,17 @@ test(
     fireEvent.click(screen.getAllByText("Long job", { selector: "span" })[0] as HTMLElement);
     const back = await button("claude");
     await waitFor(() => expect(back.getAttribute("aria-disabled")).toBeNull(), wait);
+  },
+  TEST_HANG_GUARD_MS,
+);
+
+test(
+  "a chat that stops in the pane beside has its button without a click into that pane",
+  async () => {
+    await stopped("claude", { beside: true });
+    const [left, right] = panes() as [HTMLElement, HTMLElement];
+    await within(left).findByRole("button", { name: "Continue with Codex" }, wait);
+    expect(right.hasAttribute("data-focused")).toBe(true);
   },
   TEST_HANG_GUARD_MS,
 );
