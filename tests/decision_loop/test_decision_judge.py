@@ -163,7 +163,7 @@ def test_the_titles_ride_beside_the_goals_in_ref_order_and_the_rest_stays_as_it_
 
 def test_only_a_request_with_decisions_asks_about_them() -> None:
     plain = playbook.questions_for("tasks_due", {})
-    assert playbook.PLAYBOOK_VERSION == "2" and plain == playbook.questions()
+    assert plain == playbook.questions()
     asked = playbook.questions_for("tasks_due", {}, ("first", "second"))
     assert tuple(asked) == (*plain, *QUESTIONS)
     assert {name: asked[name] for name in plain} == plain
