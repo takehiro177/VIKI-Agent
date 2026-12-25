@@ -77,3 +77,8 @@ test("opened routing summaries remove the clamp while disclosure focus remains v
     ".routing-summary-toggle:focus-visible",
   );
 });
+
+test("the show-more button never wraps or shrinks", () => {
+  expect(ruleIn(css, ".tool-more")).toMatch(/flex:\s*none/);
+  expect(ruleIn(css, ".tool-more")).toMatch(/white-space:\s*nowrap/);
+});

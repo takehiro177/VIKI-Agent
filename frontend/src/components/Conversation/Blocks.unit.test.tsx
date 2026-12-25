@@ -114,7 +114,7 @@ test("a running command stays open across late classification, output and comple
   const { container, rerender, getByRole } = render(<ToolRows block={toolBlockOf(before)} />);
   fireEvent.click(getByRole("button", { name: /rg needle src/ }));
   expect(container.querySelector(".tool-command")?.textContent).toBe(command);
-  expect(container.querySelector("svg")).toBeNull();
+  expect(container.querySelector("svg:not(.ico)")).toBeNull();
   const finish = toolDone("c", { preview: "main.ts", tail: "exit 0" });
   const after = view(
     [
@@ -134,7 +134,7 @@ test("a running command stays open across late classification, output and comple
   expect(done.rows[0]?.tool).toBe("Search");
   rerender(<ToolRows block={done} />);
   expect(
-    getByRole("button", { name: /Search needle in src exit 0/ }).getAttribute("aria-expanded"),
+    getByRole("button", { name: /Searched needle in src exit 0/ }).getAttribute("aria-expanded"),
   ).toBe("true");
   expect(container.querySelector(".tool-command")?.textContent).toBe(command);
   expect(container.querySelector(".artifact-inspector pre:last-child")?.textContent).toBe(
@@ -375,7 +375,9 @@ test("a folded tool group exposes its call and error counts before revealing row
   };
   const { container, getByRole } = render(<ToolRows block={block} />);
   expect(container.querySelectorAll(".tool-row")).toHaveLength(0);
-  expect(container.querySelector(".tool-group-summary")?.textContent).toContain("5 tool calls");
+  expect(container.querySelector(".tool-group-summary")?.textContent).toContain(
+    "Tried to read 1 file, read 1 file",
+  );
   expect(container.querySelector(".tool-error-count")?.textContent).toBe("1 error");
   expect(container.querySelector(".tool-group-summary > .tool-more")).toBe(
     getByRole("button", { name: "Show 5 more tool calls" }),
@@ -435,7 +437,7 @@ test("inspecting a running command does not expand unrelated calls", () => {
     ],
   };
   const { container, getByRole } = render(<ToolRows block={block} />);
-  fireEvent.click(getByRole("button", { name: "echo test" }));
+  fireEvent.click(getByRole("button", { name: "Reading echo test" }));
   expect(container.querySelector(".tool-command")?.textContent).toBe("echo test");
   expect(container.querySelector(".tool-more")?.textContent).toBe("+2 more");
 });
@@ -519,4 +521,91 @@ test("a routing summary has a focused disclosure outside its selectable text", (
   fireEvent.click(button);
   expect(text.classList.contains("routing-summary--open")).toBe(false);
   expect(text.textContent).toBe(summary);
+});
+
+function call(id: string, tool: string, extra: Partial<ToolRowView> = {}): ToolRowView {
+  return { ...toolRow(id), tool, row: { head: tool, rest: id, tail: "" }, ...extra };
+}
+
+function group(...rows: ToolRowView[]): ToolBlock {
+  return { kind: "tools", id: "g", rows };
+}
+
+test("each row has its kind icon and verb, and a long group reads as a sentence", () => {
+  const block = group(
+    call("a", "Read"),
+    call("b", "Read"),
+    call("c", "Bash", { row: { head: "rg", rest: "needle", tail: "" } }),
+    call("d", "Edit", { row: { head: "Edit", rest: "d.md", tail: "+3 −1" } }),
+  );
+  const { container, getByRole } = render(<ToolRows block={block} />);
+  expect(container.querySelector(".tool-group-sentence")?.textContent).toBe(
+    "Read 2 files, ran 1 command, edited 1 file",
+  );
+  fireEvent.click(getByRole("button", { name: "Show 4 more tool calls" }));
+  const rows = [...container.querySelectorAll(".tool-row")];
+  expect(rows.map((r) => r.querySelector("[data-icon]")?.getAttribute("data-icon"))).toEqual([
+    "eye",
+    "eye",
+    "terminal",
+    "rename",
+  ]);
+  expect(rows.map((r) => r.querySelector(".tool-verb")?.textContent)).toEqual([
+    "Read",
+    "Read",
+    "Ran",
+    "Edited",
+  ]);
+  // The head repeats the tool's name unless it says more, like a shell's program.
+  expect(rows.map((r) => r.querySelector(".tool-head")?.textContent)).toEqual([
+    undefined,
+    undefined,
+    "rg",
+    undefined,
+  ]);
+  expect(getByRole("button", { name: "Ran rg needle" })).toBeTruthy();
+  expect(rows[3]?.querySelector(".tool-add")?.textContent).toBe("+3");
+  expect(rows[3]?.querySelector(".tool-del")?.textContent).toBe("−1");
+  expect(rows[3]?.querySelector(".tool-tail")?.textContent).toBe("+3 −1");
+});
+
+test.each([
+  ["done", { done: true }, false, "Read", false],
+  ["running", { done: false }, true, "Reading", true],
+  ["failed", { done: true, isError: true }, true, "Tried to read", false],
+  ["in a stopped turn", { done: false }, false, "Tried to read", false],
+] as const)("a call that is %s words its verb", (_state, extra, running, verb, pulses) => {
+  const { container } = render(
+    <ToolRows block={group(call("a", "Read", extra))} running={running} />,
+  );
+  const row = container.querySelector(".tool-row") as HTMLElement;
+  expect(row.querySelector(".tool-verb")?.textContent).toBe(verb);
+  expect(row.classList.contains("tool-row--running")).toBe(pulses);
+});
+
+test("an unknown tool keeps its name", () => {
+  const { container } = render(<ToolRows block={group(call("a", "ExitPlanMode"))} />);
+  expect(container.querySelector(".tool-head")?.textContent).toBe("ExitPlanMode");
+  expect(container.querySelector(".tool-verb")?.textContent).toBe("Called");
+});
+
+test("the thought row has an icon that pulses only while thinking", () => {
+  const block: ThinkingBlock = {
+    kind: "thinking",
+    id: "k",
+    text: "",
+    done: false,
+    durationMs: null,
+  };
+  const { container, rerender } = render(<ThoughtRow block={block} />);
+  expect(container.querySelector('.thought--running [data-icon="sparkle"]')).not.toBeNull();
+  rerender(<ThoughtRow block={{ ...block, done: true, durationMs: 1000 }} />);
+  expect(container.querySelector('[data-icon="sparkle"]')).not.toBeNull();
+  expect(container.querySelector(".thought--running")).toBeNull();
+});
+
+test("a thought cut off by a stopped turn does not pulse", () => {
+  const block = { kind: "thinking", id: "t", text: "", done: false, durationMs: null } as const;
+  const { container } = render(<ThoughtRow block={block} running={false} />);
+  expect(container.querySelector(".thought--running")).toBeNull();
 });

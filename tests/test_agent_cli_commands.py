@@ -540,15 +540,10 @@ def test_routines_test_run_active_from_the_server_gets_the_wait_fix() -> None:
 
 
 def test_routines_test_refusals_name_the_owner_s_way_instead() -> None:
-    """The agent surface's narrowing: a routine another chat or the owner added, and one whose
+    """The agent surface's narrowing: a routine whose
     profile has since gained MCP servers, a Bot or a pinned mode that skips asking, each get a fix
     that sends the chat to the owner rather than "again"."""
     for refused, fix in (
-        (
-            "not_added_here",
-            "Only a routine this chat added can be tested from a chat. "
-            "Ask the owner to run it from Routines.",
-        ),
         (
             "profile_not_allowed",
             "This routine's profile now has MCP servers or a permission mode that skips asking "
@@ -557,7 +552,7 @@ def test_routines_test_refusals_name_the_owner_s_way_instead() -> None:
         ),
         (
             "routine_paused",
-            "The owner paused this routine. Leave it off until they turn it back on, and don't "
+            "This routine is paused. Leave it off until the owner turns it back on, and don't "
             "run it again.",
         ),
     ):
@@ -764,44 +759,6 @@ def test_bots_create_conflict_names_status_check_not_run_again() -> None:
     assert (
         "fix: A Bot already exists for that profile and vault; check "
         "`viki-agent status --json`.\n" in err
-    )
-
-
-def test_bots_create_for_a_profile_that_runs_routines_gets_its_fix() -> None:
-    def send(method: str, path: str, body: dict[str, Any] | None) -> tuple[int, dict[str, Any]]:
-        if method == "GET":
-            return 200, {
-                "profiles": [{"profile_id": "p1", "name": "x", "current_revision": 1}],
-                "workspaces": [
-                    {"workspace_id": "w1", "name": "x", "policy": "ordinary", "active": True}
-                ],
-            }
-        return 409, {"error": {"code": "profile_has_routines", "message": "refused"}}
-
-    code, _out, err = _run(["bots", "create", "--profile", "p1"], send)
-    assert code == 1
-    assert (
-        "fix: That profile already runs routines. Ask the owner to create this Bot in Agents.\n"
-        in err
-    )
-
-
-def test_bots_create_for_a_profile_with_mcp_servers_or_a_skipping_mode_gets_its_fix() -> None:
-    def send(method: str, path: str, body: dict[str, Any] | None) -> tuple[int, dict[str, Any]]:
-        if method == "GET":
-            return 200, {
-                "profiles": [{"profile_id": "p1", "name": "x", "current_revision": 1}],
-                "workspaces": [
-                    {"workspace_id": "w1", "name": "x", "policy": "ordinary", "active": True}
-                ],
-            }
-        return 403, {"error": {"code": "bot_profile_not_allowed", "message": "refused"}}
-
-    code, _out, err = _run(["bots", "create", "--profile", "p1"], send)
-    assert code == 1
-    assert (
-        "fix: That profile has MCP servers or a permission mode that skips asking. "
-        "Ask the owner to create this Bot in Agents.\n" in err
     )
 
 

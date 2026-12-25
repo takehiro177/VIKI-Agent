@@ -1033,8 +1033,8 @@ function useKeyed<T>(key: string, make: () => T): T {
 const NO_CODE_API = {} as CodeApi;
 const NO_LETTERS: ReadonlyMap<string, GitLetter> = new Map();
 
-/** The history note's copy for each error code; any other code (too_large, unavailable) gets
- * the generic sentence. */
+/** The history note's copy for each error code; any other code (too_large) gets the generic
+ * sentence. */
 function historyErrorCopy(
   code: NonNullable<SessionView["historyError"]>,
   agent: ChatAgent,
@@ -1046,9 +1046,23 @@ function historyErrorCopy(
       return `Can't find the conversation record. ${agentLabel(agent)} may have deleted it or moved it.`;
     case "tail_budget":
       return "Older conversations can't be shown because the record is too large.";
+    case "unavailable":
+      return "Couldn't load past conversations. Select Try again.";
     default:
       return "Couldn't load past conversations.";
   }
+}
+
+/** What the history note says about tool steps the server left out, or null when none were. The
+ * note sits above the transcript, so it says "this reply" only for the reply right under it. */
+function omittedStepsCopy(turns: SessionView["turns"]): string | null {
+  const steps = turns.reduce((sum, turn) => sum + (turn.omittedSteps ?? 0), 0);
+  if (steps === 0) return null;
+  const where = turns[0]?.omittedSteps === steps ? "in this reply" : "in a reply below";
+  const replies = turns.filter((turn) => turn.omittedSteps).length;
+  return `${steps} older ${steps === 1 ? "step" : "steps"} ${
+    replies > 1 ? "in replies below" : where
+  } ${steps === 1 ? "isn't" : "aren't"} shown.`;
 }
 
 /** The draft is safe either way, so say that first, then why the send did not happen, then
@@ -8397,6 +8411,7 @@ export function App({
         : {};
     if (!view || !sid || !hasContent)
       return <EmptyState tabId={organization ? (sid ?? selectedTab) : null} {...landingActions} />;
+    const omitted = omittedStepsCopy(view.turns);
     return (
       <>
         {/* Keyed by session: the scroll box is Shell's and outlives any one conversation, so
@@ -8425,6 +8440,27 @@ export function App({
                 Reload
               </button>
             ) : null}
+            {view.historyError === "unavailable" ? (
+              <button
+                type="button"
+                className="btn txt sm"
+                onClick={() => {
+                  // historyCursor is null after this error, and reloadHistory skips a null one.
+                  viki.store.update(sid, (current) => ({
+                    ...current,
+                    historyCursor: current.historyRetryCursor,
+                  }));
+                  viki.actions.reloadHistory(sid);
+                }}
+              >
+                Try again
+              </button>
+            ) : null}
+          </div>
+        ) : null}
+        {omitted ? (
+          <div className="history-note jp" role="status">
+            {omitted}
           </div>
         ) : null}
         {view.truncated ? (
@@ -14876,7 +14912,11 @@ export function App({
                   const row = restSnapshot.sessions.find((r) => r.session_id === sessionId);
                   return row ? rowTitle(row) : "";
                 }}
-                onChanged={() => void shellStore.refreshSettings()}
+                onChanged={() => {
+                  void shellStore.refreshSettings();
+                  // A chat can make, rename or delete a Bot: the rail reads its list again.
+                  setBotsChanged((count) => count + 1);
+                }}
                 {...(routinesApi ? { routinesApi } : {})}
                 {...(routinesStore
                   ? { onRoutinesChanged: () => void routinesStore.refresh() }

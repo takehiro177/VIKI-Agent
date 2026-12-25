@@ -32,7 +32,10 @@ history(session_id, before_uuid=None, until=None) → HistoryPage:
 - A turn starts at each kept entry that maps to a user.message; entries before the first such
   entry form one leading turn. A page takes whole turns, newest first, until it holds
   PAGE_TURNS of them or has reached PAGE_ENTRIES entries — the turn that crosses either line
-  comes whole, so a tool_use and its result never straddle a page.
+  comes whole, so a tool_use and its result never straddle a page. The page then keeps only the
+  newest of those turns that fit HISTORY_PAGE_BYTES; the rest start the next page. A newest turn
+  over that budget on its own keeps its messages and its newest steps, and `omitted_steps`
+  counts the older ones left out.
 - Newest page first: with before_uuid None the page ends at the last kept entry; otherwise just
   before the entry `before_uuid`. An unknown before_uuid, or a missing transcript, gives an
   empty page with next_before_uuid None.
@@ -169,8 +172,14 @@ from viki_agent.events import (
     SearchResult,
     SessionRow,
     SessionsResult,
+    SubagentDone,
+    SubagentStarted,
     TextDone,
+    ThinkingDone,
+    ToolDone,
+    ToolStarted,
     UserMessage,
+    history_item,
 )
 
 log = logging.getLogger(__name__)
@@ -185,7 +194,7 @@ PAGE_TURNS = 20
 # and every event comes from exactly one entry. At the ~500 bytes per event measured there, this
 # keeps an ordinary page inside WS_MAX_SIZE, the only size this repo has ever called reasonable
 # for a frame. It rounds up to a whole turn and so cannot bound a single enormous turn — and
-# that rounding is deliberate, not a shortcut: see _page_start.
+# that rounding is deliberate, not a shortcut: see _page_start. HISTORY_PAGE_BYTES bounds that one.
 PAGE_ENTRIES = 1000
 TITLE_LEN = 80
 PROMPT_LEN = 200
@@ -284,6 +293,22 @@ class HistoryPage:
     # window of an over-budget transcript; `busy`, `missing` and `unreadable` carry no events.
     status: _ChainStatus = "complete"
     reason: Literal["", "tail_budget", "read_failed"] = ""
+    omitted_steps: int = 0  # tool steps left out of an oversized turn
+    # Why the read failed, as a code with no id or text. The reader that sets it has logged it.
+    failure: str = ""
+
+
+# The serialized budget of one history page. Both agents' readers fit their pages to it, and the
+# server refuses a page over it (server.MAX_HISTORY_BYTES).
+HISTORY_PAGE_BYTES = 2 << 20
+# Room for what a page carries around its events: the keys, the cursor, the notes.
+_PAGE_WRAPPER_BYTES = 512
+
+
+def history_page_bytes(events: Sequence[Event]) -> int:
+    """The encoded size of `events` as the array a history page carries. Less one bracket, it
+    counts each event with its comma, so the sizes of parts add up."""
+    return len(json.dumps([history_item(e) for e in events], separators=(",", ":")))
 
 
 @dataclass(frozen=True)
@@ -676,6 +701,44 @@ def _page_start(turn_bounds: list[int], end: int) -> int:
             break
         start = bound
     return start
+
+
+def _fitting_turns(turns: list[list[Event]]) -> int:
+    """How many of the newest `turns` (oldest first) fit one page together; at least one."""
+    size = _PAGE_WRAPPER_BYTES + history_page_bytes(turns[-1])
+    count = 1
+    for turn in reversed(turns[:-1]):
+        size += history_page_bytes(turn) - 1
+        if size > HISTORY_PAGE_BYTES:
+            break
+        count += 1
+    return count
+
+
+_STEP_EVENTS = (ToolStarted, ToolDone, SubagentStarted, SubagentDone, ThinkingDone)
+
+
+def _slim_turn(events: list[Event]) -> tuple[list[Event], int]:
+    """One turn's events cut to the page budget, and how many steps were left out.
+
+    A step is every event of one tool call, subagent or thinking block, so a start never loses
+    its result. The newest steps that fit stay; messages and notices always do."""
+    size = _PAGE_WRAPPER_BYTES + history_page_bytes(events)
+    if size <= HISTORY_PAGE_BYTES:
+        return events, 0
+    steps: dict[str, int] = {}
+    for event in events:
+        if isinstance(event, _STEP_EVENTS):
+            size_with_comma = history_page_bytes([event]) - 1
+            steps[event.block_id] = steps.get(event.block_id, 0) + size_with_comma
+    omitted: set[str] = set()
+    for block_id, step_bytes in steps.items():  # oldest first
+        if size <= HISTORY_PAGE_BYTES:
+            break
+        omitted.add(block_id)
+        size -= step_bytes
+    kept = [e for e in events if not (isinstance(e, _STEP_EVENTS) and e.block_id in omitted)]
+    return kept, len(omitted)
 
 
 def _starts_turn(entry: dict[str, Any], mapper: Mapper) -> bool:
@@ -1379,8 +1442,16 @@ class Catalog:
         far back may be outside the window rather than absent from the session."""
         status, chain = self._chain_for(session_id, lambda: False)
         if status in ("missing", "busy", "unreadable"):
-            reason = "read_failed" if status == "unreadable" else ""
-            return HistoryPage(events=[], next_before_uuid=None, status=status, reason=reason)
+            if status != "unreadable":
+                return HistoryPage(events=[], next_before_uuid=None, status=status)
+            log.warning("a chat's history could not be read: code=read_failed")
+            return HistoryPage(
+                events=[],
+                next_before_uuid=None,
+                status=status,
+                reason="read_failed",
+                failure="read_failed",
+            )
         partial = status == "partial"
         empty = HistoryPage(
             events=[],
@@ -1398,7 +1469,7 @@ class Catalog:
             end = len(kept)
         else:
             found_end = next((i for i, e in enumerate(kept) if e["uuid"] == before_uuid), None)
-            if found_end is None:
+            if not found_end:  # unknown, or the oldest entry: nothing is before it
                 return empty
             end = found_end
 
@@ -1422,9 +1493,13 @@ class Catalog:
         # tool.done. Hand it the launches that precede the page, and only those: the Mapper's
         # closed-subagent set must stay empty here, or this page's own closes are suppressed.
         mapper.note_subagents(_subagent_ids_before(kept[:start]))
-        events: list[Event] = []
-        for entry in kept[start:end]:
-            events.extend(
+        bounds = [bound for bound in turn_bounds if bound >= start]
+        turns: list[list[Event]] = []
+        for index in range(start, end):
+            if len(turns) < len(bounds) and index == bounds[len(turns)]:
+                turns.append([])
+            entry = kept[index]
+            turns[-1].extend(
                 _map_entry(
                     mapper,
                     entry,
@@ -1433,6 +1508,11 @@ class Catalog:
                     else "",
                 )
             )
+        count = _fitting_turns(turns)
+        start = bounds[-count]
+        events = [event for turn in turns[-count:] for event in turn]
+        # Only a lone turn can still be over the budget here.
+        events, omitted_steps = _slim_turn(events)
         # The window's oldest kept entry ends the walk back, and the page after it has None:
         # older turns exist in the file but not in anything this read could see.
         next_before_uuid = kept[start]["uuid"] if start > 0 else None
@@ -1441,6 +1521,7 @@ class Catalog:
             next_before_uuid=next_before_uuid,
             status=status,
             reason="tail_budget" if partial else "",
+            omitted_steps=omitted_steps,
         )
 
     def _cached_row(self, session_id: str, stat: os.stat_result) -> SessionRow | None:

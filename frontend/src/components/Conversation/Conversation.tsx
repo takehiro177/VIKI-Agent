@@ -173,7 +173,7 @@ function renderBlock(
         />
       );
     case "thinking":
-      return <ThoughtRow key={block.id} block={block} />;
+      return <ThoughtRow key={block.id} block={block} running={turnRunning} />;
     case "routing":
       return (
         <MemoizedRoutingRow
