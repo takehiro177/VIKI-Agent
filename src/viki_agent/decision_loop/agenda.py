@@ -438,6 +438,19 @@ def _call_entry(scope: str, row: Sequence[Any]) -> CallEntry:
     return CallEntry(*row[:-1], body=None if plain is None else _call_body(plain))
 
 
+def reopen_done(
+    connection: sqlite3.Connection, scope: str, keys: Sequence[str], stamped: str
+) -> None:
+    """Make each listed item of the scope that is done stale, in the caller's write transaction,
+    so that `upsert` opens it again. An item the user acted on or dismissed stays as it is."""
+    connection.execute(
+        "UPDATE decision_items SET state='stale',revision=revision+1,updated_at=:now "
+        "WHERE scope=:scope AND state='done' "
+        "AND item_key IN (SELECT value FROM json_each(:keys))",
+        {"now": stamped, "scope": scope, "keys": json.dumps(list(keys))},
+    )
+
+
 class DecisionAgenda:
     """The `decision_items` and `decision_calls` rows of each workspace scope."""
 

@@ -21,6 +21,7 @@ import pytest
 from starlette.applications import Starlette
 from starlette.testclient import TestClient
 
+from tests.app.test_settings import sqlite_connection
 from tests.automation.test_routines import _document_raw
 from tests.persistence.test_storage import _workspace
 from tests.profiles.test_profile_document import document
@@ -39,7 +40,13 @@ from viki_agent.app.agent_api import (
 from viki_agent.app.agent_changes import AgentChanges
 from viki_agent.app.agent_grants import AgentGrants
 from viki_agent.app.diagnostics import is_credential_key
-from viki_agent.app.settings import KEYS, SettingsError, SettingsService, check_change
+from viki_agent.app.settings import (
+    KEYS,
+    SETTINGS_VERSION,
+    SettingsError,
+    SettingsService,
+    check_change,
+)
 from viki_agent.automation.routines import RoutineService
 from viki_agent.automation.scheduler import Scheduler
 from viki_agent.automation.tasks import Attempt, TaskRunner
@@ -523,6 +530,34 @@ def test_an_unreadable_never_send_list_has_unknown_counts(
         response = rig.send("GET", operation)
         assert response.status_code == 200 and "private-archive" not in response.text
         assert response.json()["never_send"] is None
+
+
+def test_a_never_send_list_with_an_old_tag_stays_out_of_every_chat_answer(rig: Rig) -> None:
+    """The window shows the saved entries of a list it can no longer use; a chat sees that the
+    counts are unknown, and no entry, in an answer or a refusal."""
+    entries = ["#work.team", "#1984", "clients/acme-merger/"]
+    with sqlite_connection(rig.state.store) as connection:
+        connection.execute(
+            "INSERT INTO settings (scope,version,revision,document,updated_at) VALUES "
+            "('app',?,1,?,'2026-01-01T00:00:00.000Z')",
+            (SETTINGS_VERSION, json.dumps({"decision.never_send": json.dumps(entries)})),
+        )
+        connection.commit()
+    stale = rig.send("PATCH", "settings", setting("appearance.theme", "dark", 0))
+    refused = rig.send("PATCH", "settings", setting("decision.never_send", '["#1984"]', 1))
+    held = rig.send("PATCH", "settings", setting("decision.never_send", "[]", 1))
+    shown = [rig.send("GET", operation) for operation in ("settings", "status")]
+    assert [answer.status_code for answer in (stale, refused, held, *shown)] == [
+        409,
+        400,
+        202,
+        200,
+        200,
+    ]
+    for answer in (stale, refused, held, *shown):
+        assert all(entry not in answer.text for entry in entries)
+    for answer in shown:
+        assert answer.json()["never_send"] is None
 
 
 def test_a_credential_key_gets_403_and_stores_nothing(rig: Rig) -> None:

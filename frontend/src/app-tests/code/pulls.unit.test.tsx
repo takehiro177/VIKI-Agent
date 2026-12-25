@@ -296,6 +296,23 @@ test("Send to chat puts the text after an existing worktree chat's draft and ope
   nothingSent(fake, durable);
 });
 
+test("Send to chat shows the chat's own draft over its unfinished fork, which is kept", async () => {
+  const { fake, durable } = await openWorktreePage({ durable: withDraft("My notes") });
+  const destinations = () => within(screen.getByRole("navigation", { name: "Destinations" }));
+  const row = () => document.querySelector(`[data-session-id="${TREE_SESSION}"]`) as HTMLElement;
+  await click(destinations().getByRole("button", { name: "Chat" }));
+  await click(row());
+  await click(row().querySelector(".sess-menu") as HTMLElement);
+  await click(screen.getByRole("menuitem", { name: "Fork" }));
+  fireEvent.change(message(), { target: { value: "unsent fork" } });
+  await click(destinations().getByRole("button", { name: "Projects" }));
+  await sendToChat();
+  expect(message().value).toBe(`My notes\n\n${TEXT}`);
+  await click(row());
+  expect(message().value).toBe("unsent fork");
+  nothingSent(fake, durable);
+});
+
 test("an empty draft takes the text alone", async () => {
   const { fake, durable } = await openWorktreePage();
   await sendToChat();

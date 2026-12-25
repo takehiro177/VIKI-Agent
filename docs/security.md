@@ -1247,7 +1247,7 @@ what it leaves out.
   you have not cleared it, a check or send-back from the Checker launcher still starts, but
   marked the same way: its write fence also refuses a write into `system/memory/`, any `.claude`
   folder or an instruction file, and its turns are not evidence for a proposal. It is listed
-  under that Bot's **Sessions that read web or MCP content** on its Learning card, where
+  under that Bot's **Sessions with writing restrictions** on its Learning card, where
   **Clear** removes it like any other.
 
 #### The card starter

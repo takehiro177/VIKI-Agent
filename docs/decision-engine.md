@@ -704,7 +704,9 @@ These kinds of item follow their own rules for what reaches the Decision model.
     edited, never the chat's text.
   - **Held notes:** the message leaves out a note under a **Never send** folder. With every such
     note held back, no second look starts.
-  - **Tags:** a **Never send** tag is not judged for these notes.
+  - **Tags:** with a tag on **Never send**, VIKI reads each of these notes and leaves out one that
+    has the tag, in its properties or its text, or that it can't read. With no note left, no second
+    look starts.
   - **Vaults kept in Git:** the chat reads `git status` and `git diff`, which can show changes under
     a held folder.
 - **Project plans:** a project plan's items send only their kind to the Decision model, never the

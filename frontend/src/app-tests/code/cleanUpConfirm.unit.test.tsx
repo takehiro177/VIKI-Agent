@@ -96,12 +96,16 @@ async function mount(reason: DecisionJson["reason"]) {
   return { tree, roots };
 }
 
-test.each([
-  ["merged", "Clean up"],
-  ["missing", "Remove from list"],
-] as const)("the Projects tree asks before finishing a %s worktree", async (reason, name) => {
-  const { tree, roots } = await mount(reason);
-  const action = () => tree.getByRole("button", { name });
+test("the Projects tree removes a worktree whose folder is gone without asking", async () => {
+  const { tree, roots } = await mount("missing");
+  await click(tree.getByRole("button", { name: "Remove from list" }));
+  expect(screen.queryByRole("alertdialog")).toBeNull();
+  expect(roots.done).toHaveBeenCalledExactlyOnceWith(worktree.worktree_id);
+});
+
+test("the Projects tree asks before finishing a merged worktree", async () => {
+  const { tree, roots } = await mount("merged");
+  const action = () => tree.getByRole("button", { name: "Clean up" });
   await click(action());
   expect(roots.done).not.toHaveBeenCalled();
   const dialog = () => screen.getByRole("alertdialog", { name: "Clean up fix-login?" });

@@ -539,9 +539,29 @@ export function PrivacyRow({
   const [levelBusy, setLevelBusy] = useState(false);
   const [levelError, setLevelError] = useState<string | null>(null);
   const [clearConfirming, setClearConfirming] = useState(false);
+  const [fixed, setFixed] = useState<{ saved: string; list: string[] } | null>(null);
 
   const sendLevel = readSendLevel(values);
-  const { list, damaged } = parseNeverSend(values["decision.never_send"]);
+  const stored = parseNeverSend(values["decision.never_send"]);
+  const damaged = stored.damaged;
+  // The saved entries of a list VIKI can't use (shellApi's withSavedNeverSend). They are changed
+  // here and saved together: a list with one unusable entry is refused, and sending starts again
+  // only when the user says so.
+  const saved = values["decision.never_send_saved"];
+  const fixing = damaged && typeof saved === "string";
+  const list = !fixing
+    ? stored.list
+    : fixed?.saved === saved
+      ? fixed.list
+      : parseNeverSend(saved).list;
+  const problems = new Map<string, string>();
+  if (fixing) {
+    for (const item of list) {
+      const others = list.filter((other) => other !== item);
+      const problem = neverSendError(item, others);
+      if (problem) problems.set(item, problem);
+    }
+  }
   const entry = draft.normalize("NFC");
   const entryError = list.length < NEVER_SEND_ENTRIES ? neverSendError(entry, list) : null;
   const canAdd =
@@ -553,12 +573,21 @@ export function PrivacyRow({
     setListError(null);
     try {
       await patch({ "decision.never_send": JSON.stringify(next) });
-      setDraft("");
+      if (!fixing) setDraft(""); // Save the list leaves an entry not added yet in the field
     } catch {
       setListError("Could not save. Try again.");
     } finally {
       setListBusy(false);
     }
+  }
+
+  function changeList(next: string[]): void {
+    if (!fixing) {
+      void saveList(next);
+      return;
+    }
+    if (next.length > list.length) setDraft("");
+    setFixed({ saved, list: next });
   }
 
   async function handleLevelChange(next: SendLevel): Promise<void> {
@@ -612,7 +641,13 @@ export function PrivacyRow({
           {levelError}
         </p>
       ) : null}
-      {damaged ? (
+      {fixing ? (
+        <p className="dloop-hint" role="status">
+          {t(
+            problems.size > 0 ? "decision_page.privacy.unusable" : "decision_page.privacy.unsaved",
+          )}
+        </p>
+      ) : damaged ? (
         <p className="dloop-hint" role="status">
           Your never-send list could not be read. VIKI sends nothing to the Decision model until you
           save a new list.
@@ -644,10 +679,20 @@ export function PrivacyRow({
             type="button"
             className="btn go"
             disabled={!canAdd}
-            onClick={() => void saveList([...list, entry])}
+            onClick={() => changeList([...list, entry])}
           >
             Add
           </button>
+          {fixing ? (
+            <button
+              type="button"
+              className="btn go"
+              disabled={!writable || listBusy || problems.size > 0 || list.length === 0}
+              onClick={() => void saveList(list)}
+            >
+              {t("decision_page.privacy.save")}
+            </button>
+          ) : null}
           {damaged && !clearConfirming ? (
             <button
               type="button"
@@ -679,12 +724,17 @@ export function PrivacyRow({
           {list.map((entry) => (
             <li key={entry} className="dloop-button-row">
               <span>{entry}</span>
+              {problems.has(entry) ? (
+                <span className="dloop-hint">
+                  {tf("decision_page.privacy.unusable_entry", { reason: problems.get(entry) })}
+                </span>
+              ) : null}
               <button
                 type="button"
                 className="btn txt"
                 aria-label={tf("decision_page.privacy.remove", { entry })}
                 disabled={!writable || listBusy}
-                onClick={() => void saveList(list.filter((item) => item !== entry))}
+                onClick={() => changeList(list.filter((item) => item !== entry))}
               >
                 Remove
               </button>
