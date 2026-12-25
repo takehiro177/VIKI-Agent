@@ -31,6 +31,7 @@ from starlette.websockets import WebSocketDisconnect
 
 from viki_agent import __main__ as launcher
 from viki_agent import rails, server, storage
+from viki_agent.app.cli_updates import CliUpdates
 from viki_agent.app.diagnostics import ProviderChecks, Readiness
 from viki_agent.app.settings import SettingsService
 from viki_agent.catalog import QUERY_MAX_CHARS, Catalog, HistoryPage
@@ -1579,6 +1580,12 @@ def _p1_app(
             denied_roots=launcher._denied_roots(config, spaces, spaces.resolve_active()),
         ),
         owner=owner,
+        cli_updates=CliUpdates(
+            readiness=readiness,
+            chat_cli=None,
+            version=lambda _argv: pytest.fail("no route in this test may probe a CLI"),
+            spawn=lambda *_args, **_options: pytest.fail("no test here may start an updater"),
+        ),
     )
 
 
