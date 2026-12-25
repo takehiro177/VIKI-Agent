@@ -486,7 +486,7 @@ whatever the vault's policy. One **Question** covers them all:
 The item names up to three of these notes, and each name opens its note. **Go through it**, or
 **Go through them** for several, puts a message in a new chat's message box. It asks the chat to take
 the decisions one at a time, with its recommendation first, and to change a note only after you
-answer. Nothing is sent until you send it.
+answer. A decision you keep gets its next date, or none. Nothing is sent until you send it.
 
 - **How loud it is:** the item stays in the list with no badge or nudge. VIKI's own rules decide
   that, with or without the Decision model.
@@ -740,7 +740,8 @@ These kinds of item follow their own rules for what reaches the Decision model.
   their options or anyone's words. **Never send** leaves a decision out by its folder or its tags.
   Add `decisions/` there to keep every decision's title on this computer. Otherwise one you changed
   since yesterday is named in requests, as any changed note is, whatever the switch says.
-- **Decisions that need you:** VIKI's own rules list this item, and no request mentions it.
+- **Decisions that need you:** VIKI's own rules list this item, and no request or
+  [idea run](#ideas) mentions it.
 - **Bot runs:** a Bot's item sends only its kind to the Decision model. The seat, the routine and
   its cards stay on this computer.
 - **Vault, chats and bridges:** the items VIKI notices elsewhere in the app send only their kind to

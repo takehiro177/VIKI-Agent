@@ -1635,7 +1635,8 @@ def test_decision_notes_chip_each_ref_and_draft_one_message(model: bool) -> None
         "Go through the decisions in this vault that need me, one question at a time, your "
         "recommendation first: each note in decisions/ that is still proposed, then each accepted "
         "one whose revisit date has come. Use this vault's own decide skill if it has one. Change "
-        "a note only once I have answered."
+        "a note only once I have answered. If an accepted one still holds, set its revisit date to "
+        "the day I name, or clear it."
     )
     for waiting, due in ((1, 0), (0, 1)):
         (one,) = _look_body(_look("decision_notes", waiting=waiting, due=due), model=model).actions

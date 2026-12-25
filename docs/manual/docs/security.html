@@ -1148,11 +1148,11 @@ suggest next steps for a flagged item nothing else covers. It starts no work and
 any run: your user-level <code>CLAUDE.md</code> and the path of the run&#x27;s working folder, whose name
 carries the run&#x27;s session id. The digest holds the counts, up
 to 20 lines of what VIKI sees as words (the kind of item, its flag, a count or percent where it
-has one, and how long it has waited), the types of the items already open, and, for at most 3
-items nothing fits, a few fixed fact sentences. It holds no chat text, title, note name, path,
-session id or folder name. Text other people wrote reaches it only as a card&#x27;s question: at most 3,
-each its first line, cut to 160 characters and marked untrusted. The digest is at most 6,000
-characters.</div></li>
+has one, and how long it has waited), the types of the items already open except decisions that
+wait, and, for at most 3 items nothing fits, a few fixed fact sentences. It holds no chat text,
+title, note name, path, session id or folder name. Text other people wrote reaches it only as a
+card&#x27;s question: at most 3, each its first line, cut to 160 characters and marked untrusted. The
+digest is at most 6,000 characters.</div></li>
 <li><strong class="label-term">What it sends</strong><div class="label-body">the digest goes to the selected model provider through Claude Code, in one
 Claude run, as your other read-only runs do. VIKI starts it only when an item nothing serves has
 waited 30 minutes, and leaves out an item an earlier run was shown in the same state (VIKI
