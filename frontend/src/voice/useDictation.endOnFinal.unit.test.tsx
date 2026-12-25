@@ -1,6 +1,6 @@
 /**
- * Frozen acceptance tests for `useDictation`'s `endOnFinal` option: in hands-free
- * mode the first non-empty final ends the capture, an empty one does not, and a hidden window
+ * Tests for `useDictation`'s `endOnFinal` option: in hands-free
+ * mode a pause followed by a non-empty final ends the capture, and a hidden window
  * cancels the capture instead of finishing it, so half a sentence is never sent.
  */
 import { act, cleanup, renderHook } from "@testing-library/react";
@@ -91,7 +91,8 @@ function setup(endOnFinal: boolean) {
   const send = (m: VoiceServerMessage) => act(() => sockets.at(-1)?.message(m));
   const final = (text: string, segment = 0) =>
     send({ type: "final", capture_id: id(), segment, text });
-  return { api, log, setText, hook, id, send, final, view: () => hook.result.current[0] };
+  const heard = (segment = 0) => send({ type: "heard", capture_id: id(), segment });
+  return { api, log, setText, hook, id, send, heard, final, view: () => hook.result.current[0] };
 }
 
 const settled = () =>
@@ -118,9 +119,10 @@ async function recording(t: ReturnType<typeof setup>) {
 
 const ends = (t: ReturnType<typeof setup>) => t.log.filter((line) => line.startsWith("end "));
 
-test("a non-empty final lands in the draft and ends the capture", async () => {
+test("a non-empty final after a pause lands in the draft and ends the capture", async () => {
   const t = setup(true);
   await recording(t);
+  await t.heard();
   await t.final("buy milk");
   expect(t.setText).toHaveBeenCalledWith("buy milk", 8, 8);
   expect(t.view().phase).toBe("finalizing");
@@ -128,15 +130,44 @@ test("a non-empty final lands in the draft and ends the capture", async () => {
   expect(ends(t)).toEqual([`end ${t.id()}`]);
 });
 
+test("a 20-second segment ends without a pause and the next segment joins its words", async () => {
+  const t = setup(true);
+  await recording(t);
+  await t.final("buy milk");
+  await t.send({ type: "partial", capture_id: t.id(), segment: 1, revision: 1, text: "and" });
+  await settled();
+  expect(ends(t)).toEqual([]);
+  expect(t.view().phase).toBe("recording");
+  expect(t.view().provisional).toBe("and");
+  await t.heard(1);
+  await t.final("and eggs", 1);
+  await settled();
+  expect(t.setText).toHaveBeenLastCalledWith("buy milk and eggs", 17, 17);
+  expect(ends(t)).toEqual([`end ${t.id()}`]);
+});
+
+test("a pause for a later segment waits for its own final", async () => {
+  const t = setup(true);
+  await recording(t);
+  await t.heard(1);
+  await t.final("buy milk");
+  expect(t.view().phase).toBe("recording");
+  await t.final("and eggs", 1);
+  expect(t.view().phase).toBe("finalizing");
+});
+
 test("an empty or blank final leaves the capture recording", async () => {
   const t = setup(true);
   await recording(t);
+  await t.heard();
   await t.final("", 0);
+  await t.heard(1);
   await t.final("   ", 1);
   await settled();
   expect(t.view().phase).toBe("recording");
   expect(ends(t)).toEqual([]);
   expect(t.setText).not.toHaveBeenCalled();
+  await t.heard(2);
   await t.final("hello", 2);
   expect(t.view().phase).toBe("finalizing");
 });

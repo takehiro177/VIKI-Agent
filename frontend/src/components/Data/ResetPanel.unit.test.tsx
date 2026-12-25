@@ -132,7 +132,7 @@ test.each([
 test("each category shows its own scope sentence, and edge_profile is aria-disabled with its path", async () => {
   const api = fakeShellApi();
   await mount(api, "D:\\AppData\\viki-agent\\edge");
-  expect(screen.getByText("Resets the app's settings to defaults.")).toBeTruthy();
+  expect(screen.getByText(/saved model connections/)).toBeTruthy();
   expect(
     screen.getByText(
       "Deletes this vault's drafts (the vault is not changed). Images attached only to these drafts are deleted within a day.",
@@ -145,7 +145,7 @@ test("each category shows its own scope sentence, and edge_profile is aria-disab
   ).toBeTruthy();
   expect(
     screen.getByText(
-      "Deletes this vault's copy of the send history, apart from any turn still on its way. Sent images lose their original names at once, and VIKI's own local copies go within a day; Claude Code keeps its own conversation record and temporary copies. Export the conversations you want to keep first.",
+      "Deletes this vault's copy of the send history, apart from any turn still on its way. This removes the affected Bot thread groupings and releases their Bot worktrees, even with cleanup off. Sent images lose their original names at once, and VIKI's own local copies go within a day. Claude Code keeps its own conversation record and temporary copies. Export the conversations you want to keep first.",
     ),
   ).toBeTruthy();
   const edgeRow = screen.getByText("Browser profile").closest("label") as HTMLElement;
@@ -168,7 +168,11 @@ test("Reset is aria-disabled until a category is checked, and opens the typed-co
     opener.click();
   });
   const dialog = screen.getByRole("alertdialog");
-  expect(dialog.textContent).toContain("Resets the app's settings to defaults.");
+  expect(dialog.textContent).toContain("saved model connections and their API keys");
+  expect(dialog.textContent).toContain("Never send");
+  expect(dialog.textContent).toContain("Bot task limits");
+  expect(dialog.textContent).toContain("automatic learning");
+  expect(dialog.textContent).toContain("project choices");
   expect(dialog.textContent).toContain("The vault and Claude Code's folders are not changed.");
 
   const dialogConfirm = dialog.querySelector("button.btn.go") as HTMLButtonElement;
@@ -340,4 +344,23 @@ test("the approvals category shows its scope sentence, resets, and reports what 
   expect(count?.textContent).toBe("127");
   const kept = document.querySelector('td[data-label="Kept"]');
   expect(kept?.textContent).toBe("12");
+});
+
+test("a failed settings reset refreshes settings and capabilities in case the write committed", async () => {
+  const api = fakeShellApi();
+  const { store } = await mount(api);
+  await act(async () => store.refreshSettings());
+  await act(async () => screen.getByLabelText("Settings").click());
+  await act(async () => openButton().click());
+  await act(async () => {
+    typeConfirmation("RESET");
+  });
+  api.fail("reset", new ShellApiError(503, "unavailable"));
+  const before = api.calls.length;
+  await act(async () => {
+    clickDialogConfirm();
+  });
+  const methods = api.calls.slice(before).map((call) => call.method);
+  expect(methods).toContain("settings");
+  expect(methods).toContain("capabilities");
 });

@@ -18,6 +18,7 @@ from typing import Any, cast
 import pytest
 from starlette.testclient import TestClient
 
+from tests.profiles.test_profile_document import document
 from tests.test_server import BASE, ORIGIN
 from tests.vaults.test_kanban_watch import put
 from tests.workspace_code.test_roots_server import _folders
@@ -35,7 +36,10 @@ from viki_agent.code import card_line_api
 from viki_agent.code.card_line import CardLine
 from viki_agent.code.card_publish import Published
 from viki_agent.code.code_files import CodeError
+from viki_agent.decision_loop.engine import DecisionLoopEngine
 from viki_agent.messaging.card_run_watch import CardRunWatch
+from viki_agent.profiles.profile_launch import ProfileLaunchService
+from viki_agent.profiles.service import ProfileService
 from viki_agent.session import SessionManager
 from viki_agent.state import AppState, Prefs
 from viki_agent.vaults.vault import VaultService
@@ -461,7 +465,7 @@ def test_start_takes_auto_only_as_exactly_true(
 ) -> None:
     """The window's automatic first start sends `auto: true`; the owner's Start sends no `auto`
     and reaches the service unchanged. Any other `auto` value is `invalid_body`."""
-    calls: list[tuple[str, str, str, str, bool]] = []
+    calls: list[tuple[str, str, str, str, bool, bool]] = []
 
     class Recorded(CardLine):
         async def start(
@@ -474,8 +478,9 @@ def test_start_takes_auto_only_as_exactly_true(
             auto: bool = False,
             start_key: str | None = None,
             retry: bool = False,
+            wake: bool = False,
         ) -> dict[str, Any]:
-            calls.append((vault_id, ref, bot_id, session_id, auto))
+            calls.append((vault_id, ref, bot_id, session_id, auto, wake))
             return {"run_id": "r", "worktree_id": "w", "branch": BRANCH, "made": True}
 
     monkeypatch.setattr(server, "CardLine", Recorded)
@@ -486,14 +491,16 @@ def test_start_takes_auto_only_as_exactly_true(
         url = _url(vault_id, "start")
         owner = client.post(url, headers=WINDOW, json=body)
         auto = client.post(url, headers=WINDOW, json={**body, "auto": True})
+        wake = client.post(url, headers=WINDOW, json={**body, "wake": True})
         bad = [
             client.post(url, headers=WINDOW, json={**body, "auto": value})
             for value in (False, 1, "true", None)
         ]
-    assert (owner.status_code, auto.status_code) == (201, 201)
+    assert (owner.status_code, auto.status_code, wake.status_code) == (201, 201, 201)
     assert calls == [
-        (vault_id, REF, body["bot_id"], body["session_id"], False),
-        (vault_id, REF, body["bot_id"], body["session_id"], True),
+        (vault_id, REF, body["bot_id"], body["session_id"], False, False),
+        (vault_id, REF, body["bot_id"], body["session_id"], True, False),
+        (vault_id, REF, body["bot_id"], body["session_id"], False, True),
     ]
     for reply in bad:
         _refused(reply, 400, "invalid_body")
@@ -608,6 +615,10 @@ def test_start_takes_an_optional_retry(tmp_path: Path, monkeypatch: pytest.Monke
             "Start.",
         ),
         ("auto_budget", "This card has started 8 times, so it waits for your Start."),
+        (
+            "auto_unapproved",
+            "This card needs your first Start before a Bot can work on it automatically.",
+        ),
         ("retry_early", "This card's run ended less than a minute ago."),
         ("retry_used", "This card was already tried again once."),
         ("ops_busy", "Ops is already working on a card."),
@@ -685,10 +696,7 @@ def test_an_automatic_publishs_refusals_answer_409_with_fixed_words(
     assert json.loads(bytes(reply.body)) == {"error": {"code": code, "message": message}}
 
 
-def test_start_on_a_card_naming_no_project_reaches_the_bot_check(tmp_path: Path) -> None:
-    """A card with no project tag is a plain card: it is no longer refused `not_code_card`, and
-    the body's random Bot is `invalid_input` (the null-worktree 201 is proven in
-    `test_card_line_plain.py`)."""
+def _plain_card_app(tmp_path: Path) -> tuple[Built, str]:
     folders = _folders(tmp_path)
     built = _build(folders)
     vault_id = _vault_id(built)
@@ -700,6 +708,53 @@ def test_start_on_a_card_naming_no_project_reaches_the_bot_check(tmp_path: Path)
     card = folders.vault / REF
     card.parent.mkdir(parents=True)
     card.write_text("---\nstatus: todo\ntags: [owner/engineer]\n---\n\n# Fix login\n", "utf-8")
+    return built, vault_id
+
+
+def test_a_chat_created_bots_first_vault_card_waits_for_the_owners_start(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(DecisionLoopEngine, "starts_held", lambda self: False)
+    monkeypatch.setattr(ProfileLaunchService, "launch_check", lambda *args, **kwargs: None)
+    built, vault_id = _plain_card_app(tmp_path)
+    profile_id = str(uuid.uuid4())
+    profile = document()
+    assert profile["runtime"]["permission_mode"] is None
+    assert profile["tools"]["mcp_configuration"] is None
+    profiles = ProfileService(built.manager.app_state.store)
+    profiles.create(profile_id, str(uuid.uuid4()), profile)
+    body = _bodies()["start"]
+    with running(built) as client:
+        grant_id, headers = _grant_headers(built)
+        created = client.post(
+            f"/api/agent/{grant_id}/bots",
+            headers=headers,
+            json={
+                "bot_id": body["bot_id"],
+                "profile_id": profile_id,
+                "expected_profile_revision": 1,
+                "workspace_id": vault_id,
+            },
+        )
+        assert created.status_code == 201, created.text
+        url = _url(vault_id, "start")
+        reply = client.post(url, headers=WINDOW, json={**body, "auto": True})
+        _refused(reply, 409, "auto_unapproved")
+        for invalid in ({"wake": False}, {"wake": 1}, {"wake": True, "auto": True}):
+            _refused(
+                client.post(url, headers=WINDOW, json={**body, **invalid}), 400, "invalid_body"
+            )
+        wake = {**body, "wake": True}
+        _refused(client.post(url, headers=WINDOW, json=wake), 409, "auto_unapproved")
+        with built.manager.app_state.store._connection() as connection:
+            assert not connection.execute("SELECT 1 FROM card_approvals").fetchall()
+            assert not connection.execute("SELECT 1 FROM card_runs").fetchall()
+        owner = client.post(url, headers=WINDOW, json=body)
+        assert owner.status_code == 201, owner.text
+
+
+def test_start_on_a_card_naming_no_project_reaches_the_bot_check(tmp_path: Path) -> None:
+    built, vault_id = _plain_card_app(tmp_path)
     with running(built) as client:
         reply = client.post(_url(vault_id, "start"), headers=WINDOW, json=_bodies()["start"])
     _refused(reply, 400, "invalid_input")

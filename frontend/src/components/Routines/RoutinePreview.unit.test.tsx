@@ -246,3 +246,15 @@ describe("RoutinePreview", () => {
     expect(container.textContent).toContain("Model: gpt-x");
   });
 });
+
+test.each(["daily", "weekly"] as const)(
+  "an empty %s schedule has an explicit explanation",
+  (kind) => {
+    const preview = { ...data(), next_five: [] };
+    const { rerender } = render(<RoutinePreview kind={kind} preview={preview} />);
+    expect(screen.getByText("No upcoming runs. Check the start and end dates.")).toBeTruthy();
+    rerender(<RoutinePreview kind="manual" preview={preview} />);
+    expect(screen.queryByText(/No upcoming runs/)).toBeNull();
+    expect(screen.getByText(t("routines.preview.manual"))).toBeTruthy();
+  },
+);

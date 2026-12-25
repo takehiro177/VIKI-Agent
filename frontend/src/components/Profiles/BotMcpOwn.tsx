@@ -253,7 +253,10 @@ export function BotMcpOwn({
       setBusy(null);
       const key = failureKey(error);
       setFailure(key);
-      if (key === REFUSALS.needs_key || key === REFUSALS.secret_value) setKeyPaste(pasted);
+      if (key === REFUSALS.needs_key || key === REFUSALS.secret_value) {
+        setText("");
+        setKeyPaste(pasted);
+      }
       end();
       return;
     }
@@ -472,7 +475,11 @@ export function BotMcpOwn({
             readOnly={busy !== null}
             autoComplete="off"
             spellCheck={false}
-            onChange={(event) => setText(event.target.value)}
+            onChange={(event) => {
+              setKeyPaste(null);
+              setCopied(null);
+              setText(event.target.value);
+            }}
           />
         </label>
         <details className="bot-mcp-own-details">

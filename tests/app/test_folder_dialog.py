@@ -382,23 +382,22 @@ def test_windows_reads_the_path_of_each_result(tmp_path: Path) -> None:
 
 
 @windows_only
-def test_windows_refuses_a_thread_already_in_the_multithreaded_apartment() -> None:
-    """RPC_E_CHANGED_MODE: "failed" before any dialog exists, and the thread's own COM is left
-    as it was (still initialized, so a second join answers S_FALSE)."""
+def test_windows_picker_keeps_the_callers_multithreaded_apartment() -> None:
     assert sys.platform == "win32"
 
-    def attempt() -> tuple[str, int]:
+    def attempt() -> int:
         assert folder_dialog._CoInitializeEx(None, _COINIT_MULTITHREADED) == 0
         try:
-            with pytest.raises(PickerError) as failed:
-                folder_dialog.pick(_TITLE, False)
+            with folder_dialog._apartment():
+                dialog = folder_dialog._dialog(_TITLE, False)
+                folder_dialog._Release(dialog)
             again = folder_dialog._CoInitializeEx(None, _COINIT_MULTITHREADED)
             folder_dialog._CoUninitialize()
-            return failed.value.code, again
+            return again
         finally:
             folder_dialog._CoUninitialize()
 
-    assert _on_a_new_thread(attempt) == ("failed", 1)
+    assert _on_a_new_thread(attempt) == 1
 
 
 @windows_only

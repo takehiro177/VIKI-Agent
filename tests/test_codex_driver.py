@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import asyncio
+import importlib.metadata
 import sys
 import threading
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from unittest.mock import AsyncMock
 
@@ -338,6 +339,7 @@ async def test_native_codex_permissions_on_start_resume_and_turn(
             assert request["approvalPolicy"] == policy
             assert request["approvalsReviewer"] == reviewer
         config = launch["config"]
+        assert config["notify"] == []
         assert "mcp_servers" not in config
         if mode == "full_access":
             assert "sandbox_workspace_write" not in config and "windows" not in config
@@ -464,6 +466,7 @@ async def test_codex_bot_keeps_its_prompt_and_permissions_on_start_resume_and_tu
         assert request["approvalPolicy"] == policy and request["approvalsReviewer"] == reviewer
         assert "model" not in request
     config = launch["config"]
+    assert config["notify"] == []
     assert config["project_doc_max_bytes"] == 0
     assert config["projects"][str(tmp_path)] == {"trust_level": "untrusted"}
     if full:
@@ -604,6 +607,7 @@ async def test_codex_worker_uses_only_its_worktree_on_start_resume_and_turn(
     assert "AGENTS.md" in guidance and "worktree" in guidance
     assert "push" in guidance and "publish" in guidance
     config = launch["config"]
+    assert config["notify"] == []
     assert "project_doc_max_bytes" not in config
     assert config["projects"][str(tmp_path)] == {"trust_level": "untrusted"}
     assert config["sandbox_workspace_write"] == {
@@ -770,9 +774,17 @@ async def test_codex_worker_cannot_send_before_resume_checks_finish(
             await asyncio.wait_for(opening, HANG_GUARD_S)
 
 
-@pytest.mark.parametrize("mode,expire", [("ask", False), ("auto_review", False), ("ask", True)])
+@pytest.mark.parametrize(
+    "mode,expire,already_ready",
+    [
+        pytest.param("ask", False, False, id="ask-False"),
+        pytest.param("auto_review", False, False, id="auto_review-False"),
+        pytest.param("ask", True, False, id="ask-True"),
+        pytest.param("ask", True, True, id="ask-True-ready"),
+    ],
+)
 async def test_codex_worker_blocks_push_and_github_writes_before_showing_command_cards(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: str, expire: bool
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: str, expire: bool, already_ready: bool
 ) -> None:
     report = {
         **_start_result(tmp_path, WORKSPACE),
@@ -814,6 +826,17 @@ async def test_codex_worker_blocks_push_and_github_writes_before_showing_command
     monkeypatch.setattr(codex_driver, "push_reason", guard)
     if expire:
         monkeypatch.setattr(codex_driver, "_WORKER_GUARD_DEADLINE_S", 0)
+    if already_ready:
+        # The executor can finish before the await suspends. Model that order
+        # deterministically, so the timeout callback has not run yet.
+        to_thread = asyncio.to_thread
+
+        async def completed(fn: Callable[..., object], *args: object, **kwargs: object) -> object:
+            if fn is guard:
+                return fn(*args, **kwargs)
+            return await to_thread(fn, *args, **kwargs)
+
+        monkeypatch.setattr(asyncio, "to_thread", completed)
     cards: list[PermissionRequested] = []
     done = asyncio.Event()
 
@@ -899,6 +922,48 @@ def test_reviewed_edits_are_bounded_by_native_roots_on_every_platform(tmp_path: 
             )
             is None
         )
+
+
+@pytest.mark.parametrize("method", ["turn/started", "turn/completed"])
+async def test_codex_ignores_other_turns_and_stops_the_running_turn(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, method: str
+) -> None:
+    spawner = _spawn(
+        monkeypatch,
+        [
+            *_setup(tmp_path),
+            _call(4, "thread/start"),
+            _reply(4, _start_result(tmp_path)),
+            _call(5, "turn/start"),
+            _notify("turn/started", threadId=THREAD, turn={"id": TURN}),
+            _notify(method, threadId=THREAD, turn={"id": "other", "status": "completed"}),
+            _reply(5, {"turn": {"id": TURN}}),
+            _call(6, "turn/interrupt"),
+            _notify("turn/completed", threadId=THREAD, turn={"id": TURN, "status": "interrupted"}),
+            _reply(6, {}),
+        ],
+        tmp_path,
+    )
+    events: list[Event] = []
+    driver = CodexDriver(
+        tmp_path / "codex.exe",
+        tmp_path,
+        home=tmp_path / "data" / "codex",
+        model=None,
+        thread_id=None,
+        save_thread=lambda _: None,
+        emit=events.append,
+    )
+    try:
+        await driver.open()
+        await driver.send("long task")
+        assert not any(isinstance(event, TurnDone) for event in events)
+        assert driver.busy
+        await driver.interrupt()
+        assert [event.status for event in events if isinstance(event, TurnDone)] == ["cancelled"]
+        assert spawner.children[0].process.replayer.seen[-1]["params"]["turnId"] == TURN
+    finally:
+        await driver.close()
 
 
 async def test_codex_streams_before_turn_start_reply_and_scopes_the_next_model(
@@ -1837,8 +1902,30 @@ async def test_codex_rpc_filters_account_and_walks_cli_catalog(
     finally:
         await rpc.close()
     seen = spawner.children[0].process.replayer.seen
+    assert seen[0]["params"]["clientInfo"]["version"] == importlib.metadata.version("viki-agent")
     assert seen[2]["params"] == {"refreshToken": False}
     assert seen[-1]["params"]["cursor"] == "more"
+
+
+@pytest.mark.parametrize("installed", ["1.2.3", None])
+async def test_codex_reports_the_package_version_or_a_source_checkout(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, installed: str | None
+) -> None:
+    def version(name: str) -> str:
+        assert name == "viki-agent"
+        if installed is None:
+            raise importlib.metadata.PackageNotFoundError(name)
+        return installed
+
+    monkeypatch.setattr(importlib.metadata, "version", version)
+    spawner = _spawn(monkeypatch, _hello(tmp_path), tmp_path)
+    rpc = CodexRPC(tmp_path / "codex.exe", tmp_path / "data", home=tmp_path / "data" / "codex")
+    try:
+        await rpc.open()
+    finally:
+        await rpc.close()
+    request = spawner.children[0].process.replayer.seen[0]
+    assert request["params"]["clientInfo"]["version"] == (installed or "0.0.0")
 
 
 async def test_codex_rpc_rejects_older_cli(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
@@ -1877,6 +1964,60 @@ async def test_codex_rpc_bad_line_retires_process_without_frame_in_error(
     child = spawner.children[0]
     assert child.released
     assert child.process.stdout.at_eof() and child.process.stderr.at_eof()
+
+
+@pytest.mark.parametrize("value", ['["example", "--done"]', '"example"'])
+async def test_codex_refuses_a_notify_program_before_start(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, value: str
+) -> None:
+    result = {**_start_result(tmp_path, WORKSPACE), "approvalPolicy": "on-request"}
+    spawner = _spawn(
+        monkeypatch,
+        [
+            *_setup(tmp_path),
+            _call(4, "thread/start"),
+            _reply(4, result),
+            _call(5, "mcpServerStatus/list"),
+            _reply(5, {"data": [], "nextCursor": None}),
+        ],
+        tmp_path,
+    )
+    home = tmp_path / "data" / "codex"
+    protection.create_private_directory(home)
+    config = home / "config.toml"
+    contents = f"notify = {value}\n"
+    config.write_text(contents, encoding="utf-8")
+    driver = _worker(tmp_path)
+    try:
+        with pytest.raises(StartError) as raised:
+            await driver.open()
+        assert raised.value.code == "bad_request"
+        assert raised.value.message == (
+            "Codex can't start: its settings file in VIKI Agent's data folder names a program "
+            f"to run after each turn. Remove the notify line from {config}, then try again."
+        )
+        assert spawner.children == []
+        assert config.read_text(encoding="utf-8") == contents
+    finally:
+        await driver.close()
+
+
+@pytest.mark.parametrize(
+    "contents", [b"notify = []", b'notify = ""', b'[other]\nnotify = ["example"]', b"[", b"\xff"]
+)
+async def test_codex_leaves_other_settings_to_the_cli(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, contents: bytes
+) -> None:
+    _spawn(monkeypatch, _hello(tmp_path), tmp_path)
+    home = tmp_path / "data" / "codex"
+    protection.create_private_directory(home)
+    (home / "config.toml").write_bytes(contents)
+    rpc = CodexRPC(tmp_path / "codex.exe", tmp_path / "data", home=home)
+    try:
+        await rpc.open()
+        assert rpc.active
+    finally:
+        await rpc.close()
 
 
 async def test_codex_rpc_refuses_a_profile_that_is_not_a_directory(

@@ -2,7 +2,7 @@
 
 `BotLearning` is the one service the server binds (ADR-087, ADR-088, ADR-089):
 
-- `fence(session_id)`, before each spawn of a Bot-bound session: starts watching its turns
+- `fence(session_id)`, before each spawn of a Claude Code Bot session: starts watching its turns
   (`EpisodeRecorder`) and answers the session's write fence (`bot_fence.WriteFence`), which also
   stores its taint;
 - `recall_text(...)`, from `ProfileLaunchService.bot_system_prompt`: the approved memory the
@@ -36,7 +36,7 @@ from viki_agent.automation.routines import stamp
 from viki_agent.decision_loop.improve import match_tokens
 from viki_agent.domain import CanonicalRoot, PolicyKind
 from viki_agent.messaging import card_runs
-from viki_agent.messaging.bot_episodes import EpisodeRecorder, EpisodeStore, SessionInfo
+from viki_agent.messaging.bot_episodes import EpisodeRecorder, EpisodeStore
 from viki_agent.messaging.bot_fence import FenceRoots, WriteFence
 from viki_agent.messaging.bot_memory import app_memory_directory, memory_ref
 from viki_agent.messaging.bot_proposals import (
@@ -171,8 +171,8 @@ class BotLearning:
                 app_memory=self.data_dir / BOT_MEMORY_FOLDER,
                 claude_homes=self.claude_homes,
             ),
-            tainted=lambda: self.episodes.tainted(session_id),
-            mark=lambda source: self._mark(session_id, info, source),
+            tainted=lambda: self.episodes.tainted(session_id, for_write=True),
+            mark=lambda source: self.recorder.mark(session_id, info, source),
             mcp_off=lambda: mcp_off(info.bot_id),
             own=names,
             card_run=lambda: self._card_run(session_id),
@@ -183,9 +183,6 @@ class BotLearning:
         so the fence refuses the write."""
         with self.store._connection() as connection:
             return card_runs.app_card_run(connection, session_id)
-
-    def _mark(self, session_id: str, info: SessionInfo, source: str) -> None:
-        self.episodes.mark_tainted(session_id, info, source, self._stamp())
 
     def observe(self, session_id: str, envelope: dict[str, Any]) -> None:
         self.recorder.observe(session_id, envelope)

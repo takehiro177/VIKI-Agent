@@ -121,6 +121,7 @@ class PackInstaller:
         self._probe_result: voice_pack.Gpu | str | None = None
         self._checking = False
         self._child: winproc.Child | None = None
+        self._repairing = False
         self._reader_task: asyncio.Task[None] | None = None
         self._progress: dict[str, Any] | None = None
         self._error: str | None = None
@@ -167,7 +168,12 @@ class PackInstaller:
         if self._removing:
             return self._status_dict("removing")
         if self._child is not None:
-            return self._status_dict("installing", progress=self._progress)
+            # An add-on leaves the server in place. A repair clears it on startup.
+            status = self._status_dict("installing", progress=self._progress)
+            status["installed"] = not self._repairing and await asyncio.to_thread(
+                self._is_installed, self._data_dir
+            )
+            return status
         if self._error is not None:
             return self._status_dict("install_failed", error=self._error)
         if await asyncio.to_thread(self._is_installed, self._data_dir):
@@ -234,6 +240,7 @@ class PackInstaller:
                 self._reader_task = asyncio.create_task(_reap(child, draining))
                 await asyncio.shield(self._reader_task)
                 raise PackRefused("pack_busy")
+            self._repairing = repair
             self._child = child
             self._reader_task = asyncio.create_task(self._read(child, draining))
 
@@ -279,6 +286,7 @@ class PackInstaller:
             error = "protocol_error"
         self._error = error
         self._child = None
+        self._repairing = False
         self._progress = None
         await _reap(child, draining)
 

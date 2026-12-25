@@ -73,7 +73,7 @@ _TAILS: dict[Path, tuple[int, int, tuple[Received, ...]]] = {}
 
 def _utf16_len(s: str) -> int:
     """The length the client's JS `.length` sees: UTF-16 code units, not code points."""
-    return len(s.encode("utf-16-le")) // 2
+    return len(s.encode("utf-16-le", "surrogatepass")) // 2
 
 
 def _clip16(text: str, limit: int) -> str:

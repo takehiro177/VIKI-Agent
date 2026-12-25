@@ -105,7 +105,13 @@ test("picking a new file clears an earlier ready preview instead of leaving it o
   const api = fakeShellApi({
     importPreview: importPreviewFixture({
       changes: [
-        { key: "appearance.density", current: "comfortable", incoming: "compact", action: "apply" },
+        {
+          key: "appearance.density",
+          current: "comfortable",
+          incoming: "compact",
+          safety: false,
+          action: "apply",
+        },
       ],
     }),
   });
@@ -216,11 +222,23 @@ test("apply rows are checked by default; other actions render read-only", async 
   const api = fakeShellApi({
     importPreview: importPreviewFixture({
       changes: [
-        { key: "appearance.density", current: "comfortable", incoming: "compact", action: "apply" },
-        { key: "appearance.theme", current: "dark", incoming: "dark", action: "unchanged" },
-        { key: "old.key", current: null, incoming: "x", action: "unknown_key" },
-        { key: "bad.key", current: "x", incoming: "???", action: "invalid_value" },
-        { key: "conflict.key", current: "a", incoming: "b", action: "conflict" },
+        {
+          key: "appearance.density",
+          current: "comfortable",
+          incoming: "compact",
+          safety: false,
+          action: "apply",
+        },
+        {
+          key: "appearance.theme",
+          current: "dark",
+          incoming: "dark",
+          safety: false,
+          action: "unchanged",
+        },
+        { key: "old.key", current: null, incoming: "x", safety: false, action: "unknown_key" },
+        { key: "bad.key", current: "x", incoming: "???", safety: false, action: "invalid_value" },
+        { key: "conflict.key", current: "a", incoming: "b", safety: false, action: "conflict" },
       ],
     }),
   });
@@ -281,8 +299,20 @@ test("apply sends only the checked apply keys with the preview revision, then ad
     importPreview: importPreviewFixture({
       settings_revision: 7,
       changes: [
-        { key: "appearance.density", current: "comfortable", incoming: "compact", action: "apply" },
-        { key: "appearance.theme", current: "system", incoming: "dark", action: "apply" },
+        {
+          key: "appearance.density",
+          current: "comfortable",
+          incoming: "compact",
+          safety: false,
+          action: "apply",
+        },
+        {
+          key: "appearance.theme",
+          current: "system",
+          incoming: "dark",
+          safety: false,
+          action: "apply",
+        },
       ],
     }),
   });
@@ -313,7 +343,13 @@ test("apply succeeds: a role=status success line shows and Apply is no longer of
   const api = fakeShellApi({
     importPreview: importPreviewFixture({
       changes: [
-        { key: "appearance.density", current: "comfortable", incoming: "compact", action: "apply" },
+        {
+          key: "appearance.density",
+          current: "comfortable",
+          incoming: "compact",
+          safety: false,
+          action: "apply",
+        },
       ],
     }),
   });
@@ -345,6 +381,7 @@ test("two clicks on Apply while the first is still in flight send exactly one im
             key: "appearance.density",
             current: "comfortable",
             incoming: "compact",
+            safety: false,
             action: "apply",
           },
         ],
@@ -485,7 +522,7 @@ test("apply uses the server preview revision before the shell has read settings"
   expect(screen.getByRole("status").textContent).toBe("Import applied.");
 });
 
-test("an observed later revision discards the old selection before a same-tick Apply", async () => {
+test("a layout or theme change keeps the preview and sends its own revision on a same-tick Apply", async () => {
   const api = fakeShellApi();
   const { store } = mount(api);
   const content = '{"settings":{"values":{"appearance.density":"compact"}}}';
@@ -498,23 +535,11 @@ test("an observed later revision discards the old selection before a same-tick A
     store.adoptSettings(api.data.settings);
     oldApply.click();
   });
-  expect(api.calls.filter((call) => call.method === "importApply")).toHaveLength(0);
-  expect(screen.queryByRole("button", { name: "Apply" })).toBeNull();
-  expect(screen.queryByRole("checkbox")).toBeNull();
-  expect((screen.getByRole("textbox") as HTMLTextAreaElement).value).toBe(content);
-
-  api.data.importPreview = importPreviewFixture({
-    preview_id: "fresh-preview",
-    settings_revision: 4,
-  });
-  await act(async () => previewButton().click());
-  expect((screen.getByRole("checkbox") as HTMLInputElement).checked).toBe(true);
-  await act(async () => screen.getByRole("button", { name: "Apply" }).click());
-  expect(api.calls.find((call) => call.method === "importApply")?.args.slice(0, 3)).toEqual([
-    "fresh-preview",
-    expect.any(String),
-    4,
+  expect(api.calls.find((call) => call.method === "importApply")?.args.slice(2)).toEqual([
+    3,
+    ["appearance.density"],
   ]);
+  expect(store.getSnapshot().settings?.effective["appearance.density"]).toBe("compact");
   expect(store.getSnapshot().settings?.revision).toBe(5);
   expect(store.getSnapshot().settings?.effective["appearance.theme"]).toBe("light");
   expect(screen.getByRole("status").textContent).toBe("Import applied.");
@@ -543,8 +568,20 @@ test("conflict reload requires a new preview and keeps a newly conflicting setti
     importPreview: importPreviewFixture({
       settings_revision: 0,
       changes: [
-        { key: "appearance.theme", current: "system", incoming: "dark", action: "apply" },
-        { key: "privacy.hide_previews", current: false, incoming: true, action: "apply" },
+        {
+          key: "appearance.theme",
+          current: "system",
+          incoming: "dark",
+          safety: false,
+          action: "apply",
+        },
+        {
+          key: "privacy.hide_previews",
+          current: false,
+          incoming: true,
+          safety: true,
+          action: "apply",
+        },
       ],
     }),
   });
@@ -584,6 +621,9 @@ test("conflict reload requires a new preview and keeps a newly conflicting setti
   api.data.settings = current;
   api.fail("importApply", new ShellApiError(409, "stale_revision", { current }));
   await act(async () => screen.getByRole("button", { name: "Apply" }).click());
+  expect(api.calls.find((call) => call.method === "importApply")?.args[3]).toEqual([
+    "appearance.theme",
+  ]);
   expect(screen.getByRole("dialog")).toBeTruthy();
   expect(screen.queryByRole("checkbox")).toBeNull();
   expect(screen.queryByRole("button", { name: "Apply" })).toBeNull();
@@ -601,13 +641,28 @@ test("conflict reload requires a new preview and keeps a newly conflicting setti
     preview_id: "fresh-preview",
     settings_revision: 1,
     changes: [
-      { key: "appearance.theme", current: "light", incoming: "dark", action: "conflict" },
-      { key: "privacy.hide_previews", current: false, incoming: true, action: "apply" },
+      {
+        key: "appearance.theme",
+        current: "light",
+        incoming: "dark",
+        safety: false,
+        action: "conflict",
+      },
+      {
+        key: "privacy.hide_previews",
+        current: false,
+        incoming: true,
+        safety: true,
+        action: "apply",
+      },
     ],
   });
   await act(async () => previewButton().click());
   expect(screen.getByText("Conflict")).toBeTruthy();
   expect(screen.getAllByRole("checkbox")).toHaveLength(1);
+  const choice = screen.getByRole("checkbox") as HTMLInputElement;
+  expect(choice.checked).toBe(false);
+  await act(async () => choice.click());
   await act(async () => screen.getByRole("button", { name: "Apply" }).click());
   expect(
     api.calls.filter((call) => call.method === "importApply").map((call) => call.args[2]),
@@ -617,4 +672,40 @@ test("conflict reload requires a new preview and keeps a newly conflicting setti
   ]);
   expect(store.getSnapshot().settings?.effective["appearance.theme"]).toBe("light");
   expect(store.getSnapshot().settings?.effective["privacy.hide_previews"]).toBe(true);
+});
+
+test("safety changes show both values and need a deliberate choice after an unrelated save", async () => {
+  const api = fakeShellApi({
+    importPreview: importPreviewFixture({
+      changes: [
+        {
+          key: "privacy.hide_previews",
+          current: true,
+          incoming: false,
+          safety: true,
+          action: "apply",
+        },
+      ],
+    }),
+  });
+  const { store } = mount(api);
+  await act(async () => previewButton().click());
+  expect(screen.getByText("true")).toBeTruthy();
+  expect(screen.getByText("false")).toBeTruthy();
+  expect(screen.getByText(/changes a safety setting/i)).toBeTruthy();
+  const choice = screen.getByRole("checkbox") as HTMLInputElement;
+  expect(choice.checked).toBe(false);
+  await act(async () => choice.click());
+  await act(async () => {
+    store.adoptSettings(settingsFixture({ "appearance.theme": "light" }, { revision: 4 }));
+  });
+  expect((screen.getByRole("checkbox") as HTMLInputElement).checked).toBe(true);
+  api.fail("importApply", new ShellApiError(404, "preview_expired"));
+  await act(async () => screen.getByRole("button", { name: "Apply" }).click());
+  expect(api.calls.find((call) => call.method === "importApply")?.args[3]).toEqual([
+    "privacy.hide_previews",
+  ]);
+  expect(screen.queryByRole("checkbox")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Apply" })).toBeNull();
+  expect(screen.getByRole("alert").textContent).toMatch(/preview expired/i);
 });

@@ -135,7 +135,8 @@ start eligible code cards. VIKI Agent stores the project's folder ID in `bots.au
 This also lets VIKI Agent push a checked commit and open a draft pull request under the
 [automatic publication rules](security.md#pull-request-writes-from-the-window). You merge it.
 
-Cards without a project tag can start by default in an open ordinary or protected vault.
+Cards without a project tag need your first **Start** before VIKI Agent starts runs on its own.
+A run from a routine you turned on, or from Decision, counts as that Start.
 `bots.manual_vaults` lists vault IDs that opted out. [Decision](decision-engine.md#start-bots-work)
 has its own settings for starting routines.
 
@@ -227,6 +228,11 @@ Whether your own installation updates itself depends on how it was installed:
 - **Anthropic's installer and npm installs:** update themselves.
 - **WinGet, Homebrew and Linux package-manager installs:** update through their package manager
   (`winget upgrade Anthropic.ClaudeCode`, `brew upgrade claude-code`).
+
+When Claude Code updates itself, you can keep using an existing Bot or profile chat.
+Before the next turn, VIKI Agent checks the profile against the new version and what Claude Code
+reports at startup. If the new version cannot run the profile, the chat tells you. A new chat
+uses the current version.
 
 Settings › Providers flags a version older than the tested range.
 

@@ -40,6 +40,7 @@ log = logging.getLogger(__name__)
 
 BASE = "/api/v2/bot-learning"
 MAX_BODY = 1024
+MAX_OPEN_BYTES = 1536 * 1024  # Leave room under the window's 2 MiB response limit.
 MAX_REQUESTS = 4
 INTAKE_TIMEOUT_S = 5
 
@@ -107,6 +108,20 @@ async def _body(request: Request, keys: frozenset[str]) -> dict[str, Any]:
     return value
 
 
+def _open_response(learning: BotLearning) -> Response:
+    """Keep whole proposals in their original order, counting the escaped wire bytes."""
+    value = learning.open_proposals()
+    rows: list[dict[str, Any]] = []
+    body = {**value, "proposals": rows}
+    size = len(json_response(body).body)
+    for row in value["proposals"]:
+        size += len(json_response(row).body) + (1 if rows else 0)  # comma between rows
+        if size > MAX_OPEN_BYTES:
+            break
+        rows.append(row)
+    return json_response(body)
+
+
 def bot_learning_routes(
     learning: BotLearning,
     runner: LearningRunner,
@@ -118,7 +133,7 @@ def bot_learning_routes(
     capacity = anyio.CapacityLimiter(MAX_REQUESTS)
 
     async def open_proposals(request: Request) -> Response:
-        return json_response(await run_sync(learning.open_proposals))
+        return await run_sync(_open_response, learning)
 
     async def overview(request: Request) -> Response:
         bot_id = _uuid(request.path_params["bot_id"])

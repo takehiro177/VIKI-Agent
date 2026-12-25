@@ -20,7 +20,7 @@ import { mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Browser, Page } from "playwright-core";
 import { afterAll, afterEach, beforeAll, expect, test } from "vitest";
-import { chooseFolder } from "../../folderPicker";
+import { enterFolder } from "../../folderPicker";
 import { appUrl, launchEdge, waitForText } from "../../harness";
 import { type Server, startServer } from "../../server";
 
@@ -173,15 +173,7 @@ test("locations render and an export lands where it was asked to", async () => {
   // The destination is a FOLDER (src/viki_agent/app/exports.py names the file itself), and it must be outside
   // every root the app owns or has registered — `EXPORTS` is a sibling of the scratch vault.
   const destination = exportPanel.locator("#export-destination");
-  expect(await destination.isEditable()).toBe(false);
-  const picked = await chooseFolder(
-    page,
-    exportPanel.getByRole("button", { name: /Browse/ }),
-    server.origin,
-    EXPORTS,
-  );
-  expect(picked).toMatchObject({ multiple: false, title: "Path" });
-  await expect.poll(() => destination.inputValue()).toBe(EXPORTS);
+  await enterFolder(page, destination, server.origin, EXPORTS, "Path");
   await exportPanel.getByRole("button", { name: "Export", exact: true }).click();
   await exportPanel.getByText("Export written.", { exact: true }).waitFor();
 

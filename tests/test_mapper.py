@@ -1559,13 +1559,14 @@ def test_a_long_permission_denial_reason_is_bounded_and_still_ansi_stripped() ->
     assert "" not in denied.reason
 
 
-def test_every_field_of_a_routing_row_is_bounded_without_losing_its_reason() -> None:
-    """agent, model and description come out of a model-authored tool_input and the reason out of
-    a model-written routing line, so all four are the model's text. The reason must still reach
-    the row it belongs to: the cut is applied on the way out, after the agent-name lookup."""
-    agent = "a" * 5_000
+@pytest.mark.parametrize(
+    ("agent", "reason"), [("a" * 2048, "why"), ("worker", "r" * 3000)], ids=["agent", "reason"]
+)
+def test_every_field_of_a_routing_row_is_bounded_without_losing_its_reason(
+    agent: str, reason: str
+) -> None:
     mapper = make_mapper()
-    mapper.frame(assistant("m1", text(f"▸ routing: {agent} → [{'m' * 5_000}]（{'r' * 5_000}）")))
+    mapper.frame(assistant("m1", text(f"▸ routing: {agent} → [m]（{reason}）")))
     started = _only(
         mapper.frame(
             assistant(
@@ -1579,8 +1580,16 @@ def test_every_field_of_a_routing_row_is_bounded_without_losing_its_reason() -> 
         ),
         SubagentStarted,
     )
-    for value in (started.agent, started.model, started.description, started.reason):
-        assert len(value) == FREE_TEXT_LIMIT and value.endswith("…")
+    for value, original in (
+        (started.agent, agent),
+        (started.model, "M" * 5000),
+        (started.description, "d" * 5000),
+        (started.reason, reason),
+    ):
+        expected = (
+            original if len(original) <= FREE_TEXT_LIMIT else original[: FREE_TEXT_LIMIT - 1] + "…"
+        )
+        assert value == expected
 
 
 def test_a_bash_head_is_bounded_like_the_rest_of_the_row() -> None:
@@ -1591,3 +1600,20 @@ def test_a_bash_head_is_bounded_like_the_rest_of_the_row() -> None:
     assert tool_row("Bash", {"command": "x" * 5_000}, VAULT, limit=FREE_TEXT_LIMIT).head.endswith(
         "…"
     )
+
+
+@pytest.mark.parametrize("split", [0, 1, 4096, 4097, 70000])
+def test_long_marker_line_streams_as_text_and_resumes_routing(split: int) -> None:
+    mapper = make_mapper()
+    line = "▸ routing: a → [m] (" + "x" * 70000 + ")"
+    tail = "\n▸ routing: b → [m] (ok)\nnext"
+    first = mapper._route_delta("one", line[:split])
+    assert first == (line[:split] if split > 4096 else "")
+    assert first + mapper._route_delta("one", line[split:] + tail) == line + "\nnext"
+    assert mapper._strip_routing_lines(line + tail) == line + "\nnext"
+    assert mapper._pop_reason("a") == ""
+    assert mapper._pop_reason("b") == "ok"
+
+
+def test_multi_edit_row_shows_the_workspace_relative_path() -> None:
+    assert tool_row("MultiEdit", {"file_path": VAULT + "/notes/a.md"}, VAULT).rest == "notes/a.md"

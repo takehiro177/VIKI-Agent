@@ -36,7 +36,7 @@ from viki_agent.events import (
     Usage,
     UserMessage,
 )
-from viki_agent.session import CommandDispatchRejected
+from viki_agent.session import MSG_REQUEST_LIMIT, CommandDispatchRejected
 
 SID = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
 OTHER = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
@@ -622,7 +622,7 @@ async def test_oversized_approval_is_denied_without_displaying_a_truncated_allow
     if reentrant:
         driver.emit = actor._emit
     actor._emit(_permission("界" * 1000))
-    assert driver.answers == [("tool-1", PermissionAnswer(allow=False))]
+    assert driver.answers == [("tool-1", PermissionAnswer(allow=False, message=MSG_REQUEST_LIMIT))]
     assert "permission.requested" not in seen.types
     assert "request.cancelled" in seen.types
     assert seen[-1]["type"] == "error"
