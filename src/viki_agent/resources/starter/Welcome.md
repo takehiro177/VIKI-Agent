@@ -8,7 +8,7 @@ The assistant `{{viki.assistant_name}}` reads `AGENTS.md` and `.claude/` when a 
 1. **Keep one decision.** Take the question people ask you most, and tell a chat "we decided …, because …". /decide writes it to `decisions/`, in your words.
 2. **Name a goal.** Ask for a project note and set it to `status: active`. VIKI's Decision Engine treats each active project as a goal and can plan the next step when one stands still.
 3. **Bring in what you already have.** Ask /decide to collect the decisions behind an existing project, or give /learn a document. You accept or drop each draft decision.
-4. **Let VIKI start work.** On the Decision page, turn on Proactive VIKI and choose what it may start. When you want the Bots on something, ask Chief for the outcome.
+4. **Let VIKI start work.** On the Decision page, turn on Proactive VIKI and choose what it may start. When you want the Bots on something, ask Chief for the outcome, then choose **Start** on the card it writes.
 5. **Share it.** Keep this folder in a private Git repository. People pull, commit and push, so a decision one of them made reaches everyone.
 
 ## What is here
