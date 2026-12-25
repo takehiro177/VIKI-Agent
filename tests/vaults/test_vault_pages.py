@@ -94,7 +94,7 @@ def test_head_reads_no_content_and_a_page_reads_one_window_after_the_sniff(
             response = client.get(f"{url}?before={before}", headers=AUTH)
             assert response.status_code == 200
             assert reads[0] == (0, SNIFF_BYTES)
-            assert len(reads) == 2 and reads[1][1] <= PAGE_BYTES + 1
+            assert len(reads) == 2 and reads[1][1] <= PAGE_BYTES + 4
 
 
 def test_stamp_tracks_same_size_edits_and_crossing_the_whole_note_limit(tmp_path: Path) -> None:

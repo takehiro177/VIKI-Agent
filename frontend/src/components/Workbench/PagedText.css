@@ -1,3 +1,7 @@
+.paged-text-host {
+  display: contents;
+}
+
 .paged-text {
   display: flex;
   flex-direction: column;
@@ -8,6 +12,12 @@
 
 .paged-text .code-file-actions {
   flex: none;
+}
+
+/* Off but still focusable, so it reads as .btn:disabled does (styles/base.css). */
+.paged-text .btn[aria-disabled="true"] {
+  cursor: default;
+  opacity: 0.5;
 }
 
 .paged-text-body {

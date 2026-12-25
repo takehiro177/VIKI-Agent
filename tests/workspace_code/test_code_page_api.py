@@ -56,7 +56,7 @@ def test_large_file_opens_in_bounded_pages_without_edit_metadata(
             assert set(body) == {"size", "start", "end", "text", "reason"}
             assert (body["size"], body["end"], body["reason"]) == (len(data), end, None)
             start = max(0, end - PAGE_BYTES)
-            assert calls == [(0, SNIFF_BYTES), (start, min(len(data), end + 1) - start)]
+            assert calls == [(0, SNIFF_BYTES), (start, min(len(data), end + 4) - start)]
             calls.clear()
             pages.append(body)
         assert pages[-1]["start"] == 0

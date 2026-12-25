@@ -1952,7 +1952,8 @@ UTF-16 or UTF-32 cannot be read in pages.
 
 The reader opens the current file for each page. If someone is editing the file,
 different pages can show different versions. Choose **Reload** if the reader reports
-a change, or close and reopen the file to see the latest page.
+a change, or close and reopen the file to see the latest page. An open vault note returns
+to its last page by itself when it changes.
 
 ### Edit code
 
