@@ -283,12 +283,13 @@ export function PolicyPanel({
         [...checked],
         ...(inspection.digest === undefined ? [] : [inspection.digest]),
       );
+      // The change is made, so its owner hears of it even when this panel is closed by now.
+      onChanged?.();
       if (generation.current !== mine) return;
       setApplyNoteWrite(result.note_write);
       setTarget(null);
       setChecked(new Set());
       reload();
-      onChanged?.();
     } catch (error) {
       if (generation.current !== mine) return;
       const failure = error instanceof ShellApiError ? error : new ShellApiError(0, "unavailable");

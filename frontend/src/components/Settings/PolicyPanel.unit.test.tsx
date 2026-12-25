@@ -1,5 +1,5 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, expect, test } from "vitest";
+import { afterEach, expect, test, vi } from "vitest";
 import { ShellApiError } from "../../clients/app/shellApi";
 import { t } from "../../i18n/t";
 import {
@@ -830,6 +830,46 @@ test("a delayed Apply response cannot refresh another workspace or overwrite the
   fireEvent.click(apply);
   expect(api.pending[1]?.args.slice(1)).toEqual([OTHER_WORKSPACE, 1, "protected", []]);
 });
+
+test.each(["closed", "moved to another workspace"])(
+  "a policy change that lands after the panel is %s still tells its owner once",
+  async (how) => {
+    const api = deferredShellApi();
+    const onChanged = vi.fn();
+    const later = vi.fn();
+    const { rerender, unmount } = render(
+      <PolicyPanel
+        workspaceId={FAKE_WORKSPACE_ID}
+        api={api}
+        inspection={inspectionFixture()}
+        onChanged={onChanged}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Ordinary" }));
+    fireEvent.click(screen.getByRole("button", { name: "Apply" }));
+    if (how === "closed") unmount();
+    else
+      rerender(
+        <PolicyPanel
+          workspaceId={OTHER_WORKSPACE}
+          api={api}
+          inspection={inspectionFixture({ workspace_id: OTHER_WORKSPACE })}
+          onChanged={later}
+        />,
+      );
+    expect(onChanged).not.toHaveBeenCalled();
+    await act(async () =>
+      api.pending[0]?.resolve({
+        note_write: true,
+        policy_revision: 2,
+        policy: "ordinary",
+        revision: 2,
+      }),
+    );
+    expect(onChanged).toHaveBeenCalledTimes(1);
+    expect(later).not.toHaveBeenCalled();
+  },
+);
 
 test("Apply pins the inspected folder and a stale inspection reloads with a fresh choice required", async () => {
   const api = fakeShellApi();
