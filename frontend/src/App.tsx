@@ -135,6 +135,7 @@ import { CapabilitiesView } from "./components/Capabilities/CapabilitiesView";
 import { CaptureInboxRow } from "./components/Captures/CaptureInboxRow";
 import { CaptureTriage } from "./components/Captures/CaptureTriage";
 import type { TriageChoice } from "./components/Captures/triage";
+import { AgentContinuation } from "./components/Cards/AgentContinuation";
 import { BlockedCard } from "./components/Cards/BlockedCard";
 import {
   approvalSaveFailed,
@@ -403,6 +404,7 @@ import { en } from "./i18n";
 import { t, tf } from "./i18n/t";
 import { isMac, platformKind } from "./platform";
 import type { SessionHandoff } from "./sessionHandoff";
+import { claudeLimitedUntil, codexLimitedUntil } from "./state/agentLimit";
 import { type AnswerOutcome, createApprovalStore } from "./state/approvals";
 import { shellRows } from "./state/backgroundShells";
 import { startTaskThreads } from "./state/botTasks";
@@ -426,6 +428,7 @@ import { branchTree } from "./state/branchTree";
 import { listingNote } from "./state/catalog";
 import {
   agentLabel,
+  CHAT_AGENTS,
   CHAT_CAPABILITIES,
   type ChatAgent,
   codexChoices,
@@ -3376,7 +3379,14 @@ export function App({
         shellSnapshot.settings?.effective["bots.codex"] !== "[]" &&
         !!shellSnapshot.settings?.keys["bots.codex"]) ||
       (nav.view === "chat" &&
-        (selectedCodex || (selectedId !== null && nextAgents.get(selectedId)?.agent === "codex"))),
+        (selectedCodex ||
+          (selectedId !== null && nextAgents.get(selectedId)?.agent === "codex") ||
+          // A stopped chat's card offers Codex only once its account is known, in the pane beside
+          // too. Its own reason, so that going on to a Codex chat still checks again.
+          (Object.values(appSnapshot.sessions).some(
+            (session) => session.rateLimit?.status === "rejected",
+          ) &&
+            "limit"))),
     codexAuthError,
   );
   const botAgents = useBotAgents(
@@ -7690,17 +7700,18 @@ export function App({
     return continuationPlace(source, roots, Boolean(rootsApi));
   }
 
-  function continueWithAgent(id: string, agent: ChatAgent): void {
+  /** True when the chat's next message will go to `agent`. */
+  function continueWithAgent(id: string, agent: ChatAgent): boolean {
     if (
       selectionRef.current !== id ||
       !codexWorkspaceReady ||
       sendingKeys.current.has(id) ||
       isCodexBot(id)
     )
-      return;
+      return false;
     const source = viki.store.getSnapshot().sessions[id];
     const cancel = agent === chatAgentOf(id);
-    if (!source || (!cancel && switchBlocked(source, switchPlace(source)))) return;
+    if (!source || (!cancel && switchBlocked(source, switchPlace(source)))) return false;
     const previous = nextAgents.get(id);
     if (previous) {
       agentDrafts.forget(previous.key);
@@ -7710,6 +7721,84 @@ export function App({
     if (draft) agentDrafts.choose(draft.key, agent);
     chatSwitch.choose(id, draft);
     setSendRefusals((current) => ({ ...current, [id]: null }));
+    return true;
+  }
+
+  /** The way to another agent on the card of a reply that stopped at its usage limit,
+   * offered where the message box offers the agent menu. Sends nothing. */
+  function limitCard(view: SessionView): ReactNode {
+    const data = view.rateLimit;
+    if (!data) return null;
+    const id = view.sessionId;
+    const agent = chatAgentOf(id);
+    const stopped = data.status === "rejected" && view.turns.at(-1)?.status === "error";
+    const binding = bindings.has(id)
+      ? bindings.get(id)
+      : mintedRef.current.has(id)
+        ? "unbound"
+        : undefined;
+    const offered =
+      stopped &&
+      codexWorkspaceReady &&
+      !isCodexBot(id) &&
+      (binding === "unbound" || chatUsesCodex(id)) &&
+      id !== forkArmedFrom &&
+      view.synced &&
+      !view.closed;
+    const ways: Record<
+      ChatAgent,
+      { here: boolean; blocked: string | undefined; limitedUntil: () => Promise<number | null> }
+    > = {
+      claude: {
+        here: true,
+        blocked: sessionsBlocked ? readinessSentence() : undefined,
+        limitedUntil: async () =>
+          limitsApi && normalMode ? claudeLimitedUntil(await limitsApi.get(), Date.now()) : null,
+      },
+      codex: {
+        here: codexAccount.status !== null && codexAccount.status.state !== "missing",
+        blocked: codexSendBlocked(id, false),
+        limitedUntil: async () =>
+          codexProviderApi ? codexLimitedUntil(await codexProviderApi.limits(), Date.now()) : null,
+      },
+    };
+    const others = offered
+      ? CHAT_AGENTS.filter((other) => other !== agent && ways[other].here)
+      : [];
+    return (
+      <RateLimitCard
+        data={data}
+        {...(data.status === "rejected" ? { agent: agentLabel(agent) } : {})}
+        stopped={stopped}
+      >
+        {others.map((other) => (
+          <AgentContinuation
+            key={`${id}:${view.turns.at(-1)?.id}:${other}`}
+            agent={other}
+            blocked={
+              switchBlocked(view, switchPlace(view)) ??
+              // The agent menu is off in the same moments.
+              composerBlockedReason(editorSnapshot.editors[id]) ??
+              (switching.has(id) ? "Sending…" : undefined) ??
+              ways[other].blocked
+            }
+            limitedUntil={ways[other].limitedUntil}
+            onContinue={() => {
+              // Choosing the same agent again would drop the model and effort picked for it.
+              if (nextAgents.get(id)?.agent !== other && !continueWithAgent(id, other)) return;
+              const entry = editors.getSnapshot().editors[id];
+              if (
+                !entry?.text.trim() &&
+                !entry?.attachments.length &&
+                !excerptsByEditor[id]?.length
+              )
+                editors.edit(id, t("chat.agent.limit.draft"));
+              focusedMessageBox()?.focus();
+            }}
+          />
+        ))}
+      </RateLimitCard>
+    );
   }
 
   async function sendContinuation(id: string, draft: SwitchDraft, text: string): Promise<boolean> {
@@ -8784,8 +8873,8 @@ export function App({
             onClose={() => requestClose(sid)}
           />
         ) : null}
-        {view.rateLimit ? <RateLimitCard data={view.rateLimit} /> : null}
-        {view.error ? (
+        {limitCard(view)}
+        {view.error && !(view.error.code === "usage_limit" && view.rateLimit) ? (
           <ErrorCard
             data={view.error}
             codex={codex}
