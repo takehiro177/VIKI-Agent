@@ -1598,6 +1598,8 @@ def test_cards_by_status() -> None:
         "waiting",
     ]
     assert [c.facts.get("seat") for c in produced] == ["Research", None, None, "research"]
+    tagged = card("t", tags=("project/", "project/Garden plan", "project/trip"))
+    assert detectors._card(tagged, "card_needs_you", WID, NOW).facts["project"] == "Garden plan"
     assert [c.item_key for c in produced[2:]] == [
         card_key("card_stale", "c"),
         card_key("card_stale", "d"),

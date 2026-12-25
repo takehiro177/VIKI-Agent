@@ -2,7 +2,7 @@
 
 What lives here:
 - vocabularies: `CANDIDATES`, `CARDS`, `SEATS`, `LOOKS` (`VAULT_LOOKS` and `APP_LOOKS`),
-  `LOOK_MISSIONS`, `MISSION_TYPES`, `IMPROVE` (with `CHANGES` and
+  `LOOK_MISSIONS`, `MISSION_TYPES`, `JUDGED`, `IMPROVE` (with `CHANGES` and
   `PAIRED`), `TOPICS`, `KINDS`, `WORK`,
   `LEVELS` (with `ALPHA`), `TIMINGS`, the feedback values and reasons, `SOURCES`, `TRIGGERS`,
   `GRANTS`, `ACTIONS`, `SKILL_TRIGGERS`, the item, mission and call states, and the error codes;
@@ -46,6 +46,7 @@ import uuid
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
+from pathlib import PurePosixPath
 from typing import Any, Protocol
 
 # Vault upkeep Decision may propose: link two notes, mark an older note superseded by a newer
@@ -129,6 +130,11 @@ CANDIDATES = (
 )
 # The only types whose items may start a mission.
 MISSION_TYPES = ("tasks_due",)
+# The items asked about beside the titles of the accepted decisions, at most this many titles a
+# request; an answer about them counts from `DECISION_SURE`.
+JUDGED = ("tasks_due", "card_needs_you", "card_stale")
+MAX_DECISIONS_SENT = 8
+DECISION_SURE = 0.7
 TOPICS = (*CANDIDATES, "unwatched")
 KINDS = ("inform", "ask", "suggest", "ready", "report")
 WORK = ("none", "prepare", "run", "coordinate")
@@ -916,14 +922,23 @@ class VaultLook:
 
 @dataclass(frozen=True)
 class DecisionNote:
-    """A note of the vault's `decisions/` folder: `status` and `revisit` as its frontmatter gives
-    them (None when absent; `revisit` also when it is not a plain date), `changed` when the file
-    was last touched."""
+    """A note of the vault's `decisions/` folder: `status`, `revisit` and `decided` (its
+    `decided_on`) as its frontmatter gives them (None when absent; a date also when it is not a
+    plain one), `changed` when the file was last touched, `tags` those of its frontmatter and its
+    text (None when unknown), `project` the folded name of the project it belongs to, if any."""
 
     ref: str
     status: str | None
     revisit: date | None
     changed: datetime
+    tags: tuple[str, ...] | None = None
+    project: str | None = None
+    decided: date | None = None
+
+    @property
+    def title(self) -> str:
+        """The file's stem, as a note chip reads."""
+        return PurePosixPath(self.ref).stem
 
 
 @dataclass(frozen=True)

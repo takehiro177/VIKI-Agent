@@ -16,7 +16,8 @@ note_superseded, tasks_ticked) fan out the same way, one `Candidate` per pair or
 in `obs.changes`; the Kanban cards fan out too, one `Candidate` per chosen card. `Candidate.facts`/
 `Candidate.words` instead feed `templates.render`: the exact keys it reads are documented on each
 helper below; no value in `words` (or the `facts` values other than "workspace_id",
-"routine_id", a card's "changed_at" and its "seat", the user's own word) ever carries a digit.
+"routine_id", a card's "changed_at", and its "seat" and "project", the user's own words) ever
+carries a digit.
 `seat_candidates` builds the routine-seat items from a `SeatPlan`, outside `detect`.
 The vault's policy (`Observation.policy`) only narrows what `detect` answers: vault changes come
 out only in an ordinary vault, and every candidate's `work_allowed` is cut to `POLICY_WORK`.
@@ -46,6 +47,7 @@ from viki_agent.decision_loop import (
     saved_checks,
     words,
 )
+from viki_agent.decision_loop.decision_notes import project_tag
 from viki_agent.decision_loop.seats import SeatPlan
 from viki_agent.decision_loop.vault_watch import VaultChanges, read_changes
 from viki_agent.domain import Workspace
@@ -751,9 +753,10 @@ def _qualifies(card: Card, card_type: str, now: datetime) -> bool:
 
 def _card(card: Card, card_type: str, scope: str, now: datetime) -> contracts.Candidate:
     """One Kanban card's `Candidate`, keyed by its type and ref, so an edit keeps its item.
-    `facts`: "workspace_id", "status" (the card's own), "changed_at" (its aware change time) and,
+    `facts`: "workspace_id", "status" (the card's own), "changed_at" (its aware change time),
     when a tag starts "owner/" with something after it, "seat" (the first such tag's rest, as
-    written); `words`: "age" (`words.age_words` of the change time, on the user's day) and
+    written) and, likewise for "project/", "project", which orders the decisions the cycle offers
+    and is never sent; `words`: "age" (`words.age_words` of the change time, on the user's day) and
     "status". Its evidence names the ref with unknown tags and no excerpt, so any tag rule
     leaves the card to the rules and its tags stay out of the evidence."""
     status = card.status or ""
@@ -766,6 +769,9 @@ def _card(card: Card, card_type: str, scope: str, now: datetime) -> contracts.Ca
     seat = next((rest for rest in seats if rest), None)
     if seat is not None:
         facts["seat"] = seat
+    project = project_tag(card.tags)
+    if project is not None:
+        facts["project"] = project
     evidence = (contracts.Evidence(card.ref, "", False, None),)
     return contracts.Candidate(
         item_key=contracts.item_key(card_type, card.ref),

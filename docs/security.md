@@ -913,6 +913,22 @@ Every request also opens with a fixed guide on how to answer and carries the fix
 Neither holds anything about your items, and together they ride along on top of that cap, about
 5.5 KB more.
 
+#### Titles of accepted decisions
+
+While **Decisions** is on in **What VIKI watches**, a request about a due task or a Kanban card also
+carries the titles of up to eight accepted decisions from the vault's `decisions/` folder, with two
+more questions about them. They ride along on top of the cap too.
+
+- **What stays here:** a decision's reasons, its options, anyone's words in it and its path. A title
+  is cut at 120 characters.
+- **Holding one back:** **Never send** applies by the note's folder and by its tags, in its
+  frontmatter or anywhere in the note. While a tag is listed, a title that was cut stays out too.
+- **What one can change:** the item names it and stays in the list, and VIKI leaves its start to you
+  when the two disagree. A decision never starts work, raises an item above the list or lifts a
+  limit.
+- **Shared vaults:** anyone who can write in the vault can write a decision. Review a change to
+  `decisions/` as you review code.
+
 ### How VIKI calls TypeSafe
 
 The app makes only one call to TypeSafe, at `https://api.typesafe.ai`: asking a question.

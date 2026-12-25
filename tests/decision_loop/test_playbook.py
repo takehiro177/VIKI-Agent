@@ -250,8 +250,10 @@ def test_labels_cover_every_question_with_the_design_words() -> None:
         "worth_skill": "Worth a skill?",
         "should_link": "Worth linking?",
         "superseded": "Replaced by a newer note?",
+        "covered_by": "Settled by a decision?",
+        "goes_against": "Against a decision?",
     }
-    assert tuple(LABELS) == (*NAMES, *OWN_NAMES)
+    assert tuple(LABELS) == (*NAMES, *OWN_NAMES, "covered_by", "goes_against")
 
 
 # ---- the outside-data sentence --------------------------------------------------------------

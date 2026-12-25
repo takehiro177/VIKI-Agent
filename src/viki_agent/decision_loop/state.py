@@ -29,10 +29,18 @@ A state that is not blocked opens with `guide`, the playbook's fixed instruction
 (`playbook.GUIDE`). It says nothing about the item, so it rides on top of that budget, as the
 questions do, and never-send does not read it.
 
+The decisions in `Owner.decisions` ride on top of the budget too, so they cost the item nothing: by
+title alone, each cut to `TITLE_CHARS` (`cut_title`) and held back by the rules the other titles
+follow, the first `MAX_DECISIONS_SENT` left go under `owner.decisions`, in ref order, each named by
+a word of `playbook.DECISION_WORDS`. `BuiltState.decisions` keeps their refs by those words, and
+`decisions_hash` names the titles sent. With none left there is no such key, no extra guide line
+and no hash.
+
 `state_hash` names the item's own state (`candidate`, `outside` and `owner.goals` as the send
 level and never-send leave them, before any budget cut) with the version of the questions asked
 (`playbook_version`, which also covers the guide) and the model setting; `now`, `history` and the
-rest of `owner` ride along without moving it. `state_text` is the indented form the Context tab
+rest of `owner`, the decisions included, ride along without moving it: it is also what keeps VIKI
+from starting finished work again. `state_text` is the indented form the Context tab
 shows, its characters as sent (text in any script as itself) bar control and format characters,
 which stay escaped.
 
@@ -53,6 +61,7 @@ from viki_agent.decision_loop.contracts import (
     FEEDBACK_HELD,
     FEEDBACK_SHOWN,
     LEVELS,
+    MAX_DECISIONS_SENT,
     PAIRED,
     STATE_BYTES,
     Candidate,
@@ -62,6 +71,9 @@ from viki_agent.decision_loop.contracts import (
     sha256_hex,
 )
 from viki_agent.decision_loop.playbook import (
+    DECISION_WORDS,
+    DECISIONS_GUIDE,
+    DECISIONS_VERSION,
     GUIDE,
     PLAYBOOK_VERSION,
     estimate_tokens,
@@ -78,6 +90,8 @@ RECENT_FEEDBACK = 5
 SIMILAR = 5
 # The budget's first excerpt cut, in characters.
 CUT_EXCERPT = 100
+# The longest title `cut_title` leaves.
+TITLE_CHARS = 120
 
 PARTS = ("guide", "candidate", "owner", "now", "history", "outside")
 _OUTCOMES = (*FEEDBACK_SHOWN, *FEEDBACK_HELD)
@@ -113,12 +127,13 @@ class Past:
 class Owner:
     """The user's side: goals (active projects, in ref order so a reorder never changes an
     item's state), then, most relevant first, what they saw or wrote recently, items they muted
-    or marked wrong, and their latest feedback."""
+    or marked wrong, their latest feedback, and the decisions offered for the item."""
 
     goals: tuple[Mention, ...] = ()
     recent: tuple[Mention, ...] = ()
     muted_or_wrong: tuple[Mention, ...] = ()
     recent_feedback: tuple[Past, ...] = ()
+    decisions: tuple[Mention, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -148,13 +163,17 @@ class BuiltState:
     """`state` is what may be sent, the guide first, {} when `blocked`; `held_back` counts the
     evidence entries never-send kept out (every one when never-send blocks the candidate);
     `split` is (part, estimated tokens) for `PARTS` and then the questions, empty when blocked;
-    `state_hash` is the item's own state hash, None when blocked."""
+    `state_hash` is the item's own state hash, None when blocked. `decisions` maps each word of
+    `owner.decisions` to the ref of the decision sent under it, and `decisions_hash` names their
+    titles, None when none was sent."""
 
     state: Mapping[str, object]
     held_back: int
     split: tuple[tuple[str, int], ...]
     blocked: bool
     state_hash: str | None
+    decisions: Mapping[str, str] = field(default_factory=dict)
+    decisions_hash: str | None = None
 
 
 @dataclass(frozen=True)
@@ -246,12 +265,36 @@ def build_state(
         state = assemble(cap, kept)
     if _size(state) > STATE_BYTES:
         return BuiltState({}, held_back, (), True, None)
+    guide, refs, decisions_hash = list(GUIDE), {}, None
+    if decided := _decided(rules, owner.decisions):
+        titles = {word: mention.title for word, mention in decided.items()}
+        refs = {word: mention.ref or "" for word, mention in decided.items()}
+        named = {"version": DECISIONS_VERSION, "titles": list(titles.values())}
+        decisions_hash = sha256_hex(canonical_json(named))
+        guide.append(DECISIONS_GUIDE)
+        state["owner"] = {**owner_part, "decisions": titles}
     # First, so the model reads its instructions before the item (the request keeps this order).
-    state = {"guide": list(GUIDE), **state}
+    state = {"guide": guide, **state}
     split = tuple((part, estimate_tokens(canonical_json(state[part]))) for part in PARTS)
     return BuiltState(
-        state, held_back, (*split, ("questions", _QUESTIONS_TOKENS)), False, state_hash
+        state,
+        held_back,
+        (*split, ("questions", _QUESTIONS_TOKENS)),
+        False,
+        state_hash,
+        refs,
+        decisions_hash,
     )
+
+
+def cut_title(mention: Mention) -> Mention:
+    """`mention` with its title cut to `TITLE_CHARS` characters; its ref rides along unchanged. A
+    title actually cut carries unknown tags from here on (`tags=None`): a never-send tag written
+    inline past the cut would otherwise go unseen, so `_held` must hold the entry back, as it does
+    any entry with unknown tags. An uncut title keeps its own tags, known or not."""
+    if len(mention.title) <= TITLE_CHARS:
+        return mention
+    return Mention(mention.title[:TITLE_CHARS], mention.ref, None)
 
 
 def state_text(state: Mapping[str, object]) -> str:
@@ -305,6 +348,18 @@ def _titles(rules: _Rules, mentions: Iterable[Mention]) -> list[str]:
         for mention in mentions
         if not _held(rules, mention.ref, mention.tags, mention.title)
     ]
+
+
+def _decided(rules: _Rules, decisions: Iterable[Mention]) -> dict[str, Mention]:
+    """The decisions that may be sent, by their words: the first `MAX_DECISIONS_SENT` never-send
+    lets through, in ref order, so the same ones read the same whichever was put first."""
+    free = [
+        mention
+        for mention in map(cut_title, decisions)
+        if not _held(rules, mention.ref, mention.tags, mention.title)
+    ]
+    chosen = sorted(free[:MAX_DECISIONS_SENT], key=lambda mention: mention.ref or "")
+    return dict(zip(DECISION_WORDS, chosen, strict=False))
 
 
 def _pasts(rules: _Rules, pasts: Iterable[Past]) -> list[dict[str, object]]:

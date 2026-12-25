@@ -94,7 +94,8 @@ and tells you why.
 The Decision Engine watches your active projects, due tasks, cards, chats and repositories.
 When a project stalls, a task slips or a new commit lands, it decides whether to stay quiet,
 suggest a step, prepare a plan or start work you allow. **Why now** gives the reason. The
-optional Decision model also weighs each item against your goals.
+optional Decision model also weighs each item against your goals, and each due task and card
+against what you have already decided.
 
 [Decision guide](docs/decision-engine.md) · [Where goals come from](docs/decision-engine.md#where-goals-come-from)
 

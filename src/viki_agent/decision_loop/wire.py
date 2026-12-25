@@ -1835,6 +1835,7 @@ def _example_items() -> tuple[ItemRecord, ...]:
     garden_note = "10-projects/garden/garden.md"
     garden_tasks = "10-projects/garden/tasks.md"
     task_list = "decisions/The garden planner keeps one task list.md"
+    watering = "decisions/The beds are watered before noon.md"
     return (
         _example_item(
             _EXAMPLE_KEY,
@@ -1845,7 +1846,12 @@ def _example_items() -> tuple[ItemRecord, ...]:
             "Two garden planner tasks are due today",
             "due today; linked to one of your goals",
             "2026-10-21T14:02:00.000Z",
-            (EvidenceLabel("Garden planner tasks", workspace_id=scope, ref=garden),),
+            (
+                EvidenceLabel(
+                    "Decided: The beds are watered before noon", workspace_id=scope, ref=watering
+                ),
+                EvidenceLabel("Garden planner tasks", workspace_id=scope, ref=garden),
+            ),
             (
                 ActionSpec("start_prepare", "Draft a plan", True),
                 ActionSpec("open_note", "Open the tasks", False, workspace_id=scope, ref=garden),
@@ -2679,6 +2685,8 @@ def example_views() -> dict[str, dict[str, Any]]:
         ("importance", "How much it matters", "2.3 of 3, confidence 0.62"),
         ("kind", "What kind", "suggest, 0.71"),
         ("work", "What work", "prepare, 0.74"),
+        ("covered_by", "Settled by a decision?", "The beds are watered before noon, 0.92"),
+        ("goes_against", "Against a decision?", "No, 0.04"),
     )
     error = failure("unknown_item", "This item was not found.", 404)
     learned = Learned(

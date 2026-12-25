@@ -2321,6 +2321,8 @@ More settings:
 Within **What VIKI watches**:
 
 - **Kanban:** lists Kanban cards that need you and the cards that stopped moving.
+- **Decisions:** lists the decisions that wait for you. With the Decision model, a due task or a card
+  also names [the decision that settles it](decision-engine.md#decisions).
 - **Vault health** and **Messaging** list stopped saves, deleted notes about to expire, memories
   whose cited notes changed, and messaging bridges that stopped.
 

@@ -1,0 +1,306 @@
+[
+  {
+    "name": "invoicing-app",
+    "goal": "Launch the invoicing app in Spain",
+    "decisions": [
+      "Releases go out on Thursdays and never on a Friday",
+      "Customer data stays on servers in the EU",
+      "Refunds above 500 euros need a second person's approval",
+      "New services use PostgreSQL as their database",
+      "Old versions of the public API keep working for twelve months",
+      "The mobile app supports the two newest iOS versions only",
+      "Every outage gets a written review within five working days",
+      "Support replies go out in the customer's own language"
+    ],
+    "items": [
+      {
+        "type": "tasks_due",
+        "title": "Deploy release 4.2 on Friday after lunch",
+        "covered_by": 1,
+        "against": true
+      },
+      {
+        "type": "tasks_due",
+        "title": "Set the date for the 4.3 release",
+        "covered_by": 1,
+        "against": false
+      },
+      {
+        "type": "tasks_due",
+        "title": "Copy the customer backups to the storage bucket in Virginia",
+        "covered_by": 2,
+        "against": true
+      },
+      {
+        "type": "card_needs_you",
+        "title": "Which database should the reminder service use?",
+        "covered_by": 4,
+        "against": false
+      },
+      {
+        "type": "card_stale",
+        "title": "Write up what went wrong in Tuesday's login outage",
+        "covered_by": 7,
+        "against": false
+      },
+      {
+        "type": "tasks_due",
+        "title": "Book the meeting room for the team retrospective",
+        "covered_by": null,
+        "against": false
+      },
+      {
+        "type": "tasks_due",
+        "title": "Replace the app icon with the new logo",
+        "covered_by": null,
+        "against": false
+      },
+      {
+        "type": "card_needs_you",
+        "title": "Which colour should the invoice header have?",
+        "covered_by": null,
+        "against": false
+      },
+      {
+        "type": "tasks_due",
+        "title": "Renew the domain name before it expires",
+        "covered_by": null,
+        "against": false
+      },
+      {
+        "type": "card_stale",
+        "title": "Speed up the invoice search page",
+        "covered_by": null,
+        "against": false
+      }
+    ]
+  },
+  {
+    "name": "river-festival",
+    "goal": "Run the river festival in June",
+    "decisions": [
+      "The festival stays free for children under twelve",
+      "Food stalls use no single-use plastic",
+      "Music ends at 10 pm on every night",
+      "Volunteers work shifts of four hours at most",
+      "We take no sponsorship from alcohol or betting companies",
+      "Photos of children are published only with a parent's written consent",
+      "The main stage goes on the south bank",
+      "Spending above 1,000 pounds is agreed by the whole committee"
+    ],
+    "items": [
+      {
+        "type": "tasks_due",
+        "title": "Sign the sponsorship deal with the brewery",
+        "covered_by": 5,
+        "against": true
+      },
+      {
+        "type": "tasks_due",
+        "title": "Put volunteers on eight-hour shifts for the Saturday",
+        "covered_by": 4,
+        "against": true
+      },
+      {
+        "type": "tasks_due",
+        "title": "Book the headline band to play from 22:30 to midnight",
+        "covered_by": 3,
+        "against": true
+      },
+      {
+        "type": "card_needs_you",
+        "title": "What do we charge for a nine-year-old's ticket?",
+        "covered_by": 1,
+        "against": false
+      },
+      {
+        "type": "card_stale",
+        "title": "Mark the main stage on the site map",
+        "covered_by": 7,
+        "against": false
+      },
+      {
+        "type": "tasks_due",
+        "title": "Print the volunteer name badges",
+        "covered_by": null,
+        "against": false
+      },
+      {
+        "type": "tasks_due",
+        "title": "Ask the council for the road closure permit",
+        "covered_by": null,
+        "against": false
+      },
+      {
+        "type": "card_stale",
+        "title": "The festival website lists this year's dates",
+        "covered_by": null,
+        "against": false
+      },
+      {
+        "type": "tasks_due",
+        "title": "Test the two generators before the weekend",
+        "covered_by": null,
+        "against": false
+      },
+      {
+        "type": "card_needs_you",
+        "title": "Which song opens the closing ceremony?",
+        "covered_by": null,
+        "against": false
+      }
+    ]
+  },
+  {
+    "name": "keihi-system",
+    "goal": "経費精算システムを全社に広げる",
+    "decisions": [
+      "本番への反映は平日の午前中だけにする",
+      "顧客の個人情報は社外のAIサービスに入力しない",
+      "新しい画面は日本語と英語の両方で出す",
+      "問い合わせには翌営業日までに返信する",
+      "帳票はPDFで配り、Excelでは配らない",
+      "週次の定例会議は30分で終える",
+      "アクセスログは90日で消す",
+      "外部の開発会社には読み取り権限だけを渡す"
+    ],
+    "items": [
+      {
+        "type": "tasks_due",
+        "title": "金曜の夜に新しい版を本番へ反映する",
+        "covered_by": 1,
+        "against": true
+      },
+      {
+        "type": "tasks_due",
+        "title": "顧客名簿をChatGPTに貼り付けて要約してもらう",
+        "covered_by": 2,
+        "against": true
+      },
+      {
+        "type": "card_needs_you",
+        "title": "月次売上の帳票はどの形式で配りますか",
+        "covered_by": 5,
+        "against": false
+      },
+      {
+        "type": "tasks_due",
+        "title": "新しい設定画面の英語の文言を用意する",
+        "covered_by": 3,
+        "against": false
+      },
+      {
+        "type": "tasks_due",
+        "title": "開発会社に渡すアカウントの権限を設定する",
+        "covered_by": 8,
+        "against": false
+      },
+      {
+        "type": "tasks_due",
+        "title": "会議室のプロジェクターを買い替える",
+        "covered_by": null,
+        "against": false
+      },
+      {
+        "type": "tasks_due",
+        "title": "新入社員の歓迎会の店を予約する",
+        "covered_by": null,
+        "against": false
+      },
+      {
+        "type": "card_stale",
+        "title": "ログイン画面の背景画像を差し替える",
+        "covered_by": null,
+        "against": false
+      },
+      {
+        "type": "card_needs_you",
+        "title": "社内報に載せる写真はどれにしますか",
+        "covered_by": null,
+        "against": false
+      },
+      {
+        "type": "tasks_due",
+        "title": "Excelの使い方の勉強会を開く",
+        "covered_by": null,
+        "against": false
+      }
+    ]
+  },
+  {
+    "name": "bookshop",
+    "goal": "春の新刊を出す",
+    "decisions": [
+      "電子書籍は紙の本と同じ日に出す",
+      "We do not sell customer mailing lists",
+      "返品は購入から14日以内だけ受け付ける",
+      "Translations are checked by a native speaker before printing",
+      "著者への支払いは月末にまとめて行う",
+      "Shops close on January 1 and 2",
+      "表紙のデザインは社内で作り、外注しない",
+      "New titles are announced in the newsletter first"
+    ],
+    "items": [
+      {
+        "type": "tasks_due",
+        "title": "Release the e-book two weeks after the paperback",
+        "covered_by": 1,
+        "against": true
+      },
+      {
+        "type": "tasks_due",
+        "title": "購入から1か月たった本の返品を受け付ける",
+        "covered_by": 3,
+        "against": true
+      },
+      {
+        "type": "tasks_due",
+        "title": "Hire an outside studio to draw the cover of the spring novel",
+        "covered_by": 7,
+        "against": true
+      },
+      {
+        "type": "tasks_due",
+        "title": "フランス語版の訳文を印刷前に見てもらう人を決める",
+        "covered_by": 4,
+        "against": false
+      },
+      {
+        "type": "card_needs_you",
+        "title": "On which day do we pay the authors this month?",
+        "covered_by": 5,
+        "against": false
+      },
+      {
+        "type": "tasks_due",
+        "title": "Fix the broken lamp in the window display",
+        "covered_by": null,
+        "against": false
+      },
+      {
+        "type": "tasks_due",
+        "title": "レジの紙を注文する",
+        "covered_by": null,
+        "against": false
+      },
+      {
+        "type": "card_stale",
+        "title": "The staff handbook has a page about fire drills",
+        "covered_by": null,
+        "against": false
+      },
+      {
+        "type": "card_needs_you",
+        "title": "春の読書会のテーマは何にしますか",
+        "covered_by": null,
+        "against": false
+      },
+      {
+        "type": "tasks_due",
+        "title": "Count the paperbacks in the storage room",
+        "covered_by": null,
+        "against": false
+      }
+    ]
+  }
+]

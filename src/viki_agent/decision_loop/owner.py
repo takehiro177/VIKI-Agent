@@ -5,7 +5,8 @@
 `entry='decision'` rows (`stats.DecisionLoopStats.owner_rows`, read by the caller), resolving
 each row's `item_key` to a title through `title_of`. A key `title_of` no longer knows (the item
 is gone, or the caller holds it back) is left out; every title that lands in the result is cut
-to `state.py`'s own caps and to 120 characters -- never an excerpt, never note text.
+to `state.py`'s own caps and to 120 characters (`state.cut_title`) -- never an excerpt, never
+note text.
 
 Pure: no I/O, no clock reads, nothing logged; it imports no store.
 """
@@ -22,12 +23,11 @@ from viki_agent.decision_loop.state import (
     Mention,
     Owner,
     Past,
+    cut_title,
 )
 
 if TYPE_CHECKING:
     from viki_agent.decision_loop.stats import OwnerRows
-
-_TITLE_CHARS = 120
 
 
 def fill(
@@ -47,10 +47,10 @@ def fill(
     recent_feedback = list(_past_mentions(rows.feedback, title_of))[:RECENT_FEEDBACK]
     return Owner(
         goals=base.goals,
-        recent=tuple(_cut(mention) for mention in recent),
-        muted_or_wrong=tuple(_cut(mention) for mention in muted_or_wrong),
+        recent=tuple(cut_title(mention) for mention in recent),
+        muted_or_wrong=tuple(cut_title(mention) for mention in muted_or_wrong),
         recent_feedback=tuple(
-            Past(_cut(past.item), past.shown_as, past.outcome) for past in recent_feedback
+            Past(cut_title(past.item), past.shown_as, past.outcome) for past in recent_feedback
         ),
     )
 
@@ -85,14 +85,3 @@ def _dedupe(mentions: Iterable[Mention]) -> list[Mention]:
             seen.add(key)
             kept.append(mention)
     return kept
-
-
-def _cut(mention: Mention) -> Mention:
-    """*mention* with its title cut to `_TITLE_CHARS` characters; its ref rides along unchanged.
-    A title actually cut carries unknown tags from here on (`tags=None`): a never-send tag
-    written inline past the cut would otherwise go unseen, so `state._held` must hold the entry
-    back -- as it already does for any unknown-tagged entry -- rather than let the cut title
-    through unchecked. An uncut title keeps its own tags, known or not."""
-    if len(mention.title) <= _TITLE_CHARS:
-        return mention
-    return Mention(mention.title[:_TITLE_CHARS], mention.ref, None)

@@ -41,7 +41,8 @@ is on, it then runs the vault Look read the gather left (`Observation.read_look`
 thread and adds that read's failure words to the observation's; with Vault health off the read
 does not run. The decision notes the gather left (`Observation.read_decisions`) are read the same
 way next, while Decisions (`decision.watch.decisions`) is on, with when the user last closed their
-item (`DecisionAgenda.last_closed`). With a code host (`code`), in a vault
+item (`DecisionAgenda.last_closed`), and the cycle offers the accepted ones to the model
+(`CycleContext.decisions`). With a code host (`code`), in a vault
 cycle whose policy allows prepare (`detectors.POLICY_WORK`) while Look on my behalf
 (`decision.grant.look`) is not Off, it then reads the trusted code folders (`CodeHost.read` at the
 cycle's clock read) in a worker thread, as `Observation.code`, and adds that read's failure words to
@@ -97,11 +98,12 @@ cycle's moment in the user's zone, in a worker thread); a refusal is logged by i
 cycle goes on. `run_cycle` records each
 call and adds each reply's measured spend. The engine then starts a mission for each committed
 item that is open, shown now and has no mission, whose work's grant (`cycle.work_grants`) is
-"allowed": once per item, state hash and work, so neither a refusal nor an ended mission starts
-another until the item's state or work changes, and none once the user stopped a mission of
-that item, whatever its state or work. Just before each start it makes on its own (a
-mission, a seat run, a saved check or an inbox run) it reads the settings again (`_gate`), so a
-change the user saves while the cycle waits on reads, the model or an earlier start holds it,
+"allowed", but none for an item that goes against a decision (`Committed.hold` "against"), which
+only the user's own start starts: once per item, state hash and work, so neither a refusal nor an
+ended mission starts another until the item's state or work changes, and none once the user
+stopped a mission of that item, whatever its state or work. Just before each start it makes on its
+own (a mission, a seat run, a saved check or an inbox run) it reads the settings again (`_gate`), so
+a change the user saves while the cycle waits on reads, the model or an earlier start holds it,
 and reads the clock again for that start's holds; none starts unless Decision is still on, not
 paused and an app window open (`attended`). Just before that read, so that read stays the last
 await before the start, a mission, a saved check or an inbox run reads its item again (`_waits`)
@@ -419,6 +421,7 @@ from viki_agent.decision_loop.contracts import (
     HEARTBEAT_S,
     IMPROVE,
     INBOX_TRIAGE,
+    JUDGED,
     LOOK_MISSIONS,
     MAX_IN_FLIGHT,
     MAX_OPEN_ITEMS,
@@ -466,6 +469,7 @@ from viki_agent.decision_loop.cycle import (
     run_cycle,
     work_grants,
 )
+from viki_agent.decision_loop.decision_notes import FOLDER
 from viki_agent.decision_loop.detectors import (
     POLICY_WORK,
     Observation,
@@ -1341,6 +1345,7 @@ class DecisionLoopEngine:
             keep=kanban_keep(obs) if settings.watch_kanban else frozenset(),
             inbox_since=self._since,
             holds=holds,
+            decisions=obs.decisions,
         )
         run.step = "cycle"
         try:
@@ -1832,7 +1837,8 @@ class DecisionLoopEngine:
         (`obs.changes.changed`, each titled by its title, else its file name, with its tags)
         and the scope's `entry='decision'` rows since `since`
         (`DecisionLoopStats.owner_rows`) -- each row's item key resolved to a title through the
-        agenda's current item: its body title and its first evidence label's ref, tags None
+        agenda's current item: its body title and its first evidence label's ref, past the chip
+        of a decision that rules it (`contracts.JUDGED`), tags None
         (the agenda keeps no tags, so `state.py`'s own rule holds these back wherever a
         never-send tag rule exists); an item only the rules decide (`contracts.RULES_ONLY`) is left
         out. A DecisionLoopError, from the rows or from resolving one
@@ -1848,8 +1854,10 @@ class DecisionLoopEngine:
             found = self._agenda.item(scope, item_key)
             if found is None or found.candidate in RULES_ONLY:
                 return None
-            ref = found.body.evidence[0].ref if found.body.evidence else None
-            return Mention(found.body.title, ref, None)
+            refs = [label.ref for label in found.body.evidence]
+            if found.candidate in JUDGED:  # never-send reads the item's own note, not the chip's
+                refs = [ref for ref in refs if ref is None or not ref.startswith(FOLDER)]
+            return Mention(found.body.title, refs[0] if refs else None, None)
 
         try:
             rows = self._stats.owner_rows(scope, since)
@@ -2034,6 +2042,8 @@ class DecisionLoopEngine:
         for done in result.committed:
             item, work, kind = done.item, done.outcome.work, done.candidate.type
             if work_grants(kind, settings).get(work) != "allowed":
+                continue
+            if done.hold == "against":  # its start stays the user's
                 continue
             if kind in IMPROVE:  # it only prepares a draft, whatever the grants
                 continue
