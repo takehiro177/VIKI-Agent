@@ -13,7 +13,7 @@
 - **Saved actions.** When you keep accepting the same kind of idea, VIKI offers in Approvals to save it as an action; it runs silently for a week, then you turn it on in Decision, where you can mute or retire it.
 - **Bot models.** Choose the model and thinking level for Claude Code or Codex in either Bot settings or Settings › Bots. Bot settings also shows more profiles on taller screens.
 - **Bot tasks.** See the task title and the pull request number for a linked worktree in the chat header and task list.
-- **Vault cards.** A Kanban card without a project tag waits for your first **Start** before Bots work on it automatically. Cards that already ran keep going.
+- **Vault cards.** A Kanban card without a project tag waits for your first **Start** before Bots work on it automatically. Routines you turned on still pick up waiting cards, and cards that already ran keep going.
 
 - **Choose a chat model.** Settings › Providers separates Claude Code sign-in, Magpie routing and direct connections to local servers or cloud APIs.
 - **Chat and settings.** Work in lines up with the message box. The app menu follows the sidebar, and changing settings pages brings the new page into view.

@@ -955,11 +955,9 @@ async def test_the_seat_host_reaches_the_engine_the_page_and_the_card_watch(
     wakes: list[str] = []
 
     class Recording(server.SeatHost):
-        def facts(
-            self, workspace_id: str, since: Any, day: str, todo_refs: tuple[str, ...] = ()
-        ) -> Any:
+        def facts(self, workspace_id: str, since: Any, day: str) -> Any:
             facts_calls.append(workspace_id)
-            return super().facts(workspace_id, since, day, todo_refs)
+            return super().facts(workspace_id, since, day)
 
     original_wake = DecisionLoopEngine.wake
 

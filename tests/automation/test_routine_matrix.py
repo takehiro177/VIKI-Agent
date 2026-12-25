@@ -14,7 +14,6 @@ from uuid import uuid4
 import httpx
 import pytest
 
-from tests.automation.card_approvals import approve_cards
 from tests.automation.test_routines import _document_raw
 from tests.automation.test_routines_api import (
     NOW,
@@ -595,17 +594,6 @@ async def test_a_card_gated_routine_skips_without_a_card_and_runs_with_one(
         (kanban / "find-sources.md").write_text(
             "---\ntype: card\nstatus: todo\ntags: [owner/research]\n---\n# Find sources\n",
             encoding="utf-8",
-        )
-        waited = len(matrix.clock.waits)
-        attempts = len(matrix.attempts)
-        matrix.clock.advance(24 * 60 * 60)
-        matrix.app.state.scheduler.wake()
-        await _waits(matrix.clock, waited + 1)
-        assert len(matrix.attempts) == attempts
-        skipped = (await client.get(f"/api/v2/routines/{routine_id}/runs", headers=AUTH)).json()
-        assert [(r["state"], r["reason"]) for r in skipped["runs"][:1]] == [("skipped", "no_card")]
-        approve_cards(
-            matrix.launch.state.store, matrix.launch.workspace_id, ["kanban/find-sources.md"]
         )
         matrix.launches.append(load_script(FIXTURES / "text-two-turns.jsonl"))
         attempts = len(matrix.attempts)

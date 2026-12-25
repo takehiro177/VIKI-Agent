@@ -35,7 +35,8 @@ every such test; the test of any other routine waits for the window's Apply, its
 card. It enables such a routine of its own at once (tested, and ready to run unattended, as
 `RoutineService.enable` checks), journaled; the enable of any other routine, or of its own once its
 profile no longer passes `chat_may_use` or its notice has fallen off the list, still waits for the
-window's Apply. The at-once enable
+window's Apply, as does the enable of any routine that takes waiting cards (`takes_cards`). The
+at-once enable
 moves only a `tested` routine, checked inside the write (`RoutineService.enable`'s `sources`), so a
 Pause that lands meanwhile is never undone; a held turn-on applies only at the revision whose
 prompt the card showed, and one that only replays a turn-on the chat already used, on a routine no
@@ -54,7 +55,8 @@ field can be reached (`agent_manage`). What acts at once and what waits for Appl
 - a pause acts at once; a routine's or a Bot's delete always waits;
 - a routine edit acts at once when it leaves the approved work alone (`agent_manage.light_edit`:
   its name, purpose or schedule, not a start or end date), or on the chat's own routine while a
-  test of it would and its notice is still listed or dismissed; any other waits;
+  test of it would and its notice is still listed or dismissed, unless it is on and takes waiting
+  cards; any other waits;
 - a profile's text reaches the prompt of every Bot of its vault, and a Bot can run cards without
   asking, so a create or an edit acts at once only while the profile stays `agent_manage.plain`
   and no Bot and no routine that is not archived uses it, and never when the window would fill a
@@ -820,6 +822,12 @@ async def _body(request: Request, keys: frozenset[str], cap: int) -> dict[str, A
     return value
 
 
+def takes_cards(document: dict[str, Any]) -> bool:
+    """Whether the routine starts waiting Kanban cards. Its run counts as a card's first start,
+    which is the owner's, so a chat never turns one on, or changes one that is on, by itself."""
+    return document.get("run_only_if", {}).get("kind") == "card"
+
+
 def _never_send_counts(document: SettingsDocument) -> dict[str, int] | None:
     """Count the stored rules as Decision does. An unreadable list has no known counts."""
     if document.values is None:
@@ -1344,6 +1352,7 @@ def agent_routes(
                 and state != "paused"
                 and not changes.stopped(routine_id)
                 and not changes.dropped(routine_id)
+                and not (state == "enabled" and (takes_cards(before) or takes_cards(after)))
                 and chat_may_use(before["profile_id"], before["workspace_id"])
             )
             at_once = own or agent_manage.light_edit(before, rows)
@@ -1537,6 +1546,7 @@ def agent_routes(
                     routine["state"] == "paused"
                     or changes.stopped(routine_id)
                     or changes.dropped(routine_id)
+                    or takes_cards(document)
                     or not chat_may_use(document["profile_id"], document["workspace_id"])
                 ):
                     return None

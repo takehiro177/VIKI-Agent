@@ -597,6 +597,30 @@ def test_new_words_for_a_routine_whose_notice_fell_off_the_list_wait_for_apply(r
     assert rig.routines.get(first)["document"]["prompt"] == "Listed words"
 
 
+def test_a_routine_that_takes_waiting_cards_needs_apply_to_turn_on_and_to_change(rig: Rig) -> None:
+    """Its run counts as a card's first Start, so a chat can't turn one on by itself."""
+    cards = {"kind": "card", "seat": "research"}
+    routine_id = _tested_here(rig, _document(rig, run_only_if=cards))
+    assert _enable(rig, routine_id).status_code == 202
+    assert rig.routines.get(routine_id)["state"] == "tested"
+    [hold] = rig.held()
+    assert rig.decide(hold["change_id"]).status_code == 200
+    assert rig.routines.get(routine_id)["state"] == "enabled"
+
+    def edit(target: str, changes: dict[str, Any]) -> int:
+        body = {
+            "command_id": ident(),
+            "expected_revision": rig.routines.get(target)["current_revision"],
+            "changes": changes,
+        }
+        return rig.send("PATCH", f"routines/{target}", body).status_code
+
+    assert edit(routine_id, {"prompt": "Other words"}) == 202
+    plain = _tested_here(rig, _document(rig, name="Plain"))
+    assert _enable(rig, plain).status_code == 200
+    assert edit(plain, {"run_only_if": cards}) == 202
+
+
 def test_dismissing_a_routine_notice_still_lets_the_chat_test_and_enable_it(rig: Rig) -> None:
     routine_id = _added(rig, _document(rig))
     [notice] = _notices(rig)

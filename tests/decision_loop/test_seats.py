@@ -284,7 +284,6 @@ def planned(
 ) -> SeatPlan:
     chosen = replace(DecisionSettings(), **{"grant_team": "allowed", **settings})
     kanban = KanbanRead(tuple(cards), (), True)
-    seen = replace(seen, approved_refs=frozenset(card.ref for card in kanban.cards))
     return plan(kanban, seen, waiting, chosen, policy=policy, hold=hold, quiet=quiet)
 
 
@@ -662,7 +661,7 @@ def test_a_card_changed_after_the_read_counts_for_nothing_until_its_time() -> No
     def step(read_at: int | None, *runs: SeatRun, grant: str = "allowed") -> SeatPlan:
         kanban = KanbanRead((ahead,), (), True, None if read_at is None else at(read_at))
         chosen = replace(DecisionSettings(), grant_team=grant)
-        seen = replace(facts(*runs, routines=TEAM), approved_refs=frozenset({ahead.ref}))
+        seen = facts(*runs, routines=TEAM)
         return plan(kanban, seen, (), chosen, policy="ordinary", hold=None, quiet=False)
 
     for runs in ((), (failed,)):

@@ -257,7 +257,8 @@ trusted project's open GitHub issues and its branch's pull request, checks and r
     from list** does not wait either, and deletes that scratch folder.
 - **Routines and Bots:** a routine run, a test run included, gets its profile's MCP servers, its
   pinned permission mode (a test run uses the pin) and, for a Bot's profile, that Bot's identity,
-  recall, write fence and MCP gate. So a chat adds a routine, and tests and turns it on by itself,
+  recall, write fence and MCP gate. Turning on a routine that takes waiting cards needs Apply, since its run counts as a
+  vault card's first Start. Otherwise a chat adds a routine, and tests and turns it on by itself,
   only for a profile with no MCP servers and no pinned permission mode that skips
   asking (**Accept edits** or **Auto**; **Default**, **Manual** and **Plan** are allowed, and a
   profile with no pin runs in the **Claude Code permissions** setting, as a new chat does, which
@@ -1240,7 +1241,8 @@ code card by itself, in a project whose **Bots work on their own** switch is on,
 project tag) in a vault whose Bots work on their own (the default; `bots.manual_vaults` lists the
 vaults opted out, the window has no switch for it, and a chat's change to it waits for Apply). A
 vault card also needs your first **Start**, including one a chat or a Bot wrote. VIKI Agent
-remembers that approval for the card's path in the vault on this computer. Ops, Checker and fixes
+remembers that approval for the card's path in the vault on this computer. A run from a routine
+you turned on, or from Decision, takes a card you never started and gives the same approval. Ops, Checker and fixes
 need it too, unless the card already has a bound project copy. The window
 sends the same Start the Start button sends, with `auto: true`, so it is a third automatic start path beside
 Decision's routine and the Checker launcher. Like Start, it takes the window token only: no

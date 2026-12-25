@@ -698,22 +698,16 @@ class Scheduler:
                 elif now - instant > ON_TIME:
                     skip = "missed"
                 elif isinstance(answer, _Cards):
-                    cards = tasks.approved_cards(
+                    # The owner turned this routine on, which covers cards never started.
+                    keys = [card_key(answer.workspace_id, ref) for ref in answer.refs]
+                    taken, skip = tasks.card_room(
                         connection,
-                        answer.workspace_id,
-                        [(ref, card_key(answer.workspace_id, ref)) for ref in answer.refs],
+                        routine_id,
+                        keys,
+                        workspace_id=answer.workspace_id,
+                        places=answer.places,
                     )
-                    if not cards:
-                        skip = "no_card"
-                    else:
-                        taken, skip = tasks.card_room(
-                            connection,
-                            routine_id,
-                            [key for _, key in cards],
-                            workspace_id=answer.workspace_id,
-                            places=answer.places,
-                        )
-                        runs = [(cards[index][1], cards[index][0]) for index in taken]
+                    runs = [(keys[index], answer.refs[index]) for index in taken]
                 else:
                     skip = tasks.occupancy(connection, routine_id) or answer
                 attempts: tuple[Attempt, ...] = ()

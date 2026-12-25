@@ -811,8 +811,7 @@ class SeatFacts:
     routine may have open, the per-Bot setting `bots.max_tasks`, and `current` per routine id
     its runs still open or finished at or after its newest run started, and the newest's whole
     batch (a batch's runs share their start), in `TaskStore.newest`'s order, so `current[r][0]`
-    is `newest[r]`. Only `approved_refs` may use a place for an automatic start. The host
-    reads these from the given todo refs in this vault and checks them again at claim time."""
+    is `newest[r]`."""
 
     routines: tuple[SeatRoutine, ...]
     runs: tuple[SeatRun, ...]
@@ -823,7 +822,6 @@ class SeatFacts:
     complete: bool
     places: int = 1
     current: Mapping[str, tuple[SeatRun, ...]] = field(default_factory=dict, kw_only=True)
-    approved_refs: frozenset[str] = field(default_factory=frozenset, kw_only=True)
 
 
 @dataclass(frozen=True)
@@ -849,9 +847,7 @@ class SeatHost(Protocol):
     none, or a Kanban it could not read, it claims one run bound to no card. `stop` answers
     whether a run was interrupted and `stop_all` how many."""
 
-    def facts(
-        self, workspace_id: str, since: datetime | None, day: str, todo_refs: tuple[str, ...] = ()
-    ) -> SeatFacts: ...
+    def facts(self, workspace_id: str, since: datetime | None, day: str) -> SeatFacts: ...
 
     def team(self, day: str, since: datetime | None) -> SeatTeam: ...
 

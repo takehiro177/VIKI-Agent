@@ -92,19 +92,12 @@ class SeatHost:
     def __init__(self, runner: TaskRunner, scheduler: Scheduler, manager: SessionManager) -> None:
         self.runner, self.scheduler, self.manager = runner, scheduler, manager
 
-    def facts(
-        self, workspace_id: str, since: datetime | None, day: str, todo_refs: tuple[str, ...] = ()
-    ) -> SeatFacts:
+    def facts(self, workspace_id: str, since: datetime | None, day: str) -> SeatFacts:
         tasks = self.runner.store
         bounds = _bounds(day)
         require_private_store(tasks.store)
         with tasks.store._connection() as connection:
             routines, complete = _vault_routines(connection, workspace_id)
-            # Look up approvals only for the cards in the current Kanban snapshot.
-            candidates = [
-                (ref, card_key(workspace_id, ref)) for ref in todo_refs if card_nameable(ref)
-            ]
-            approved = tasks.approved_cards(connection, workspace_id, candidates)
             runs, windowed = _windows(connection, since)
             newest: dict[str, SeatRun] = {}
             current: dict[str, tuple[SeatRun, ...]] = {}
@@ -152,7 +145,6 @@ class SeatHost:
             complete=complete and windowed,
             places=self.runner.routines.max_tasks(),
             current=current,
-            approved_refs=frozenset(ref for ref, _ in approved),
         )
 
     def team(self, day: str, since: datetime | None) -> SeatTeam:

@@ -1341,7 +1341,7 @@ Scheduled runs require an ordinary or protected vault and a permission mode that
 Claude Code's `auto` mode; resolve the displayed blockers.
 
 A chat you opened in the window can add, test and turn on a routine for a Bot in that Bot's own
-vault. It shows in the Apply list with **Pause** and **Remove** (which can't be undone)
+vault. Turning on a routine set to **Only when a card is waiting** needs your **Apply**. It shows in the Apply list with **Pause** and **Remove** (which can't be undone)
 ([Ask a chat to change settings](using-the-app.md#ask-a-chat-to-change-settings)).
 
 If Bot details cannot be refreshed, your routine draft stays editable. Saving and routine
@@ -1645,7 +1645,7 @@ itself. While a VIKI Agent window is open on the vault, a To do code card with e
 `project/<slug>` tag of that project, starts within about a minute. At most 2 such
 cards run at once; **Start** clicks of your own don't count toward the 2. Only a card that has never
 started does this, apart from the retry and the hand to Ops described above. A stopped or failed card tries once more by itself about a minute later, unless you stopped it yourself, then goes to Ops when a Bot holds the Ops seat. A card you stopped, one Ops couldn't unstick, or any once Ops has had 6 cards that day, waits for your **Start**, except that a card another seat hands on, or whose waits are met, can start by itself again once per hand-off, up to 8 task runs. A Bot-thread turn that names
-the card is not a start, so a card one Bot hands to another in a Bot thread still starts by itself. A vault card needs your first **Start**, even if a chat or a Bot wrote it; a handoff or a mention in a Bot thread cannot give that approval. Later runs on it can start by themselves unless the vault is listed in `bots.manual_vaults` (an earlier opt-out; the window has no switch for it).
+the card is not a start, so a card one Bot hands to another in a Bot thread still starts by itself. A vault card needs your first **Start**, even if a chat or a Bot wrote it; a handoff or a mention in a Bot thread cannot give that approval. A run from a routine you turned on, or from Decision, counts as that Start. Later runs on it can start by themselves unless the vault is listed in `bots.manual_vaults` (an earlier opt-out; the window has no switch for it).
 Their task, check and fix chats run in auto mode. Code and vault cards share the limit
 of 2.
 

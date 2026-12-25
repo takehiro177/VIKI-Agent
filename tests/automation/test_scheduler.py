@@ -16,7 +16,6 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from tests.automation.card_approvals import approve_cards
 from tests.automation.test_brief import service as vault_service
 from tests.automation.test_routines import WORKSPACE_ID, _daily_schedule, _document_raw, _ident
 from viki_agent.app.settings import SettingsService
@@ -42,6 +41,7 @@ from viki_agent.automation.scheduler import (
     slots,
 )
 from viki_agent.automation.tasks import MAX_ACTIVE, MAX_OCCURRENCES, Attempt, Outcome, TaskStore
+from viki_agent.code.card_line import card_auto_approved
 from viki_agent.profiles.service import ProfileService
 from viki_agent.state import AppState, Prefs
 from viki_agent.storage import SessionStore, StateError
@@ -2290,31 +2290,26 @@ class FakeKanban:
 CARDS = ("kanban/a.md", "kanban/b.md", "kanban/c.md")
 
 
-@pytest.mark.parametrize("approved", [False, True])
-async def test_a_slot_ignores_new_cards_until_the_owner_starts_them(
-    store: SessionStore, approved: bool
+async def test_a_routine_the_owner_turned_on_takes_new_cards_and_counts_as_their_start(
+    store: SessionStore,
 ) -> None:
-    kanban = FakeKanban(CARDS)
+    """No card here was ever started. The run is its first start, so the card's own check, fix
+    and handoffs need no further one; a card the slot left waiting still does."""
+    settings = _settings(store)
+    _max_tasks(settings, 2)
     clock = FakeClock(NINE - timedelta(hours=1))
-    scheduler, runner = _scheduler(store, clock, waiting_cards=kanban)
-    routine_id = _create_gated(scheduler, ["09:00"])
-    _enable(scheduler, routine_id)
-    with store._connection(write=True) as connection:
-        # A row for a different vault cannot approve this vault's first card.
-        connection.execute(
-            "INSERT INTO card_approvals VALUES (?,?,?)",
-            (_ident(), card_key(WORKSPACE_ID, CARDS[0]), stamp(NINE)),
-        )
-        if approved:
-            connection.execute(
-                "INSERT INTO card_approvals VALUES (?,?,?)",
-                (WORKSPACE_ID, card_key(WORKSPACE_ID, CARDS[1]), stamp(NINE)),
-            )
+    scheduler, runner = _scheduler(store, clock, waiting_cards=FakeKanban(CARDS), settings=settings)
+    _enable(scheduler, _create_gated(scheduler, ["09:00"]))
     _move(clock, NINE + timedelta(seconds=1))
     await _pass(scheduler)
-    assert [attempt.card for attempt in runner.started] == ([CARDS[1]] if approved else [])
-    if not approved:
-        assert _occurrences(store, routine_id) == [(stamp(NINE), "skipped", "no_card", 1)]
+    assert [attempt.card for attempt in runner.started] == list(CARDS[:2])
+    with store._connection() as connection:
+        approved = {
+            ref
+            for ref in CARDS
+            if card_auto_approved(connection, WORKSPACE_ID, card_key(WORKSPACE_ID, ref))
+        }
+    assert approved == set(CARDS[:2])
 
 
 async def test_a_due_slot_without_a_card_is_skipped_no_card_and_starts_nothing(
@@ -2337,7 +2332,6 @@ async def test_a_due_slot_without_a_card_is_skipped_no_card_and_starts_nothing(
 async def test_a_waiting_or_undecided_kanban_claims_the_slot(
     store: SessionStore, answer: tuple[str, ...] | None
 ) -> None:
-    approve_cards(store, WORKSPACE_ID, CARDS)
     kanban = FakeKanban(answer)
     clock = FakeClock(NINE - timedelta(hours=1))
     scheduler, runner = _scheduler(store, clock, waiting_cards=kanban)
@@ -2377,7 +2371,6 @@ async def test_an_ungated_routine_and_missed_or_paused_slots_read_no_kanban(
 
 
 async def test_overlap_and_busy_outrank_no_card(store: SessionStore) -> None:
-    approve_cards(store, WORKSPACE_ID, CARDS)
     kanban = FakeKanban(CARDS[:1])
     clock = FakeClock(NINE - timedelta(hours=1))
     scheduler, runner = _scheduler(store, clock, waiting_cards=kanban)
@@ -2422,7 +2415,6 @@ def _hashes(store: SessionStore, routine_id: str) -> list[str | None]:
 async def test_a_card_slot_starts_one_run_per_waiting_card(store: SessionStore) -> None:
     """Five places (the default) and three waiting cards: three runs claimed in the slot's one
     transaction, a millisecond apart, each bound to its card by key, and all started."""
-    approve_cards(store, WORKSPACE_ID, CARDS)
     kanban = FakeKanban(CARDS)
     clock = FakeClock(NINE - timedelta(hours=1))
     scheduler, runner = _scheduler(store, clock, settings=_settings(store), waiting_cards=kanban)
@@ -2453,7 +2445,6 @@ async def test_a_card_slot_binds_only_the_nameable_ref_among_waiting_cards(
 ) -> None:
     # The unnameable ref sorts first, so a places cap of 1 (the default without settings) would
     # take it alone if the filter did not first drop it.
-    approve_cards(store, WORKSPACE_ID, CARDS)
     kanban = FakeKanban((UNNAMEABLE, CARDS[0]))
     clock = FakeClock(NINE - timedelta(hours=1))
     scheduler, runner = _scheduler(store, clock, waiting_cards=kanban)
@@ -2486,7 +2477,6 @@ async def test_a_slot_with_only_an_unnameable_card_runs_one_unbound_run(
 async def test_a_card_slot_claims_no_more_runs_than_the_bots_max_tasks(
     store: SessionStore,
 ) -> None:
-    approve_cards(store, WORKSPACE_ID, CARDS)
     settings = _settings(store)
     _max_tasks(settings, 2)
     clock = FakeClock(NINE - timedelta(hours=1))
@@ -2505,7 +2495,6 @@ async def test_a_card_slot_claims_no_more_runs_than_the_bots_max_tasks(
 async def test_a_card_an_open_run_holds_is_skipped_and_held_cards_alone_are_overlap(
     store: SessionStore,
 ) -> None:
-    approve_cards(store, WORKSPACE_ID, CARDS)
     kanban = FakeKanban(CARDS[:1])
     clock = FakeClock(NINE - timedelta(hours=1))
     scheduler, runner = _scheduler(store, clock, settings=_settings(store), waiting_cards=kanban)
@@ -2535,7 +2524,6 @@ async def test_a_card_an_open_run_holds_is_skipped_and_held_cards_alone_are_over
 async def test_an_unread_kanban_runs_one_unbound_run_and_then_overlaps_while_it_is_open(
     store: SessionStore, later: tuple[str, ...] | None
 ) -> None:
-    approve_cards(store, WORKSPACE_ID, CARDS)
     kanban = FakeKanban(None)
     clock = FakeClock(NINE - timedelta(hours=1))
     scheduler, runner = _scheduler(store, clock, settings=_settings(store), waiting_cards=kanban)
@@ -2557,7 +2545,6 @@ async def test_an_unread_kanban_runs_one_unbound_run_and_then_overlaps_while_it_
 async def test_a_card_slot_is_busy_while_the_apps_runs_fill_every_slot(
     store: SessionStore,
 ) -> None:
-    approve_cards(store, WORKSPACE_ID, CARDS)
     clock = FakeClock(NINE - timedelta(hours=1))
     scheduler, runner = _scheduler(
         store, clock, settings=_settings(store), waiting_cards=FakeKanban(CARDS)

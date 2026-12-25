@@ -16,7 +16,6 @@ from typing import Any, Literal, NoReturn, cast
 
 import pytest
 
-from tests.automation.card_approvals import approve_cards
 from tests.automation.test_routines import PROFILE_ID, WORKSPACE_ID, _document_raw
 from tests.automation.test_tasks import (
     HANG_GUARD_S,
@@ -285,7 +284,6 @@ def _batch(rig: Rig) -> tuple[str, list[str]]:
         _at(-60),
         routine,
     )
-    approve_cards(rig.tasks.store, WORKSPACE_ID, BATCH_REFS)
     attempts = rig.tasks.claim_decision(
         routine,
         1,
@@ -308,48 +306,6 @@ def _batch(rig: Rig) -> tuple[str, list[str]]:
 
 def _seat_card(ref: str, status: str, minute: int) -> kanban.Card:
     return kanban.Card(ref, "x", status, ("owner/research",), NOW + timedelta(minutes=minute))
-
-
-@pytest.mark.parametrize(
-    ("later_seat", "places", "daily"), [(False, 1, 3), (False, 2, 1), (True, 2, 1)]
-)
-def test_only_approved_cards_use_the_available_places(
-    rig: Rig, later_seat: bool, places: int, daily: int
-) -> None:
-    first = rig.routine(run_only_if=SEAT)
-    eligible = rig.routine(run_only_if={**SEAT, "seat": "writing"}) if later_seat else first
-    rig.update("UPDATE routines SET state='enabled',tested_revision=1,enabled_since=?", _at(-60))
-    older, approved = BATCH_REFS[:2]
-    approve_cards(rig.tasks.store, WORKSPACE_ID, (approved,))
-    approve_cards(rig.tasks.store, OTHER_VAULT, (older,))
-    newer = _seat_card(approved, "todo", -10)
-    if later_seat:
-        newer = replace(newer, tags=("owner/writing",))
-    listing = kanban.KanbanRead((_seat_card(older, "todo", -15), newer), (), True)
-    facts = rig.host.facts(WORKSPACE_ID, seats.cards_since(listing), DAY, (older, approved))
-    assert facts.approved_refs == {approved}
-    settings = replace(TEAM_HANDOFFS, limit_team=daily)
-    plan = seats.plan(
-        listing,
-        replace(facts, places=places),
-        (),
-        settings,
-        policy="ordinary",
-        hold=None,
-        quiet=False,
-    )
-    assert [(start.routine_id, start.refs) for start in plan.starts] == [(eligible, (approved,))]
-    assert plan.holds == ()
-    ask = seats.plan(
-        listing,
-        facts,
-        (),
-        replace(settings, grant_team="ask"),
-        policy="ordinary",
-        hold=None,
-        quiet=False,
-    )
-    assert first in {offer.routine_id for offer in ask.offers}
 
 
 def test_facts_hold_a_whole_batch_and_the_plan_reads_every_run_of_it(rig: Rig) -> None:
@@ -497,8 +453,7 @@ def test_facts_keep_the_owners_new_card_past_thousands_of_windows(rig: Rig) -> N
         "kanban/deploy.md", "deploy", "todo", ("owner/research",), NOW + timedelta(minutes=5)
     )
     read = kanban.KanbanRead((stale, fresh), (), True)
-    approve_cards(rig.tasks.store, WORKSPACE_ID, (fresh.ref,))
-    facts = rig.host.facts(WORKSPACE_ID, seats.cards_since(read), DAY, (stale.ref, fresh.ref))
+    facts = rig.host.facts(WORKSPACE_ID, seats.cards_since(read), DAY)
     assert facts.complete and len(facts.runs) == MAX_WINDOWS + 1
     assert facts.runs[-1].finished == start + timedelta(minutes=1)  # the one left out
     assert not seats.owners(stale, facts) and seats.owners(fresh, facts)

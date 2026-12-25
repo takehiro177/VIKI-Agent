@@ -19,7 +19,6 @@ import pytest
 from anyio import CapacityLimiter
 from anyio.to_thread import current_default_thread_limiter
 
-from tests.automation.card_approvals import approve_cards
 from tests.automation.test_routines import WORKSPACE_ID, _document_raw
 from tests.automation.test_scheduler import (
     NINE,
@@ -958,7 +957,6 @@ def _live_check(store: SessionStore, workspace: str, ref: str) -> str:
 async def test_a_scheduled_slot_skips_an_approved_card_held_by_a_check(tasks: TaskStore) -> None:
     ref = "kanban/card.md"
     store = tasks.store
-    approve_cards(store, WORKSPACE_ID, (ref,))
     _live_check(store, WORKSPACE_ID, ref)
     clock = FakeClock(NINE - timedelta(hours=1))
     scheduler, runner = _scheduler(store, clock, waiting_cards=FakeKanban((ref,)))
@@ -976,7 +974,6 @@ def test_a_routine_skips_a_card_held_by_a_live_check(
 ) -> None:
     routine_id = _ready(tasks, service)
     held, free = "kanban/card.md", "kanban/next.md"
-    approve_cards(tasks.store, WORKSPACE_ID, (held, free))
 
     def claim(*refs: str) -> tuple[Attempt, ...]:
         return tasks.claim_decision(
@@ -1015,7 +1012,6 @@ async def test_an_open_routine_reserves_its_card_before_the_first_turn(
 ) -> None:
     ref = "kanban/card.md"
     key = card_key(WORKSPACE_ID, ref)
-    approve_cards(tasks.store, WORKSPACE_ID, (ref,))
     earlier = _live_check(tasks.store, WORKSPACE_ID, ref)
     with tasks.store._connection(write=True) as connection:
         assert card_runs.set_live(connection, earlier, False, T0)

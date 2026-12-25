@@ -232,24 +232,6 @@ class TaskStore:
             return "run_active"
         return "busy" if total >= slots else None
 
-    @staticmethod
-    def approved_cards(
-        connection: sqlite3.Connection,
-        workspace_id: str,
-        cards: Sequence[tuple[str, str]],
-    ) -> list[tuple[str, str]]:
-        """Only cards with the owner's Start, in waiting order, checked inside the claim."""
-        return [
-            (ref, key)
-            for ref, key in cards
-            if key == card_key(workspace_id, ref)
-            and connection.execute(
-                "SELECT 1 FROM card_approvals WHERE workspace_id=? AND card_key=?",
-                (workspace_id, key),
-            ).fetchone()
-            is not None
-        ]
-
     def card_room(
         self,
         connection: sqlite3.Connection,
@@ -377,6 +359,15 @@ class TaskStore:
                 now,
             ),
         )
+        if card is not None:
+            # The owner turned on a routine that takes waiting cards, or started this one. The
+            # card has had its first start, so its check, fix and handoffs can follow by themselves.
+            workspace_id = frozen_revision(connection, routine_id, revision)["workspace_id"]
+            connection.execute(
+                "INSERT INTO card_approvals (workspace_id,card_key,approved_at) "
+                "VALUES (?,?,?) ON CONFLICT(workspace_id,card_key) DO NOTHING",
+                (workspace_id, card_key(workspace_id, card), now),
+            )
         return attempt
 
     def insert_skip(
@@ -548,10 +539,6 @@ class TaskStore:
             runs: Sequence[tuple[str | None, str | None]] = ((None, None),)
             if cards:
                 workspace_id = frozen_revision(connection, routine_id, revision)["workspace_id"]
-                if request_hash is not None:
-                    cards = self.approved_cards(connection, workspace_id, cards)
-                    if not cards:
-                        raise RoutineError("not_ready")
                 taken, busy = self.card_room(
                     connection,
                     routine_id,

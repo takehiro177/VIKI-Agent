@@ -314,10 +314,6 @@ def plan(
             continue
         owned = [card for card in todo if owners(card, facts)]
         counted = todo if settings.team_handoffs else owned
-        if settings.grant_team == "allowed":
-            # A card awaiting its first Start cannot supply progress, use the last place
-            # or block an approved card on this or a later seat. Ask still offers Start.
-            counted = [card for card in counted if card.ref in facts.approved_refs]
         start = bool(counted) and progress(current, cards, counted)
         if any(run.reason == "stopped" for run in current) and settings.grant_team == "allowed":
             # The user's Stop holds VIKI's own start: what those runs moved is not progress, a

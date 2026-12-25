@@ -1,7 +1,7 @@
 """Authenticated local HTTP APIs and the generation-scoped v2 session socket.
 
 Host and Origin are admitted before a socket is accepted. Its first frame must carry the
-launch token and protocol version within two seconds. Tokens, prompts and frame bodies
+launch token and protocol version within five seconds. Tokens, prompts and frame bodies
 never reach logs. JSON uses ASCII escaping, including unpaired Unicode surrogates.
 
 One bounded writer preserves each connection's emission order. Recovery captures replay or a
