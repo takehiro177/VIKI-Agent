@@ -1,7 +1,7 @@
 """One paging rule for reading a large text file in 1 MiB windows.
 
 `page` cuts a window that ends at `before` (or at the end of the file), keeps whole UTF-8
-characters at both edges and reads at most `PAGE_BYTES + 1` bytes. Request the preceding page
+characters at both edges and reads at most four bytes past the window. Request the preceding page
 with `before=start`. Keep its exact end offset to return across a UTF-8 boundary.
 `sniff` checks the first bytes for binary, UTF-16 and UTF-32 files. Both readers use `parse_before`
 and `page_json` for the same query and response format.
@@ -39,18 +39,21 @@ def _continuation(byte: int) -> bool:
 
 def page(read: Callable[[int, int], bytes], size: int, before: int | None) -> TextPage:
     """The window of a `size`-byte file that ends at `before`. `read(offset, n)` returns at
-    most n bytes from offset; it is called once, for at most `PAGE_BYTES + 1` bytes.
+    most n bytes from offset; it is called once, for at most `PAGE_BYTES + 4` bytes.
 
     Keep both edges on character boundaries for valid UTF-8. A run of more than three
-    continuation bytes is malformed. Leave that edge in place so paging still progresses.
+    continuation bytes is malformed (or another encoding, such as Shift_JIS). Leave that edge in
+    place, at the start and at the end alike: the older page must end where this one starts.
     """
     e0 = size if before is None else max(0, min(before, size))
     s0 = max(0, e0 - PAGE_BYTES)
-    # One byte past e0, when the file has it, tells whether e0 splits a character.
-    want = min(e0 + 1, size) - s0
+    # The bytes past e0, when the file has them, tell whether e0 splits a character.
+    want = min(e0 + _MAX_SEQUENCE_TAIL + 1, size) - s0
     data = read(s0, want)[:want]
     end = min(e0, s0 + len(data))  # a file that shrank since its stat ends at the bytes read
-    if end < s0 + len(data) and _continuation(data[end - s0]):
+    past = data[end - s0 :]
+    malformed = len(past) > _MAX_SEQUENCE_TAIL and all(map(_continuation, past))
+    if past and _continuation(past[0]) and not malformed:
         for back in range(1, _MAX_SEQUENCE_TAIL + 1):
             if end - back < s0:
                 break

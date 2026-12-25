@@ -262,7 +262,7 @@ test("a changed stamp on Older restarts from the newest page, even for the same 
   expect(screen.getByText("New tail.")).toBeTruthy();
   expect(screen.queryByText("Wrong offset.")).toBeNull();
   expect(notePage).toHaveBeenLastCalledWith(W, ref, undefined, expect.any(AbortSignal));
-  expect((screen.getByRole("button", { name: "Newer" }) as HTMLButtonElement).disabled).toBe(true);
+  expect(screen.getByRole("button", { name: "Newer" }).getAttribute("aria-disabled")).toBe("true");
 });
 
 test("switching workspaces cancels a pending page even when the note ref stays the same", async () => {

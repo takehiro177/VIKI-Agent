@@ -42,6 +42,17 @@ def test_pages_of_a_3_mib_file_tile_exactly() -> None:
         assert page(reader(data), size, p.end + PAGE_BYTES).start == p.end
 
 
+@pytest.mark.parametrize("encoding", ["utf-8", "shift_jis", "euc_jp", "gb18030"])
+def test_older_pages_meet_in_any_encoding(encoding: str) -> None:
+    line = "2026-12-25 \u51e6\u7406\u3092\u958b\u59cb\u3057\u307e\u3057\u305f\u3002\u7d42\u4e86\n"
+    data = line.encode(encoding) * (2 * PAGE_BYTES // len(line.encode(encoding)) + 10)
+    for shift in range(64):
+        pages = walk_older(data + b"x" * shift)  # cuts are taken from the end
+        assert len(pages) <= 4
+        for newer, previous in zip(pages, pages[1:], strict=False):
+            assert previous.end == newer.start
+
+
 def test_a_window_edge_inside_a_character_keeps_it_whole_at_both_edges() -> None:
     data = EMOJI.encode() * (PAGE_BYTES // 4 + 10)
     size = len(data)
@@ -54,7 +65,7 @@ def test_a_window_edge_inside_a_character_keeps_it_whole_at_both_edges() -> None
     assert older.text == EMOJI * 10
 
 
-def test_each_call_reads_at_most_one_page_and_one_byte() -> None:
+def test_each_call_reads_at_most_one_page_and_one_character() -> None:
     data = PATTERN * (3 * PAGE_BYTES // len(PATTERN) + 1)
     asked: list[tuple[int, int]] = []
 
@@ -66,7 +77,7 @@ def test_each_call_reads_at_most_one_page_and_one_byte() -> None:
         asked.clear()
         page(recording, len(data), before)
         assert len(asked) == 1
-        assert asked[0][1] <= PAGE_BYTES + 1
+        assert asked[0][1] <= PAGE_BYTES + 4
 
 
 def test_a_utf8_bom_is_dropped_from_the_first_page_text_only() -> None:

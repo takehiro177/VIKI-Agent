@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { TEXT_PAGE_BYTES, type TextPage } from "../../clients/textPage";
 import { readCss } from "../../testing/css";
@@ -25,7 +25,7 @@ test("shows the newest page with its byte range and steps Older then Newer exact
   render(<PagedText load={load} path="large.log" onKeep={onKeep} />);
   await screen.findByText(`Bytes ${2 * TEXT_PAGE_BYTES + 1}–${SIZE} of ${SIZE}`);
   expect(screen.getByText("last")).toBeTruthy();
-  expect((screen.getByText("Newer") as HTMLButtonElement).disabled).toBe(true);
+  expect(screen.getByText("Newer").getAttribute("aria-disabled")).toBe("true");
   expect(screen.queryByText("Quote in chat")).toBeNull();
   expect(load.mock.calls[0]?.[0]).toBeUndefined();
 
@@ -46,8 +46,8 @@ test("Older is disabled on the first page", async () => {
   render(<PagedText load={load} path="large.log" />);
   fireEvent.click(await screen.findByText("Older"));
   await screen.findByText(`Bytes 1–5 of ${size}`);
-  expect((screen.getByText("Older") as HTMLButtonElement).disabled).toBe(true);
-  expect((screen.getByText("Newer") as HTMLButtonElement).disabled).toBe(false);
+  expect(screen.getByText("Older").getAttribute("aria-disabled")).toBe("true");
+  expect(screen.getByText("Newer").getAttribute("aria-disabled")).toBe("false");
 });
 
 test("a 404 says the file is gone and has no Retry", async () => {
@@ -249,4 +249,42 @@ test("a short newest read asks to reload instead of skipping the missing tail", 
   render(<PagedText load={async () => ready(SIZE - 8, SIZE - 4, "part", SIZE)} path="a.txt" />);
   await screen.findByText("Reload");
   expect(screen.queryByText("part")).toBeNull();
+});
+
+test("Older keeps the focus while it loads and on the first page, and a press while off does nothing", async () => {
+  const size = TEXT_PAGE_BYTES + 5;
+  let answer: (page: TextPage) => void = () => undefined;
+  const load = vi.fn((before?: number) =>
+    before === undefined
+      ? Promise.resolve(ready(5, size, "tail"))
+      : new Promise<TextPage>((resolve) => (answer = resolve)),
+  );
+  render(<PagedText load={load} path="large.log" />);
+  const older = await screen.findByText("Older");
+  const status = screen.getByRole("status");
+  older.focus();
+  fireEvent.click(older);
+  expect(status.textContent).toBe("Loading…");
+  expect(document.activeElement).toBe(older);
+  fireEvent.click(older);
+  await act(async () => answer(ready(0, 5, "start", size)));
+  expect(status.textContent).toBe(`Bytes 1–5 of ${size}`);
+  expect(screen.getByText("start")).toBeTruthy();
+  expect(document.activeElement).toBe(older);
+  fireEvent.click(older);
+  expect(load).toHaveBeenCalledTimes(2);
+});
+
+test("Retry hands the focus to the reader's first button that works", async () => {
+  const size = TEXT_PAGE_BYTES + 5;
+  const load = vi
+    .fn<() => Promise<TextPage>>()
+    .mockRejectedValueOnce(new Error("unavailable"))
+    .mockResolvedValueOnce(ready(5, size, "tail"));
+  render(<PagedText load={load} path="large.log" />);
+  const retry = await screen.findByText("Retry");
+  retry.focus();
+  fireEvent.click(retry);
+  const older = await screen.findByText("Older");
+  expect(document.activeElement).toBe(older);
 });
