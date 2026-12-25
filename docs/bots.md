@@ -1297,8 +1297,8 @@ For Codex, see [Codex Bot permissions](security.md#codex-bot-permissions).
 Every Claude Code Bot chat, task thread, Bot-thread turn and routine run starts with a write fence: Claude
 Code asks VIKI Agent, through a `PreToolUse` hook, before its `Write`, `Edit`, `MultiEdit` and
 `NotebookEdit` tools run. The fence refuses a write into `memory/`, `bot-memory/` or the data
-folder's Bot memory area, and, in a marked chat, also into `system/memory/`, any `.claude`
-folder, or a file named `CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md`, `AGENTS.override.md` or
+folder's Bot memory area, and, in a marked chat, also into `system/memory/`, any `.claude`,
+`.agents` or `.codex` folder, or a file named `CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md`, `AGENTS.override.md` or
 `GEMINI.md`. A task thread, check, fix or routine run that VIKI Agent started for a Kanban card is
 refused the same places as a marked chat, from its first write after the run is tied to the card,
 without being marked. On Windows, it also refuses, in every chat, a target whose raw or resolved path
@@ -1322,7 +1322,9 @@ that turns on Git's `ext::` transport (`protocol.ext.allow` or `protocol.allow` 
 but `never`, `GIT_ALLOW_PROTOCOL` naming `ext`), a `gh` command outside a read-only list and a
 shell command naming `memory/`, `bot-memory/`, `system/memory/`, a `.claude` folder or an
 instruction file; an error, a command over 100,000 characters and a check that runs past 20
-seconds refuse. A shell command that names VIKI Agent's data folder
+seconds refuse. In a marked chat it also refuses a shell command naming an `.agents` or `.codex`
+folder in the vault. In any other chat, a card run included, commands can read and change files
+there. A shell command that names VIKI Agent's data folder
 (`%LOCALAPPDATA%\viki-agent` on Windows, `~/Library/Application Support/viki-agent` on macOS,
 `$XDG_DATA_HOME/viki-agent` on Linux) is refused too, and so is a file-tool write in it; the
 fence leaves `session-tmp/` under it open. Bot worktrees live beside it, in `<data>-worktrees`.

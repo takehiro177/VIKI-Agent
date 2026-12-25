@@ -15,7 +15,8 @@ initialize request, so they hold in every permission mode a Bot runs in:
   Claude Code puts it, may be written by Write, Edit or MultiEdit; the id is the one the hook
   input carries, never the path's, and a plan file without the id suffix is refused; a worker
   chat has no such exception), and, in a tainted one, also the vault's learned memory
-  (`system/memory/`), anything under a `.claude` folder and an instruction file (`CLAUDE.md`,
+  (`system/memory/`), anything under a `.claude`, `.agents` or `.codex` folder (from which Claude
+  Code and Codex load settings, rules and skills) and an instruction file (`CLAUDE.md`,
   `CLAUDE.local.md`, `AGENTS.md`, `AGENTS.override.md`, `GEMINI.md`) at any depth.
 - A session with a card run the app started (`card_runs.GUARDED_KINDS`: a task, check, fix or
   routine row, bound at any time) is refused those same tainted places without being marked
@@ -31,9 +32,10 @@ initialize request, so they hold in every permission mode a Bot runs in:
 - The push guard (`GUARD_MATCHER`, every tool) reads the string `command` of any tool that has one
   (Bash, PowerShell, Monitor, an MCP shell) and refuses a command that pushes or changes anything
   on GitHub (`push_guard.push_reason`) or names Bot memory, the owner's memory records, learned
-  memory, a `.claude` folder, an instruction file, the app's data folder outside
-  `session-tmp` or one of Claude Code's homes (`shell_paths.vault_reason`, a relative name read
-  against the hook's `cwd`). A
+  memory, a `.claude` folder, an instruction file, the app's data folder outside `session-tmp`,
+  one of Claude Code's homes or, in a tainted session (or one whose taint can't be read), an
+  `.agents` or `.codex` folder (`shell_paths.vault_reason`, a relative name read against the
+  hook's `cwd`). A card run alone does not close those two to the shell. A
   call with no `command` is not its concern. It checks in a thread, off the event loop. Like the
   others it answers only nothing or a refusal, and a check that fails, or runs past
   `GUARD_DEADLINE_S`, refuses.
@@ -46,11 +48,11 @@ A worker chat (a chat VIKI started in a worktree it made, E3) runs three of thes
   (`MSG_WORKER_WRITE` elsewhere), and never on a `.git` file or folder below the worktree
   (`MSG_WORKER_GIT`), since Git config and hooks run with the environment of whoever runs Git
   there next, VIKI's key included. Taint plays no part: the tree's own instruction files and
-  `.claude` folder are ordinary work there, and a worker has no taint hook;
+  agent folders are ordinary work there, and a worker has no taint hook;
 - the MCP gate with every server off and no own server, so it refuses every MCP call
   (`MSG_WORKER_MCP`);
 - the push guard, as for a Bot: the vault's places, the data folder and Claude Code's homes,
-  read from the command's text, while the worktree's own `.claude` folder and instruction files
+  read from the command's text, while the worktree's own agent folders and instruction files
   stay ordinary work.
 
 A path is compared after resolving links and with letter case folded. On Windows, that
@@ -96,7 +98,7 @@ from claude_agent_sdk.types import HookEvent
 from viki_agent.app.settings import McpOff
 from viki_agent.messaging.bot_taint import MCP_RESOURCE_TOOLS, taint_source
 from viki_agent.messaging.push_guard import MSG_GUARD_FAILED, command_of, push_reason
-from viki_agent.messaging.shell_paths import SESSION_TMP, vault_reason
+from viki_agent.messaging.shell_paths import SESSION_TMP, folder_reason, vault_reason
 
 log = logging.getLogger(__name__)
 
@@ -119,6 +121,10 @@ GUARD_DEADLINE_S = 20.0
 INSTRUCTION_NAMES = frozenset(
     {"claude.md", "claude.local.md", "agents.md", "agents.override.md", "gemini.md"}
 )
+# The folders Codex loads settings, rules and skills from, and Claude Code's beside them. Codex
+# reads its skills through the shell, so the shell rule keeps its folders only in a tainted session.
+CODEX_FOLDERS = frozenset({".agents", ".codex"})
+AGENT_FOLDERS = CODEX_FOLDERS | {".claude"}
 
 MSG_BOT_MEMORY = (
     "VIKI Agent keeps Bot memory itself, so Bots don't write memory files. Say in your reply "
@@ -176,7 +182,7 @@ class FenceRoots:
     """Where a Bot session runs and the folders the fence keeps: its working folder (the vault),
     the vault, and the app's own Bot memory area (`<data>/bot-memory`), whose parent is the app's
     data folder. `claude_homes` are Claude Code's own homes (`claude_code_homes`), kept apart
-    from the vault's places, so a worktree's own `.claude` folder and instruction files stay
+    from the vault's places, so a worktree's own agent folders and instruction files stay
     writable."""
 
     cwd: Path
@@ -387,7 +393,7 @@ def _reason_for(
     parts = Path(resolved).parts
     if (
         _within(resolved, roots.vault / "system" / "memory")
-        or ".claude" in parts
+        or not AGENT_FOLDERS.isdisjoint(parts)
         or (parts and parts[-1] in INSTRUCTION_NAMES)
     ):
         return MSG_TAINTED if tainted else MSG_CARD_RUN
@@ -691,15 +697,36 @@ class WriteFence:
         reason = await self.check_command(command, data.get("cwd"))
         return {} if reason is None else _deny(reason)
 
-    async def check_command(self, command: str, cwd: str | None) -> str | None:
-        def check() -> str | None:
-            return push_reason(command) or vault_reason(command, self.roots, cwd)
+    async def check_command(
+        self, command: str, cwd: str | None, *, judge_cwd: bool = False
+    ) -> str | None:
+        """`judge_cwd` also refuses a working folder that is or lies in a kept place. Codex names
+        one per command; for Claude Code's hooks that stays outside what the guard sees."""
+
+        def marked() -> bool:
+            try:
+                return self.is_tainted()
+            except Exception as error:
+                log.warning("Bot taint was not read: %s", type(error).__name__)
+                return True
+
+        def check(tainted: bool) -> str | None:
+            if judge_cwd:
+                reason = folder_reason(cwd or "", self.roots, tainted=tainted)
+                if reason is not None:
+                    return reason
+            return push_reason(command) or vault_reason(command, self.roots, cwd, tainted=tainted)
 
         try:
             # Off the event loop, under a deadline: a check still running is left to finish in
             # its thread, and the call is refused.
             with fail_after(GUARD_DEADLINE_S):
-                return await run_sync(check, abandon_on_cancel=True)
+                tainted = await run_sync(marked, abandon_on_cancel=True)
+                reason = await run_sync(check, tainted, abandon_on_cancel=True)
+                if reason is None and not tainted and self._seen:
+                    # A mark arrived while the check ran.
+                    reason = await run_sync(check, True, abandon_on_cancel=True)
+                return reason
         except Exception as error:
             log.warning("Bot push guard failed: %s", type(error).__name__)
             return MSG_GUARD_FAILED

@@ -17,6 +17,12 @@ HISTORY = Path("synthetic-turns.jsonl")
 PROJECT_CWD = Path("synthetic-project-cwd.txt")
 # A thread from before item pages: thread/items/list is refused while this file exists.
 NO_ITEM_PAGES = Path("synthetic-no-item-pages")
+# How Codex writes out a command it asks to run: the shell, its options and the script, quoted.
+COMMAND = (
+    r'"C:\\WINDOWS\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" -NoProfile -Command '
+    if sys.platform == "win32"
+    else "/bin/bash -lc "
+) + "'git push origin review-feature'"
 
 
 def send(**frame: object) -> None:
@@ -52,7 +58,9 @@ def open_thread(params: Frame) -> Frame:
     else:
         assert cwd == ROOT / "workspaces" / "vault"
     assert "CODEX_VIKI_VAULT_TOKEN" not in os.environ
-    if "project_doc_max_bytes" in params["config"]:
+    # Only a Bot gets this setting. Codex asks before it runs anything for one, in every mode.
+    bot = "project_doc_max_bytes" in params["config"]
+    if bot:
         assert params["config"]["project_doc_max_bytes"] == 0
         assert params["config"]["features"]["apps"] is False
         assert params["config"]["mcp_servers"] == {}
@@ -63,12 +71,14 @@ def open_thread(params: Frame) -> Frame:
     reviewer = params["approvalsReviewer"]
     sandbox: Frame
     if params["sandbox"] == "danger-full-access":
-        assert params["approvalPolicy"] == "never" and reviewer == "user"
+        assert params["approvalPolicy"] == ("untrusted" if bot else "never")
+        assert reviewer == "user"
         assert "sandbox_workspace_write" not in params["config"]
         sandbox = {"type": "dangerFullAccess"}
     else:
         assert params["sandbox"] == "workspace-write"
-        assert params["approvalPolicy"] == "on-request" and reviewer in ("user", "auto_review")
+        assert params["approvalPolicy"] == ("untrusted" if bot else "on-request")
+        assert reviewer in ("user", "auto_review")
         shared = "Additional trusted folders" in params["developerInstructions"]
         roots = [str(ROOT / "code")] if shared else []
         assert params["config"]["sandbox_workspace_write"] == {
@@ -118,7 +128,7 @@ def turn(request: Frame, params: Frame, launched: Frame) -> None:
                 "threadId": THREAD,
                 "turnId": turn_id,
                 "itemId": "publish",
-                "command": "git push origin review-feature",
+                "command": COMMAND,
                 "cwd": str(ROOT / "code"),
                 "availableDecisions": ["accept", "decline"],
             },
@@ -167,7 +177,7 @@ def turn(request: Frame, params: Frame, launched: Frame) -> None:
         )
         text = "I have the earlier exchange."
     else:
-        if params["approvalPolicy"] == "never":
+        if params["sandboxPolicy"]["type"] == "dangerFullAccess":
             mode = "full_access"
         else:
             mode = "auto_review" if params["approvalsReviewer"] == "auto_review" else "ask"

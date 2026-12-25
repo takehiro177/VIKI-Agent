@@ -14,7 +14,7 @@ from collections.abc import Awaitable, Callable, Sequence
 from contextlib import suppress
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any, Protocol
 
 from viki_agent.conversations.artifacts import (
@@ -85,10 +85,21 @@ _MAX_COMMAND_APPROVALS = 8
 _MAX_COMMAND_CHARS = 8192
 _WORKER_GUARD_DEADLINE_S = 20.0
 _STOP_ON_UNREVIEWED = True
-_WINDOWS_POWERSHELL = r"c:\windows\system32\windowspowershell\v1.0\powershell.exe"
-_POWERSHELL = re.compile(
-    r"""(?ix)(?:"(?:[^"]*[/\\])?powershell\.exe"|(?:[^\s'"]*[/\\])?powershell\.exe)(?:\s+|$)"""
-)
+# What Codex puts between a shell and the script it runs.
+_POWERSHELL_OPTIONS = (["-Command"], ["-NoProfile", "-Command"])
+_POSIX_OPTIONS = (["-lc"], ["-c"])
+_SHELL_OPTIONS = {
+    "powershell": _POWERSHELL_OPTIONS,
+    "pwsh": _POWERSHELL_OPTIONS,
+    "bash": _POSIX_OPTIONS,
+    "zsh": _POSIX_OPTIONS,
+    "sh": _POSIX_OPTIONS,
+    "cmd": (["/c"],),
+}
+# Codex shows this in place of a command it cannot write out.
+_UNWRITABLE = "<command included NUL byte>"
+# The end of a typed line. A line break after a shell's continuation mark joins two lines.
+_TYPED_LINE_END = re.compile(r"(?<![\\`^\r\n])[\r\n]+")
 # Match the composer's isSkillName. Only spaces and tabs can join adjacent skills.
 _SLASH_SKILL = re.compile(r"/([a-zA-Z0-9][a-zA-Z0-9_-]{0,63})(?=\s|$)[ \t]*")
 # Keep one extra character so the preview can mark a cut even in ASCII output.
@@ -109,30 +120,44 @@ _WORKER_GUIDANCE = (
 
 
 class CodexGuard(Protocol):
-    async def check_command(self, command: str, cwd: str) -> str | None: ...
+    async def check_command(
+        self, command: str, cwd: str, *, judge_cwd: bool = False
+    ) -> str | None: ...
     async def check_write(self, paths: Sequence[str], session_id: str | None) -> str | None: ...
     def note(self, source: str) -> None: ...
 
 
+def _shell_options(word: str) -> tuple[list[str], ...] | None:
+    name = re.split(r"[\\/]", word)[-1].casefold().removesuffix(".exe")
+    return _SHELL_OPTIONS.get(name)
+
+
 def _guard_command(command: str) -> str | None:
-    """Codex renders Windows PowerShell's script as one shell-quoted argument."""
-    wrapper = _POWERSHELL.match(command)
-    if wrapper is None:
-        return command
-    if wrapper[0].rstrip().strip('"').casefold() not in ("powershell.exe", _WINDOWS_POWERSHELL):
+    """The script Codex runs, read back from its text of the command: the shell, its options and
+    the script, each quoted for a POSIX shell. Text that starts no known shell is returned as it
+    is. None for a known shell in any other shape, or text Codex could not write out."""
+    if command == _UNWRITABLE:
         return None
-    args = command[wrapper.end() :].split(maxsplit=1)
-    if len(args) != 2 or args[0].casefold() != "-command":
+    words = shlex.shlex(command, posix=True)
+    words.whitespace_split, words.commenters = True, ""
+    try:
+        shell = next(words, "")
+    except ValueError:
+        shell = ""
+    options = _shell_options(shell)
+    if options is None:
+        # Reading drops the backslashes of an unquoted Windows path, so look at the raw word too.
+        raw = next(iter(command.split(maxsplit=1)), "").strip("\"'")
+        return command if _shell_options(raw) is None else None
+    if re.search(r"[\\/]", shell) and not (
+        PurePosixPath(shell).is_absolute() or PureWindowsPath(shell).is_absolute()
+    ):
         return None
-    script = args[1]
-    if script.startswith("'") and script.endswith("'"):
-        try:
-            (script,) = shlex.split(script)
-        except ValueError:
-            return None
-    elif not re.fullmatch(r"""[^\s"']+""", script):
+    try:
+        *given, script = words
+    except ValueError:
         return None
-    return script if script.strip() else None
+    return script if given in options and script.strip() else None
 
 
 async def _guard_result(
@@ -450,6 +475,7 @@ class _Turn:
     refusals: int = 0
     refusal_reasons: dict[str, str] = field(default_factory=dict)
     command_output: dict[str, str] = field(default_factory=dict)
+    typed: dict[str, str] = field(default_factory=dict)  # each program's unfinished input line
     reasoning: dict[str, _Reasoning] = field(default_factory=dict)
     finalized: set[str] = field(default_factory=set)
     usage: Usage = field(default_factory=Usage)
@@ -457,6 +483,7 @@ class _Turn:
     spent: RateLimit | None = None
     stopping: bool = False
     steering: bool = False
+    interruption: asyncio.Task[None] | None = None
     completion: Object | None = None
 
 
@@ -968,6 +995,12 @@ class CodexDriver:
             return
         turn.stopping = True
         self._cancel_commands()
+        # Every stop of a turn waits for its one interrupt, which a cancelled wait leaves running.
+        if turn.interruption is None:
+            turn.interruption = asyncio.create_task(self._interrupt_native(turn))
+        await asyncio.shield(turn.interruption)
+
+    async def _interrupt_native(self, turn: _Turn) -> None:
         try:
             async with asyncio.timeout(CALL_TIMEOUT_S):
                 await turn.registered.wait()
@@ -1029,7 +1062,7 @@ class CodexDriver:
             # The actor has already shown the turn and detaches on the error below.
             turn, self._preparing = self._preparing, None
             self._finish(turn, "cancelled" if turn.stopping else "error")
-        self._emit(Error(code="crashed", message="Codex disconnected.", recoverable=False))
+        self._emit(Error(code="crashed", message="Codex disconnected.", recoverable=True))
 
     def _request(self, request_id: int | str, method: str, params: Object) -> Object | Reply | None:
         if method == _COMMAND_APPROVAL:
@@ -1277,19 +1310,24 @@ class CodexDriver:
         except SendError:
             return None
 
-    async def _command_reason(self, command: str, cwd: str) -> str | None:
+    async def _command_reason(self, command: str, cwd: str, *, typed: bool = False) -> str | None:
         if not command or len(command) > _MAX_COMMAND_CHARS or "\0" in command:
             return MSG_GUARD_FAILED
-        script = _guard_command(command)
+        # Codex quotes the commands it runs, not the text it types into a program.
+        script = command if typed else _guard_command(command)
         if script is None:
-            return MSG_GUARD_FAILED
+            if not self._worker:
+                return MSG_GUARD_FAILED
+            script = command
         if self._worker:
             return await _guard_result(
                 asyncio.to_thread(push_reason, script), MSG_GUARD_FAILED, worker=True
             )
         if self._guard is None:
             return MSG_GUARD_FAILED
-        return await _guard_result(self._guard.check_command(script, cwd), MSG_GUARD_FAILED)
+        return await _guard_result(
+            self._guard.check_command(script, cwd, judge_cwd=True), MSG_GUARD_FAILED
+        )
 
     async def _review_command(
         self, request_id: int | str, approval: _CommandApproval, command: str, cwd: str
@@ -1331,6 +1369,13 @@ class CodexDriver:
                 or not self._approval_active(request_id, approval)
             ):
                 return {"decision": "decline"}
+            if allow and self._checked:
+                # A web read could have marked the session while the card was open.
+                reason = await self._command_reason(command, cwd)
+                if not self._approval_active(request_id, approval):
+                    return {"decision": "decline"}
+                if reason is not None:
+                    return self._refuse(approval, reason)
             event = RequestAnswered
             return self._accept(approval) if allow else {"decision": "decline"}
         except TimeoutError, SendError:
@@ -1339,9 +1384,13 @@ class CodexDriver:
             if self._command_approvals.pop(request_id, None) is approval and approval.displayed:
                 self._emit(event(tool_use_id=approval.card_id))
 
-    def _cancel_command(self, request_id: int | str) -> None:
+    def _cancel_command(self, request_id: int | str, *, decline: bool = False) -> None:
+        """Withdraw a request. With `decline`, Codex still waits for it and is told no."""
         if (approval := self._command_approvals.pop(request_id, None)) is not None:
-            approval.answer.cancel()
+            if not decline:
+                approval.answer.cancel()
+            elif not approval.answer.done():
+                approval.answer.set_result(False)
             if approval.displayed:
                 self._emit(RequestCancelled(tool_use_id=approval.card_id))
 
@@ -1370,9 +1419,18 @@ class CodexDriver:
         # The reader must keep running to receive the interrupt acknowledgment and completion.
         asyncio.create_task(self._interrupt_turn(turn))
 
-    async def _observed_command(self, turn: _Turn, command: str) -> None:
-        if await self._command_reason(command, str(self._cwd)) is not None:
+    async def _observed_command(self, turn: _Turn, command: str, *, typed: bool = False) -> None:
+        if await self._command_reason(command, str(self._cwd), typed=typed) is not None:
             self._stop_unreviewed(turn)
+
+    async def _typed_text(self, turn: _Turn, item_id: str, text: str) -> None:
+        """Judge the text alone, then as part of the line it goes on with."""
+        await self._observed_command(turn, text, typed=True)
+        line = turn.typed.pop(item_id, "") + text
+        if line != text and not turn.stopping:
+            await self._observed_command(turn, line, typed=True)
+        if rest := _TYPED_LINE_END.split(line)[-1]:
+            turn.typed[item_id] = rest
 
     def _notification(self, method: str, data: Object) -> Awaitable[None] | None:
         turn = self._turn
@@ -1431,7 +1489,16 @@ class CodexDriver:
             return
         if method == "item/commandExecution/terminalInteraction":
             if self._checked and not turn.stopping and data.get("stdin") != "":
-                return self._observed_command(turn, _text(data.get("stdin")))
+                item_id = _identifier(data.get("itemId"))
+                return self._typed_text(turn, item_id, _text(data.get("stdin")))
+            return
+        if method == "item/fileChange/patchUpdated":
+            # The captured edit is no longer the one Codex would make.
+            item_id = _identifier(data.get("itemId"))
+            turn.edits.pop(item_id, None)
+            for request_id, approval in tuple(self._command_approvals.items()):
+                if approval.turn is turn and approval.item_id == item_id:
+                    self._cancel_command(request_id, decline=True)
             return
         if method in ("item/started", "item/completed"):
             self._item(turn, _object(data.get("item")), completed=method == "item/completed")
@@ -1455,6 +1522,7 @@ class CodexDriver:
             ):
                 self._stop_unreviewed(turn)
             turn.edits.pop(block_id, None)
+            turn.typed.pop(block_id, None)
             for request_id, approval in tuple(self._command_approvals.items()):
                 if (
                     approval.turn is turn
