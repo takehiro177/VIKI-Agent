@@ -156,6 +156,8 @@ def test_a_link_into_bot_memory_is_followed(roots: FenceRoots) -> None:
         "system/memory/lessons.md",
         ".claude/skills/kanban/SKILL.md",
         "projects/x/.Claude/settings.json",
+        ".agents/skills/kanban/SKILL.md",
+        "projects/x/.Codex/config.toml",
         "CLAUDE.md",
         "deep/folder/agents.md",
         "AGENTS.override.md",
@@ -1472,6 +1474,8 @@ CARD_RUN_PLACES = [
     "system/memory/lessons.md",
     ".claude/skills/kanban/SKILL.md",
     "projects/x/.Claude/settings.json",
+    ".agents/skills/kanban/SKILL.md",
+    "projects/x/.Codex/config.toml",
     "CLAUDE.md",
     "deep/folder/agents.md",
     "AGENTS.override.md",
@@ -1618,7 +1622,7 @@ async def test_check_command_matches_the_hook_for_the_guard_tables(
         call = _input("Bash", {"command": command})
         cast(dict[str, Any], call)["cwd"] = cwd
         output = await fence.guard(call, "t", _CONTEXT)
-        reason = push_reason(command) or vault_reason(command, roots, cwd)
+        reason = push_reason(command) or vault_reason(command, roots, cwd, tainted=False)
         assert await fence.check_command(command, cwd) == reason, (command, cwd)
         assert output == ({} if reason is None else _denied_with(reason)), (command, cwd)
 
@@ -1639,6 +1643,60 @@ async def test_check_command_matches_the_hook_for_the_guard_tables(
             await compare(shell._home_roots(cwd), command, cwd)
     for command in shell.HOME_ALLOWED:
         await compare(shell._home_roots(shell.HOME_TREE), command, shell.HOME_TREE)
+
+
+@pytest.mark.parametrize("state", ["plain", "card", "web", "unreadable"])
+async def test_commands_may_name_codex_folders_until_the_session_is_marked(
+    roots: FenceRoots, state: str
+) -> None:
+    taint = _Taint()
+    fence = _card_run_fence(roots, taint, lambda: state == "card")
+    if state == "web":
+        taint.mark("web")
+    taint.fail = state == "unreadable"
+    refused = MSG_VAULT if state in ("web", "unreadable") else None
+    vault = str(roots.vault)
+    for command in ("cat .agents/skills/x/SKILL.md", f'cat "{vault}/.codex/config.toml"'):
+        call = _input("Bash", {"command": command})
+        cast(dict[str, Any], call)["cwd"] = vault
+        output = await fence.guard(call, "t", _CONTEXT)
+        assert output == ({} if refused is None else _denied_with(refused)), command
+        assert await fence.check_command(command, vault) == refused, command
+    folder = str(roots.vault / ".agents" / "skills")
+    assert await fence.check_command("ls", folder, judge_cwd=True) == refused
+    assert await fence.check_command("ls", vault, judge_cwd=True) is None
+    assert await fence.check_command("cat .claude/x", vault) == MSG_VAULT
+
+
+async def test_check_command_keeps_a_mark_received_while_it_reads(
+    roots: FenceRoots, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    loop = asyncio.get_running_loop()
+    fence = _fence(roots, _Taint())
+
+    def judge(*args: Any, **kwargs: Any) -> str | None:
+        loop.call_soon_threadsafe(fence.note, "web")
+        return vault_reason(*args, **kwargs)
+
+    monkeypatch.setattr(bot_fence, "vault_reason", judge)
+    command = "cat .agents/skills/x/SKILL.md"
+    assert await fence.check_command(command, str(roots.vault)) == MSG_VAULT
+
+
+async def test_only_check_command_can_judge_the_working_folder(roots: FenceRoots) -> None:
+    """Claude Code's hook reads the text alone, a limit docs/security.md states."""
+    fence = _fence(roots, _Taint())
+    call = _input("Bash", {"command": "git status"})
+    folder = str(roots.vault / "memory")
+    cast(dict[str, Any], call)["cwd"] = folder
+    assert await fence.guard(call, "t", _CONTEXT) == {}
+    assert await fence.check_command("git status", folder) is None
+    # The folder is judged first, so its reason is the one given.
+    for command in ("git status", "git push"):
+        assert await fence.check_command(command, folder, judge_cwd=True) == MSG_VAULT
+    vault = str(roots.vault)
+    assert await fence.check_command("git status", vault, judge_cwd=True) is None
+    assert await fence.check_command("git push", vault, judge_cwd=True) == MSG_PUSH
 
 
 @pytest.mark.parametrize(("tainted", "card_run"), [(False, False), (True, False), (False, True)])

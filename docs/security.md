@@ -732,6 +732,9 @@ the card through Claude Code's permissions, as in their other chats.
   and no body options, and similar); and a shell command that names the vault's `memory/`,
   `bot-memory/`, `system/memory/`, any `.claude` folder, an instruction file, the data folder's Bot
   memory area, VIKI Agent's data folder or Claude Code's own homes (see the next two items).
+  Once a Bot's chat has read web or MCP content, or if VIKI Agent cannot tell, the guard also
+  refuses a command that names an `.agents` or `.codex` folder in the vault. Until then, card runs
+  included, commands can read the skills there, and can also change files there.
   The guard can refuse a command but can't grant permission. It refuses commands over 100,000
   characters and any command whose check fails or takes over 20 seconds.
 
@@ -789,7 +792,7 @@ the card through Claude Code's permissions, as in their other chats.
   after links and spellings are resolved. The id is the session's own, never read from the path,
   so another session's plan file, a subfolder and any other name stay refused; a tainted Bot and a
   worker chat get no exception, and `~/.claude.json` has no `plans` folder. A worktree's own
-  `.claude` folder and instruction files are not these folders and stay writable. Like the rest of
+  `.claude`, `.agents` and `.codex` folders and instruction files are not these folders and stay writable. Like the rest of
   the guard, this is a rail: a path built at run time or reached through a link gets past it.
 - **A code card's worktree:** Start on a code card on Kanban makes one worktree, a Bot worktree linked
   to the card. Only a session whose task, check or fix run the window claimed before it started
@@ -1775,15 +1778,31 @@ stays with the chat when you reopen it.
 In the two checked modes, VIKI Agent uses the same command and file checks as for a
 Claude Code Bot. It refuses pushes and GitHub changes it recognises, and protects Bot
 memory, your memory records, VIKI Agent's data and Claude Code's settings. After the
-Bot reads web content, the checks also refuse edits to instruction files, `.claude`
-folders and learned memory. A third refusal in one turn cancels the turn.
+Bot reads web content, the checks also refuse edits to instruction files, `.claude`,
+`.agents` and `.codex` folders and learned memory. In a card run that VIKI Agent started,
+they refuse those edits from the start. A third refusal in one turn cancels the turn.
+
+Commands follow a slightly different rule. A command that names instruction files, a
+`.claude` folder or learned memory in the vault is refused in every chat. A command that
+names an `.agents` or `.codex` folder there is refused only after the Bot reads web
+content, because Codex reads the vault's skills with commands. Until then, a command can
+also change files in those two folders, even in a card run.
+
+Codex sends each command inside a call to a shell, such as PowerShell or Bash. VIKI Agent
+reads the script in that call and checks it. It refuses a shell call written any other
+way. It also refuses a command whose working folder is a place the command could not name.
+If Codex changes an edit after showing it, VIKI Agent declines that edit.
 
 If VIKI Agent cannot set up the checks or Codex reports different approval settings,
 the chat cannot start. If Codex reports an unchecked command running or a file change
 completing in a checked mode, VIKI Agent asks Codex to stop the turn. That cannot undo
-changes already made. The checks read command text. They cannot predict what a script
-will do, see input typed into a running program before it takes effect or review tools
-that run on the provider's side, such as web search.
+changes already made.
+
+The checks read command text. They cannot predict what a script will do or review tools
+that run on the provider's side, such as web search. They see input typed into a running
+program only after it was sent. VIKI Agent then checks each piece and the whole line, and
+stops the turn if it finds something it refuses or a line over 8,192 characters. It does
+not follow keys that edit the line, such as Backspace.
 
 ### Bot memory
 
@@ -1827,8 +1846,8 @@ Claude Code's effective settings.
   (`<data>`, except `<data>/session-tmp/`), and, once the session or its
   Bot thread has used `WebFetch`, `WebSearch`, an MCP tool, or Claude Code's built-in
   `ListMcpResourcesTool` or `ReadMcpResourceTool` (which also read MCP server text, without the
-  `mcp__` prefix), also into `system/memory/`, any `.claude` folder or an instruction file. On
-  Windows, VIKI Agent also refuses, in every session, a target whose raw or resolved path carries
+  `mcp__` prefix), also into `system/memory/`, any `.claude`, `.agents` or `.codex` folder or an
+  instruction file. On Windows, VIKI Agent also refuses, in every session, a target whose raw or resolved path carries
   a spelling NTFS would otherwise rewrite on creation (a stream name such as
   `CLAUDE.local.md::$DATA`, or a trailing dot or space such as `CLAUDE.md.`), or whose raw or
   resolved drive is not a plain drive letter: a vault is always rooted at a plain drive letter, so
@@ -1841,8 +1860,8 @@ Claude Code's effective settings.
   inspect shell commands; the push guard below does.
 - **Card-run fence:** a session with a card run that VIKI Agent started (a task, check, fix or
   routine row of `card_runs`, live or ended, bound at any time: `card_runs.app_card_run`) is
-  refused the places a marked session is refused, `system/memory/`, any `.claude` folder and an
-  instruction file, with its own message (`MSG_CARD_RUN`). Binding alone adds no mark. Taint's message wins
+  refused the places a marked session is refused, `system/memory/`, any `.claude`, `.agents` or
+  `.codex` folder and an instruction file, with its own message (`MSG_CARD_RUN`). Binding alone adds no mark. Taint's message wins
   when both hold, and a Bot's own plan file stays open unless the session is tainted. The write
   fence reads the rows at each write and keeps the answer once it is true, so a run tied to its
   card after its first turn is fenced from its next write; a read that fails refuses the write.
