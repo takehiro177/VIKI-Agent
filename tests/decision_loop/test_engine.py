@@ -202,6 +202,7 @@ from viki_agent.decision_loop.vault_watch import (
     VaultChanges,
     read_changes,
 )
+from viki_agent.decision_loop.words import type_words
 from viki_agent.events import PermissionRequested, RequestAnswered, SessionClosed, TurnDone, Usage
 from viki_agent.state import AppState, Prefs
 
@@ -3518,7 +3519,8 @@ async def test_the_decision_notes_are_read_only_while_their_switch_is_on(rig: Ri
 
 async def test_a_dismissed_decisions_item_stays_away_until_another_comes_up(rig: Rig) -> None:
     """Neither an answered note nor one a read missed brings a dismissed item back; a decision
-    whose wait ends after that does. The model is never asked about any of it."""
+    whose wait ends after that does. The model is never asked about any of it, and a request about
+    another item does not mention it."""
     a = DecisionNote("decisions/a.md", "proposed", None, WALL - timedelta(days=2))
     b = DecisionNote("decisions/b.md", "proposed", None, WALL - timedelta(days=3))
     soon = DecisionNote("decisions/c.md", "proposed", None, WALL - timedelta(hours=23))
@@ -3550,6 +3552,12 @@ async def test_a_dismissed_decisions_item_stays_away_until_another_comes_up(rig:
     await rig.engine.recheck()
     assert listed() == [(a.ref, soon.ref)]
     assert rig.model.requests == []
+
+    rig.model.answers = dict(STRONG)
+    rig.observation = replace(rig.observation, vault=observation(task("Task a")).vault)
+    await rig.engine.recheck()
+    sent = [canonical_json(request.state) for request in rig.model.requests]
+    assert sent and not any(type_words("decision_notes") in state for state in sent)
 
 
 @pytest.mark.parametrize(

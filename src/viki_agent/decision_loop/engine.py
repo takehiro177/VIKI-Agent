@@ -430,6 +430,7 @@ from viki_agent.decision_loop.contracts import (
     PAIRED,
     PROJECT_PLANS,
     RECHECK_S,
+    RULES_ONLY,
     SAVED_CHECKS,
     SECOND_LOOK_WINDOW,
     SECOND_LOOKS,
@@ -1833,7 +1834,8 @@ class DecisionLoopEngine:
         (`DecisionLoopStats.owner_rows`) -- each row's item key resolved to a title through the
         agenda's current item: its body title and its first evidence label's ref, tags None
         (the agenda keeps no tags, so `state.py`'s own rule holds these back wherever a
-        never-send tag rule exists). A DecisionLoopError, from the rows or from resolving one
+        never-send tag rule exists); an item only the rules decide (`contracts.RULES_ONLY`) is left
+        out. A DecisionLoopError, from the rows or from resolving one
         of their keys, leaves `owner_for(obs)` as it is."""
         base = self._owner_for(obs)
         notes = () if obs.changes is None else obs.changes.changed
@@ -1844,7 +1846,7 @@ class DecisionLoopEngine:
 
         def title_of(item_key: str) -> Mention | None:
             found = self._agenda.item(scope, item_key)
-            if found is None:
+            if found is None or found.candidate in RULES_ONLY:
                 return None
             ref = found.body.evidence[0].ref if found.body.evidence else None
             return Mention(found.body.title, ref, None)

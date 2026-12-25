@@ -70,7 +70,7 @@ VAULT_LOOKS = ("vault_recovery", "memory_drift", "decision_notes")
 APP_LOOKS = ("bridge_stopped", "chat_waiting", "send_uncertain", "mcp_context")
 LOOKS = VAULT_LOOKS + APP_LOOKS
 # The types only the rules decide: a decision that waits for the user is not the model's to call
-# unimportant, so no request is ever made about one.
+# unimportant, so no request is made about one and no other request mentions it.
 RULES_ONLY = ("decision_notes",)
 # The Look missions: a Look that may also start a chat. `code_look` offers a second look at a
 # trusted code folder whose uncommitted changes have sat untouched.

@@ -88,7 +88,8 @@ class DecisionNotesReader:
         try:
             self._reader.read(workspace_id, ref)
         except Exception as error:
-            return isinstance(error, VaultError) and error.code == "missing_note"
+            # `unsafe_path`: the whole folder is gone, or a link now stands in its place.
+            return isinstance(error, VaultError) and error.code in ("missing_note", "unsafe_path")
         return False
 
 

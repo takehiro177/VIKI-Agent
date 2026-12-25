@@ -101,7 +101,8 @@ def decision_candidates(
     today or earlier). It stays the same item while decisions come and go, so a note that is edited
     or briefly unread never makes a new one. Once the user closes it (`read.closed`) it returns, as
     a new item, only when a decision has come up since: a wait that ended or a revisit day that
-    began after that.
+    began after that. The agenda forgets a closed item after `CLOSED_KEEP_DAYS`, so one that still
+    waits then returns as well.
 
     `facts`: "workspace_id", "waiting" and "due" (the counts) and "refs", the waiting ones first,
     longest first, then the due ones by date, at most `MAX_DECISIONS_SHOWN`. A ref holds the

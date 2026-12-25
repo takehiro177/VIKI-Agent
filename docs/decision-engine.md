@@ -484,7 +484,7 @@ answer. Nothing is sent until you send it.
 - **How loud it is:** the item stays in the list with no badge or nudge. VIKI's own rules decide
   that, with or without the Decision model.
 - **When it closes:** once no decision needs you. If you close it first, with **Useful** or
-  **Not useful**, it returns when another decision comes up.
+  **Not useful**, it returns when another decision comes up, or after 30 days if one still waits.
 - **Reading decisions:** VIKI reads a note again only after the note changes. It follows at most 512
   notes, the most recently changed first.
 
@@ -711,8 +711,7 @@ These kinds of item follow their own rules for what reaches the Decision model.
 
 - **Kanban cards:** with any tag on **Never send**, or `kanban/` as a folder there, card items stay
   out of every request and VIKI's own rules list them.
-- **Decisions:** VIKI's own rules list this item. No request asks about it or says which decisions
-  wait.
+- **Decisions:** VIKI's own rules list this item, and no request mentions it.
 - **Bot runs:** a Bot's item sends only its kind to the Decision model. The seat, the routine and
   its cards stay on this computer.
 - **Vault, chats and bridges:** the items VIKI notices elsewhere in the app send only their kind to

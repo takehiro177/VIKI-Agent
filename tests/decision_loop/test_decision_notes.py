@@ -240,8 +240,9 @@ def test_a_failed_read_keeps_what_was_known_and_says_partial(
     assert found.failures == ()
 
 
+@pytest.mark.parametrize("gone", ["missing_note", "unsafe_path"], ids=["the note", "the folder"])
 def test_a_note_is_forgotten_once_it_is_known_to_be_gone(
-    vault: Vault, reader: DecisionNotesReader
+    vault: Vault, reader: DecisionNotesReader, gone: str
 ) -> None:
     vault.put(TEA)
     reader.read(WORKSPACE, vault.scan())
@@ -252,7 +253,7 @@ def test_a_note_is_forgotten_once_it_is_known_to_be_gone(
     assert (refs(missed), missed.failures) == ([TEA], PARTIAL)
     vault.broken = {TEA: VaultError("access_denied")}  # nor does another failure say it is gone
     assert refs(reader.read(WORKSPACE, vault.scan(partial=True))) == [TEA]
-    vault.broken = {TEA: VaultError("missing_note")}
+    vault.broken = {TEA: VaultError(gone)}
     assert reader.read(WORKSPACE, vault.scan(partial=True)) == DecisionNotes((), PARTIAL)
 
     vault.broken, vault.modified[TEA], vault.reads[:] = {}, modified, []

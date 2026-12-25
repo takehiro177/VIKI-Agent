@@ -492,6 +492,8 @@ def test_last_closed_is_the_users_newest_close_of_the_type(agenda: DecisionAgend
     close(5, "dismissed", 20, **noted)
     close(6, "acted", 10, **noted)
     assert agenda.last_closed(SCOPE, "decision_notes") == NOW + timedelta(minutes=20)
+    agenda.prune(SCOPE, NOW + timedelta(days=CLOSED_KEEP_DAYS, minutes=21))
+    assert agenda.last_closed(SCOPE, "decision_notes") is None
 
 
 def test_mark_stamps_each_event_once(agenda: DecisionAgenda, store: SessionStore) -> None:
