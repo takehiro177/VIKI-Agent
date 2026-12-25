@@ -459,18 +459,10 @@ test.each([false, true])(
   },
 );
 
-test.each(["menu", "organizer"])("the %s archive control closes an idle chat", async (control) => {
+test("the row menu's Archive closes an idle chat", async () => {
   const { container, viki, socket, metadata } = await openedArchiveApp();
-  if (control === "menu") {
-    await click(container.querySelector(`.sess[data-session-id="${ALPHA}"] .sess-menu`) as Element);
-    await click(screen.getByRole("menuitem", { name: "Archive" }));
-  } else {
-    await click(
-      within(container.querySelector(".session-organizer") as HTMLElement).getByRole("button", {
-        name: "Archive",
-      }),
-    );
-  }
+  await click(container.querySelector(`.sess[data-session-id="${ALPHA}"] .sess-menu`) as Element);
+  await click(screen.getByRole("menuitem", { name: "Archive" }));
 
   expect(socket.sent.filter((frame) => frame.type === "session.close")).toHaveLength(1);
   expect(viki.store.getSnapshot().sessions[ALPHA]).toBeUndefined();

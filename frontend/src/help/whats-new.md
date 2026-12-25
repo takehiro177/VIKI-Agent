@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **What needs you comes first.** The left sidebar lists your live work as **Needs you**, **Finished** and **Working**, the longest first, and each row says how long. Kanban cards, Bot threads, terminals and routines that wait for you are in the same list, and one number counts them all.
+- **More tabs in view.** Chat tabs shrink again. With four or more, **All** at the end of the strip lists every tab and can close the ones with nothing new. **Pin** and **Rename…** are in each tab's menu.
+- **Go to the longest wait.** Press `Ctrl`+`K`, then `Enter`. Before you type, the search lists your live chats in the same order.
 - **Manage from a chat.** Ask a chat to edit, pause or delete a routine, create or delete a Bot, or change a Bot's profile. Deleting and higher-risk changes wait for your Apply.
 - **Chat replies.** Claude Code and Codex keep recent tool calls and open results in view between steps.
 - **Chat activity.** Each step has its own icon and says what it did, and a long run of steps sums up in one sentence.

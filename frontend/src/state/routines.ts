@@ -153,7 +153,7 @@ export type Attention =
   | { kind: "expired" };
 
 /** The app snapshot's sessions: a routine run is waiting when its session holds an open card. */
-type SessionCards = Readonly<Record<string, Pick<SessionView, "cards"> | undefined>>;
+export type SessionCards = Readonly<Record<string, Pick<SessionView, "cards"> | undefined>>;
 
 /** First match wins. A paused or archived routine's last run needs nobody: the user has
  * already put the routine aside, so only a live waiting card still counts. Checks every open

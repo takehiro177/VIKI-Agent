@@ -1,7 +1,8 @@
 /**
- * Tab pins, order, the stored pane layout and the Alt+digit keys as App wires them. The tab
- * strip, the pure layout model and the pin button have their own suites; this one pins what App
- * passes them, which chats it opens for a stored layout, and the one window-level key listener.
+ * Tab pins, order, the list of all tabs, the stored pane layout and the Alt+digit keys as App
+ * wires them. The tab strip, its list and the pure layout model have their own suites; this one
+ * pins what App passes them, which chats it opens for a stored layout, and the one window-level key
+ * listener.
  */
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
@@ -19,6 +20,7 @@ import { groups, moveTab, openTab, type PaneLayout, pinTab, singlePane } from ".
 import { PANES_STORAGE_KEY } from "../../state/usePanes";
 import { createViki } from "../../state/viki";
 import { fakeDurable } from "../../testDurable";
+import type { Attachment } from "../../turnInput";
 
 const IDS = [
   "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
@@ -72,6 +74,7 @@ function listing(ids: readonly string[] = IDS, partial = false): Rest {
 
 interface MountOptions {
   rest?: Rest;
+  durable?: ReturnType<typeof fakeDurable>;
   /** false: every server frame is delivered by the test itself. */
   automatic?: boolean;
   sessionHandoff?: SessionHandoff;
@@ -103,7 +106,7 @@ function mount(options: MountOptions = {}) {
     <App
       viki={viki}
       rest={options.rest ?? listing()}
-      durable={fakeDurable()}
+      durable={options.durable ?? fakeDurable()}
       organization={options.organization ?? organization()}
       {...(options.sessionHandoff ? { sessionHandoff: options.sessionHandoff } : {})}
     />,
@@ -169,7 +172,17 @@ const selectedTab = () =>
   document
     .querySelector('.session-tab-select[aria-selected="true"]')
     ?.id.replace("session-tab-", "");
-const pinButton = (id: string) => screen.getByRole("button", { name: `Pin: ${TITLES[id]}` });
+/** Pins tab `id` from its menu and returns the pin mark it then has. */
+async function pinFromMenu(id: string): Promise<HTMLElement> {
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: `Tab actions: ${TITLES[id]}` }));
+  });
+  await act(async () => {
+    fireEvent.click(screen.getByRole("menuitem", { name: "Pin" }));
+  });
+  return pinMark(id) as HTMLElement;
+}
+const pinMark = (id: string) => screen.queryByRole("button", { name: `Pin: ${TITLES[id]}` });
 const closeButton = (id: string) => screen.queryByRole("button", { name: `Close: ${TITLES[id]}` });
 
 /** Returns false when the key was cancelled (default prevented), as `fireEvent` does. */
@@ -192,22 +205,25 @@ test("pinning a tab moves it first and removes its close button", async () => {
   expect(tabIdsShown()).toEqual([A, B, C]);
   expect(closeButton(C)).not.toBeNull();
 
-  await act(async () => {
-    fireEvent.click(pinButton(C));
-  });
+  const mark = await pinFromMenu(C);
 
   expect(tabIdsShown()).toEqual([C, A, B]);
-  expect(pinButton(C).getAttribute("aria-pressed")).toBe("true");
+  expect(mark.getAttribute("aria-pressed")).toBe("true");
   expect(closeButton(C)).toBeNull();
   expect(closeButton(A)).not.toBeNull();
+
+  // The mark takes the pin off again.
+  await act(async () => {
+    fireEvent.click(mark);
+  });
+  expect(pinMark(C)).toBeNull();
+  expect(closeButton(C)).not.toBeNull();
 });
 
 test("pins and order survive a remount through viki.panes", async () => {
   mount();
   await openTabs();
-  await act(async () => {
-    fireEvent.click(pinButton(B));
-  });
+  await pinFromMenu(B);
   await act(async () => {
     fireEvent.keyDown(document.getElementById(`session-tab-${C}`) as HTMLElement, {
       key: "ArrowLeft",
@@ -223,8 +239,64 @@ test("pins and order survive a remount through viki.panes", async () => {
   await settled();
 
   expect(tabIdsShown()).toEqual([B, C, A]);
-  expect(pinButton(B).getAttribute("aria-pressed")).toBe("true");
+  expect(pinMark(B)?.getAttribute("aria-pressed")).toBe("true");
   expect(selectedTab()).toBe(C);
+});
+
+test("All's close item closes chats' tabs, and keeps the one in front and one with unsent text", async () => {
+  const { socket } = mount({ rest: listing([...IDS, D]) });
+  await openTabs([...IDS, D]);
+  await act(async () => {
+    fireEvent.click(document.getElementById(`session-tab-${B}`) as HTMLElement);
+  });
+  fireEvent.change(screen.getByRole("textbox", { name: "Message" }), {
+    target: { value: "not sent yet" },
+  });
+  await act(async () => {
+    fireEvent.click(document.getElementById(`session-tab-${D}`) as HTMLElement);
+  });
+  socket.sent.length = 0;
+
+  fireEvent.click(screen.getByRole("button", { name: "All 4 tabs" }));
+  const close = await screen.findByRole("menuitem", { name: "Close the 2 with nothing new" });
+  await act(async () => {
+    fireEvent.click(close);
+  });
+
+  expect(tabIdsShown()).toEqual([B, D]);
+  expect(selectedTab()).toBe(D);
+  // The chats themselves stay.
+  expect(socket.sent.filter((frame) => frame.type === "session.close")).toEqual([]);
+});
+
+test("after a reload, All's close item still keeps the tab of a chat with unsent text or a file", async () => {
+  const durable = fakeDurable();
+  mount({ rest: listing([...IDS, D]), durable });
+  await openTabs([...IDS, D]);
+  cleanup();
+  const saved_at = "2026-12-25T09:00:00.000Z";
+  durable.drafts.set(B, { key: B, revision: 1, text: "not sent yet", saved_at });
+  const image: Attachment = {
+    asset_id: "22222222-2222-4222-8222-222222222222",
+    media_type: "image/png",
+    byte_size: 1,
+    width: 1,
+    height: 1,
+    name: "shot.png",
+    modified_at: null,
+    source: "picker",
+  };
+  durable.drafts.set(C, { key: C, revision: 1, text: "", saved_at, attachments: [image] });
+
+  // Only the chat in front has its box loaded now.
+  mount({ rest: listing([...IDS, D]), durable });
+  await settled();
+  fireEvent.click(screen.getByRole("button", { name: "All 4 tabs" }));
+  const close = await screen.findByRole("menuitem", { name: "Close the one with nothing new" });
+  await act(async () => {
+    fireEvent.click(close);
+  });
+  expect(tabIdsShown()).toEqual([B, C, D]);
 });
 
 test("Ctrl+Shift+Arrow on a tab reorders the strip and remembers the order", async () => {
@@ -405,9 +477,7 @@ test("Alt+2 selects the second tab", async () => {
 test("Alt+digit follows the displayed order, pinned tabs first", async () => {
   mount();
   await openTabs();
-  await act(async () => {
-    fireEvent.click(pinButton(C));
-  });
+  await pinFromMenu(C);
   expect(tabIdsShown()).toEqual([C, A, B]);
 
   altDigit(2);
@@ -497,22 +567,23 @@ test("Alt+digit past the last tab does nothing and is not cancelled", async () =
   expect(selectedTab()).toBe(B);
 });
 
-test("Alt+2 works while a tab's pin button has focus", async () => {
+test("Alt+2 works while a tab's pin mark has focus", async () => {
   mount();
   await openTabs();
-  const pin = pinButton(C);
+  const pin = await pinFromMenu(C);
   pin.focus();
 
   altDigit(2, pin);
 
-  expect(selectedTab()).toBe(B);
+  // The pinned tab leads the strip.
+  expect(selectedTab()).toBe(A);
 });
 
-test("Alt+2 works in a wide window while a tab's pin button has focus", async () => {
+test("Alt+2 works in a wide window while a tab's pin mark has focus", async () => {
   stubViewport(1440);
   mount();
   await openTabs();
-  const pin = pinButton(A);
+  const pin = await pinFromMenu(A);
   pin.focus();
 
   altDigit(2, pin);
@@ -542,10 +613,10 @@ test("Escape on a focused close button does not reach App's Escape action", asyn
   }
 });
 
-test("Alt+N opens a new session while a tab's pin button has focus", async () => {
+test("Alt+N opens a new session while a tab's pin mark has focus", async () => {
   const fake = mount();
   await openTabs();
-  const pin = pinButton(C);
+  const pin = await pinFromMenu(C);
   pin.focus();
   fake.socket.sent.length = 0;
 

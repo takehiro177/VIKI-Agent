@@ -196,8 +196,9 @@ test("a change row reads the same in Needs you and Approvals, opens no inspector
   await settled();
 
   // Needs you: both rows, each chipped "Vault change" regardless of its own kind.
-  const linkNeedRow = screen.getByText(LINK_ITEM.title).closest("button");
-  const upkeepNeedRow = screen.getByText(UPKEEP_ITEM.title).closest("button");
+  const needs = within(screen.getByRole("region", { name: /^Needs you/ }));
+  const linkNeedRow = needs.getByText(LINK_ITEM.title).closest("button");
+  const upkeepNeedRow = needs.getByText(UPKEEP_ITEM.title).closest("button");
   if (!linkNeedRow || !upkeepNeedRow) throw new Error("Needs you is missing a change row");
   expect(within(linkNeedRow).getByText(`${LINK_ITEM.ref} · Vault change`)).toBeTruthy();
   expect(within(upkeepNeedRow).getByText(`${UPKEEP_ITEM.ref} · Vault change`)).toBeTruthy();

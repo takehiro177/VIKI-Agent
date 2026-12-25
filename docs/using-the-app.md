@@ -263,47 +263,62 @@ In the chat log:
 - **Tool activity:** amber. Tool errors include a red **Error** label.
 - **Links in replies:** blue and underlined.
 
-### Live now
+### The live list
 
-**Live now** sits at the top of the left list, under **Search sessions** and above the dated list. It
-shows only while it has rows. Its header reads **Live now** and the count of rows that need you or
-failed. A chat can be in it when this window holds it with a Claude Code process in this app: your
-chats, Bots' chats, task threads, Bot-thread turns and routine runs. A chat another program holds is
-left out.
+The top of the left sidebar lists your live work in groups, what needs you first:
 
-A chat is in Live now by the first rule that fits:
+- **Needs you:** everything that waits for you, one row for each thing to go to:
+  - a chat with an open permission, plan or question card
+  - a chat that could not start, whose process stopped with an error, or whose last reply ended in
+    an error you have not seen
+  - a terminal that waits for input or ended with an error
+  - a shared Bot thread that waits for you
+  - a Kanban card that is blocked, ready for your review, stopped or waiting for your first Start
+  - a routine whose last run could not start, or timed out while it waited for you
+  - a change VIKI proposes
+- **Finished:** a chat whose last reply finished since you last opened it in this window, or that is
+  marked unread, and a terminal that ended without an error.
+- **Working:** a chat with a reply or background agents running, and a terminal that works.
+- **Terminals:** a terminal at its prompt.
 
-- **Needs you:** a permission, plan or question card is open.
-- **Working:** a reply is running, or its background agents still run.
-- **Failed:** the chat could not start, its process stopped with an error, or its last reply ended
-  in an error you have not seen.
-- **Done:** the last reply finished since you last opened the chat in this window, or the chat is
-  marked unread.
+A group shows only while it has rows, with their number. While the chat of a Kanban card or a
+routine needs you, that chat is its one row, so it counts once. The chats are the ones this window
+holds with an agent's process in this app: yours, Bots' chats, task threads, Bot-thread turns and
+routine runs. A chat another program holds is left out.
 
-Any other chat is not in Live now. While a chat is in it, the chat is not in the list below. It goes
-back to its place there, with its pin, date group and color label, once it has settled and you have
-seen it. The window keeps when you last opened each chat in memory only, so a reload starts fresh.
+In each group the longest comes first, and every row says how long it has been there. Point at the
+time to see since when. A row keeps its place until its group changes, so a new row never moves the
+ones above it. For a terminal, and for a chat that failed to start, the time counts from when this
+window first saw the state, and a reload starts it again. **Needs you** stays in view while the
+groups under it scroll.
 
-The chat on screen keeps its place. Opened from the list, it stays in the list while it works.
-Opened from Live now, it stays there until you open another chat or leave Chat. It keeps its own
-state while it works or waits for you, and reads as **Ready** once it has settled. Rows that need
-you and failed rows come first, then the rest, by title and never by time.
+While a chat is in the live list, it is not in the dated list below. It goes back to its place
+there, with its pin, date group and color label, once it has settled and you have seen it. The
+window keeps when you last opened each chat in memory only, so a reload starts fresh.
 
-A row shows a state mark, a mark for a Bot's chat or a routine run, the title and, when the window
-knows it, the time the chat entered its state. Under it come the Bot's name, the routine's name or
-the folder label, and one line worked out from what the window already holds, with nothing written
-by the agent for it: the waiting request, why the chat failed to start or stopped, the running tool
-and its target, **Thinking** or **Writing**, how many background agents run, or else the last
-finished reply text (for a failed reply with none, its error). The line is cut at 120 characters. A
-chat's row leads with its agent's logo, or with its saved connection's letter, and a terminal's row with
-its agent's icon; Bot and routine rows keep their own icons.
-A row shows as much of that as fits, and pointing at the line shows all of it. Selecting a row opens
-that chat, from another page too, and closes the drawer in a narrow window. A page with unsaved
-edits that you choose to stay on keeps the chat from opening. The row's actions button has **Stop**
-while a reply runs, and **Close session**.
+The chat on screen keeps its place. Opened from the dated list, it stays there while it works, and
+joins the live list when it needs you. Opened from the live list, it stays in it until you open
+another chat or leave Chat: a finished chat reads as **Ready**, and a failed one stays under
+**Needs you**.
 
-Below 800 px wide, where the list is a drawer, the top bar's button for it shows a dot and how many
-rows wait for you (`frontend/src/state/liveNow.ts` `liveNowOf`).
+A row leads with its state and what it is: a chat's agent logo or its saved connection's letter, a
+terminal's agent icon, or the mark of a Bot, a routine, a Bot thread, a Kanban card or a proposal.
+Under **Needs you**, a second line gives the Bot, the routine or the folder and says what the row
+waits for, such as "Wants to run git push origin main". In the other groups, and in a low window,
+point at the row to read that line: the running tool and its target, **Thinking** or **Writing**,
+how many background agents run, or the last finished reply. VIKI Agent works the line out from what
+the window already holds and cuts it at 120 characters.
+
+Selecting a row opens its chat, terminal, thread or routine, Kanban for a card and **Approvals** for a
+proposal, from another page too. It closes the drawer in a narrow window. A page with unsaved edits
+that you choose to stay on keeps the row from opening. The row's menu (⋯) shows while you point at
+the row. For a chat it holds the same actions as in the dated list, such as **Rename…**, **Pin** and
+**Archive**, with **Stop** while a reply runs and **Close session**. A terminal's has **End
+terminal**.
+
+The number under **Needs you** is the one count of what waits for you. The right sidebar's
+**Needs you** shows the same number, and so does a sidebar's button in the top bar when the window
+is too narrow to dock it (`frontend/src/state/liveNow.ts` `placeLiveNow`).
 
 ### Attachments and turn actions
 
@@ -492,17 +507,19 @@ it and send it yourself.
 
 ### Needs you and Approvals
 
-In a chat, **Needs you** stays at the top of the right sidebar, above its tabs, and shows the number of waiting items.
+In a chat, **Needs you** stays at the top of the right sidebar, above its tabs, and shows the same number of waiting items as [the live list](#the-live-list).
 
 A tool permission from a chat that's off screen can be answered in the list with **Allow once** or **Deny**. The row shows the whole command beside the buttons, on the lines it was written on. A long command scrolls, and a line under it says when part of it is out of view. For half a second after the buttons appear or move, a mouse click on **Allow once** or **Deny** is ignored and the buttons look dimmed; the keyboard still works. An agent run opened from the VIKI panel lists its waiting tool requests the same way, with the same buttons. Other tool permissions, plans and questions open their chat; selecting a plan or question focuses its exact card. New requests are announced once per batch: a single request gets a short description, while several get a count.
 
-When the window is too narrow to dock the right panel, the **VIKI panel** toggle shows a dot when something needs you. Its accessible description and tooltip give the waiting count.
+When the window is too narrow to dock the right panel, the **VIKI panel** toggle shows a dot when something needs you. Its accessible description and tooltip give the same number.
 
 The **Turn on desktop notices** button in **Needs you** enables the same notification setting used for routine notices. VIKI Agent offers desktop notices only while it is in the background. Browser notification permission and quiet hours still apply.
 
 The list shows:
 
 - tool requests, plans and questions from your chats
+- stopped chats, terminals, Kanban cards and routines that need you
+- shared Bot threads that wait for you
 - the note and skill changes VIKI proposes
 
 From that list:
@@ -694,9 +711,9 @@ The left sidebar lists sessions; opening an old session resumes its conversation
 **New session** and **Search sessions** come first, then a row of icons for the app's areas, in
 this order: **Chat**, **Kanban**, **Projects**, **Vault**, **Decision**, **Routines**,
 **Capabilities** and **Messaging**. **Agents** shows only when the team is not in the sidebar.
-Hover an icon to read its name; a number on an icon counts what needs you there.
+Hover an icon to read its name.
 
-Below the icons, and below **Live now** while it shows, comes a **Bots** section: one row for each
+Below the icons and [the live list](#the-live-list) comes a **Bots** section: one row for each
 Bot of the active vault, each unfolding to that Bot's chats (see [Bots](#bots) and
 [Bots in the left sidebar](bots.md#bots-in-the-left-sidebar)). The dated list under it sits under
 a **Chats** heading; select the heading to fold the list. Bots are not in the row of icons; the
@@ -708,11 +725,24 @@ With chats open in tabs, the tabs sit in the conversation header, and the select
 chat's title.
 
 A chat's tab shows a state mark after its title while the chat needs you, is working, has failed,
-or finished since you last opened it: the same mark as in [Live now](#live-now). The tab of a
+or finished since you last opened it: the same mark as in [the live list](#the-live-list). The tab of a
 Bot's chat or task thread shows that Bot's icon before the title; a routine run's tab does not. A
 chat's tab leads with its agent's logo, or with the first letter of its saved model connection's name
 when it runs on one; a Bot's chat leads with the Bot's face and a terminal with its agent's icon.
 Hover a chat's tab, or open its **Home** in the right sidebar, to see the model it runs on.
+
+A tab at rest shows what it is, its title and its state. Its menu (⋯) and its × show while you point
+at the tab, and on the tab in front.
+
+- **Pin** in the menu keeps the tab at the start of the strip, without a ×. Select its pin mark to
+  unpin it.
+- **Rename…** in a chat tab's menu names the chat.
+
+With four or more tabs, **All** and their number at the end of the strip list every tab: those that
+need you, finished and working, the longest first, then those with nothing new. Choose one to go to
+it. **Close the N with nothing new** closes the tabs of chats that have nothing new and nothing
+unsent in their message box; the chats stay. It leaves the tab in front, pinned tabs, drafts, files,
+terminals and threads open.
 
 Show up to four chats side by side:
 
@@ -796,8 +826,12 @@ chat, it returns to the list once VIKI Agent confirms the send.
 
 ### Search and chat tools
 
-Press `Ctrl`+`K` (⌘+`K` on macOS) to search session titles and the text you and Claude Code wrote.
+Press `Ctrl`+`K` (⌘+`K` on macOS) to go to a live chat or to search session titles and the text you
+and Claude Code wrote.
 
+- With nothing typed it lists the chats of [the live list](#the-live-list) in the same order, without
+  the one on screen. `Enter` opens the first, which is the one that has waited for you longest.
+- Typing narrows those chats by title and searches every session.
 - Search excludes tool output and sessions in **Other**.
 - It can report partial results when a scan reaches its limit. Try a narrower query or open the
   transcript.
@@ -1422,7 +1456,7 @@ show a ready worktree from the earlier conversation when its project remains sha
 this chat. **This chat** shows its project and names the worktree, and **Project** marks
 the worktree **here**. In Projects and in **Work**, the worktree's stage follows the chat,
 and **Open chat** opens it. The chat itself still runs in the vault. A Kanban card shows a chip "name · stage"
-for each worktree made for it; the chip opens the worktree's page. In **Live now**, a chat that
+for each worktree made for it; the chip opens the worktree's page. In [the live list](#the-live-list), a chat that
 works in a worktree reads "name · stage" under its title.
 
 #### Review: the pull request
@@ -1963,7 +1997,7 @@ will not find it there.
 ### Terminal tabs
 
 A terminal tab shows the terminal icon, its title and, after the title, a state mark: the same
-marks the rows in **Live now** use. It has no pin, and it splits, moves and reorders like a chat
+marks the rows in [the live list](#the-live-list) use. It has no pin, and it splits, moves and reorders like a chat
 tab. Its pane has no message box.
 
 With a **Shell** or coding agent tab focused, **Work** shows the project checkout you chose in
@@ -1978,7 +2012,7 @@ To give an agent a separate checkout, create a worktree in **Projects** and sele
 
 - **Working:** the program is doing something. The mark is a breathing dot.
 - **Needs input:** the program is waiting on you. The mark is a question mark.
-- **Ready:** the program looks done. The tab has no mark, and its row in **Live now** reads
+- **Ready:** the program looks done. The tab has no mark, and its row in the live list reads
   **Ready**.
 - **Ended:** the shell itself has ended: a check mark, or the failed mark when it ended with an
   error. Starting an agent leaves the shell open once that agent ends, so a tab can read **Ready**
@@ -1988,7 +2022,7 @@ The state comes from the terminal's own output: a status some coding agents repo
 and Gemini CLI's own title, or, lacking either, a guess from output arriving shortly after you
 type. See [Known issues](known-issues.md#terminals) for where that guess can mislead.
 
-Each open terminal also has a row in **Live now** with its state. A terminal waiting for input and
+Each open terminal also has a row in [the live list](#the-live-list) with its state. A terminal waiting for input and
 a terminal that ended with an error both count in its header, as the rows that need you or failed.
 
 When, off screen, a tab's program needs input, finishes, fails or ends, a screen reader hears
@@ -1996,7 +2030,7 @@ When, off screen, a tab's program needs input, finishes, fails or ends, a screen
 mark until you open it. With desktop notices on, the app also sends a notice then.
 
 - **Close the tab:** the × or `Alt`+`W` closes the tab and keeps the terminal running.
-- **End terminal:** in the tab's menu, or the menu of its **Live now** row, stops the terminal.
+- **End terminal:** in the tab's menu, or the menu of its row in the live list, stops the terminal.
 - **A terminal that ended by itself:** its pane reads "{title} ended (exit code N)." with
   **Start again**, which restarts it in the same tab with the same folder, worktree and program,
   and **Close {title}**, for example **Close PowerShell**.
@@ -2049,8 +2083,7 @@ header (**Memory**, **Settings** and a **⋯** menu), then **Usage** and **Lesso
 you**, then the Bot's Kanban cards by state, answered in place (a working card shows its worktree
 and a closed card how it ended), then **Automations**: the Bot's routines with **Run now**, and the latest run with
 **Open latest run chat**. **Context & loadout** opens from the context ring in the message box.
-The Kanban icon in the left sidebar shows how many cards wait for you, and its name reads "Kanban, N
-need you". See [Bots](bots.md#task-threads) for the groups and the header menu.
+A card that waits for you is also a row in [the live list](#the-live-list). See [Bots](bots.md#task-threads) for the groups and the header menu.
 
 Each row says what its Bot is doing, and shows the same status when you point at one. See
 [Bots](bots.md) for profile revisions, context limits, routine controls and removal.

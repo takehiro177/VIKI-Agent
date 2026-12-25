@@ -45,6 +45,7 @@ import { catalog as readAloud } from "./readAloud";
 import { catalog as routines } from "./routines";
 import { catalog as settings } from "./settings";
 import { catalog as shell } from "./shell";
+import { catalog as tabs } from "./tabs";
 import { catalog as terminals } from "./terminals";
 import { catalog as vault } from "./vault";
 import { catalog as workspaces } from "./workspaces";
@@ -92,6 +93,7 @@ export const en = {
   ...workTab.en,
   ...explorer.en,
   ...chatHome.en,
+  ...tabs.en,
 };
 
 /** Every catalog key, merged from every module. */
@@ -139,4 +141,5 @@ export const modules = {
   workTab,
   explorer,
   chatHome,
+  tabs,
 };

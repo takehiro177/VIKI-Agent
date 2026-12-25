@@ -27,6 +27,13 @@
  * - Each hit is a `.hit` button (`data-session-id`): the title (`.hit-title.jp`), a `.chip.dim`
  *   role — "you" for "user", the assistant name for "assistant", none for "title" — the snippet
  *   (`.hit-snippet`), and timeLabel(at, nowMs) (`.hit-at`, mono) when `at` is non-empty.
+ * - Open chats (optional `chats`, already in the order to show): with a blank query they are all
+ *   listed in their own list labelled "Open chats" (`.hit.hit-chat`, `data-session-id`: state
+ *   mark, title, line, how long) under a small heading per group, above terminals and search
+ *   hits; typing filters them at once by title, case-insensitively. A session hit of role
+ *   "title" for a listed chat is left out. While nothing was chosen and a chat is listed, the
+ *   first chat is highlighted and Enter opens it; a chosen chat that leaves the list behaves as a
+ *   chosen terminal does. Without the prop nothing changes.
  * - ArrowDown / ArrowUp move the highlight (`.hit-active`, wrapping at the ends); Enter opens
  *   the highlighted hit, or the first before selection: onOpen(session_id) then
  *   onClose(). Clicking a hit does the same. These three keys are scoped to the input alone
@@ -42,8 +49,8 @@
  * - Open terminals (optional `terminals` and `onOpenTerminal`): a non-blank query is matched
  *   locally and case-insensitively against each terminal's title, program and caption, and the
  *   hits fill their own list labelled "Terminals" (`.hit.hit-terminal`, `data-terminal-id`)
- *   above the session hits. The highlight walks terminals first, then sessions. It follows the
- *   chosen terminal through session replies and list changes. If the terminal disappears,
+ *   above the session hits. The highlight walks chats, then terminals, then sessions. It follows
+ *   the chosen chat or terminal through session replies and list changes. If it disappears,
  *   Enter waits for another selection or query. Otherwise Enter or a
  *   click calls onOpenTerminal(id) then onClose(). A terminal's title can come from the program
  *   it runs, so every terminal string is rendered as a text node only. Without the two props
@@ -52,6 +59,7 @@
  */
 import {
   type ChangeEvent,
+  Fragment,
   type KeyboardEvent,
   type MouseEvent,
   type ReactElement,
@@ -63,10 +71,13 @@ import {
 import { t } from "../../i18n/t";
 import type { SearchHit, SearchResult } from "../../protocol";
 import { observeSearch, SEARCH_FAILED, SEARCHING, searchNote } from "../../state/catalog";
+import type { LiveNowGroup, LiveNowState } from "../../state/liveNow";
 import { timeLabel } from "../../state/rows";
+import { howLong } from "../../state/shortAge";
 import { AgentIcon } from "../AgentMark/AgentMark";
 import { useIdentity } from "../Avatar/identity";
 import { useModalFocus } from "../Dialog/useModalFocus";
+import { StateMark } from "../LeftRail/StateMark";
 import "./SearchPalette.css";
 
 export interface SearchPaletteProps {
@@ -79,6 +90,18 @@ export interface SearchPaletteProps {
   archived?: (sessionId: string) => boolean;
   terminals?: readonly PaletteTerminal[];
   onOpenTerminal?: (id: string) => void;
+  /** The open chats, in the order to show. */
+  chats?: readonly PaletteChat[];
+}
+
+export interface PaletteChat {
+  id: string;
+  title: string;
+  group: LiveNowGroup;
+  state: LiveNowState;
+  line: string;
+  /** When the chat entered its state, as an ISO time. */
+  since?: string;
 }
 
 export interface PaletteTerminal {
@@ -110,8 +133,9 @@ function roleChip(role: SearchHit["role"], assistantName: string): string | null
 /** The complete-and-empty answer's note, as `searchNote` words it (state/catalog.ts). */
 const NO_MATCHES = "no matches";
 
-// Terminals can move while a search is pending. A session can have several hits in one reply.
-type Highlight = { terminalId: string } | { hitIndex: number };
+// Chats and terminals can move while a search is pending. A session can have several hits in one
+// reply, so a chosen hit is the row itself.
+type Highlight = { chatId: string } | { terminalId: string } | { hit: SearchHit };
 
 export function SearchPalette({
   open,
@@ -123,6 +147,7 @@ export function SearchPalette({
   archived,
   terminals,
   onOpenTerminal,
+  chats,
 }: SearchPaletteProps): ReactElement | null {
   const { assistantName } = useIdentity();
   const [query, setQuery] = useState("");
@@ -152,14 +177,15 @@ export function SearchPalette({
     return () => window.clearTimeout(timerRef.current);
   }, []);
 
+  const needle = query.trim().toLowerCase();
+  const chatHits = open ? (chats ?? []).filter((x) => x.title.toLowerCase().includes(needle)) : [];
   const termHits = open && terminals && onOpenTerminal ? matchTerminals(terminals, query) : [];
-  const activeIndex =
-    highlight === null
-      ? -1
-      : "terminalId" in highlight
-        ? termHits.findIndex((row) => row.id === highlight.terminalId)
-        : termHits.length + highlight.hitIndex;
-
+  // A listed chat's title hit would name it twice; its other hits say where the words are.
+  const sessionHits = hits.filter(
+    (hit) => hit.role !== "title" || !chatHits.some((chat) => chat.id === hit.session_id),
+  );
+  const sessionsFrom = chatHits.length + termHits.length;
+  const activeIndex = indexOfHighlight();
   useEffect(() => {
     if (!open || activeIndex < 0) return;
     dialogRef.current?.querySelector<HTMLElement>(".hit-active")?.scrollIntoView?.({
@@ -171,12 +197,16 @@ export function SearchPalette({
 
   if (!open) return null;
 
-  const total = termHits.length + hits.length;
-  // The session search cannot know the terminals matched: its "no matches" would sit right
-  // above the terminal that did. Its other notes (searching, incomplete, failed) still say
+  const total = sessionsFrom + sessionHits.length;
+  // The session search cannot know the chats and terminals matched: its "no matches" would sit
+  // right above the row that did. Its other notes (searching, incomplete, failed) still say
   // something about the sessions, so they stay.
-  const shownNote = note === NO_MATCHES && termHits.length > 0 ? null : note;
-  const selectedTitle = termHits[activeIndex]?.title ?? hits[activeIndex - termHits.length]?.title;
+  const shownNote = note === NO_MATCHES && sessionsFrom > 0 ? null : note;
+  const selectedTitle = (
+    chatHits[activeIndex] ??
+    termHits[activeIndex - chatHits.length] ??
+    sessionHits[activeIndex - sessionsFrom]
+  )?.title;
   const selection =
     selectedTitle !== undefined ? `Result ${activeIndex + 1} of ${total}: ${selectedTitle}` : "";
   const status = [
@@ -194,7 +224,7 @@ export function SearchPalette({
   }
 
   function replaceHits(rows: readonly SearchHit[]): void {
-    setHighlight((row) => (row && "terminalId" in row ? row : null));
+    setHighlight((row) => (row && !("hit" in row) ? row : null));
     setHits(rows);
     setHitsCurrent(true);
   }
@@ -250,10 +280,13 @@ export function SearchPalette({
     timerRef.current = window.setTimeout(() => runSearch(value), debounceMs);
   }
 
-  function openHit(sessionId: string): void {
-    if (!hitsCurrent) return;
+  function openChat(sessionId: string): void {
     onOpen(sessionId);
     onClose();
+  }
+
+  function openHit(sessionId: string): void {
+    if (hitsCurrent) openChat(sessionId);
   }
 
   function openTerminal(id: string): void {
@@ -288,22 +321,43 @@ export function SearchPalette({
         event.key === "ArrowDown"
           ? (activeIndex + 1) % total
           : (activeIndex <= 0 ? total : activeIndex) - 1;
-      const terminal = termHits[next];
-      setHighlight(terminal ? { terminalId: terminal.id } : { hitIndex: next - termHits.length });
+      setHighlight(highlightAt(next));
       return;
     }
     if (event.key === "Enter") {
-      // A terminal that disappeared must not redirect Enter to the first remaining result.
+      // A choice that disappeared must not redirect Enter to the first remaining result.
       const at = highlight === null ? 0 : activeIndex;
       if (at < 0) return;
-      const terminal = termHits[at];
-      if (terminal) {
-        openTerminal(terminal.id);
-        return;
-      }
-      const hit = hits[at - termHits.length];
-      if (hit) openHit(hit.session_id);
+      const chat = chatHits[at];
+      const terminal = termHits[at - chatHits.length];
+      const hit = sessionHits[at - sessionsFrom];
+      if (chat) openChat(chat.id);
+      else if (terminal) openTerminal(terminal.id);
+      else if (hit) openHit(hit.session_id);
     }
+  }
+
+  /** Where the highlight stands now, -1 when nothing is highlighted. With nothing chosen the
+   * first chat is. */
+  function indexOfHighlight(): number {
+    if (highlight === null) return chatHits.length > 0 ? 0 : -1;
+    if ("chatId" in highlight) return chatHits.findIndex((row) => row.id === highlight.chatId);
+    if ("terminalId" in highlight) {
+      const at = termHits.findIndex((row) => row.id === highlight.terminalId);
+      return at < 0 ? -1 : chatHits.length + at;
+    }
+    const at = sessionHits.indexOf(highlight.hit);
+    return at < 0 ? -1 : sessionsFrom + at;
+  }
+
+  /** The row at `index` of the one walk through chats, terminals and session hits. */
+  function highlightAt(index: number): Highlight | null {
+    const chat = chatHits[index];
+    if (chat) return { chatId: chat.id };
+    const terminal = termHits[index - chatHits.length];
+    if (terminal) return { terminalId: terminal.id };
+    const hit = sessionHits[index - sessionsFrom];
+    return hit ? { hit } : null;
   }
 
   return (
@@ -313,7 +367,7 @@ export function SearchPalette({
     <div className="palette-backdrop" onMouseDown={handleBackdropMouseDown}>
       <div
         ref={dialogRef}
-        className="palette"
+        className="palette palette-sessions"
         role="dialog"
         aria-modal="true"
         aria-label="Search sessions"
@@ -339,6 +393,31 @@ export function SearchPalette({
         <div id={statusId} className="sr-only" role="status" aria-atomic="true">
           {status}
         </div>
+        {chatHits.length > 0 ? (
+          <ul className="palette-hits palette-chats" aria-label={t("tabs.open_chats")}>
+            {chatHits.map((x, index) => (
+              <Fragment key={x.id}>
+                {x.group !== chatHits[index - 1]?.group ? (
+                  <li className="palette-group">{t(`live_now.group.${x.group}`)}</li>
+                ) : null}
+                <li>
+                  <button
+                    type="button"
+                    className={index === activeIndex ? "hit hit-chat hit-active" : "hit hit-chat"}
+                    data-session-id={x.id}
+                    aria-current={index === activeIndex ? "true" : undefined}
+                    onClick={() => openChat(x.id)}
+                  >
+                    <StateMark state={x.state} />
+                    <span className="hit-title jp">{x.title}</span>
+                    <span className="hit-at mono">{howLong(x.since, nowMs)}</span>
+                    <span className="hit-snippet">{x.line}</span>
+                  </button>
+                </li>
+              </Fragment>
+            ))}
+          </ul>
+        ) : null}
         {termHits.length > 0 ? (
           <ul className="palette-hits palette-terminals" aria-label={t("terminals.title")}>
             {termHits.map((x, index) => (
@@ -346,10 +425,12 @@ export function SearchPalette({
                 <button
                   type="button"
                   className={
-                    index === activeIndex ? "hit hit-terminal hit-active" : "hit hit-terminal"
+                    chatHits.length + index === activeIndex
+                      ? "hit hit-terminal hit-active"
+                      : "hit hit-terminal"
                   }
                   data-terminal-id={x.id}
-                  aria-current={index === activeIndex ? "true" : undefined}
+                  aria-current={chatHits.length + index === activeIndex ? "true" : undefined}
                   onClick={() => openTerminal(x.id)}
                 >
                   <span className="hit-heading">
@@ -364,8 +445,8 @@ export function SearchPalette({
           </ul>
         ) : null}
         <ul id={resultsId} className="palette-hits" aria-label="Session search results">
-          {hits.map((hit, hitIndex) => {
-            const index = hitIndex + termHits.length;
+          {sessionHits.map((hit, hitIndex) => {
+            const index = sessionsFrom + hitIndex;
             return (
               // The list is wholly replaced on every query and rows carry no per-row state, so
               // the index is a fine key; `hit.session_id` is not unique (catalog.py returns up to

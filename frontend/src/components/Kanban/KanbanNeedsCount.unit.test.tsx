@@ -1,5 +1,5 @@
-import { cleanup, render, waitFor } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { act, cleanup, render, waitFor } from "@testing-library/react";
+import { afterEach, describe, expect, it, type Mock, vi } from "vitest";
 import type { BotCardRun, BotRow } from "../../clients/messaging/botsApi";
 import type { DisplayMetadata } from "../../state/noteMetadata";
 import type { VaultMetadataBatch, VaultMetadataItem } from "../../state/vaultApi";
@@ -78,6 +78,9 @@ const bots: BotRow[] = [
     ],
   } as BotRow,
 ];
+/** How many cards the last report held; undefined before one and for `null`. */
+const lastCount = (onNeeds: Mock) => onNeeds.mock.lastCall?.[0]?.length;
+
 const scheduler = { state: "running", attended: true, paused: false } as const;
 
 /** Needs you here: blocked, review, stopped = 3; the checking and fixing review cards are held. */
@@ -108,7 +111,7 @@ describe("KanbanNeedsCount", () => {
         partial: false,
         partial_reasons: [],
       });
-      const onCount = vi.fn();
+      const onNeeds = vi.fn();
       render(
         <KanbanNeedsCount
           api={api}
@@ -116,10 +119,10 @@ describe("KanbanNeedsCount", () => {
           bots={[]}
           changes={0}
           online
-          onCount={onCount}
+          onNeeds={onNeeds}
         />,
       );
-      await waitFor(() => expect(onCount).toHaveBeenLastCalledWith(0));
+      await waitFor(() => expect(lastCount(onNeeds)).toBe(0));
       vi.setSystemTime(start + 86_400_000);
       const view = render(
         <KanbanView
@@ -133,7 +136,7 @@ describe("KanbanNeedsCount", () => {
         />,
       );
       await view.findByText("Stopped moving");
-      expect(onCount).toHaveBeenLastCalledWith(
+      expect(lastCount(onNeeds)).toBe(
         view.container.querySelectorAll("article.kanban-needs-item").length,
       );
     } finally {
@@ -154,7 +157,7 @@ describe("KanbanNeedsCount", () => {
         bots={bots}
         changes={0}
         online
-        onCount={vi.fn()}
+        onNeeds={vi.fn()}
         onTitles={onTitles}
       />,
     );
@@ -170,7 +173,7 @@ describe("KanbanNeedsCount", () => {
   });
   it("reports the number of Needs you items KanbanView renders for the same data", async () => {
     const api = fixtureApi();
-    const onCount = vi.fn();
+    const onNeeds = vi.fn();
     const counted = render(
       <KanbanNeedsCount
         api={api}
@@ -178,10 +181,10 @@ describe("KanbanNeedsCount", () => {
         bots={bots}
         changes={0}
         online
-        onCount={onCount}
+        onNeeds={onNeeds}
       />,
     );
-    await waitFor(() => expect(onCount).toHaveBeenLastCalledWith(3));
+    await waitFor(() => expect(lastCount(onNeeds)).toBe(3));
 
     const view = render(
       <KanbanView
@@ -212,7 +215,7 @@ describe("KanbanNeedsCount", () => {
       ],
     }));
     const asking = new Set([session]);
-    const onCount = vi.fn();
+    const onNeeds = vi.fn();
     const counted = render(
       <KanbanNeedsCount
         api={api}
@@ -221,10 +224,10 @@ describe("KanbanNeedsCount", () => {
         asking={asking}
         changes={0}
         online
-        onCount={onCount}
+        onNeeds={onNeeds}
       />,
     );
-    await waitFor(() => expect(onCount).toHaveBeenLastCalledWith(4));
+    await waitFor(() => expect(lastCount(onNeeds)).toBe(4));
     const view = render(
       <KanbanView
         api={{ entries: api.entries, metadata: api.metadata }}
@@ -245,6 +248,28 @@ describe("KanbanNeedsCount", () => {
     counted.unmount();
   });
 
+  it("reports a card that waits for its first Start once its owner has a Bot", async () => {
+    const onNeeds = vi.fn();
+    const props = {
+      api: fixtureApi(),
+      workspaceId: WS,
+      awaitingStart: new Set(["kanban/plain.md"]),
+      changes: 0,
+      online: true,
+      onNeeds,
+    };
+    const view = render(<KanbanNeedsCount {...props} bots={bots} />);
+    await waitFor(() => expect(lastCount(onNeeds)).toBe(3));
+    const engineer = { revision: 1, archived: false, identity: { name: "Engineer" } };
+    const seated = bots.map((bot) => ({ ...bot, profile: engineer }) as unknown as BotRow);
+    view.rerender(<KanbanNeedsCount {...props} bots={seated} />);
+    await waitFor(() => expect(lastCount(onNeeds)).toBe(4));
+    expect(onNeeds.mock.lastCall?.[0]?.at(-1)).toMatchObject({
+      ref: "kanban/plain.md",
+      why: "start",
+    });
+  });
+
   it("reads card bodies, so a handed todo card is not counted stopped", async () => {
     const api = fixtureApi();
     api.entries.mockResolvedValue({
@@ -258,20 +283,20 @@ describe("KanbanNeedsCount", () => {
     const props = { workspaceId: WS, bots, changes: 0, online: true };
 
     const plain = vi.fn();
-    const first = render(<KanbanNeedsCount api={api} {...props} onCount={plain} />);
-    await waitFor(() => expect(plain).toHaveBeenLastCalledWith(1));
+    const first = render(<KanbanNeedsCount api={api} {...props} onNeeds={plain} />);
+    await waitFor(() => expect(lastCount(plain)).toBe(1));
     expect(api.note).toHaveBeenCalledWith(WS, "kanban/stopped.md", expect.anything());
     first.unmount();
 
     api.note.mockImplementation(async () => rawNote(HANDED_BODY));
     const handed = vi.fn();
-    render(<KanbanNeedsCount api={api} {...props} onCount={handed} />);
-    await waitFor(() => expect(handed).toHaveBeenLastCalledWith(0));
+    render(<KanbanNeedsCount api={api} {...props} onNeeds={handed} />);
+    await waitFor(() => expect(lastCount(handed)).toBe(0));
   });
 
   it("reports null before the read is ready, and null again on unmount", async () => {
     const api = fixtureApi();
-    const onCount = vi.fn();
+    const onNeeds = vi.fn();
     const { unmount } = render(
       <KanbanNeedsCount
         api={api}
@@ -279,22 +304,21 @@ describe("KanbanNeedsCount", () => {
         bots={bots}
         changes={0}
         online
-        onCount={onCount}
+        onNeeds={onNeeds}
       />,
     );
-    expect(onCount).not.toHaveBeenCalledWith(3);
-    expect(onCount.mock.calls.every(([n]) => n === null)).toBe(true);
-    await waitFor(() => expect(onCount).toHaveBeenLastCalledWith(3));
+    expect(onNeeds.mock.calls.every(([cards]) => cards === null)).toBe(true);
+    await waitFor(() => expect(lastCount(onNeeds)).toBe(3));
     unmount();
-    expect(onCount).toHaveBeenLastCalledWith(null);
+    expect(onNeeds).toHaveBeenLastCalledWith(null);
   });
 
-  it("reports a changed count only once per change", async () => {
+  it("reports only a change: the same cards do not call it again", async () => {
     const api = fixtureApi();
-    const onCount = vi.fn();
-    const props = { workspaceId: WS, changes: 0, online: true, onCount };
+    const onNeeds = vi.fn();
+    const props = { workspaceId: WS, changes: 0, online: true, onNeeds };
     const view = render(<KanbanNeedsCount api={api} bots={bots} {...props} />);
-    await waitFor(() => expect(onCount).toHaveBeenLastCalledWith(3));
+    await waitFor(() => expect(lastCount(onNeeds)).toBe(3));
     view.rerender(<KanbanNeedsCount api={api} bots={[...bots]} {...props} />);
     // A second Bot's row ends the live fix, so that review card is the owner's again.
     const fixed = bots.map((bot) => ({
@@ -304,13 +328,13 @@ describe("KanbanNeedsCount", () => {
       ),
     }));
     view.rerender(<KanbanNeedsCount api={api} bots={fixed} {...props} />);
-    await waitFor(() => expect(onCount).toHaveBeenLastCalledWith(4));
-    expect(onCount.mock.calls.filter(([n]) => n === 3)).toHaveLength(1);
+    await waitFor(() => expect(lastCount(onNeeds)).toBe(4));
+    expect(onNeeds.mock.calls.filter(([cards]) => cards?.length === 3)).toHaveLength(1);
   });
 
   it("does not restart its read on a rerender with new but equal props", async () => {
     const api = fixtureApi();
-    const onCount = vi.fn();
+    const onNeeds = vi.fn();
     const make = () => (
       <KanbanNeedsCount
         api={{ ...api }}
@@ -318,41 +342,45 @@ describe("KanbanNeedsCount", () => {
         bots={[...bots]}
         changes={0}
         online
-        onCount={(n) => onCount(n)}
+        onNeeds={(cards) => onNeeds(cards)}
       />
     );
     const view = render(make());
-    await waitFor(() => expect(onCount).toHaveBeenLastCalledWith(3));
+    await waitFor(() => expect(lastCount(onNeeds)).toBe(3));
     expect(api.entries).toHaveBeenCalledTimes(1);
     view.rerender(make());
     view.rerender(make());
-    await waitFor(() => expect(onCount).toHaveBeenLastCalledWith(3));
+    await waitFor(() => expect(lastCount(onNeeds)).toBe(3));
     expect(api.entries).toHaveBeenCalledTimes(1);
   });
 
   it("leaves a card in the heal view's away out and counts it again once it leaves away", async () => {
     const api = fixtureApi();
-    const onCount = vi.fn();
+    const onNeeds = vi.fn();
     const healOf = (away: string[]): HealView => ({
       workspaceId: WS,
       stopped: new Set(["kanban/stopped.md"]),
       away: new Set(away),
       chips: new Map(),
     });
-    const props = { api, workspaceId: WS, bots, changes: 0, online: true, onCount };
+    const props = { api, workspaceId: WS, bots, changes: 0, online: true, onNeeds };
     const view = render(<KanbanNeedsCount {...props} heal={healOf(["kanban/stopped.md"])} />);
-    await waitFor(() => expect(onCount).toHaveBeenLastCalledWith(2), { timeout: HANG_GUARD_MS });
+    await waitFor(() => expect(lastCount(onNeeds)).toBe(2), { timeout: HANG_GUARD_MS });
     view.rerender(<KanbanNeedsCount {...props} heal={healOf([])} />);
-    await waitFor(() => expect(onCount).toHaveBeenLastCalledWith(3), { timeout: HANG_GUARD_MS });
+    await waitFor(() => expect(lastCount(onNeeds)).toBe(3), { timeout: HANG_GUARD_MS });
   });
 
   it("reads again for a changed frame", async () => {
     const api = fixtureApi();
-    const onCount = vi.fn();
-    const props = { api, workspaceId: WS, bots, online: true, onCount };
+    const onNeeds = vi.fn();
+    const props = { api, workspaceId: WS, bots, online: true, onNeeds };
     const view = render(<KanbanNeedsCount {...props} changes={0} />);
-    await waitFor(() => expect(onCount).toHaveBeenLastCalledWith(3));
+    await waitFor(() => expect(lastCount(onNeeds)).toBe(3));
+    const calls = onNeeds.mock.calls.length;
     view.rerender(<KanbanNeedsCount {...props} changes={1} />);
     await waitFor(() => expect(api.entries).toHaveBeenCalledTimes(2));
+    // The same cards read again say nothing new.
+    await act(async () => {});
+    expect(onNeeds.mock.calls).toHaveLength(calls);
   });
 });

@@ -321,7 +321,7 @@ test("a paused thread noted waiting becomes a thread row naming the noteBot memb
       note: "bots.thread.waiting",
     },
   ]);
-  expect(result.count).toBe(1);
+  expect(result.rows.length).toBe(1);
 });
 
 test.each(["bots.thread.waiting", "bots.thread.noResult", "bots.thread.checkerFailed"] as const)(
@@ -344,7 +344,7 @@ test.each([
   const paused = thread({ note, noteBot: "m1" });
   const result = needsYou(baseInput({ workspaceId: "ws-1", threads: [paused] }));
   expect(result.rows).toEqual([]);
-  expect(result.count).toBe(0);
+  expect(result.rows.length).toBe(0);
 });
 
 test.each(["idle", "running", "done"] as const)(
@@ -363,7 +363,7 @@ test("a paused thread of another vault neither counts nor shows in Needs you; th
   expect(result.rows.map((row) => (row.kind === "thread" ? row.threadId : null))).toEqual([
     "th-active",
   ]);
-  expect(result.count).toBe(1);
+  expect(result.rows.length).toBe(1);
 });
 
 test("bot is the noteBot member's name, read from the thread's own members", () => {
@@ -411,7 +411,7 @@ test("a vault proposal of another vault neither counts nor shows in Needs you; t
   expect(result.rows.map((row) => (row.kind === "proposal" ? row.item.id : null))).toEqual([
     active.id,
   ]);
-  expect(result.count).toBe(1);
+  expect(result.rows.length).toBe(1);
 });
 
 test("a skill item with attention becomes a proposal row, its path carried on the item", () => {
@@ -420,7 +420,7 @@ test("a skill item with attention becomes a proposal row, its path carried on th
   expect(result.rows).toEqual([
     { kind: "proposal", key: `proposal:skill_proposal:${item.id}`, item },
   ]);
-  expect(result.count).toBe(1);
+  expect(result.rows.length).toBe(1);
 });
 
 test("a skill proposal of another vault neither counts nor shows in Needs you; the active vault's still does", () => {
@@ -433,7 +433,7 @@ test("a skill proposal of another vault neither counts nor shows in Needs you; t
   expect(result.rows.map((row) => (row.kind === "proposal" ? row.item.id : null))).toEqual([
     active.id,
   ]);
-  expect(result.count).toBe(1);
+  expect(result.rows.length).toBe(1);
 });
 
 test("a question proposal item with attention becomes a proposal row", () => {
@@ -442,7 +442,7 @@ test("a question proposal item with attention becomes a proposal row", () => {
   expect(result.rows).toEqual([
     { kind: "proposal", key: `proposal:question_proposal:${item.id}`, item },
   ]);
-  expect(result.count).toBe(1);
+  expect(result.rows.length).toBe(1);
 });
 
 test("a question proposal of another vault neither counts nor shows in Needs you; the active vault's still does", () => {
@@ -455,7 +455,7 @@ test("a question proposal of another vault neither counts nor shows in Needs you
   expect(result.rows.map((row) => (row.kind === "proposal" ? row.item.id : null))).toEqual([
     active.id,
   ]);
-  expect(result.count).toBe(1);
+  expect(result.rows.length).toBe(1);
 });
 
 test("a change proposal item with attention becomes a proposal row", () => {
@@ -464,7 +464,7 @@ test("a change proposal item with attention becomes a proposal row", () => {
   expect(result.rows).toEqual([
     { kind: "proposal", key: `proposal:change_proposal:${item.id}`, item },
   ]);
-  expect(result.count).toBe(1);
+  expect(result.rows.length).toBe(1);
 });
 
 function actionProposal(overrides: Partial<ActionProposalItem> = {}): ActionProposalItem {
@@ -510,13 +510,13 @@ test("an open action offer needs the owner like an open change proposal; a close
   expect(result.rows).toEqual([
     { kind: "proposal", key: `proposal:action_proposal:${shown.id}`, item: shown },
   ]);
-  expect(result.count).toBe(1);
+  expect(result.rows.length).toBe(1);
 });
 
 test("an action offer of another vault neither counts nor shows in Needs you", () => {
   const other = actionProposal({ origin: { workspace_id: "ws-2", session_id: null } });
   const result = needsYou(baseInput({ workspaceId: "ws-1", proposals: [other] }));
-  expect(result.count).toBe(0);
+  expect(result.rows.length).toBe(0);
 });
 
 test("a change proposal of another vault neither counts nor shows in Needs you; the active vault's still does", () => {
@@ -529,7 +529,7 @@ test("a change proposal of another vault neither counts nor shows in Needs you; 
   expect(result.rows.map((row) => (row.kind === "proposal" ? row.item.id : null))).toEqual([
     active.id,
   ]);
-  expect(result.count).toBe(1);
+  expect(result.rows.length).toBe(1);
 });
 
 test("an open change item counts in Needs you the same as other open proposals; a closed one does not", () => {
@@ -541,7 +541,7 @@ test("an open change item counts in Needs you the same as other open proposals; 
   expect(result.rows.map((row) => (row.kind === "proposal" ? row.item.id : null))).toEqual([
     shown.id,
   ]);
-  expect(result.count).toBe(1);
+  expect(result.rows.length).toBe(1);
 });
 
 // --- order, keys and count ----------------------------------------------------------------------
@@ -561,7 +561,7 @@ test("rows are ordered natives, then proposals, with the spec's key formats", ()
     "native:s1:tu-req-1",
     `proposal:vault_proposal:${proposal.id}`,
   ]);
-  expect(result.count).toBe(2);
+  expect(result.rows.length).toBe(2);
 });
 
 test("rows are ordered natives, then threads, then proposals, all three counted together", () => {
@@ -582,5 +582,5 @@ test("rows are ordered natives, then threads, then proposals, all three counted 
     "thread:th-1",
     `proposal:vault_proposal:${proposal.id}`,
   ]);
-  expect(result.count).toBe(3);
+  expect(result.rows.length).toBe(3);
 });

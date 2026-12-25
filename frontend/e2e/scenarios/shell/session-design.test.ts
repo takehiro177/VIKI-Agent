@@ -284,7 +284,6 @@ test("session rows show the shared state marks, and a finished row's check never
     };
     for (const [state, events] of [
       ["working", [started]],
-      ["needs", [started, waiting]],
       ["done", [started, done]],
     ] as const) {
       update([...events]);
@@ -305,6 +304,10 @@ test("session rows show the shared state marks, and a finished row's check never
     await dot.waitFor();
     await page.emulateMedia({ reducedMotion: "reduce" });
     expect(await dot.evaluate((node) => getComputedStyle(node).animationName)).toBe("none");
+    // A chat that needs the user has its one row in the waiting list, with the same mark.
+    update([started, waiting]);
+    await page.locator('.live-now-row[data-kind="chat"] .state-mark[data-state="needs"]').waitFor();
+    expect(await page.locator(`.sess[data-session-id="${ID}"]`).count()).toBe(0);
   } finally {
     await page.close();
   }

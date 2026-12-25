@@ -1,6 +1,7 @@
 /**
  * liveNow.ts: who is in Live now (membership by state, the on-screen pin, background agents), the
- * line sources and their cut, markup-looking text, kind and caption, `since`, and the fixed order.
+ * line sources and their cut, markup-looking text, kind and caption, `since`, and the groups,
+ * order and places of `placeLiveNow`.
  */
 import { describe, expect, it } from "vitest";
 import type { OtherSession, PermissionRequestedData } from "../protocol";
@@ -10,11 +11,11 @@ import {
   cutLine,
   LINE_CHARS,
   type LiveNowLookups,
+  type LiveNowPlaces,
   type LiveNowRow,
-  liveNowAttention,
   liveNowOf,
-  orderLiveNow,
   type Pin,
+  placeLiveNow,
   turnEnd,
 } from "./liveNow";
 import type { RunRequests } from "./runGroups";
@@ -248,6 +249,16 @@ describe("membership", () => {
     expect(only(liveNowOf(app, lookups(), null)).sessionId).toBe(A);
   });
 
+  it("takes a session that asks before the live list names it", () => {
+    const app: AppSnapshot = {
+      sessions: { [A]: view(A, { cards: [permission("p1")] }), [B]: view(B, { error: ERROR }) },
+      others: [],
+      status: "open",
+      live: { ids: new Set(), startedSince: new Set() },
+    };
+    expect(states(app)).toEqual([[A, "needs"]]);
+  });
+
   it("leaves out a session another process holds, which its list row marks as live elsewhere", () => {
     const others: OtherSession[] = [
       { session_id: B, entrypoint: "cli", pid: 7, title: "Terminal work" },
@@ -255,21 +266,6 @@ describe("membership", () => {
     ];
     const app = snapshot([view(A, { turns: [turn({ status: "running" })] })], others);
     expect(states(app)).toEqual([[A, "working"]]);
-  });
-
-  it("counts Needs you and Failed for the rail", () => {
-    const rows = liveNowOf(
-      snapshot([
-        view(A, { cards: [permission("p1")] }),
-        view(B, { error: ERROR }),
-        view(C, { turns: [turn({ status: "running" })] }),
-        view(D),
-      ]),
-      lookups(),
-      null,
-    );
-    expect(liveNowAttention(rows)).toBe(2);
-    expect(liveNowAttention([])).toBe(0);
   });
 });
 
@@ -342,12 +338,19 @@ describe("the pin", () => {
     expect(states(snapshot([finished]), NEVER, pin)).toEqual([[A, "done"]]);
   });
 
-  it("keeps a chat that was not in Live now out of it, whatever it does meanwhile", () => {
+  it("leaves a chat that was not in Live now out while it works or is done", () => {
     const pin: Pin = { sessionId: A, live: false };
     const running = view(A, { turns: [turn({ status: "running" })] });
     expect(liveNowOf(snapshot([running]), lookups({ onScreen: A }), pin)).toEqual([]);
+    expect(liveNowOf(snapshot([finished]), NEVER, pin)).toEqual([]);
+  });
+
+  it("lists that chat all the same once it needs the user or failed", () => {
+    const pin: Pin = { sessionId: A, live: false };
+    const onScreen = lookups({ onScreen: A });
     const needs = view(A, { cards: [permission("p1")] });
-    expect(liveNowOf(snapshot([needs]), lookups({ onScreen: A }), pin)).toEqual([]);
+    expect(states(snapshot([needs]), onScreen, pin)).toEqual([[A, "needs"]]);
+    expect(states(snapshot([view(A, { error: ERROR })]), onScreen, pin)).toEqual([[A, "failed"]]);
   });
 
   it("only changes the pinned chat", () => {
@@ -407,13 +410,36 @@ describe("kind and caption", () => {
 describe("the line", () => {
   it("words a waiting tool card as Running work does, with how many more wait", () => {
     const one = liveNowOf(snapshot([view(A, { cards: [permission("p1")] })]), lookups(), null);
-    expect(only(one).line).toBe("Waiting for approval · Write notes/plan.md");
+    expect(only(one).line).toBe("Wants to write notes/plan.md");
     const two = liveNowOf(
       snapshot([view(A, { cards: [permission("p1"), permission("p2", { tool: "Bash" })] })]),
       lookups(),
       null,
     );
-    expect(only(two).line).toBe("Waiting for approval · Write notes/plan.md (+1 more)");
+    expect(only(two).line).toBe("Wants to write notes/plan.md (+1 more)");
+  });
+
+  it.each([
+    [
+      "a Codex command, whose summary is its folder",
+      { tool: "Codex command", summary: "C:/repo", host_command: "npm test" },
+      "Wants to run npm test",
+    ],
+    [
+      "an MCP tool",
+      { tool: "mcp__github__create_pull_request", summary: "" },
+      "Wants to use github · create_pull_request",
+    ],
+    ["a tool with no summary", { tool: "Write", summary: "" }, "Waiting for your approval"],
+  ])("words %s", (_name, request, line) => {
+    const app = snapshot([view(A, { cards: [permission("p1", request)] })]);
+    expect(only(liveNowOf(app, lookups(), null)).line).toBe(line);
+  });
+
+  it("names a plan by its heading", () => {
+    const plan = permission("p1", { kind: "plan", plan: "Intro\n\n## Move the list  \n\n- one" });
+    const app = snapshot([view(A, { cards: [plan] })]);
+    expect(only(liveNowOf(app, lookups(), null)).line).toBe("Approve the plan: Move the list");
   });
 
   it("names a plan card and shows a question's own text", () => {
@@ -673,54 +699,216 @@ describe("chatState", () => {
   });
 });
 
-describe("order", () => {
-  type Item = Pick<LiveNowRow, "key" | "state" | "title">;
-  const item = (key: string, state: LiveNowRow["state"], title: string): Item => ({
-    key,
-    state,
-    title,
+type Item = Pick<LiveNowRow, "key" | "kind" | "state" | "title" | "since">;
+
+const item = (key: string, over: Partial<Item> = {}): Item => ({
+  key,
+  kind: "chat",
+  state: "needs",
+  title: key,
+  ...over,
+});
+
+const iso = (ms: number) => new Date(ms).toISOString();
+const T = Date.parse(AT);
+const NONE: LiveNowPlaces = new Map();
+
+/** Each group's name followed by its keys, top to bottom. */
+const drawnKeys = (placed: ReturnType<typeof placeLiveNow<Item>>) =>
+  placed.groups.map(({ group, rows }) => [group, ...rows.map((row) => row.key)]);
+
+describe("placeLiveNow", () => {
+  it.each([
+    ["needs", "chat", "needs"],
+    ["failed", "chat", "needs"],
+    ["working", "chat", "working"],
+    ["done", "chat", "done"],
+    ["ready", "chat", "done"],
+    ["ready", "terminal", "idle"],
+    ["needs", "terminal", "needs"],
+    ["needs", "card", "needs"],
+  ] as const)("puts a %s %s under %s", (state, kind, group) => {
+    const placed = placeLiveNow([item("a", { state, kind })], NONE, T);
+    expect(drawnKeys(placed)).toEqual([[group, "a"]]);
   });
 
-  it("puts needs you and failed first, then the rest, each by title", () => {
-    const rows = [
-      item("chat:1", "working", "Alpha"),
-      item("chat:2", "done", "Beta"),
-      item("chat:3", "failed", "Zulu"),
-      item("chat:4", "needs", "Mike"),
-      item("chat:5", "ready", "Able"),
-      item("chat:6", "needs", "Charlie"),
-    ];
-    expect(orderLiveNow(rows).map((r) => r.key)).toEqual([
-      "chat:6",
-      "chat:4",
-      "chat:3",
-      "chat:5",
-      "chat:1",
-      "chat:2",
+  it("lists the groups in the order they are read, and only those with rows", () => {
+    const placed = placeLiveNow(
+      [
+        item("t", { kind: "terminal", state: "ready" }),
+        item("w", { state: "working" }),
+        item("d", { state: "done" }),
+        item("n"),
+      ],
+      NONE,
+      T,
+    );
+    expect(drawnKeys(placed)).toEqual([
+      ["needs", "n"],
+      ["done", "d"],
+      ["working", "w"],
+      ["idle", "t"],
     ]);
   });
 
-  it("does not move a row when only its state changes inside a group, and leaves the input alone", () => {
-    const before = [item("a", "working", "One"), item("b", "working", "Two")];
-    const after = [item("a", "done", "One"), item("b", "working", "Two")];
-    expect(orderLiveNow(before).map((r) => r.key)).toEqual(["a", "b"]);
-    expect(orderLiveNow(after).map((r) => r.key)).toEqual(["a", "b"]);
-    const input = [item("b", "working", "Two"), item("a", "working", "One")];
-    orderLiveNow(input);
-    expect(input.map((r) => r.key)).toEqual(["b", "a"]);
+  it("puts the longest first in a group, ties by title and then key", () => {
+    const placed = placeLiveNow(
+      [
+        item("new", { since: iso(T - 1000) }),
+        item("b", { since: iso(T - 5000), title: "Same" }),
+        item("a", { since: iso(T - 5000), title: "Same" }),
+        item("first", { since: iso(T - 5000), title: "Able" }),
+        item("old", { since: iso(T - 9000) }),
+      ],
+      NONE,
+      T,
+    );
+    expect(drawnKeys(placed)).toEqual([["needs", "old", "first", "a", "b", "new"]]);
   });
 
-  it("breaks a tie in title by key, so the order is the same on every render", () => {
-    const rows = [item("routine:2", "working", "Same"), item("bot:1", "working", "Same")];
-    expect(orderLiveNow(rows).map((r) => r.key)).toEqual(["bot:1", "routine:2"]);
-    expect(orderLiveNow([...rows].reverse()).map((r) => r.key)).toEqual(["bot:1", "routine:2"]);
+  it("orders idle terminals by title and gives them no time", () => {
+    const terminal = (key: string, since: number) =>
+      item(key, { kind: "terminal", state: "ready", since: iso(since) });
+    const placed = placeLiveNow([terminal("b", T - 9000), terminal("a", T - 1000)], NONE, T);
+    expect(drawnKeys(placed)).toEqual([["idle", "a", "b"]]);
+    for (const row of placed.groups[0]?.rows ?? []) expect(row).not.toHaveProperty("since");
   });
 
-  it("counts needs and failed rows for the header", () => {
-    const rows = [item("1", "needs", "a"), item("2", "failed", "b"), item("3", "done", "c")];
-    expect(liveNowAttention(rows)).toBe(2);
+  const sinceOfFirst = (placed: ReturnType<typeof placeLiveNow<Item>>) =>
+    placed.groups[0]?.rows[0]?.since;
+
+  it("gives a row with no time the window's clock and takes its own time once when earlier", () => {
+    const first = placeLiveNow([item("a")], NONE, T);
+    expect(sinceOfFirst(first)).toBe(iso(T));
+    const later = placeLiveNow([item("a")], first.places, T + 5000);
+    expect(sinceOfFirst(later)).toBe(iso(T));
+    const known = placeLiveNow([item("a", { since: iso(T - 3000) })], later.places, T + 6000);
+    expect(sinceOfFirst(known)).toBe(iso(T - 3000));
+    // A second time, earlier or later, moves nothing.
+    for (const since of [iso(T - 8000), iso(T + 2000)]) {
+      expect(sinceOfFirst(placeLiveNow([item("a", { since })], known.places, T + 7000))).toBe(
+        iso(T - 3000),
+      );
+    }
+  });
+
+  it("does not take an own time later than when the row was first seen", () => {
+    const first = placeLiveNow([item("a")], NONE, T);
+    const next = placeLiveNow([item("a", { since: iso(T + 2000) })], first.places, T + 5000);
+    expect(sinceOfFirst(next)).toBe(iso(T));
+  });
+
+  it("keeps a row's place when one of its two cards is answered", () => {
+    const rows = (since: number) => [
+      item("a", { since: iso(since) }),
+      item("b", { since: iso(T - 5000) }),
+    ];
+    const first = placeLiveNow(rows(T - 9000), NONE, T);
+    const answered = placeLiveNow(rows(T - 1000), first.places, T + 1000);
+    expect(drawnKeys(answered)).toEqual([["needs", "a", "b"]]);
+    expect(sinceOfFirst(answered)).toBe(iso(T - 9000));
+  });
+
+  it("gives a new time on a change of group", () => {
+    const working = placeLiveNow([item("a", { state: "working", since: iso(T - 9000) })], NONE, T);
+    const done = placeLiveNow([item("a", { state: "done" })], working.places, T + 4000);
+    expect(sinceOfFirst(done)).toBe(iso(T + 4000));
+  });
+
+  it("cuts a time in the future to now", () => {
+    const placed = placeLiveNow([item("a", { since: iso(T + 60_000) })], NONE, T);
+    expect(sinceOfFirst(placed)).toBe(iso(T));
+  });
+
+  it("keeps a Failed row under Needs you when it becomes Ready, until it works again", () => {
+    const failed = placeLiveNow([item("a", { state: "failed" })], NONE, T);
+    const opened = placeLiveNow([item("a", { state: "ready" })], failed.places, T + 1000);
+    expect(drawnKeys(opened)).toEqual([["needs", "a"]]);
+    expect(opened.groups[0]?.rows[0]?.state).toBe("failed");
+    expect(opened.attention).toBe(1);
+    const working = placeLiveNow([item("a", { state: "working" })], opened.places, T + 2000);
+    expect(drawnKeys(working)).toEqual([["working", "a"]]);
+    expect(working.attention).toBe(0);
+  });
+
+  it("counts the rows under Needs you", () => {
+    const rows = [item("1"), item("2", { state: "failed" }), item("3", { state: "done" })];
+    expect(placeLiveNow(rows, NONE, T).attention).toBe(2);
+    expect(placeLiveNow(rows.slice(2), NONE, T).attention).toBe(0);
+    expect(placeLiveNow([], NONE, T).attention).toBe(0);
+  });
+
+  it("never reorders rows that stay in their group, over random histories", () => {
+    for (let seed = 1; seed <= 200; seed++) randomHistory(seed);
   });
 });
+
+/** A small seeded generator (mulberry32), so a failing history can be replayed by its seed. */
+function seeded(seed: number): () => number {
+  let state = seed;
+  return () => {
+    state = (state + 0x6d2b79f5) | 0;
+    let mixed = Math.imul(state ^ (state >>> 15), 1 | state);
+    mixed ^= mixed + Math.imul(mixed ^ (mixed >>> 7), 61 | mixed);
+    return ((mixed ^ (mixed >>> 14)) >>> 0) / 4_294_967_296;
+  };
+}
+
+/** Thirty steps of arrivals, departures, state changes and late or changed own times. */
+function randomHistory(seed: number): void {
+  const random = seeded(seed);
+  const pick = <T>(from: readonly T[]) => from[Math.floor(random() * from.length)] as T;
+  const rows = new Map<string, Item>();
+  let places = NONE;
+  let before: string[][] = [];
+  let now = T;
+  for (let step = 0; step < 30; step++) {
+    now += 1000;
+    const action = pick(["arrive", "arrive", "leave", "state", "time"] as const);
+    const key = `k${Math.floor(random() * 8)}`;
+    const row = rows.get(key);
+    let arrived: string | null = null;
+    const states = ["needs", "working", "failed", "done", "ready"] as const;
+    const ownTime = () => iso(now - Math.floor(random() * 40_000) + 5000);
+    if (!row) {
+      if (action !== "arrive") continue;
+      rows.set(key, {
+        ...item(key, {
+          state: pick(states),
+          kind: pick(["chat", "terminal", "card"] as const),
+          title: pick(["x", "y", "z"]),
+        }),
+        ...(random() < 0.5 ? { since: ownTime() } : {}),
+      });
+      arrived = key;
+    } else if (action === "leave") rows.delete(key);
+    else if (action === "state") rows.set(key, { ...row, state: pick(states) });
+    else if (action === "time") rows.set(key, { ...row, since: ownTime() });
+
+    const placed = placeLiveNow([...rows.values()], places, now);
+    const after = drawnKeys(placed);
+    const where = `seed ${seed}, step ${step}`;
+    for (const [group, ...keys] of after) {
+      const old = before.find((entry) => entry[0] === group)?.slice(1) ?? [];
+      const stayed = (list: string[]) =>
+        list.filter(
+          (k) => k !== arrived && old.includes(k) && keys.includes(k) && places.get(k)?.known,
+        );
+      expect(stayed(keys), where).toEqual(stayed(old));
+      if (arrived === null || !keys.includes(arrived)) continue;
+      // An arrival leaves the other rows as they were; with no time of its own it joins at the end.
+      expect(
+        keys.filter((k) => k !== arrived),
+        where,
+      ).toEqual(old);
+      if (group !== "idle" && rows.get(arrived)?.since === undefined) {
+        expect(keys.at(-1), where).toBe(arrived);
+      }
+    }
+    places = placed.places;
+    before = after;
+  }
+}
 
 describe("exports the chat Home shares", () => {
   it("chatLine is the uncut line Live now cuts", () => {

@@ -113,15 +113,16 @@ export interface PaneDropHandlers {
   onDrop: (event: DragEvent<HTMLElement>) => void;
 }
 
+/** The list of all tabs ends the strip: a tab dropped a little too far lands on its button. */
 function overTabStrip(event: DragEvent<HTMLElement>): boolean {
-  return (event.target as Element).closest(".session-tabs") !== null;
+  return (event.target as Element).closest(".session-tabs, .tab-list-button") !== null;
 }
 
 /**
  * Tracks the drop zone for a tab or file dragged over this element. A drag that carries
  * neither `CHAT_DRAG_TYPE` nor `FILE_DRAG_TYPE` is ignored outright (no `preventDefault`, so the
- * browser's own default applies); one over a nested `.session-tabs` strip leaves the zone null
- * so the strip's own drop handling applies instead.
+ * browser's own default applies); one over a nested `.session-tabs` strip or its list button
+ * leaves the zone null so the strip's own drop handling applies instead.
  */
 export function usePaneDrop({ edges, onDrop: notifyDrop }: UsePaneDropOptions): PaneDropHandlers {
   const [zone, setZone] = useState<Zone | null>(null);

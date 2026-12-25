@@ -1,8 +1,9 @@
 /**
  * App-level wiring for Live now: the window's live sessions become rows above the session list and
  * leave the list while they show there; the chat on screen keeps the place it had when it came on
- * screen; Open, Stop and Close session go through the same paths as the list's own; the left
- * drawer button counts the rows that need the user; Kanban's Open chat opens the run's session.
+ * screen, and joins Live now when it asks; Open, Stop, Close session and the rest of a chat's menu
+ * go through the same paths as the list's own; both drawer buttons show the one count of what needs
+ * the user; Kanban's Open chat opens the run's session.
  */
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
@@ -14,7 +15,11 @@ import {
   GENERATION,
   sessionRow,
 } from "../../accept/m3b/fakes";
-import type { SessionMetadataApi } from "../../clients/conversations/sessionMetadataApi";
+import type {
+  SessionMetadata,
+  SessionMetadataApi,
+  SessionMetadataPatch,
+} from "../../clients/conversations/sessionMetadataApi";
 import type { BotCardRun, BotRow, BotsApi } from "../../clients/messaging/botsApi";
 import { blankProfileDocument, type ProfileApi } from "../../clients/profiles/profileApi";
 import {
@@ -114,6 +119,25 @@ function finish(socket: FakeSocket, sessionId: string, seq: number, text = "All 
   );
 }
 
+/** A turn that ends in an error. */
+function fail(socket: FakeSocket, sessionId: string, seq: number): void {
+  act(() =>
+    socket.receive(
+      frame(sessionId, seq, "turn.done", {
+        status: "error",
+        usage: {
+          input_tokens: 1,
+          output_tokens: 1,
+          cache_read_tokens: 0,
+          cache_creation_tokens: 0,
+        },
+        context_percent: null,
+        duration_ms: 1000,
+      }),
+    ),
+  );
+}
+
 /** As in runningWork.unit.test.tsx: the second identical report keeps the sessions live. */
 function makeLive(socket: FakeSocket, ids: string[]): void {
   for (const seq of [1, 2])
@@ -199,6 +223,41 @@ async function goTo(destination: RegExp): Promise<void> {
   });
 }
 
+/** A permission request, and the answer that closes it: both name the same native request. */
+const native_request = {
+  runtime_id: GENERATION,
+  request_id: "44444444-4444-4444-8444-444444444444",
+  turn_id: "55555555-5555-4555-8555-555555555555",
+};
+function ask(socket: FakeSocket, sessionId: string, seq: number): void {
+  const request = frame(sessionId, seq, "permission.requested", {
+    tool_use_id: "tu-1",
+    kind: "tool",
+    tool: "Write",
+    summary: "notes/plan.md",
+    question: "",
+    reason: "",
+    agent: "",
+    plan: "",
+  });
+  act(() => socket.receive({ ...request, native_request }));
+}
+function answered(socket: FakeSocket, sessionId: string, seq: number): void {
+  const answer = frame(sessionId, seq, "request.answered", { tool_use_id: "tu-1" });
+  act(() => socket.receive({ ...answer, native_request }));
+}
+
+const groupOf = (id: string) =>
+  liveRow(id)?.closest("[data-group]")?.getAttribute("data-group") ?? null;
+
+/** Opens the menu of a chat's Live now row in a window that organizes its sessions. */
+function openChatMenu(id: string): void {
+  const trigger = liveRow(id)?.querySelector<HTMLElement>(".sess-menu");
+  if (!trigger) throw new Error(`no chat menu on the Live now row for ${id}`);
+  trigger.focus();
+  fireEvent.keyDown(trigger, { key: "ArrowDown" });
+}
+
 /** Opens a Live now row's ⋯ menu as LiveNow.unit.test.tsx does: Radix opens on ArrowDown. */
 function openMenu(rowTitle: string): void {
   const trigger = screen.getByRole("button", { name: `Actions for ${rowTitle}` });
@@ -220,29 +279,20 @@ test("Live now lists the window's live sessions; Stop interrupts a running chat 
   started(socket, A, 1);
   run(socket, A, 2);
   started(socket, B, 1);
-  act(() =>
-    socket.receive(
-      frame(B, 2, "permission.requested", {
-        tool_use_id: "tu-1",
-        kind: "tool",
-        tool: "Write",
-        summary: "notes/plan.md",
-        question: "",
-        reason: "",
-        agent: "",
-        plan: "",
-      }),
-    ),
-  );
+  ask(socket, B, 2);
 
-  const live = await screen.findByRole("region", { name: "Live now" });
-  expect(within(live).getByRole("heading").textContent).toBe("Live now · 1 needs you");
+  const live = await screen.findByRole("region", { name: "Live list" });
+  expect(
+    within(live)
+      .getAllByRole("heading")
+      .map((head) => head.textContent),
+  ).toEqual(["Needs you 1", "Working 1"]);
   // Needs you comes first, whatever the titles say.
   expect(
     [...live.querySelectorAll("[data-live-key]")].map((row) => row.getAttribute("data-live-key")),
   ).toEqual([`session:${B}`, `session:${A}`]);
   expect(liveRow(B)?.getAttribute("data-state")).toBe("needs");
-  expect(liveRow(B)?.textContent).toContain("Waiting for approval · Write notes/plan.md");
+  expect(liveRow(B)?.textContent).toContain("Wants to write notes/plan.md");
   expect(liveRow(A)?.getAttribute("data-state")).toBe("working");
   expect(liveRow(A)?.textContent).toContain("Writing");
 
@@ -352,6 +402,47 @@ test("the chat on screen keeps the place it had when it came on screen", async (
   expect(liveRow(A)).toBeNull();
 });
 
+test("a chat opened from the list joins Live now when it asks, and stays there until another is opened", async () => {
+  const { socket } = mount();
+  await settled();
+  makeLive(socket, [A, B]);
+  await openFromList(A);
+  run(socket, A, 1);
+  expect(liveRow(A)).toBeNull();
+
+  ask(socket, A, 3);
+  expect(groupOf(A)).toBe("needs");
+  expect(listRow(A)).toBeNull();
+  answered(socket, A, 4);
+  expect(groupOf(A)).toBe("working");
+  finish(socket, A, 5);
+  expect(groupOf(A)).toBe("done");
+  expect(listRow(A)).toBeNull();
+
+  await openFromList(B);
+  expect(liveRow(A)).toBeNull();
+  expect(listRow(A)).not.toBeNull();
+});
+
+test("a failed chat opened from Live now stays under Needs you until another is opened", async () => {
+  const { socket } = mount();
+  await settled();
+  makeLive(socket, [A, B]);
+  started(socket, A, 1);
+  run(socket, A, 2);
+  fail(socket, A, 4);
+  expect(groupOf(A)).toBe("needs");
+
+  // Opening it is reading its error, so it is no longer unseen; its row stays where it was.
+  await openFromLiveNow(A);
+  await waitFor(() => expect(title()).toBe("Alpha"));
+  expect(groupOf(A)).toBe("needs");
+  expect(screen.getByRole("heading", { name: "Needs you 1" })).toBeTruthy();
+
+  await openFromList(B);
+  expect(liveRow(A)).toBeNull();
+});
+
 test("Open from another view shows the chat; in a narrow window it closes the drawer", async () => {
   stubViewport(400);
   const { socket } = mount(agentsRail());
@@ -419,7 +510,7 @@ test("Close session from Live now closes the chat and its tab", async () => {
   expect(liveRow(A)?.getAttribute("data-state")).toBe("working");
 
   socket.sent.length = 0;
-  openMenu("Alpha");
+  openChatMenu(A);
   await act(async () => {
     fireEvent.click(await screen.findByRole("menuitem", { name: "Close session" }));
   });
@@ -429,7 +520,41 @@ test("Close session from Live now closes the chat and its tab", async () => {
   expect(liveRow(A)).toBeNull();
 });
 
-test("in a narrow window the left drawer button counts the rows that need the user", async () => {
+test("a live chat's menu is the one its row in the list has, with Stop while a reply runs", async () => {
+  const patch = vi.fn(
+    async (session_id: string, revision: number, change: SessionMetadataPatch) =>
+      ({
+        session_id,
+        revision: revision + 1,
+        title: "",
+        pinned: false,
+        archived: false,
+        ...change,
+      }) satisfies SessionMetadata,
+  );
+  const { socket } = mount({
+    organization: { list: async () => [], patch, remove: async () => true },
+  });
+  await settled();
+  makeLive(socket, [A]);
+  started(socket, A, 1);
+  run(socket, A, 2);
+
+  openChatMenu(A);
+  const items = (await screen.findAllByRole("menuitem")).map((item) => item.textContent);
+  expect(items[0]).toBe("Stop");
+  expect(items).toEqual(
+    expect.arrayContaining(["Rename…", "Pin", "Mark as unread", "Archive", "Close session"]),
+  );
+  await act(async () => {
+    fireEvent.click(screen.getByRole("menuitem", { name: "Pin" }));
+  });
+  expect(patch.mock.calls.map(([id, , change]) => [id, change])).toEqual([[A, { pinned: true }]]);
+  // Still the row that works; only its place in the dated list will differ.
+  expect(groupOf(A)).toBe("working");
+});
+
+test("in a narrow window both drawer buttons show the one count of what needs the user", async () => {
   stubViewport(400);
   const { socket } = mount();
   await settled();
@@ -442,24 +567,14 @@ test("in a narrow window the left drawer button counts the rows that need the us
   // A failed turn the user has not seen: one row that needs the user.
   started(socket, B, 1);
   run(socket, B, 2);
-  act(() =>
-    socket.receive(
-      frame(B, 4, "turn.done", {
-        status: "error",
-        usage: {
-          input_tokens: 1,
-          output_tokens: 1,
-          cache_read_tokens: 0,
-          cache_creation_tokens: 0,
-        },
-        context_percent: null,
-        duration_ms: 1000,
-      }),
-    ),
-  );
+  fail(socket, B, 4);
   await waitFor(() => expect(toggle.querySelector(".rail-toggle-dot")).not.toBeNull());
   const described = toggle.getAttribute("aria-describedby");
   expect(described ? document.getElementById(described)?.textContent : null).toBe(
+    "1 waiting for you",
+  );
+  // A stopped chat has no request, and the right button counts it all the same.
+  expect(screen.getByRole("button", { name: "VIKI panel" }).getAttribute("title")).toBe(
     "1 waiting for you",
   );
 });
@@ -500,8 +615,8 @@ test("a recovery window shows no Live now", async () => {
   expect(document.querySelector("[data-live-key]")).toBeNull();
 });
 
-test("Kanban's Open chat opens the run's session in Chat", async () => {
-  const RUN_CHAT = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
+/** A vault with one Kanban card, and the Bot whose newest run worked on it. */
+function kanbanWith(status: string, over: Partial<BotCardRun>): Partial<AppProps> {
   const BOT = "00000000-0000-4000-8000-000000000001";
   const PROFILE = "00000000-0000-4000-8000-000000000002";
   const STAMP = "2026-10-14T00:00:00.000Z";
@@ -514,7 +629,8 @@ test("Kanban's Open chat opens the run's session in Chat", async () => {
     state: "live",
     started_at: STAMP,
     ended_at: null,
-    session_id: RUN_CHAT,
+    session_id: A,
+    ...over,
   };
   const bot = {
     bot_id: BOT,
@@ -585,7 +701,7 @@ test("Kanban's Open chat opens the run's session in Chat", async () => {
           title_source: "title",
           tags: [],
           type: "card",
-          status: "working",
+          status,
         },
       })),
       partial: false,
@@ -625,7 +741,39 @@ test("Kanban's Open chat opens the run's session in Chat", async () => {
       chat_only: false,
     },
   });
-  const { socket } = mount({ shell, botsApi, profileApi, profileLaunchApi, vaultApi });
+  return { shell, botsApi, profileApi, profileLaunchApi, vaultApi };
+}
+
+test("a card and its own chat are one row under Needs you: the chat's while it needs the user", async () => {
+  const ended = { state: "ended", ended_at: PAST } as const;
+  const { socket } = mount(kanbanWith("blocked", ended));
+  const CARD = "card:kanban/w.md";
+  const needing = () =>
+    [...document.querySelectorAll('[data-group="needs"] [data-live-key]')].map((row) =>
+      row.getAttribute("data-live-key"),
+    );
+  await waitFor(() => expect(needing()).toEqual([CARD]));
+
+  makeLive(socket, [A]);
+  started(socket, A, 1);
+  run(socket, A, 2);
+  expect(needing()).toEqual([CARD]);
+  ask(socket, A, 4);
+  expect(needing()).toEqual([`session:${A}`]);
+  // Answered, the chat works on, and the card still waits for its own answer.
+  answered(socket, A, 5);
+  expect(needing()).toEqual([CARD]);
+
+  fail(socket, A, 6);
+  expect(needing()).toEqual([`session:${A}`]);
+  // Reading the failed chat does not bring the card back beside it.
+  await openFromLiveNow(A);
+  expect(needing()).toEqual([`session:${A}`]);
+});
+
+test("Kanban's Open chat opens the run's session in Chat", async () => {
+  const RUN_CHAT = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
+  const { socket } = mount(kanbanWith("working", { session_id: RUN_CHAT }));
   await settled();
   await goTo(/^Kanban$/);
   await settled();

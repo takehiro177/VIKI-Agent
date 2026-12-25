@@ -817,9 +817,9 @@ which wait in **Approvals** instead.
 At most two chats that Decision starts run at once, each against its own daily limit. VIKI starts
 none of its own while one is open, so one stays free for yours.
 
-- **Session list:** while its plan waits, the chat shows in **Live now**, marked **Needs you**, with
-  **Waiting for plan approval**; the chip appears once it settles back into the list. A chat VIKI started shows a **Started by VIKI**
-  chip in your session list.
+- **Session list:** while its plan waits, the chat shows under **Needs you** in
+  [the live list](using-the-app.md#the-live-list) with **Approve the plan** and the plan's title. A
+  chat VIKI started shows a **Started by VIKI** chip once it settles back into the dated list.
 - **Stop and Stop all:** stop one on its own with **Stop**, or all together with **Stop all**.
   **Stop all** also keeps VIKI from starting chats or Bot runs of its own for one check interval
   after you press it, as **How often VIKI checks** sets it.

@@ -6,6 +6,8 @@ export interface OrganizedSessionMenuProps {
   onRename: () => void;
   onPin: () => void;
   onArchive: () => void;
+  /** Interrupts the running reply. */
+  onStop?: () => void;
   onFork?: () => void;
   onClose?: () => void;
   unread?: boolean;
@@ -28,6 +30,7 @@ export function OrganizedSessionMenu({
   onRename,
   onPin,
   onArchive,
+  onStop,
   onFork,
   onClose,
   unread = false,
@@ -91,6 +94,12 @@ export function OrganizedSessionMenu({
             onClick={(event) => event.stopPropagation()}
             onKeyDown={(event) => event.stopPropagation()}
           >
+            {onStop && (
+              <Dropdown.Item className="mi" onSelect={() => onStop()}>
+                <Icon name="stop" size={14} />
+                Stop
+              </Dropdown.Item>
+            )}
             {onNewWindow && (
               <Dropdown.Item
                 className="mi"

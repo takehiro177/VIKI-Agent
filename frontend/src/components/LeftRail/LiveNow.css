@@ -1,9 +1,45 @@
 /* Live now rows. Classes are `live-now-*` only: the session list selects `.sess` and `.lbl`, and
    this section must not match them. */
+/* Needs you and the rest scroll apart. When the box is short the rest gives way first, down to
+   about two rows, and only then does Needs you scroll. */
 .live-now {
-  display: grid;
-  gap: 2px;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
   padding-bottom: 8px;
+}
+
+.live-now-group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+/* A flex column would squeeze a row before its box scrolled. */
+.live-now-group > * {
+  flex: none;
+}
+
+.live-now-group[data-group="needs"] {
+  flex: 0 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.live-now-rest {
+  flex: none;
+  overflow-y: auto;
+}
+
+/* Two rows or more: the rest has rows to give up, and keeps a heading and two one-line rows. */
+.live-now-rest:has(.live-now-row ~ .live-now-row, .live-now-group ~ .live-now-group) {
+  flex: 0 10000 auto;
+  min-height: 82px;
+}
+
+.live-now-group + .live-now-group,
+.live-now-group + .live-now-rest {
+  margin-top: 8px;
 }
 
 /* The heading reads like the list's own group labels (`.lbl`), without matching that selector. */
@@ -17,14 +53,17 @@
   color: var(--t3);
 }
 
-.live-now-need {
+.live-now-group[data-group="needs"] > .live-now-head {
   color: var(--t0);
+}
+
+.live-now-count {
+  padding-left: 4px;
 }
 
 .live-now-row {
   position: relative;
   display: flex;
-  align-items: flex-start;
   border: 1px solid transparent;
   border-radius: 8px;
 }
@@ -141,16 +180,70 @@
   text-overflow: ellipsis;
 }
 
-.live-now-more {
-  flex: none;
-  margin: 4px 4px 0 0;
+/* The menu button lies over the time, so it takes no room. Hidden by opacity: Tab reaches it. */
+.live-now-actions {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  opacity: 0;
+}
+
+.live-now-row:is(:hover, :focus-within) > .live-now-actions,
+.live-now-actions:has([aria-expanded="true"]) {
+  opacity: 1;
+}
+
+.live-now-row:has(> .live-now-actions):is(:hover, :focus-within, :has([aria-expanded="true"]))
+  .live-now-time {
+  visibility: hidden;
+}
+
+/* The row's own trigger, or a chat's `.sess-menu`, which the dated list styles only in its rows. */
+.live-now-actions > button {
   padding: 0 4px;
   background: none;
   border: none;
   color: var(--t2);
   font-size: 12px;
-  line-height: 18px;
+  line-height: 20px;
   cursor: pointer;
+}
+
+.live-now-actions > button:hover,
+.live-now-actions > button[aria-expanded="true"] {
+  color: var(--t0);
+}
+
+/* A chat's menu says "ID copied" beside its button, over the title. */
+.live-now-actions:has(> .sess-copy-status) {
+  border-radius: 6px;
+  background: var(--fill-pill);
+  font-size: 12px;
+}
+
+/* Why a new window did not open takes a line of its own, whether or not the pointer stays. */
+.live-now-row:has(.sess-window-error) {
+  flex-wrap: wrap;
+}
+
+.live-now-row:has(.sess-window-error) > .live-now-actions {
+  position: static;
+  flex: 1 0 100%;
+  padding: 0 8px 4px;
+  font-size: 12px;
+  opacity: 1;
+}
+
+/* A short rail keeps more rows: a Needs you row is one line, and its second line stays the
+   accessible description. */
+@container rail-lists (max-height: 700px) {
+  .live-now-group[data-group="needs"] .live-now-sub {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
 }
 
 .live-now-more:hover,
@@ -159,7 +252,7 @@
 }
 
 .live-now-open:focus-visible,
-.live-now-more:focus-visible {
+.live-now-actions > button:focus-visible {
   outline: 2px solid var(--or-hi);
   outline-offset: -2px;
   border-radius: 6px;
@@ -194,7 +287,7 @@
   }
 
   .live-now-open:focus-visible,
-  .live-now-more:focus-visible {
+  .live-now-actions > button:focus-visible {
     outline-color: Highlight;
   }
 
