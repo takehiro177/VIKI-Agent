@@ -24,10 +24,10 @@ function chat(...turns: Turn[]): SessionView {
   return { ...emptyView("original"), generation: "g", synced: true, turns };
 }
 
-test("only completed text goes to the next agent, including on return", () => {
+test("only whole turns and finished text go to the next agent, including on return", () => {
   const initial = chatHandoff(
     chat(
-      { ...turn("first"), status: "cancelled" },
+      { ...turn("busy"), status: "error", steered: true },
       { ...turn("cut"), userCut: true },
       turn("Ready?"),
     ),
@@ -148,4 +148,16 @@ test("multi-project handoffs survive the live echo and native history without qu
   expect(chatHandoff(chat(turn(`Next${folders}`)), "claude")?.messages).toEqual([
     { user: "Next", assistant: "Final answer" },
   ]);
+});
+
+test("a failed or stopped reply is carried and never reads as finished", () => {
+  const failed: Turn = { ...turn("Long"), status: "error" };
+  failed.blocks = [{ kind: "text", id: "final", text: "x".repeat(2000), done: true }];
+  const stopped: Turn = { ...turn("Stop"), status: "cancelled" };
+  const silent: Turn = { ...turn(""), status: "error" };
+  const messages = chatHandoff(chat(failed, stopped, silent), "codex")?.messages;
+  expect(messages?.map((pair) => pair.user)).toEqual(["Long", "Stop"]);
+  expect(Array.from(messages?.[0]?.assistant ?? "")).toHaveLength(1600);
+  expect(messages?.[0]?.assistant.endsWith("…\n[This reply failed.]")).toBe(true);
+  expect(messages?.[1]?.assistant).toBe("Final answer\n[This reply was stopped.]");
 });

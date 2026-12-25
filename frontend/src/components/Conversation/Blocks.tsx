@@ -8,21 +8,32 @@ import type {
   ToolRowView,
 } from "../../state/view";
 import { AgentFace } from "../Face/AgentFace";
+import { Icon } from "../Icon/Icon";
 import { ArtifactInspector } from "./ArtifactInspector";
 import "./Conversation.css";
+import { runIcon, runSentence, toolKind, toolWords } from "./toolKinds";
 
 export interface ThoughtRowProps {
   block: ThinkingBlock;
+  /** False once the turn has ended, so a thought the stop cut off stops pulsing. */
+  running?: boolean;
 }
 
-export function ThoughtRow({ block }: ThoughtRowProps): ReactElement {
+export function ThoughtRow({ block, running = true }: ThoughtRowProps): ReactElement {
   const [open, setOpen] = useState(false);
   const detailsId = useId();
   const hasText = block.text !== "";
+  const blockClass = block.done || !running ? "thought-block" : "thought-block thought--running";
+  const icon = (
+    <span className="tool-icon">
+      <Icon name="sparkle" size={14} />
+    </span>
+  );
   if (!block.done && !hasText) {
     return (
-      <div className="thought-block">
+      <div className={blockClass}>
         <div className="thought">
+          {icon}
           <span className="thought-label">Thinking</span>
         </div>
       </div>
@@ -34,7 +45,7 @@ export function ThoughtRow({ block }: ThoughtRowProps): ReactElement {
       : null;
 
   return (
-    <div className="thought-block">
+    <div className={blockClass}>
       <button
         type="button"
         className="thought"
@@ -42,6 +53,7 @@ export function ThoughtRow({ block }: ThoughtRowProps): ReactElement {
         aria-controls={open ? detailsId : undefined}
         onClick={() => setOpen((o) => !o)}
       >
+        {icon}
         <span className="thought-label">Thought</span>
         {hasText ? (
           <>
@@ -64,6 +76,24 @@ export function ThoughtRow({ block }: ThoughtRowProps): ReactElement {
 }
 
 const VISIBLE_WHEN_RUNNING = 3;
+
+/** A row's tail; an edit's "+a −r" counts are coloured. */
+function Tail({ text }: { text: string }): ReactElement {
+  const diff = /^(\+\d+)(?: (−\d+))?$/.exec(text);
+  return (
+    <span className="tool-tail">
+      {diff ? (
+        <>
+          <span className="tool-add">{diff[1]}</span>
+          {diff[2] ? " " : null}
+          {diff[2] ? <span className="tool-del">{diff[2]}</span> : null}
+        </>
+      ) : (
+        text
+      )}
+    </span>
+  );
+}
 
 export interface ToolBlockRowsProps {
   block: ToolBlock;
@@ -94,6 +124,7 @@ export function ToolBlockRows({
     if (showAll || index >= recentStart || openIds.has(row.id)) shown.push({ row, index });
   });
   const more = block.rows.length - shown.length;
+  const sentence = runSentence(block.rows, running);
 
   // A focused row may roll out of the last three, or disappear when its
   // preview closes. The disclosure can itself appear in that same commit.
@@ -123,7 +154,12 @@ export function ToolBlockRows({
     <>
       {block.rows.length > VISIBLE_WHEN_RUNNING ? (
         <div className="tool-group-summary">
-          <span>{`${block.rows.length} tool calls`}</span>
+          <span className="tool-icon">
+            <Icon name={runIcon(block.rows)} size={14} />
+          </span>
+          <span className="tool-group-sentence" title={sentence}>
+            {sentence}
+          </span>
           {errorCount > 0 ? (
             <span className="tool-error-count">{`${errorCount} error${errorCount === 1 ? "" : "s"}`}</span>
           ) : null}
@@ -141,15 +177,32 @@ export function ToolBlockRows({
         </div>
       ) : null}
       {shown.map(({ row, index }) => {
-        const classes = row.isError ? "tool-row tool-row--error" : "tool-row";
+        const words = toolWords(row);
+        const busy = running && !row.done && !row.isError;
+        const verb = row.isError || (!row.done && !running) ? words.tried : null;
+        const said = verb ?? (busy ? words.running : words.done);
+        // The head is worth its space only when it says more than the verb does.
+        const head =
+          row.row.head !== row.tool || toolKind(row) === "other" ? row.row.head : undefined;
+        const classes = [
+          "tool-row",
+          row.isError ? "tool-row--error" : "",
+          busy ? "tool-row--running" : "",
+        ]
+          .filter(Boolean)
+          .join(" ");
         const open = openIds.has(row.id);
         const previewId = `${previewPrefix}-${index}`;
         const line = (
           <>
-            <span className="tool-head">{row.row.head}</span>
+            <span className="tool-icon">
+              <Icon name={words.icon} size={14} />
+            </span>
+            <span className="tool-verb">{said}</span>
+            {head ? <span className="tool-head">{head}</span> : null}
             {row.isError ? <span className="tool-error-label">Error</span> : null}
             <span className="tool-rest">{row.row.rest}</span>
-            {row.row.tail ? <span className="tool-tail">{row.row.tail}</span> : null}
+            {row.row.tail ? <Tail text={row.row.tail} /> : null}
           </>
         );
         return (
@@ -159,18 +212,17 @@ export function ToolBlockRows({
                 type="button"
                 ref={trackFocus}
                 className={classes}
-                aria-label={
-                  row.command
-                    ? [row.row.head, row.isError ? "Error" : "", row.row.rest, row.row.tail]
-                        .filter(Boolean)
-                        .join(" ")
-                    : undefined
-                }
+                aria-label={[said, head, row.isError ? "Error" : "", row.row.rest, row.row.tail]
+                  .filter(Boolean)
+                  .join(" ")}
                 aria-expanded={open}
                 aria-controls={open ? previewId : undefined}
                 onClick={() => togglePreview(row.id)}
               >
                 {line}
+                <span className="tool-chevron">
+                  <Icon name="chevron" size={12} />
+                </span>
               </button>
             ) : (
               <div className={classes}>{line}</div>

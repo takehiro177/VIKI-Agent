@@ -39,6 +39,7 @@ const ROUTINE_FULL = {
     schedule: { kind: "weekly", times: ["08:00"], days: [1, 2, 3, 4, 5], timezone: "Asia/Tokyo" },
     profile: { profile_id: "p1", name: "Research assistant" },
     workspace: { workspace_id: "w1", name: "Garden vault" },
+    cards_seat: "research",
     prompt: "Summarize the week.",
   },
   expires_in_s: 600,
@@ -136,6 +137,12 @@ test("a routine_enable's malformed schedule drops only the schedule, never the c
 test("a routine_enable with none of the new fields still parses (an older server)", async () => {
   const fetchImpl = reply({ seq: 1, changes: [ROUTINE] });
   const result = await createAgentChangesApi("tok", fetchImpl).list();
+  expect(result.changes).toEqual([ROUTINE]);
+});
+
+test("a routine that takes no cards has no card seat", async () => {
+  const none = { ...ROUTINE, summary: { ...ROUTINE.summary, cards_seat: null } };
+  const result = await createAgentChangesApi("tok", reply({ seq: 1, changes: [none] })).list();
   expect(result.changes).toEqual([ROUTINE]);
 });
 
@@ -391,6 +398,7 @@ const NOTICE = {
     profile: { profile_id: "p1", name: "Researcher" },
     workspace: { workspace_id: "w1", name: "Garden vault" },
     runs_as_bot: true,
+    cards_seat: "research",
     prompt: "Sweep the inbox.",
   },
 };

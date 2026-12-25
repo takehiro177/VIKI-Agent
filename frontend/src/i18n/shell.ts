@@ -33,6 +33,8 @@ export const catalog = defineCatalog({
     "shell.agent_changes.routine": "Chat “{title}” asks to turn on routine “{name}”.",
     "shell.agent_changes.routine_added": "Chat “{title}” added routine “{name}”.",
     "shell.agent_changes.runs_as_bot": "Runs as this Bot.",
+    "shell.agent_changes.takes_cards":
+      "Starts waiting cards for {seat}. A run counts as the card's first Start.",
     "shell.agent_changes.pause": "Pause",
     "shell.agent_changes.remove": "Remove",
     "shell.agent_changes.dismiss": "Dismiss",

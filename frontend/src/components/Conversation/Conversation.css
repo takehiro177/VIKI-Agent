@@ -182,8 +182,6 @@ button.thought {
 
 .tools {
   margin-top: 8px;
-  border-inline-start: 2px solid var(--b2);
-  padding-inline-start: 12px;
   font-size: 13px;
   line-height: 22px;
   color: var(--t2);
@@ -191,7 +189,6 @@ button.thought {
 
 .tool-group-summary {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
   gap: 0 8px;
   min-height: 26px;
@@ -199,6 +196,75 @@ button.thought {
   color: var(--t3);
   font-family: var(--font-sans);
   font-size: 12px;
+}
+
+.tool-group-sentence {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.tool-error-count {
+  flex: none;
+}
+
+/* One slot for every activity icon, so rows, thoughts and notices line up. */
+.tool-icon,
+.tool-chevron {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  color: var(--t3);
+}
+
+.tool-icon {
+  width: 14px;
+  height: 22px;
+}
+
+.tool-row--error .tool-icon {
+  color: var(--chat-failure);
+}
+
+.tool-verb {
+  flex: none;
+  color: var(--t1);
+}
+
+.tool-chevron {
+  width: 12px;
+  height: 22px;
+  opacity: 0;
+}
+
+.tool-rest + .tool-chevron {
+  margin-inline-start: auto;
+}
+
+button.tool-row:hover .tool-chevron,
+button.tool-row:focus-visible .tool-chevron,
+button.tool-row[aria-expanded="true"] .tool-chevron {
+  opacity: 1;
+}
+
+button.tool-row[aria-expanded="true"] .tool-chevron > .ico {
+  transform: rotate(90deg);
+}
+
+@media (hover: none) {
+  .tool-chevron {
+    opacity: 1;
+  }
+}
+
+.tool-add {
+  color: var(--file-add);
+}
+
+.tool-del {
+  color: var(--chat-failure);
 }
 
 .tool-error-count,
@@ -279,6 +345,7 @@ button.tool-row:focus-visible,
 }
 
 /* Give a short exit status room before an unusually long tool name. */
+.tool-row--error:not([aria-expanded="true"]) .tool-head,
 .tool-row:not([aria-expanded="true"]):has(.tool-tail) .tool-head {
   flex-shrink: 1;
 }
@@ -300,6 +367,8 @@ button.tool-row:focus-visible,
 }
 
 .tool-more {
+  flex: none;
+  white-space: nowrap;
   margin-inline-start: auto;
   border: none;
   border-radius: 4px;
@@ -316,8 +385,11 @@ button.tool-row:focus-visible,
 }
 
 .tool-preview {
+  /* Under its row's text: the icon slot and the gap. */
   margin: 6px 0 8px;
+  margin-inline-start: 16px;
   padding: 8px 0 0;
+  padding-inline-start: 6px;
   border-top: 1px solid var(--hair);
   white-space: pre-wrap;
   color: var(--t3);
@@ -428,6 +500,32 @@ html[data-motion="reduce"] .routing-target {
   animation: none;
 }
 
+@keyframes tool-pulse {
+  50% {
+    opacity: 0.5;
+  }
+}
+
+.tool-row--running .tool-icon,
+.tool-row--running .tool-verb,
+.thought--running .tool-icon {
+  animation: tool-pulse 2s steps(12) infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tool-row--running .tool-icon,
+  .tool-row--running .tool-verb,
+  .thought--running .tool-icon {
+    animation: none;
+  }
+}
+
+html[data-motion="reduce"] .tool-row--running .tool-icon,
+html[data-motion="reduce"] .tool-row--running .tool-verb,
+html[data-motion="reduce"] .thought--running .tool-icon {
+  animation: none;
+}
+
 /* --- notice row -----------------------------------------------------------------------------
    Lives inside the shared `.tools mono` panel (never on its own — see Conversation.tsx's
    "Grouped tool/notice panels"), so it takes that panel's font-size/line-height/color and only
@@ -442,6 +540,8 @@ html[data-motion="reduce"] .routing-target {
 
 .notice-mark {
   flex: none;
+  width: 14px;
+  text-align: center;
   color: var(--chat-tool);
 }
 

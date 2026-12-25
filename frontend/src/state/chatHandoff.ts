@@ -1,7 +1,7 @@
 import { splitExcerpts } from "../context/excerptBlocks";
 import { withoutVoiceTag } from "../voice/voiceRecall";
 import type { ChatAgent } from "./chatAgents";
-import { rejoinPrompt, type SessionView } from "./view";
+import { rejoinPrompt, type SessionView, type Turn } from "./view";
 
 interface Pair {
   user: string;
@@ -21,11 +21,11 @@ export interface ChatContinuation extends EarlierMessages {
 const MAX_TURNS = 6;
 const MAX_MESSAGE = 1600;
 
-function excerpt(value: string): string {
+function excerpt(value: string, max = MAX_MESSAGE): string {
   const text = value.trim();
-  // Look one unit farther to detect overflow after MAX_MESSAGE surrogate pairs.
-  const points = Array.from(text.slice(0, MAX_MESSAGE * 2 + 1));
-  return points.length > MAX_MESSAGE ? `${points.slice(0, MAX_MESSAGE - 1).join("")}…` : text;
+  // Look one unit farther to detect overflow after `max` surrogate pairs.
+  const points = Array.from(text.slice(0, max * 2 + 1));
+  return points.length > max ? `${points.slice(0, max - 1).join("")}…` : text;
 }
 
 // SessionRoots.context appends one line of path data after the optional handoff.
@@ -52,7 +52,18 @@ function withoutFolderContext(text: string): string {
   return text;
 }
 
-/** Carry completed conversation text only. Keep quoted vault files on their original turn. */
+// A reply that did not finish is labelled in its text: the pair format has no status field.
+const UNFINISHED = {
+  error: "[This reply failed.]",
+  cancelled: "[This reply was stopped.]",
+} as const;
+
+/** A whole, ended turn the next agent may be told about, even when its reply failed. */
+export function carriesContext(turn: Turn): boolean {
+  return Boolean(turn.status !== "running" && !turn.steered && !turn.userCut && turn.user);
+}
+
+/** Carry ended conversation text only. Keep quoted vault files on their original turn. */
 export function chatHandoff(source: SessionView, provider: ChatAgent): ChatContinuation | null {
   if (!source.generation || !canChangeAgent(source)) return null;
   const messages: Pair[] = [];
@@ -60,7 +71,7 @@ export function chatHandoff(source: SessionView, provider: ChatAgent): ChatConti
   for (let i = source.turns.length - 1; i >= 0 && messages.length < MAX_TURNS; i--) {
     const turn = source.turns[i];
     if (!turn) continue;
-    if (turn.status === "success" && !turn.steered && !turn.userCut && turn.user) {
+    if (carriesContext(turn) && turn.user) {
       const prompt = withoutVoiceTag(
         turn.user.command.startsWith("/")
           ? rejoinPrompt(turn.user)
@@ -73,12 +84,16 @@ export function chatHandoff(source: SessionView, provider: ChatAgent): ChatConti
               .join("\n")
           : prompt,
       );
-      const assistant = excerpt(
-        turn.blocks
-          .flatMap((block) => (block.kind === "text" && block.done ? [block.text] : []))
-          .join("\n\n"),
-      );
-      if (user || assistant) messages.unshift({ user, assistant });
+      const note =
+        turn.status === "error" || turn.status === "cancelled" ? UNFINISHED[turn.status] : "";
+      const reply = turn.blocks
+        .flatMap((block) => (block.kind === "text" && block.done ? [block.text] : []))
+        .join("\n\n");
+      // The note survives the size limit: only the reply in front of it is shortened.
+      const assistant = note
+        ? [excerpt(reply, MAX_MESSAGE - note.length - 1), note].filter(Boolean).join("\n")
+        : excerpt(reply);
+      if (user || (!note && assistant)) messages.unshift({ user, assistant });
     }
     if (turn.earlier && messages.length < MAX_TURNS) {
       const earlier = turn.earlier.messages.slice(messages.length - MAX_TURNS);

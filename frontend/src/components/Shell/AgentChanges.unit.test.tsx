@@ -863,6 +863,27 @@ function noticeCard(
   return { routinesApi, decide, onRoutinesChanged };
 }
 
+test("a routine that takes waiting cards says so, on its Apply card and on its notice", async () => {
+  const line = "Starts waiting cards for research. A run counts as the card's first Start.";
+  const change = {
+    change_id: "c1",
+    session_id: "s1",
+    kind: "routine_enable" as const,
+    summary: { routine_id: "r1", name: "Card desk", revision: 1, cards_seat: "research" },
+    expires_in_s: 600,
+  };
+  const notice = { ...NOTICE, summary: { ...NOTICE.summary, cards_seat: "research" } };
+  const list = vi.fn().mockResolvedValue({
+    seq: 1,
+    changes: [change],
+    notices: [notice, { ...NOTICE, change_id: "n2" }],
+  });
+  render(<AgentChanges api={fakeApi(list)} titleOf={() => "Chat"} onChanged={vi.fn()} />);
+  await settled();
+  // The second notice's routine takes no cards, so it has no such line.
+  expect(screen.getAllByText(line)).toHaveLength(2);
+});
+
 test("a chat-added Bot has only Dismiss and its own announcement", async () => {
   const bot = {
     kind: "bot_added",

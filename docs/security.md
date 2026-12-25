@@ -62,8 +62,8 @@ The next send resumes the same thread with the new permissions. Changes already 
 in place. Chats saved under the old shared modes reopen with **Ask for approval**.
 
 Selecting **Continue with Codex** or **Continue with Claude Code** leaves your draft unchanged.
-Your next **Send** shares up to six completed exchanges with the other provider. Each message
-is limited to 1,600 characters. This text may contain private information from earlier replies.
+Your next **Send** shares up to six recent exchanges with the other provider. This includes
+failed and stopped replies, labelled as such. Each message is limited to 1,600 characters. This text may contain private information from earlier replies.
 VIKI quotes it as background in the new provider's first request. The provider's history may
 retain it. VIKI leaves out tool events, reasoning blocks, images and attached vault excerpts.
 A reply can still quote a note. Choose **New chat** to send a message without sharing earlier

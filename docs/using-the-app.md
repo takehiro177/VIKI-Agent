@@ -131,8 +131,8 @@ received or the start of your first message. You can still open a chat listed as
 To change agents, open the agent menu and choose **Continue with Codex** or **Continue with
 Claude Code**. Your draft stays as you typed it. You can choose the new agent's model and
 effort before you send. These choices leave the original chat's settings intact.
-On the next **Send**, VIKI passes up to six recent completed exchanges as background
-to the selected agent in the same tab. Long messages are shortened to 1,600 characters each.
+On the next **Send**, VIKI passes up to six recent exchanges, including failed and
+stopped replies labelled as such, as background to the selected agent in the same tab. Long messages are shortened to 1,600 characters each.
 VIKI leaves out attached vault excerpts and drops the oldest exchanges first if space runs
 short. If even the most recent exchange will not fit, shorten your new message.
 Switching agents keeps the permission mode and the same trusted folders. Finish the active

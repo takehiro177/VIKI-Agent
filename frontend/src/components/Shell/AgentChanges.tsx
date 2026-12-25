@@ -217,8 +217,8 @@ function worktreeChangeDetail(summary: WorktreeChangeSummary): ReactElement {
  * extra line rather than throwing. Null when none of the four parsed. */
 function routineDetail(summary: RoutineEnableSummary): ReactElement | null {
   const when = summary.schedule ? scheduleText(summary.schedule) : null;
-  const { profile, workspace, prompt } = summary;
-  if (when === null && !profile && !workspace && prompt === undefined) return null;
+  const { profile, workspace, cards_seat, prompt } = summary;
+  if (when === null && !profile && !workspace && !cards_seat && prompt === undefined) return null;
   return (
     <div className="agent-changes-detail">
       {when !== null ? <p>{tf("shell.agent_changes.schedule", { when })}</p> : null}
@@ -228,6 +228,9 @@ function routineDetail(summary: RoutineEnableSummary): ReactElement | null {
       {workspace ? (
         <p>{tf("shell.agent_changes.workspace", { name: visibleLine(workspace.name) })}</p>
       ) : null}
+      {cards_seat ? (
+        <p>{tf("shell.agent_changes.takes_cards", { seat: visibleLine(cards_seat) })}</p>
+      ) : null}
       {prompt !== undefined ? (
         <ValueBox label={t("shell.agent_changes.prompt")} text={prompt} />
       ) : null}
@@ -235,7 +238,7 @@ function routineDetail(summary: RoutineEnableSummary): ReactElement | null {
   );
 }
 
-/** The detail lines of a routine a chat added: schedule, profile, vault, the Bot line, the whole prompt. */
+/** The detail lines of a routine a chat added: schedule, profile, vault, the Bot and card lines, the whole prompt. */
 function noticeDetail(summary: RoutineAddedNotice["summary"]): ReactElement {
   return (
     <div className="agent-changes-detail">
@@ -243,6 +246,9 @@ function noticeDetail(summary: RoutineAddedNotice["summary"]): ReactElement {
       <p>{tf("shell.agent_changes.profile", { name: visibleLine(summary.profile.name) })}</p>
       <p>{tf("shell.agent_changes.workspace", { name: visibleLine(summary.workspace.name) })}</p>
       {summary.runs_as_bot ? <p>{t("shell.agent_changes.runs_as_bot")}</p> : null}
+      {summary.cards_seat ? (
+        <p>{tf("shell.agent_changes.takes_cards", { seat: visibleLine(summary.cards_seat) })}</p>
+      ) : null}
       <ValueBox label={t("shell.agent_changes.prompt")} text={summary.prompt} />
     </div>
   );

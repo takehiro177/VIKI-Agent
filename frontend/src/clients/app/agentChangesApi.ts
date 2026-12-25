@@ -39,6 +39,8 @@ export interface RoutineEnableSummary {
   schedule?: ScheduleSummary;
   profile?: ProfileRef;
   workspace?: WorkspaceRef;
+  /** The seat whose waiting Kanban cards it starts; absent when it takes none. */
+  cards_seat?: string;
   /** The routine's whole prompt. */
   prompt?: string;
 }
@@ -149,6 +151,8 @@ export interface RoutineAddedNotice {
     profile: ProfileRef;
     workspace: WorkspaceRef;
     runs_as_bot: boolean;
+    /** The seat whose waiting Kanban cards it starts; absent when it takes none. */
+    cards_seat?: string;
     prompt: string;
   };
   /** The owner paused it: the chat can no longer run it or turn it on. An older server omits it. */
@@ -314,6 +318,7 @@ function parseChange(value: unknown): AgentChange | null {
     if (schedule !== undefined) routineSummary.schedule = schedule;
     if (profile !== undefined) routineSummary.profile = profile;
     if (workspace !== undefined) routineSummary.workspace = workspace;
+    if (str(summary.cards_seat)) routineSummary.cards_seat = summary.cards_seat;
     if (prompt !== undefined) routineSummary.prompt = prompt;
     return {
       change_id: row.change_id,
@@ -419,6 +424,7 @@ function parseNotice(value: unknown): AgentNotice | null {
       profile,
       workspace,
       runs_as_bot: summary.runs_as_bot,
+      ...(str(summary.cards_seat) ? { cards_seat: summary.cards_seat } : {}),
       prompt: summary.prompt,
     },
   };

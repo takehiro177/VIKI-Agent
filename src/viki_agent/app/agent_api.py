@@ -825,7 +825,13 @@ async def _body(request: Request, keys: frozenset[str], cap: int) -> dict[str, A
 def takes_cards(document: dict[str, Any]) -> bool:
     """Whether the routine starts waiting Kanban cards. Its run counts as a card's first start,
     which is the owner's, so a chat never turns one on, or changes one that is on, by itself."""
-    return document.get("run_only_if", {}).get("kind") == "card"
+    return cards_seat(document) is not None
+
+
+def cards_seat(document: dict[str, Any]) -> str | None:
+    """The seat whose waiting cards the routine starts, or None for a routine that takes none."""
+    condition = document.get("run_only_if", {})
+    return condition["seat"] if condition.get("kind") == "card" else None
 
 
 def _never_send_counts(document: SettingsDocument) -> dict[str, int] | None:
@@ -992,7 +998,8 @@ def agent_routes(
 
     def card(document: dict[str, Any]) -> dict[str, Any]:
         """A routine's card for the window, without its id: schedule, profile and vault by
-        name (`""` for one that is not there), whether it runs as a Bot, and its whole prompt."""
+        name (`""` for one that is not there), whether it runs as a Bot, the seat whose waiting
+        cards it takes, and its whole prompt."""
         profile_id, workspace_id = document["profile_id"], document["workspace_id"]
         schedule = document["schedule"]
         return {
@@ -1001,6 +1008,7 @@ def agent_routes(
             "profile": {"profile_id": profile_id, "name": profile_name(profile_id)},
             "workspace": {"workspace_id": workspace_id, "name": vault_name(workspace_id)},
             "runs_as_bot": bot_in(profile_id, workspace_id),
+            "cards_seat": cards_seat(document),
             "prompt": document["prompt"],  # whole: the chat wrote it, so the owner reads it all
         }
 
@@ -1183,6 +1191,7 @@ def agent_routes(
                 "name": profile["document"]["identity"]["name"],
             },
             "workspace": {"workspace_id": document["workspace_id"], "name": workspace.name},
+            "cards_seat": cards_seat(document),
             "prompt": document["prompt"],  # whole: the chat wrote it, so the owner reads it all
         }
 

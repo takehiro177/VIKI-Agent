@@ -324,6 +324,7 @@ def test_each_added_routine_is_a_notice_with_its_whole_card(rig: Rig) -> None:
             "profile": {"profile_id": rig.profile_id, "name": "Review helper"},
             "workspace": {"workspace_id": rig.workspace_id, "name": "synthetic"},
             "runs_as_bot": False,
+            "cards_seat": None,
             "prompt": f"Mail from {secret}.",
         },
         "stopped": False,
@@ -429,6 +430,7 @@ def test_enabling_a_tested_routine_waits_for_apply_then_wakes_the_scheduler(rig:
             },
             "profile": {"profile_id": rig.profile_id, "name": "Review helper"},
             "workspace": {"workspace_id": rig.workspace_id, "name": "synthetic"},
+            "cards_seat": None,
             "prompt": "Summarize overnight news.",
         },
     )
@@ -604,6 +606,9 @@ def test_a_routine_that_takes_waiting_cards_needs_apply_to_turn_on_and_to_change
     assert _enable(rig, routine_id).status_code == 202
     assert rig.routines.get(routine_id)["state"] == "tested"
     [hold] = rig.held()
+    # What the owner approves names the seat, on the card and on the notice of the new routine.
+    assert hold["summary"]["cards_seat"] == "research"
+    assert _notices(rig)[0]["summary"]["cards_seat"] == "research"
     assert rig.decide(hold["change_id"]).status_code == 200
     assert rig.routines.get(routine_id)["state"] == "enabled"
 
