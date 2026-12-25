@@ -1,1 +1,1 @@
-"""Agent drivers. v1 has one: drivers.claude."""
+"""The chat providers: one folder each, listed in `roster.py`."""

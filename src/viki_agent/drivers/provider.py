@@ -1,0 +1,27 @@
+"""What the app must know about a chat provider before it runs one.
+
+One frozen `Provider` record per provider, in that provider's own folder. No field has a default,
+so a new provider answers each one. This module and the records import nothing else from the app:
+the lists that keep files private are built from them.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from dataclasses import dataclass
+from typing import Literal, get_args
+
+AgentProvider = Literal["claude", "codex"]
+CHAT_AGENTS: tuple[AgentProvider, ...] = get_args(AgentProvider)
+
+
+@dataclass(frozen=True, kw_only=True)
+class Provider:
+    id: AgentProvider
+    # Its settings folder's name, in the user's home and inside a project. The deny lists read it:
+    # what notes, the code editor and artifacts may show, and where exports, restores, worktrees
+    # and the data folder may not go. Reading chats or skills from it is separate code.
+    home: str
+    # The provider's own permission mode for each choice of **Worker chats**, "ask" and "auto";
+    # None when it cannot run a worker chat.
+    worker_modes: Mapping[str, str] | None

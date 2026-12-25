@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING, Concatenate
 
 from viki_agent import osfs, rails, winproc
 from viki_agent.code.code_files import CodeError, is_private
+from viki_agent.drivers.roster import PROVIDER_HOMES
 from viki_agent.storage import SessionStore
 from viki_agent.vaults import vault_mutation as handles
 from viki_agent.workspaces import WorkspaceService, chain_has_reparse, root_key
@@ -306,7 +307,7 @@ class GitGuard:
             physical = path.resolve(strict=False)
             path = Path(os.path.abspath(path))
             relative = path.relative_to(main)
-            if any(part.casefold() in {".claude", ".codex"} for part in relative.parts):
+            if any(part.casefold() in PROVIDER_HOMES for part in relative.parts):
                 raise _refused()
             if is_private(tuple(part for part in relative.parts if part.casefold() != ".git")):
                 raise _refused()

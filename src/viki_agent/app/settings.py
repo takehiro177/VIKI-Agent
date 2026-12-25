@@ -25,7 +25,7 @@ from viki_agent.domain import SETTINGS_VERSION as SETTINGS_VERSION
 from viki_agent.domain import EffectiveSettings, SettingsDocument, SettingSource, SettingSpec
 from viki_agent.drivers.claude.control import EFFORTS, PERMISSION_MODES
 from viki_agent.drivers.codex import CODEX_MODES, DEFAULT_CODEX_MODE
-from viki_agent.events import CHAT_AGENTS
+from viki_agent.drivers.provider import CHAT_AGENTS
 from viki_agent.profiles import service as profiles
 from viki_agent.state import Prefs
 from viki_agent.storage import CommandReceipt, SessionStore, SettingsRow, StateError
