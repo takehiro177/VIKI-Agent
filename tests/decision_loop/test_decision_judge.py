@@ -565,6 +565,19 @@ async def test_a_place_the_item_earned_is_its_own(
     assert got == levels
 
 
+async def test_an_item_that_left_and_came_back_is_decided_anew(rig: Rig) -> None:
+    """Its place in the list went with it, and KEPT lists nothing anew."""
+    rig.model.answers = EARNED
+    await rig.cycle(task())
+    assert rig.item(task()).level == "list"
+    await rig.cycle(now=later(1))  # no longer seen
+    assert rig.item(task()).state == "stale"
+    rig.model.answers = KEPT
+    words = {"due": "soon", "deadline": "soon"}  # another state, so it is asked again
+    (back,) = (await rig.cycle(task(words=words), now=later(2))).committed
+    assert (back.item.state, back.item.level) == ("open", "silent")
+
+
 async def test_a_muted_topic_stays_silent_whatever_was_decided(rig: Rig) -> None:
     rig.model.answers = {**WEAK, **says(against=1.0)}
     item = task()
