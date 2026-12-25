@@ -46,25 +46,28 @@ the chat in view first) pick skill_offer's `what` and evidence chips; its `evide
 aligned with `facts["sessions"][1:]`, shown as chat chips (a `session_id`, never a note ref).
 learn_source's `evidence` holds the captures themselves (each with a `ref`), read for their refs
 alone, never `excerpt`. question_tune reads `facts["name"]` (one of `playbook.TUNABLE`) and
-`facts["wording_json"]` (that question's live wording, already `canonical_json`). Every draft
+`facts["wording_json"]` (that question's live wording as compact Unicode JSON). Every draft
 (`ActionSpec.text`) is built only from these refs, names and the wording, never an
 excerpt; `text` may hold newlines and the user's own ids, unlike the rendered
 fields `_field` flattens. skill_suggest reads only `facts["session"]` and `facts["skill"]`: the
 name goes into its one chip and its draft, never `title`, `what` or `why`; missing a
 name, it renders neither.
 
-The six Look types (`contracts.LOOKS`) read `facts["workspace_id"]` and, per type, `facts["reason"]`
-(vault_recovery: blocked, stopped, expiring or full), `facts["count"]` (memory_drift: above one
-reads plural), `facts["provider"]` and `facts["restart"]` (bridge_stopped), `facts["kind"]`
-(chat_waiting: permission, plan or question) with `words["wait"]` (one of `words.wait_words`,
-fallback "a while"), `facts["session_id"]` (the three chat types) and `facts["server"]`
-(mcp_context). Their `what` and `why` are fixed sentences, the same on the rules and the model
-path; a part whose fact is missing or unknown reads its type's rule words. A server name, like
-`title`, is the user's word and may hold a digit, which only `what` carries. Their one action
-opens the vault, Messaging or the chat.
+The seven Look types (`contracts.LOOKS`) read `facts["workspace_id"]` and, per type,
+`facts["reason"]` (vault_recovery: blocked, stopped, expiring or full), `facts["count"]`
+(memory_drift: above one reads plural), `facts["waiting"]` and `facts["due"]` (decision_notes: the
+counts that pick its sentences and its button's label) with `facts["refs"]` (its note chips,
+labelled with their stems, the user's own words that may hold a digit), `facts["provider"]` and
+`facts["restart"]` (bridge_stopped), `facts["kind"]` (chat_waiting: permission, plan or question)
+with `words["wait"]` (one of `words.wait_words`, fallback "a while"), `facts["session_id"]` (the
+three chat types) and `facts["server"]` (mcp_context). Their `what` and `why` are fixed sentences,
+the same on the rules and the model path; a part whose fact is missing or unknown reads its type's
+rule words. A server name, like `title`, is the user's word and may hold a digit, which only `what`
+carries. Their one action opens the vault, Messaging or the chat; decision_notes drafts one fixed
+message for a new chat instead, which names no decision.
 
 The Look mission type (`contracts.LOOK_MISSIONS`, `code_look`) reads `facts["folder"]` (the code
-folder's name) and `facts["folder_id"]` (the workspace its one base action opens in Code). The
+folder's name) and `facts["folder_id"]` (the project its one base action opens). The
 folder name, like `title`, is the user's word and may hold a digit, which only `what` carries;
 `why` is one fixed sentence, on the rules and the model path alike. When the cycle offers its
 Prepare under Ask first (`grants={"prepare": <Look grant>}`), the `start_prepare` action reads
@@ -97,7 +100,7 @@ rules and the model path, with no digit and nothing from the chat; only a source
 `notes` is not true says its reply read no note and adds the draft's search-first sentence.
 
 The saved-check type (`contracts.SAVED_CHECKS`, `commit_checks`) reads `facts["folder"]` (the code
-folder's name), `facts["folder_id"]` (the workspace its Open in Code opens) and `facts["phase"]`
+folder's name), `facts["folder_id"]` (the project to open) and `facts["phase"]`
 (one of `CHECK_PHASES`; an unknown phase reads "waiting"). The folder name, like `title`, is the
 user's word and may hold a digit, which only `what` carries; no check name is read. `why` is a
 fixed sentence per phase, on the rules and the model path alike. Its actions come from
@@ -224,6 +227,7 @@ RULE_REASON_WORDS: Mapping[str, str] = {
     "seat_report": "A Bot run needs a look.",
     "recovery_needs_you": "Something in the vault's Recovery needs a look.",
     "memory_source_changed": "A memory's source note changed after you approved it.",
+    "decision_needs_you": "A recorded decision waits for your answer or a second look.",
     "bridge_stopped": "A messaging bridge stopped.",
     "chat_waiting": "A chat is waiting for your answer.",
     "send_uncertain": "A message may not have reached Claude Code.",
@@ -252,7 +256,7 @@ ACTION_LABELS: Mapping[str, str] = {
     "open_context": "See why",
     "open_vault": "Open vault",
     "open_messaging": "Open Messaging",
-    "open_code": "Open in Code",
+    "open_code": "Open project",
     "open_triage": "Triage inbox",
     "start_prepare": "Prepare a plan",
     "start_run": "Start a chat to do it",
@@ -816,6 +820,7 @@ _RECOVERY_SENTENCES: Mapping[str, tuple[str, str]] = {
 _MEMORY_DRIFT_WHY = (
     "Open Memory in the vault view, and Correct or Retire any memory that no longer holds."
 )
+_DECISION_WAITING_WHY = "VIKI follows a decision only once you accept it."
 _BRIDGE_NAMES: Mapping[str, str] = {
     "mattermost": "Mattermost",
     "slack": "Slack",
@@ -858,6 +863,8 @@ def _look_sentences(candidate: contracts.Candidate) -> tuple[str | None, str | N
             else "A memory cites a note that changed after you approved it."
         )
         return what, _MEMORY_DRIFT_WHY
+    if candidate_type == "decision_notes":
+        return _decision_sentences(*_decision_counts(facts))
     if candidate_type == "bridge_stopped":
         provider = facts.get("provider")
         name = _BRIDGE_NAMES.get(provider) if isinstance(provider, str) else None
@@ -878,6 +885,32 @@ def _look_sentences(candidate: contracts.Candidate) -> tuple[str | None, str | N
     server = _str_or_none(facts.get("server"))  # mcp_context
     what = f"The {server} MCP server fills a large part of a chat's context." if server else None
     return what, _MCP_CONTEXT_WHY
+
+
+def _decision_counts(facts: Mapping[str, object]) -> tuple[int, int]:
+    """How many decisions wait for an answer and how many are due a second look."""
+    waiting, due = facts.get("waiting"), facts.get("due")
+    return waiting if isinstance(waiting, int) else 0, due if isinstance(due, int) else 0
+
+
+def _decision_sentences(waiting: int, due: int) -> tuple[str | None, str | None]:
+    if waiting and due:
+        return "Some decisions wait for your answer or a second look.", _DECISION_WAITING_WHY
+    if waiting:
+        what = (
+            "A decision waits for your answer."
+            if waiting == 1
+            else "Some decisions wait for your answer."
+        )
+        return what, _DECISION_WAITING_WHY
+    if due == 1:
+        return "A decision is due a second look.", "The date set for looking at it again has come."
+    if due:
+        return (
+            "Some decisions are due a second look.",
+            "The dates set for looking at them again have come.",
+        )
+    return None, None
 
 
 def _mission_report_what(facts: Mapping[str, object]) -> str:
@@ -963,7 +996,7 @@ _MESSAGE_DRAFT_WHY: Mapping[str, str] = {
 _CHECK_WHY_WAITING = (
     "VIKI can run the saved checks you have run there before and report how they went."
 )
-_CHECK_WHY = "The project page's Checks tab shows their output."
+_CHECK_WHY = "Open a worktree's page in Projects, then its Checks tab, to see their output."
 _TRIAGE_WHY_AGAIN = (
     "Triage inbox says what happened, and Ask VIKI to suggest there runs it again when you choose."
 )
@@ -1062,14 +1095,15 @@ def _evidence(candidate: contracts.Candidate) -> tuple[contracts.EvidenceLabel, 
     (not `outside`) that has a ref: the client's note chip needs both or neither, so an
     outside ref or a no-ref vault entry carries neither. skill_offer is its own shape
     (`_skill_offer_evidence`): chat chips, never a note ref. skill_suggest is its own shape too
-    (`_skill_suggest_evidence`): one plain chip, the matched skill's name alone."""
+    (`_skill_suggest_evidence`): one plain chip, the matched skill's name alone. A second look's
+    and the decision notes' chips come from `facts["refs"]` (`_ref_evidence`), all of them."""
     if candidate.type == "skill_offer":
         return _skill_offer_evidence(candidate)
     if candidate.type == "skill_suggest":
         return _skill_suggest_evidence(candidate)
     workspace_id = _str_or_none(candidate.facts.get("workspace_id"))
-    if candidate.type in contracts.SECOND_LOOKS:
-        return _second_look_evidence(candidate.facts.get("refs"), workspace_id)
+    if candidate.type in contracts.SECOND_LOOKS or candidate.type == "decision_notes":
+        return _ref_evidence(candidate.facts.get("refs"), workspace_id)
     if candidate.type in contracts.PROJECT_PLANS:
         return _plan_evidence(candidate.facts, workspace_id)
     # A card's launcher chip reads its title, else the stem label like any note.
@@ -1121,11 +1155,9 @@ def _skill_suggest_evidence(candidate: contracts.Candidate) -> tuple[contracts.E
     return (contracts.EvidenceLabel(label=_field(name, _EVIDENCE_LABEL_LIMIT)),)
 
 
-def _second_look_evidence(
-    refs: object, workspace_id: str | None
-) -> tuple[contracts.EvidenceLabel, ...]:
-    """A second-look offer's note chips, one per `facts["refs"]` entry in order (a finding has
-    none), each labelled with the ref's stem; a ref that is not text is skipped."""
+def _ref_evidence(refs: object, workspace_id: str | None) -> tuple[contracts.EvidenceLabel, ...]:
+    """A second-look offer's or the decision notes' chips, one per `facts["refs"]` entry in order
+    (a finding has none), each labelled with the ref's stem; a ref that is not text is skipped."""
     if not isinstance(refs, (tuple, list)):
         return ()
     texts = [ref for ref in refs if isinstance(ref, str) and ref]
@@ -1278,6 +1310,13 @@ def _base_action(
             label=_CARD_LABEL,
             ref=candidate.related_ref,
             workspace_id=_str_or_none(candidate.facts.get("workspace_id")),
+        )
+    if candidate_type == "decision_notes":
+        one = sum(_decision_counts(candidate.facts)) == 1
+        return _action(
+            "draft_new",
+            label="Go through it" if one else "Go through them",
+            text=_DECISION_NOTES_DRAFT,
         )
     if candidate_type in contracts.VAULT_LOOKS:
         return _action("open_vault", workspace_id=_str_or_none(candidate.facts.get("workspace_id")))
@@ -1453,6 +1492,13 @@ _DRAFT_LABELS: Mapping[str, str] = {
     "source_note": "Draft literature notes",
 }
 
+_DECISION_NOTES_DRAFT = (
+    "Go through the decisions in this vault that need me, one question at a time, your "
+    "recommendation first: each note in decisions/ that is still proposed, then each accepted one "
+    "whose revisit date has come. Use this vault's own decide skill if it has one. Change a note "
+    "only once I have answered. If an accepted one still holds, set its revisit date to the day I "
+    "name, or clear it."
+)
 _HANDOFF_DRAFT = (
     "This chat's context is nearly full. Write a handoff I can take to a fresh chat: the "
     "decisions we made, the open questions and the next steps, each as a short list that names "

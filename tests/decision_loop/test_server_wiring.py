@@ -144,6 +144,7 @@ class Windows:
     def __init__(self, *, broken: bool = False) -> None:
         self.admission_lock = asyncio.Lock()
         self.count = 0
+        self.closing = False
         self.broken = broken
         self.ready: Callable[[], Awaitable[None]] | None = None
 
@@ -1236,6 +1237,34 @@ async def test_the_look_readers_reach_the_engine(
     assert fulls and all(isinstance(f.bridges, tuple) and f.failures == () for f in fulls)
 
 
+async def test_the_decision_notes_reader_reaches_the_engine(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A decision left proposed for two days in the active vault lists as a `decision_notes` item
+    that names the note and drafts a message."""
+    rig = Rig(tmp_path, monkeypatch)
+    scope = active_scope(tmp_path, rig.state)
+    note = tmp_path / "notes" / "decisions" / "Tea comes first.md"
+    note.parent.mkdir()
+    note.write_text("---\ntype: decision\nstatus: proposed\n---\nTea.\n", encoding="utf-8")
+    proposed = (WALL - timedelta(days=2)).timestamp()
+    os.utime(note, (proposed, proposed))
+    rig.settings.patch(str(uuid.uuid4()), 0, {"decision.enabled": True})
+    async with serving(rig.app) as client:
+        await rig.cycles(1)
+        opened = await client.post(f"{PREFIX}launcher/open", headers=WRITE)
+        assert opened.status_code == 200
+        (item,) = [i for i in opened.json()["items"] if i["candidate"] == "decision_notes"]
+    assert item["evidence"] == [
+        {
+            "label": "Tea comes first",
+            "workspace_id": scope,
+            "ref": "decisions/Tea comes first.md",
+        }
+    ]
+    assert [action["type"] for action in item["actions"]] == ["draft_new"]
+
+
 async def test_the_code_reader_and_the_look_root_reach_the_engine(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1294,7 +1323,7 @@ async def test_the_code_reader_and_the_look_root_reach_the_engine(
     assert reads
     (item,) = items
     assert [(a["type"], a["label"]) for a in item["actions"]] == [
-        ("open_code", "Open in Code"),
+        ("open_code", "Open project"),
         ("start_prepare", "Take a look"),
     ]
     assert item["actions"][0]["workspace_id"] == folder_id

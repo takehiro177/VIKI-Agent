@@ -9,6 +9,7 @@ optional key, `retry`, is exactly `true` when sent (else `invalid_body`): the wi
 retry of a stopped card, whose `start_key` is the retry key (`CardLine.start(retry=True)` refuses
 a retry sent without `auto` and a key, `retry_early`, `retry_used` and `owner_stopped` (the
 card's last run ended after a turn its owner stopped) among its refusals).
+A wake after an answer takes `wake: true` instead of `auto`. A wake cannot grant approval.
 Publish's body takes the same optional `auto`, sent only for the window's automatic publish
 after a passed check, which `CardPublish.publish(auto=True)` pins by its own rules.
 
@@ -118,6 +119,7 @@ STATUS = {
             "card_started",
             "card_seat",
             "auto_budget",
+            "auto_unapproved",
             "retry_early",
             "retry_used",
             "ops_busy",
@@ -183,6 +185,9 @@ MESSAGES = {
         "This card's code stays with the Bot whose worktree it uses, so it waits for your Start."
     ),
     "auto_budget": "This card has started 8 times, so it waits for your Start.",
+    "auto_unapproved": (
+        "This card needs your first Start before a Bot can work on it automatically."
+    ),
     "retry_early": "This card's run ended less than a minute ago.",
     "retry_used": "This card was already tried again once.",
     "ops_busy": "Ops is already working on a card.",
@@ -233,8 +238,9 @@ _START_BODY: dict[str, Callable[[Any], bool]] = {
     "auto": lambda value: value is True,
     "start_key": _text,
     "retry": lambda value: value is True,
+    "wake": lambda value: value is True,
 }
-_START_OPTIONAL = frozenset({"auto", "start_key", "retry"})
+_START_OPTIONAL = frozenset({"auto", "start_key", "retry", "wake"})
 _PUBLISH_BODY: dict[str, Callable[[Any], bool]] = {
     "ref": _text,
     "worktree_id": _text,
@@ -293,6 +299,8 @@ def card_line_routes(
         body = await _body(request, _START_BODY, limit=MAX_BODY_BYTES, optional=_START_OPTIONAL)
         # A retry reaches the service as sent: it refuses one without `auto` and a key.
         extra: dict[str, Any] = {"retry": True} if "retry" in body else {}
+        if "wake" in body:
+            extra["wake"] = True
         if "start_key" in body:  # a hand-off's keyed start: the service refuses it without auto
             started = await line.start(
                 vault_id, body["ref"], body["bot_id"], body["session_id"],

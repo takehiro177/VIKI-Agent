@@ -2,8 +2,7 @@
  * The Apply card: pending settings, routine, Bot or profile changes a chat's agent CLI asked the
  * window to make, awaiting Apply or Reject, and notices of the ones it made at once. Lists on mount and polls every `pollMs` while the document is
  * visible; a `not_found` from the surface (it is gone) stops polling for good. Renders only its
- * empty, unseen status line while there is nothing pending -- including right after a poll
- * failure, since there is then nothing of substance to show.
+ * empty, unseen status line while there is nothing pending and no decision error to dismiss.
  *
  * The chat wrote what it asks for, so the card shows all of it: a setting's current and new
  * value whole, a routine's whole prompt, each in a box of its own that scrolls past a few lines,
@@ -23,7 +22,8 @@ import {
   type WorktreeChangeSummary,
   type WorktreeDoneSummary,
 } from "../../clients/app/agentChangesApi";
-import type { RoutinesApi } from "../../clients/automation/routinesApi";
+import { type RoutinesApi, RoutinesApiError } from "../../clients/automation/routinesApi";
+import { en, type Key } from "../../i18n";
 import { t, tf } from "../../i18n/t";
 import { DecisionNotes, DecisionText, useOverflowing } from "../Cards/DecisionText";
 import { visibleLine, visibleText } from "../Cards/visibleText";
@@ -217,8 +217,8 @@ function worktreeChangeDetail(summary: WorktreeChangeSummary): ReactElement {
  * extra line rather than throwing. Null when none of the four parsed. */
 function routineDetail(summary: RoutineEnableSummary): ReactElement | null {
   const when = summary.schedule ? scheduleText(summary.schedule) : null;
-  const { profile, workspace, prompt } = summary;
-  if (when === null && !profile && !workspace && prompt === undefined) return null;
+  const { profile, workspace, cards_seat, prompt } = summary;
+  if (when === null && !profile && !workspace && !cards_seat && prompt === undefined) return null;
   return (
     <div className="agent-changes-detail">
       {when !== null ? <p>{tf("shell.agent_changes.schedule", { when })}</p> : null}
@@ -228,6 +228,9 @@ function routineDetail(summary: RoutineEnableSummary): ReactElement | null {
       {workspace ? (
         <p>{tf("shell.agent_changes.workspace", { name: visibleLine(workspace.name) })}</p>
       ) : null}
+      {cards_seat ? (
+        <p>{tf("shell.agent_changes.takes_cards", { seat: visibleLine(cards_seat) })}</p>
+      ) : null}
       {prompt !== undefined ? (
         <ValueBox label={t("shell.agent_changes.prompt")} text={prompt} />
       ) : null}
@@ -235,7 +238,7 @@ function routineDetail(summary: RoutineEnableSummary): ReactElement | null {
   );
 }
 
-/** The detail lines of a routine a chat added: schedule, profile, vault, the Bot line, the whole prompt. */
+/** The detail lines of a routine a chat added: schedule, profile, vault, the Bot and card lines, the whole prompt. */
 function noticeDetail(summary: RoutineAddedNotice["summary"]): ReactElement {
   return (
     <div className="agent-changes-detail">
@@ -243,9 +246,28 @@ function noticeDetail(summary: RoutineAddedNotice["summary"]): ReactElement {
       <p>{tf("shell.agent_changes.profile", { name: visibleLine(summary.profile.name) })}</p>
       <p>{tf("shell.agent_changes.workspace", { name: visibleLine(summary.workspace.name) })}</p>
       {summary.runs_as_bot ? <p>{t("shell.agent_changes.runs_as_bot")}</p> : null}
+      {summary.cards_seat ? (
+        <p>{tf("shell.agent_changes.takes_cards", { seat: visibleLine(summary.cards_seat) })}</p>
+      ) : null}
       <ValueBox label={t("shell.agent_changes.prompt")} text={summary.prompt} />
     </div>
   );
+}
+
+function failureText(error: unknown): string {
+  if (error instanceof RoutinesApiError) {
+    const key = `routines.error.${error.code}`;
+    if (Object.hasOwn(en, key)) return t(key as Key);
+  }
+  if (error instanceof AgentChangesApiError && error.message && error.message !== error.code)
+    return error.message;
+  return t("shell.agent_changes.failed");
+}
+
+interface CardFailure {
+  label: string;
+  message: string;
+  apply: boolean;
 }
 
 const SCHEDULE_KEYS = new Set([
@@ -335,7 +357,8 @@ function manageDetail(summary: ManageSummary): ReactElement {
 }
 
 /** The sentence for a change a chat already made. */
-function noticeText(notice: AgentNotice, title: string): string {
+function noticeText(notice: AgentNotice, titleOf: AgentChangesProps["titleOf"]): string {
+  const title = visibleLine(titleOf(notice.session_id) || "Untitled chat");
   const name = visibleLine(notice.summary.name);
   if (notice.kind === "managed")
     return tf(`shell.agent_changes.done_${notice.summary.action}`, { title, name });
@@ -362,7 +385,8 @@ export function AgentChanges({
   const [pausedIds, setPausedIds] = useState<ReadonlySet<string>>(new Set());
   const [stoppedIds, setStoppedIds] = useState<ReadonlySet<string>>(new Set());
   const [pending, setPending] = useState<ReadonlySet<string>>(new Set());
-  const [error, setError] = useState<string | null>(null);
+  const [listError, setListError] = useState<string | null>(null);
+  const [failures, setFailures] = useState<ReadonlyMap<string, CardFailure>>(new Map());
   const [stopped, setStopped] = useState(false);
   const [visible, setVisible] = useState(() => !document.hidden);
   // The seq from the previous successful read; only a change from THAT (not the absence of one,
@@ -385,7 +409,7 @@ export function AgentChanges({
         setChanges(result.changes);
         // An older server (or a test double) sends no notices.
         setNotices(result.notices ?? []);
-        setError(null);
+        setListError(null);
         if (lastSeq.current !== null && lastSeq.current !== result.seq) {
           onChangedRef.current();
           onRoutinesChangedRef.current?.();
@@ -397,9 +421,10 @@ export function AgentChanges({
           setStopped(true);
           setChanges([]);
           setNotices([]);
+          setListError(null);
           return;
         }
-        setError(err instanceof Error ? err.message : "unavailable");
+        setListError(failureText(err));
       }
     },
     [api],
@@ -429,36 +454,36 @@ export function AgentChanges({
     return () => clearInterval(id);
   }, [visible, stopped, pollMs, list]);
 
-  async function decide(change: AgentChange, decision: "apply" | "reject"): Promise<void> {
-    setPending((current) => new Set(current).add(change.change_id));
-    try {
-      await api.decide(change.change_id, decision);
-      setChanges((current) => current.filter((item) => item.change_id !== change.change_id));
-      setError(null);
-      if (decision === "apply") {
-        onChangedRef.current();
-        onRoutinesChangedRef.current?.();
-      }
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "unavailable");
-    } finally {
-      setPending((current) => {
-        const next = new Set(current);
-        next.delete(change.change_id);
-        return next;
-      });
-    }
+  function clearFailure(id: string): void {
+    setFailures((current) => {
+      if (!current.has(id)) return current;
+      const next = new Map(current);
+      next.delete(id);
+      return next;
+    });
   }
 
-  /** Runs one request for a notice with its buttons off; a failure shows in the section's alert. */
-  async function onNotice(notice: AgentNotice, run: () => Promise<void>): Promise<void> {
-    const id = notice.change_id;
+  async function onCard(
+    card: AgentChange | AgentNotice,
+    run: () => Promise<void>,
+    apply = false,
+  ): Promise<void> {
+    const id = card.change_id;
+    clearFailure(id);
     setPending((current) => new Set(current).add(id));
     try {
       await run();
-      setError(null);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "unavailable");
+      const label =
+        card.kind === "routine_added" || card.kind === "bot_added" || card.kind === "managed"
+          ? noticeText(card, titleOf)
+          : changeText(card, titleOf);
+      const message = failureText(err);
+      // Another window may have successfully applied the change already.
+      const decided = err instanceof AgentChangesApiError && err.code === "not_pending";
+      setFailures((current) =>
+        new Map(current).set(id, { label, message, apply: apply && !decided }),
+      );
     } finally {
       setPending((current) => {
         const next = new Set(current);
@@ -466,6 +491,23 @@ export function AgentChanges({
         return next;
       });
     }
+  }
+
+  function decide(change: AgentChange, decision: "apply" | "reject"): Promise<void> {
+    return onCard(
+      change,
+      async () => {
+        const { state } = await api.decide(change.change_id, decision);
+        if (state !== (decision === "apply" ? "applied" : "rejected"))
+          throw new AgentChangesApiError("failed", t("shell.agent_changes.not_applied"));
+        setChanges((current) => current.filter((item) => item.change_id !== change.change_id));
+        if (decision === "apply") {
+          onChangedRef.current();
+          onRoutinesChangedRef.current?.();
+        }
+      },
+      decision === "apply",
+    );
   }
 
   async function dismiss(notice: AgentNotice): Promise<void> {
@@ -524,15 +566,17 @@ export function AgentChanges({
         ? t(`shell.agent_changes.${kind}_one`)
         : tf(`shell.agent_changes.${kind}_other`, { count: notices.length });
   const waiting = [waitingChanges, madeChanges].filter(Boolean).join(" ");
+  const listed = new Set([...changes, ...notices].map((item) => item.change_id));
   return (
     <>
       <p className="sr-only" role="status">
         {waiting}
       </p>
-      {changes.length === 0 && notices.length === 0 ? null : (
+      {listed.size === 0 && failures.size === 0 ? null : (
         <section aria-label={t("shell.agent_changes.region")}>
           {changes.map((change) => {
             const busy = pending.has(change.change_id);
+            const failure = failures.get(change.change_id);
             return (
               <div key={change.change_id} className="readiness-banner agent-changes-card">
                 <span>{changeText(change, titleOf)}</span>
@@ -545,6 +589,7 @@ export function AgentChanges({
                       : change.kind === "routine_enable"
                         ? routineDetail(change.summary)
                         : settingDetail(change.summary)}
+                {failure ? <p role="alert">{failure.message}</p> : null}
                 <div className="chat-only-banner-actions">
                   <button
                     type="button"
@@ -568,13 +613,13 @@ export function AgentChanges({
           })}
           {notices.map((notice) => {
             const busy = pending.has(notice.change_id);
-            const title = visibleLine(titleOf(notice.session_id) || "Untitled chat");
+            const failure = failures.get(notice.change_id);
             const paused = pausedIds.has(notice.change_id);
             const stopped = notice.stopped || stoppedIds.has(notice.change_id);
             const routineId = routineOf(notice);
             return (
               <div key={notice.change_id} className="readiness-banner agent-changes-card">
-                <span>{noticeText(notice, title)}</span>
+                <span>{noticeText(notice, titleOf)}</span>
                 {notice.kind === "routine_added" ? (
                   noticeDetail(notice.summary)
                 ) : notice.kind === "managed" ? (
@@ -584,6 +629,7 @@ export function AgentChanges({
                     <p>{t("shell.agent_changes.note_bot_create")}</p>
                   </div>
                 )}
+                {failure ? <p role="alert">{failure.message}</p> : null}
                 {paused ? (
                   <p>{t("shell.agent_changes.paused")}</p>
                 ) : stopped ? (
@@ -595,7 +641,7 @@ export function AgentChanges({
                       type="button"
                       className="btn alt sm"
                       disabled={busy}
-                      onClick={() => void onNotice(notice, () => pause(notice, routineId))}
+                      onClick={() => void onCard(notice, () => pause(notice, routineId))}
                     >
                       {t("shell.agent_changes.pause")}
                     </button>
@@ -606,7 +652,7 @@ export function AgentChanges({
                       type="button"
                       className="btn alt sm"
                       disabled={busy}
-                      onClick={() => void onNotice(notice, () => remove(notice, routinesApi))}
+                      onClick={() => void onCard(notice, () => remove(notice, routinesApi))}
                     >
                       {t("shell.agent_changes.remove")}
                     </button>
@@ -615,7 +661,7 @@ export function AgentChanges({
                     type="button"
                     className="btn alt sm"
                     disabled={busy}
-                    onClick={() => void onNotice(notice, () => dismiss(notice))}
+                    onClick={() => void onCard(notice, () => dismiss(notice))}
                   >
                     {t("shell.agent_changes.dismiss")}
                   </button>
@@ -623,7 +669,21 @@ export function AgentChanges({
               </div>
             );
           })}
-          {error !== null ? <p role="alert">{error}</p> : null}
+          {[...failures].map(([id, failure]) =>
+            listed.has(id) ? null : (
+              <div key={id} className="readiness-banner agent-changes-card">
+                <span>{failure.label}</span>
+                {failure.apply && failure.message !== t("shell.agent_changes.not_applied") ? (
+                  <p>{t("shell.agent_changes.not_applied")}</p>
+                ) : null}
+                <p role="alert">{failure.message}</p>
+                <button type="button" className="btn alt sm" onClick={() => clearFailure(id)}>
+                  {t("shell.agent_changes.dismiss")}
+                </button>
+              </div>
+            ),
+          )}
+          {listError !== null ? <p role="alert">{listError}</p> : null}
         </section>
       )}
     </>

@@ -399,6 +399,7 @@ async def test_cancelled_lifespan_finishes_all_cleanup_before_propagating(
 
     class Windows:
         count = 1
+        closing = False
         admission_lock = asyncio.Lock()
         closed = False
 
@@ -646,7 +647,7 @@ def test_create_app_takes_no_launch_messaging_settings() -> None:
     assert not {"mattermost", "slack_config", "discord_config"} & parameters.keys()
 
 
-def test_runtime_httpx2_imports_are_the_fixed_client_and_model_gateway() -> None:
+def test_runtime_httpx2_imports_are_the_reviewed_clients() -> None:
     root = Path(server.__file__).parent
     imports = []
     for file in root.rglob("*.py"):
@@ -660,7 +661,12 @@ def test_runtime_httpx2_imports_are_the_fixed_client_and_model_gateway() -> None
             )
             if any(name == "httpx2" or name.startswith("httpx2.") for name in names):
                 imports.append(file.relative_to(root).as_posix())
-    assert sorted(imports) == ["llm/gateway.py", "llm/magpie.py", "messaging/mattermost_http.py"]
+    assert sorted(imports) == [
+        "app/cli_updates.py",
+        "llm/gateway.py",
+        "llm/magpie.py",
+        "messaging/mattermost_http.py",
+    ]
 
 
 async def test_check_preview_cli_and_console_callers_scrub_bridge_configuration(

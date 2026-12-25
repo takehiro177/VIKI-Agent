@@ -64,6 +64,7 @@ from viki_agent.decision_loop.contracts import (
     KINDS,
     LOOKS,
     MODEL_IDS,
+    RULES_ONLY,
     TRIAGE_PHASES,
     Answer,
     AppLook,
@@ -75,6 +76,8 @@ from viki_agent.decision_loop.contracts import (
     CodeLook,
     ContextHint,
     DecisionLoopError,
+    DecisionNote,
+    DecisionNotes,
     DecisionSettings,
     Evidence,
     Finding,
@@ -109,6 +112,7 @@ from viki_agent.decision_loop.cycle import (
     ShadowSummary,
     Trial,
     TrialSummary,
+    _shown_before,
     _stored_before,
     cost_micro_usd,
     decode_answers,
@@ -118,7 +122,12 @@ from viki_agent.decision_loop.cycle import (
     run_cycle,
 )
 from viki_agent.decision_loop.detectors import Observation, detect, seat_candidates
-from viki_agent.decision_loop.looks import app_candidates, code_candidates, vault_candidates
+from viki_agent.decision_loop.looks import (
+    app_candidates,
+    code_candidates,
+    decision_candidates,
+    vault_candidates,
+)
 from viki_agent.decision_loop.rules import POLICY_VERSION
 from viki_agent.decision_loop.seats import (
     SeatAsk,
@@ -519,10 +528,44 @@ async def test_vanished_candidates_go_stale(rig: Rig) -> None:
 
     third = await rig.cycle(plan, budget, model_ok=False, now=later(2))
     assert rig.item(budget).state == "open"
-    assert third.new_list == 1  # back in the list
+    assert third.new_list == 0  # back in the list, unchanged
 
     await rig.cycle(model_ok=False, now=later(3))
     assert (rig.item(plan).state, rig.item(budget).state) == ("stale", "stale")
+
+
+@pytest.mark.parametrize(("minutes", "new"), [(1439, 0), (1440, 1), (1441, 1)])
+async def test_a_listed_item_counts_again_after_a_day_away(
+    rig: Rig, minutes: int, new: int
+) -> None:
+    plan = candidate("plan")
+    await rig.cycle(plan, model_ok=False)
+    await rig.cycle(model_ok=False, now=later(1))
+    back = await rig.cycle(plan, model_ok=False, now=later(1 + minutes))
+    assert (back.new_list, rig.item(plan).level) == (new, "list")
+
+
+async def test_a_stale_badge_returning_as_a_nudge_still_counts(rig: Rig) -> None:
+    plan = candidate("plan")
+    await rig.cycle(plan, lam=LAMBDA_MAX)
+    assert rig.item(plan).level == "badge"
+    await rig.cycle(now=later(1))
+    back = await rig.cycle(plan, now=later(2))
+    assert (rig.item(plan).level, back.loud, back.attention) == ("nudge", 1, ALPHA["nudge"])
+    assert rig.episodes.showings_since(SCOPE, NOW) == 1
+
+
+async def test_a_repeated_nudge_adds_no_showing_when_it_returns_unchanged(rig: Rig) -> None:
+    plan = candidate("plan")
+    assert (await rig.cycle(plan)).loud == 1
+    await rig.cycle(now=later(1))
+    stale = rig.item(plan)
+    assert _shown_before(replace(stale, updated_at="unreadable"), later(2)) is None
+    assert _shown_before(replace(stale, timing="at"), later(2)) is None
+    assert _shown_before(replace(stale, level="silent"), later(2)) is None
+    back = await rig.cycle(plan, now=later(2))
+    assert (rig.item(plan).level, back.loud, back.attention) == ("nudge", 0, 0.0)
+    assert rig.episodes.showings_since(SCOPE, NOW) == 1
 
 
 # ---- nothing sent ------------------------------------------------------------------------------
@@ -1247,22 +1290,29 @@ def look_items() -> list[Candidate]:
         sends=(UncertainSend("command-1", session.format(3), NOW),),
         bridges=(StoppedBridge("mattermost", False, None),),
     )
-    found = vault_candidates(vault, SCOPE, "ordinary", NOW) + app_candidates(app, SCOPE, NOW)
+    noted = DecisionNote("decisions/a.md", "proposed", None, NOW - timedelta(days=2))
+    found = [
+        *vault_candidates(vault, SCOPE, "ordinary", NOW),
+        *decision_candidates(DecisionNotes((noted,)), SCOPE, NOW),
+        *app_candidates(app, SCOPE, NOW),
+    ]
     assert sorted(item.type for item in found) == sorted(LOOKS)
     return found
 
 
 @pytest.mark.parametrize("model_ok", [True, False], ids=["model", "rules"])
 async def test_look_items_take_their_kinds_and_stay_listed(rig: Rig, model_ok: bool) -> None:
-    """Whatever kind the model answers ("ask" here), whichever policy decided, a waiting chat and
-    a memory drift ask and every other Look item reports; the model's strong answers that nudge
-    other items leave every Look item at list, its episode too, with no work and no attention."""
+    """Whatever kind the model answers ("ask" here), whichever policy decided, a waiting chat, a
+    memory drift and the decision notes ask and every other Look item reports; the model's strong
+    answers that nudge other items leave every Look item at list, its episode too, with no work and
+    no attention. Only the rules decide the decision notes, model or not."""
     items = look_items()
     result = await rig.cycle(*items, model_ok=model_ok)
     shown = {item.type: (rig.item(item).kind, rig.item(item).level) for item in items}
     assert shown == {
         "vault_recovery": ("report", "list"),
         "memory_drift": ("ask", "list"),
+        "decision_notes": ("ask", "list"),
         "bridge_stopped": ("report", "list"),
         "chat_waiting": ("ask", "list"),
         "send_uncertain": ("report", "list"),
@@ -1271,6 +1321,8 @@ async def test_look_items_take_their_kinds_and_stay_listed(rig: Rig, model_ok: b
     assert [rig.episode(item)["level"] for item in items] == ["list"] * len(items)
     assert [done.outcome.work for done in result.committed] == ["none"] * len(items)
     assert (result.loud, result.attention) == (0, 0.0)
+    asked = {done.candidate.type for done in result.committed if done.policy == "model"}
+    assert asked == ((set(LOOKS) - set(RULES_ONLY)) if model_ok else set())
 
 
 # ---- code looks -------------------------------------------------------------------

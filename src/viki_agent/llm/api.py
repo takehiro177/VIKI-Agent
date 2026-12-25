@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import json
+from collections import OrderedDict
 from collections.abc import Callable, Coroutine
 from dataclasses import asdict
 from typing import Any
@@ -13,7 +16,9 @@ from starlette.routing import Route
 
 from viki_agent.api_json import failure, json_response
 from viki_agent.app.settings import SettingsError
+from viki_agent.domain import EffectiveSettings
 from viki_agent.llm.connections import (
+    KEY,
     MAX_CONNECTIONS,
     ConnectionError,
     Connections,
@@ -46,6 +51,16 @@ async def _connected[T](request: Request, work: Coroutine[Any, Any, T]) -> T:
         await finish_cleanup(close())
 
 
+def _connection_digest(settings: EffectiveSettings) -> str:
+    # The raw document and the effective defaults come from the same settings read.
+    fields = (
+        (settings.document.values or {}).get(KEY, ""),
+        settings.effective.get("chat.default_model"),
+        settings.effective.get("chat.default_agent", "claude"),
+    )
+    return hashlib.sha256(json.dumps(fields).encode()).hexdigest()
+
+
 def connection_routes(
     connections: Connections,
     gateway: Gateway,
@@ -54,10 +69,17 @@ def connection_routes(
     origins: frozenset[str],
 ) -> list[Route]:
     testing = asyncio.Semaphore(2)
+    seen: OrderedDict[int, str] = OrderedDict()
 
-    def listing() -> dict[str, object]:
-        revision, rows = connections.read()
-        settings = connections.settings.read().effective
+    async def listing() -> dict[str, object]:
+        revision, rows = await asyncio.to_thread(connections.read)
+        snapshot = await asyncio.to_thread(connections.settings.read)
+        # A concurrent save can separate the reads. Only remember a matching pair.
+        if snapshot.document.revision == revision:
+            seen[revision] = _connection_digest(snapshot)
+            if len(seen) > 32:
+                seen.popitem(last=False)
+        settings = snapshot.effective
         default = (
             settings.get("chat.default_model")
             if settings.get("chat.default_agent", "claude") == "claude"
@@ -78,7 +100,7 @@ def connection_routes(
             return failure("invalid_connection", "Check the connection settings.", 400)
         try:
             if request.method == "GET":
-                return json_response(await asyncio.to_thread(listing))
+                return json_response(await listing())
             async with asyncio.timeout(INTAKE_S):
                 body = await read_body(request, 16384)
             if request.method == "POST" and request.url.path.endswith("/models"):
@@ -118,7 +140,14 @@ def connection_routes(
                 raise ConnectionError()
             current, rows = await asyncio.to_thread(connections.read)
             if revision != current:
-                raise ConnectionError("stale_revision")
+                snapshot = await asyncio.to_thread(connections.settings.read)
+                if (
+                    revision > current
+                    or snapshot.document.revision != current
+                    or seen.get(revision) != _connection_digest(snapshot)
+                ):
+                    raise ConnectionError("stale_revision")
+                revision = current
             if request.method == "PATCH":
                 if set(body) != {"expected_revision", "api_key"}:
                     raise ConnectionError()
@@ -157,7 +186,7 @@ def connection_routes(
                     raise ConnectionError("connection_limit")
                 connection = parse_connection(body["connection"])
                 await asyncio.to_thread(connections.write, revision, [*rows, connection])
-            return json_response(await asyncio.to_thread(listing))
+            return json_response(await listing())
         except (ConnectionError, SettingsError, TimeoutError) as exc:
             code = "endpoint_unreachable" if isinstance(exc, TimeoutError) else exc.code
             status = 409 if code in ("stale_revision", "read_only", "connection_limit") else 400

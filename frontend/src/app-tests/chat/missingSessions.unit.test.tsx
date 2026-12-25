@@ -150,13 +150,16 @@ function instantMetadataApi(
 ): SessionMetadataApi & {
   patchCalls: { sessionId: string; patch: SessionMetadataPatch }[];
   removeCalls: string[];
+  archiveClears: string[];
 } {
   let current = rows;
   const patchCalls: { sessionId: string; patch: SessionMetadataPatch }[] = [];
   const removeCalls: string[] = [];
+  const archiveClears: string[] = [];
   return {
     patchCalls,
     removeCalls,
+    archiveClears,
     async list() {
       return current;
     },
@@ -168,7 +171,8 @@ function instantMetadataApi(
       current = current.map((item) => (item.session_id === sessionId ? updated : item));
       return updated;
     },
-    async remove(sessionId) {
+    async remove(sessionId, _revision, _signal, mode) {
+      if (mode === "archive-only") archiveClears.push(sessionId);
       order.push(`metadata.remove:${sessionId}`);
       removeCalls.push(sessionId);
       if (removeOutcome === "conflict") throw new SessionMetadataError(409, "conflict", 2);
@@ -587,6 +591,7 @@ test("an archive-only label whose transcript is gone is deleted quietly and neve
   // The labelled records come first (pinned, then by id), the archive-only one after them.
   expect(launch.calls).toEqual(["pinned-1", "colored-1", "titled-1", "unread-1", "archived-only"]);
   await waitFor(() => expect(metadata.removeCalls).toEqual(["archived-only"]));
+  expect(metadata.archiveClears).toEqual(["archived-only"]);
   expect(screen.queryByText("Untitled session (archived)")).toBeNull();
   for (const label of [
     "Titled convo",

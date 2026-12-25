@@ -90,11 +90,14 @@ describe("PathForm", () => {
     expect(container.querySelector('input[type="file"]')).toBeNull();
   });
 
-  it("a missing picker gives guidance and no editable path", async () => {
+  it("lets you type a path without a picker and explains an unavailable picker", async () => {
+    const onChange = vi.fn();
     const { unmount } = render(
-      <PathForm id="p" label="Path" value="" onChange={() => {}} onEnter={() => {}} browse />,
+      <PathForm id="p" label="Path" value="" onChange={onChange} onEnter={() => {}} browse />,
     );
     expect(screen.queryByRole("button", { name: "Browse…" })).toBeNull();
+    fireEvent.change(screen.getByLabelText("Path"), { target: { value: "/notes" } });
+    expect(onChange).toHaveBeenCalledWith("/notes");
     unmount();
 
     const api = fakeShellApi({
@@ -102,12 +105,14 @@ describe("PathForm", () => {
     });
     render(
       <FolderPickerProvider api={api}>
-        <PathForm id="p2" label="Path" value="" onChange={() => {}} onEnter={() => {}} browse />
+        <PathForm id="p2" label="Path" value="" onChange={onChange} onEnter={() => {}} browse />
       </FolderPickerProvider>,
     );
     await flush();
-    expect((screen.getByLabelText("Path") as HTMLInputElement).readOnly).toBe(true);
-    expect(screen.getByRole("button", { name: "Browse…" })).toBeTruthy();
+    expect((screen.getByLabelText("Path") as HTMLInputElement).readOnly).toBe(false);
+    expect(screen.queryByRole("button", { name: "Browse…" })).toBeNull();
+    fireEvent.change(screen.getByLabelText("Path"), { target: { value: "/work" } });
+    expect(onChange).toHaveBeenCalledWith("/work");
     expect(screen.getByText("No display is available for a folder picker.")).toBeTruthy();
   });
 

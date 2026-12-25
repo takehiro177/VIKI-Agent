@@ -116,7 +116,26 @@ class AppState:
         _check_record("defaults", asdict(self.defaults), "invalid_preferences")
         self.database_path = (database_path or self._path.parent / "app.sqlite3").absolute()
         self._store = SessionStore(self.database_path, self._legacy_sessions)
+        self._resolve_defaults: Callable[[], Prefs] | None = None
         self._default_model_available: Callable[[], bool] | None = None
+
+    def bind_defaults(self, resolve: Callable[[], Prefs]) -> None:
+        """Read the same settings as the window when a chat first inherits defaults."""
+        self._resolve_defaults = resolve
+
+    def _current_defaults(self) -> Prefs:
+        if self._resolve_defaults is None:
+            return self.defaults
+        # Settings imports Prefs from this module.
+        from viki_agent.app.settings import SettingsError
+
+        try:
+            resolved = self._resolve_defaults()
+        except SettingsError as exc:
+            raise StateError("busy" if exc.code == "busy" else "unavailable") from None
+        current = _valid(asdict(resolved), Prefs())
+        self.defaults = current
+        return current
 
     def bind_default_model_guard(self, available: Callable[[], bool]) -> None:
         self._default_model_available = available
@@ -141,18 +160,19 @@ class AppState:
 
     def prefs(self, session_id: str) -> Prefs:
         raw = self._store.get(session_id)
-        return _valid(raw, self.defaults) if raw is not None else self.defaults
+        return _valid(raw, self.defaults) if raw is not None else self._current_defaults()
 
     def launch_prefs(self, session_id: str) -> Prefs:
         """Resolve a route only from stored preferences or readable defaults."""
         raw = self._store.get(session_id)
         if raw is not None:
             return _valid(raw, self.defaults)
+        defaults = self._current_defaults()
         if self._default_model_available is not None and not self._default_model_available():
             raise StateError("model_defaults_unavailable")
-        if self.defaults.model and self.defaults.model.startswith("viki-llm/"):
+        if defaults.model and defaults.model.startswith("viki-llm/"):
             raise StateError("model_choice_required")
-        return self.defaults
+        return defaults
 
     def remember(
         self,
@@ -182,27 +202,24 @@ class AppState:
             )
         ):
             raise StateError("invalid_preferences")
-        _check_record(session_id, asdict(replace(self.defaults, **changes)), "invalid_preferences")
-        defaults_available = (
-            "model" in changes
-            or self._default_model_available is None
-            or self._default_model_available()
-        )
+        _check_record(session_id, asdict(Prefs(**changes)), "invalid_preferences")
 
         def changed(raw: SessionRecord | None) -> SessionRecord:
+            base = _valid(raw, self.defaults) if raw is not None else self._current_defaults()
             # Never persist a provider fallback when the saved route cannot be established.
-            if raw is None and not defaults_available:
-                raise StateError("model_defaults_unavailable")
-            if (
-                raw is None
-                and not new_session
-                and changes
-                and "model" not in changes
-                and self.defaults.model
-                and self.defaults.model.startswith("viki-llm/")
-            ):
-                raise StateError("model_choice_required")
-            base = _valid(raw, self.defaults) if raw is not None else self.defaults
+            if raw is None and "model" not in changes:
+                if (
+                    self._default_model_available is not None
+                    and not self._default_model_available()
+                ):
+                    raise StateError("model_defaults_unavailable")
+                if (
+                    not new_session
+                    and changes
+                    and base.model
+                    and base.model.startswith("viki-llm/")
+                ):
+                    raise StateError("model_choice_required")
             candidate = replace(base, **changes)
             record = asdict(_valid(asdict(candidate), base))
             _check_record(session_id, record, "invalid_preferences")

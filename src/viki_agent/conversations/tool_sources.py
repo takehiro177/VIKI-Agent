@@ -136,14 +136,15 @@ class ToolSources:
                     if (
                         not isinstance(block, dict)
                         or block.get("type") != "tool_use"
-                        or block.get("name") not in _TOOLS
+                        or not isinstance(name := block.get("name"), str)
+                        or name not in _TOOLS
                     ):
                         continue
                     tool_use_id = str(block.get("id"))
                     if tool_use_id not in wanted or tool_use_id in found:
                         continue
                     found.add(tool_use_id)
-                    item = _item(tool_use_id, str(block.get("name")), block.get("input"), root)
+                    item = _item(tool_use_id, name, block.get("input"), root)
                     if item is not None:
                         items.append(item)
         except TimeoutError:

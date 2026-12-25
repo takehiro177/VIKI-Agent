@@ -10,7 +10,8 @@
  * - observeSessions / observeSearch validate a body the way state/git.ts validates a Git chip:
  *   every enum value must be one this build knows and every field must have its declared type.
  *   A body that fails is `malformed`, not a zero — failing closed keeps a browser bundle that
- *   is out of step with the server from inventing counts the server never sent.
+ *   is out of step with the server from inventing counts the server never sent. The one
+ *   exception is a chat of a provider this build does not know: that row alone is left out.
  * - sessionsFreshness turns the store's status plus the rows it is holding into what the rail
  *   may honestly claim; listingNote and searchNote are the only place any of this copy lives,
  *   so rewording the notes is an edit to this file alone.
@@ -27,6 +28,7 @@ import type {
   SessionsResult,
   SessionsState,
 } from "../protocol";
+import { isChatAgent } from "./chatAgents";
 import type { RestSnapshot } from "./rest";
 
 /** The wire reasons plus the two the browser itself can observe: a request that never arrived
@@ -93,7 +95,7 @@ function isSessionRow(value: unknown): boolean {
     typeof row.modified === "string" &&
     typeof row.cli_version === "string" &&
     typeof row.other === "boolean" &&
-    (row.provider === undefined || row.provider === "claude" || row.provider === "codex") &&
+    (row.provider === undefined || typeof row.provider === "string") &&
     (row.bot === undefined || typeof row.bot === "boolean") &&
     (row.bot_id === undefined || row.bot_id === null || typeof row.bot_id === "string") &&
     (row.bot_role === undefined || row.bot_role === null || BOT_ROLES.includes(row.bot_role))
@@ -130,11 +132,18 @@ export function observeSessions(body: unknown): SessionsObservation {
   // count would make the note print "Incomplete list · 0 not read yet" — a list that is both
   // incomplete and missing nothing. There is no honest sentence for that, so it is malformed.
   if ((result.state === "partial") !== result.omitted > 0) return malformedSessions();
+  // One chat of a provider this window does not know must not cost the user every other chat:
+  // it is left out and counted as unreadable.
+  const sessions = result.sessions.filter(
+    (row) => row.provider === undefined || isChatAgent(row.provider),
+  );
+  const unknown = result.sessions.length - sessions.length;
+  const whole = result.state === "ready" && unknown > 0;
   return {
-    sessions: result.sessions,
-    status: result.state as SessionsState,
-    reason: result.reason as SessionsReason,
-    omitted: result.omitted,
+    sessions,
+    status: whole ? "partial" : (result.state as SessionsState),
+    reason: whole ? "read_failed" : (result.reason as SessionsReason),
+    omitted: result.omitted + unknown,
   };
 }
 

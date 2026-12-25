@@ -54,11 +54,13 @@ export interface DictationOptions {
   composing(): boolean;
   focusBox(caret: number): void;
   clock?: DictationClock;
-  /** Hands-free: the first non-empty final ends the capture, and a hidden window
-   * cancels it instead of finishing it. After the server's `heard` (a pause ended the speech) the
-   * microphone goes out as silence until that segment's final: non-empty, it ends the capture;
-   * empty, it was noise, and sound goes through again. */
+  /** Hands-free: a hidden window cancels the capture instead of finishing it.
+   * After the server's `heard` (a pause ended the speech) the
+   * microphone goes out as silence until that segment's final. A pause ends a capture
+   * with words, even if only silence followed the last segment boundary. */
   endOnFinal?: boolean;
+  /** The server finished this capture successfully, including its last segment. */
+  onCaptureDone?(): void;
   /** Hands-free only: true from `heard` until sound goes through again, so the loop can say the
    * words are being transcribed; a capture that ends meanwhile sends no false. */
   onTranscribing?(on: boolean): void;
@@ -106,16 +108,20 @@ interface Session {
   id: string;
   socket: VoiceSocket;
   capture: Promise<CaptureHandle | null>;
+  acquiring: AbortController;
+  hasWords: boolean;
   startedAt: number;
   pressedAt: number;
   lastAudioAt: number;
   toggled: boolean;
   acknowledged: boolean;
   finishing: boolean;
+  finishLimit: number;
   cancelled: boolean;
   serverEnded: boolean;
   endSent: boolean;
   // Hands-free, from `heard` to its final: the frames sent are silence.
+  heardSegments: Set<number>;
   muted: boolean;
   sent: number;
   backstop: number | null;
@@ -214,15 +220,19 @@ function createDictation(get: () => DictationOptions, setView: (view: DictationV
         closed: (code) => onClosed(s, code),
       }),
       capture: Promise.resolve(null),
+      acquiring: new AbortController(),
+      hasWords: false,
       startedAt: now,
       pressedAt: now,
       lastAudioAt: now,
       toggled,
       acknowledged: false,
       finishing: false,
+      finishLimit: 0,
       cancelled: false,
       serverEnded: false,
       endSent: false,
+      heardSegments: new Set(),
       muted: false,
       sent: 0,
       backstop: null,
@@ -235,18 +245,20 @@ function createDictation(get: () => DictationOptions, setView: (view: DictationV
     stopReadAloud();
     s.capture = api
       .startCapture({
+        signal: s.acquiring.signal,
         deviceId: localStorage.getItem(MICROPHONE_KEY),
         workletUrl: api.workletUrl,
         onAudio: (chunk) => onAudio(s, chunk),
         onEnded: () => finishSession(s, "mic_lost"),
       })
       .catch((error: unknown) => {
-        cancelSession(s, micCode(error));
+        if (!s.acquiring.signal.aborted) cancelSession(s, micCode(error));
         return null;
       });
   }
 
   function stopCapture(s: Session): Promise<void> {
+    s.acquiring.abort();
     return s.capture.then((handle) => handle?.stop()).catch(() => undefined);
   }
 
@@ -294,13 +306,23 @@ function createDictation(get: () => DictationOptions, setView: (view: DictationV
     get().onTranscribing?.(muted);
   }
 
+  // The server allows up to four decode intervals while words keep arriving.
+  // Keep a little extra time for delivery, but never leave the microphone UI stuck.
+  function waitForResult(s: Session) {
+    const c = clock();
+    if (s.backstop !== null) c.clearTimeout(s.backstop);
+    const wait = Math.max(0, Math.min(FINISH_BACKSTOP_MS, s.finishLimit - c.now()));
+    s.backstop = c.setTimeout(() => closeSession(s, "connection_lost"), wait);
+  }
+
   function finishSession(s: Session, code?: string) {
     if (s !== session || s.cancelled) return;
     update(noticeOf(code));
     if (s.finishing) return;
     s.finishing = true;
     update({ phase: "finalizing" });
-    s.backstop = clock().setTimeout(() => closeSession(s, "connection_lost"), FINISH_BACKSTOP_MS);
+    s.finishLimit = clock().now() + 4 * FINISH_BACKSTOP_MS;
+    waitForResult(s);
     void stopCapture(s).then(() => {
       if (s !== session || s.cancelled || s.serverEnded) return;
       s.endSent = true;
@@ -340,6 +362,13 @@ function createDictation(get: () => DictationOptions, setView: (view: DictationV
   function onMessage(s: Session, m: VoiceServerMessage) {
     if (s !== session) return;
     if (m.capture_id !== s.id && !(m.type === "error" && m.capture_id === null)) return;
+    if (
+      s.finishing &&
+      !s.cancelled &&
+      (m.type === "partial" || m.type === "heard" || m.type === "final")
+    ) {
+      waitForResult(s);
+    }
     // Results: the draft machine alone decides; after a cancel it holds no capture and drops them.
     if (m.type === "partial") {
       state = partial(state, m);
@@ -349,22 +378,26 @@ function createDictation(get: () => DictationOptions, setView: (view: DictationV
     if (m.type === "heard") {
       // Hands-free: the speech ended. Its words can take seconds to decode on the CPU, and
       // anything said meanwhile would join this capture or be cut off by its end.
-      if (get().endOnFinal && !s.cancelled && !s.finishing) setMuted(s, true);
+      if (get().endOnFinal && !s.cancelled && !s.finishing) {
+        s.heardSegments.add(m.segment);
+        setMuted(s, true);
+      }
       return;
     }
     if (m.type === "final") {
+      // A 20-second segment cut has no pause. A later pause can arrive before this final.
+      const paused = s.heardSegments.delete(m.segment);
       if (get().composing()) {
         held.push(m);
       } else {
-        applyFinal(m);
-        // Hands-free: the first non-empty final is the whole capture.
-        if (get().endOnFinal && m.text.trim() !== "") {
+        if (applyFinal(m)) s.hasWords = true;
+        if (get().endOnFinal && paused && s.hasWords) {
           finishSession(s);
           return;
         }
       }
       // Noise, or a final a composition holds: the capture listens again.
-      if (s.muted) setMuted(s, false);
+      if (s.muted && s.heardSegments.size === 0) setMuted(s, false);
       return;
     }
     // A cancelled capture waits for the socket to close, whatever the server still says.
@@ -383,6 +416,7 @@ function createDictation(get: () => DictationOptions, setView: (view: DictationV
         finishSession(s, m.reason);
         return;
       case "done": {
+        get().onCaptureDone?.();
         const anchor = state.anchor;
         closeSession(s, null);
         if (!get().composing()) get().focusBox(anchor);
@@ -400,19 +434,22 @@ function createDictation(get: () => DictationOptions, setView: (view: DictationV
 
   function applyFinal(m: FinalMessage) {
     const result = final(state, m, lastText);
-    if (!result) return;
+    if (!result) return false;
     state = result.state;
     if (result.draft !== lastText) {
       lastText = result.draft;
       get().setText(result.draft, state.anchor, state.anchor);
     }
     update({ provisional: provisionalText(state) });
+    return m.text.trim() !== "";
   }
 
   function applyHeld() {
     const pending = held;
     held = [];
-    for (const m of pending) applyFinal(m);
+    for (const m of pending) {
+      if (applyFinal(m) && session?.id === m.capture_id) session.hasWords = true;
+    }
     if (settlePending) {
       settlePending = false;
       state = finish(state);

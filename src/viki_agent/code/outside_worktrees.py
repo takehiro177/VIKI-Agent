@@ -63,6 +63,7 @@ from viki_agent.code.outside_rules import (
 )
 from viki_agent.code.worktree_archive import LONG_PATHS
 from viki_agent.code.worktree_probe import _unpushed
+from viki_agent.drivers.roster import PROVIDERS
 from viki_agent.storage import SessionStore
 from viki_agent.workspaces import DenyEntry, WorkspaceService, root_key
 
@@ -81,7 +82,7 @@ _LIVE_STATES = ("creating", "ready", "removing", "kept")
 # The deny entries (`workspaces.denied_roots`) a tree may not be, lie under or lie around, and
 # those it may not be or lie around, whose own contents are free.
 _PROTECTED = frozenset(
-    {"data_dir", "edge_profile", "scratch", "install", "claude_home", "codex_home"}
+    {"data_dir", "edge_profile", "scratch", "install", *(f"{row.id}_home" for row in PROVIDERS)}
 )
 _EXACT = frozenset({"profile", "drive_root"})
 

@@ -51,15 +51,19 @@ export function createChatArchivesApi(
             : {}),
         },
       );
-      if (!response.ok)
-        throw new Error(
-          response.status === 409
-            ? "conflict"
-            : response.status === 413
-              ? "too_large"
-              : "archive_unavailable",
-        );
-      if (response.status === 204) return null;
+      if (response.status === 204 || (method === "DELETE" && response.status === 404)) return null;
+      if (!response.ok) {
+        if (response.status === 409) throw new Error("conflict");
+        if (response.status === 413) throw new Error("too_large");
+        if (method === "POST" && response.status === 429) {
+          // A busy server also returns 429. Only capacity calls for removing a copy.
+          const body = (await boundedJson(response, 4096).catch(() => null)) as {
+            error?: { code?: unknown };
+          } | null;
+          if (body?.error?.code === "capacity") throw new Error("capacity");
+        }
+        throw new Error("archive_unavailable");
+      }
       return await boundedJson(response, ARCHIVE_MAX_BYTES * 3 + 65_536);
     } finally {
       clearTimeout(timer);

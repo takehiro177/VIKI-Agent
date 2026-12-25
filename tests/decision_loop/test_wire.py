@@ -17,7 +17,15 @@ from typing import Any
 import pytest
 
 from viki_agent.api_json import json_response
-from viki_agent.decision_loop import arbiter, calibration, contracts, picture, playbook, wire
+from viki_agent.decision_loop import (
+    action_registry,
+    arbiter,
+    calibration,
+    contracts,
+    picture,
+    playbook,
+    wire,
+)
 from viki_agent.decision_loop.changes import change_draft
 from viki_agent.decision_loop.contracts import (
     MODEL_IDS,
@@ -49,6 +57,7 @@ from viki_agent.decision_loop.contracts import (
     SuggestHint,
     TrialStats,
     TriggerYield,
+    WorkerChat,
 )
 from viki_agent.decision_loop.picture import Picture, PictureLine
 from viki_agent.decision_loop.plan_brake import Hold
@@ -476,7 +485,7 @@ def test_new_fields_ride_on_their_lines_and_a_limit_has_no_action() -> None:
         state=None,
         title="Fix the garden gate",
         source="github",
-        action=ActionSpec("open_code", "Open in Code", False, workspace_id=SCOPE),
+        action=ActionSpec("open_code", "Open project", False, workspace_id=SCOPE),
         count=1,
         total=4,
         number=12,
@@ -713,37 +722,130 @@ def test_data_views_cut_text_keep_exact_refs_and_show_unopened_calls() -> None:
     assert (call["title"], call["topic"], call["tokens"], call["cost_usd"]) == ("", None, 0, 0.0)
 
 
-def test_data_views_fit_client_json_limit_at_worst_case() -> None:
-    examples = wire.example_views()
-    row = examples["data_suggestions"]["rows"][0]
-    records = {
-        "total": 50,
-        "deletable": 50,
-        "next": None,
-        "rows": [{**row, "title": JAPANESE * 100} for _ in range(51)],
-    }
-    listed = wire.data_records_view("suggestions", records)
-    assert len(listed["rows"]) == 50
-    assert len(bytes(json_response(listed).body)) < 256 * 1024
-    detail = examples["data_suggestion"]
-    chips = tuple(EvidenceLabel("note", SCOPE, "r" * 512) for _ in range(20))
-    assert (
-        len(
-            bytes(
-                json_response(
-                    wire.data_suggestion_view(
-                        {
-                            **detail,
-                            "evidence": chips,
-                        }
-                    )
-                ).body
-            )
-        )
-        < 256 * 1024
-    )
-    from viki_agent.decision_loop import action_registry
+CLIENT_TEXT_VIEW_CAP = 4 << 20  # decisionLoopApi.ts MAX_TEXT_VIEW_RESPONSE
+KANA = chr(0x3042)  # Six bytes per UTF-16 unit in the server's ASCII-escaped JSON.
 
+
+def _assert_text_view_fits(name: str, view: object) -> None:
+    size = len(json_response(view).body)
+    print(f"{name} body bytes: {size}")
+    assert size <= CLIENT_TEXT_VIEW_CAP
+
+
+def test_full_page_fits_client_text_view_cap(monkeypatch: pytest.MonkeyPatch) -> None:
+    text, label, ref = KANA * wire.MAX_TEXT, KANA * wire.MAX_LABEL, KANA * wire.MAX_REF
+    what, why = KANA * wire.MAX_WHAT, KANA * wire.MAX_WHY
+    at = _call().created_at
+    prefix = action_registry.SAVED_PREFIX.ljust(action_registry.MAX_NAME - 2, "x")
+    names = [
+        prefix + chr(97 + i // 26) + chr(97 + i % 26) for i in range(action_registry.MAX_NAMES)
+    ]
+    monkeypatch.setattr(action_registry, "REGISTRY", dict.fromkeys(names))
+    held = {
+        "episode_id": EPISODE,
+        "created_at": at,
+        "candidate": names[0],
+        "level": "list",
+        "reason": text,
+        "why": why,
+        "context": text,
+        "feedback": "right_to_hold",
+    }
+    # Combine the widest picture fields, even those normally on different kinds of line.
+    line = _picture_line(
+        key=ref,
+        title=text,
+        detail=text,
+        worktree=label,
+        until=NOW,
+        action=ActionSpec("open_note", label, False, workspace_id=SCOPE, ref=ref),
+    )
+    saved = wire.example_views()["page"]["saved_actions"][0]
+    shadow = {
+        "count": wire.MAX_SHADOW_COUNT,
+        "examples": [{"what": what, "at": at}] * wire.MAX_SHADOW_EXAMPLES,
+    }
+    learning = _no_learning(ON)
+    for rows in (learning["weights"], learning["questions"]):
+        for row in rows:
+            row.update(name=text, label=label)
+    later = NOW + timedelta(hours=1)
+    page = _page(
+        replace(ON, paused_until=later, focus_until=later),
+        checked_at=NOW,
+        last_test=(NOW, 1000),
+        last_error="rate_limited",
+        last_call=_call(),
+        oldest=at,
+        hold=Hold(later),
+        check_today=1,
+        muted=(*contracts.CANDIDATES, *names),
+        held_back=[held] * wire.MAX_HELD_BACK,
+        recent=[{**held, "policy": "model", "feedback": "useful"}] * wire.MAX_RECENT,
+        # parse.ts uses MAX_RUNNING for both lists.
+        running=[_mission(title=text, reason=text, finished_at=at)] * wire.MAX_WORKERS,
+        workers=[WorkerChat(SESSION, text, text, at)] * wire.MAX_WORKERS,
+        picture=_picture(*([line] * picture.MAX_LINES)),
+        picture_scope=SCOPE,
+        saved_actions=[
+            {**saved, "name": name, "title": what, "shadow": shadow}
+            for name in names[: action_registry.MAX_SAVED]
+        ],
+        learning=learning,
+    )
+    assert len(page["picture"]["lines"]) == picture.MAX_LINES
+    assert len(page["muted"]) == len(contracts.CANDIDATES) + action_registry.MAX_NAMES
+    _assert_text_view_fits("page", page)
+
+
+def test_full_data_views_fit_client_text_view_cap() -> None:
+    examples = wire.example_views()
+    text = KANA * wire.MAX_TEXT
+    for kind in ("decisions", "suggestions"):
+        records = examples[f"data_{kind}"]
+        row = {**records["rows"][0], "context": text}
+        if kind == "suggestions":
+            row["title"] = text
+        records["rows"] = [row] * (wire.MAX_DATA_ROWS + 1)
+        listed = wire.data_records_view(kind, records)
+        assert len(listed["rows"]) == wire.MAX_DATA_ROWS
+        _assert_text_view_fits(f"data_{kind}", listed)
+    chip = EvidenceLabel(KANA * wire.MAX_LABEL, SCOPE, KANA * wire.MAX_REF)
+    fields = {"why": KANA * wire.MAX_WHY, "evidence": [chip] * wire.MAX_DATA_EVIDENCE}
+    decision = {**examples["data_decision"], **fields, "answer_reason": text}
+    suggestion = {
+        **examples["data_suggestion"],
+        **fields,
+        "title": text,
+        "what": KANA * wire.MAX_WHAT,
+    }
+    _assert_text_view_fits("data_decision", wire.data_decision_view(decision))
+    _assert_text_view_fits("data_suggestion", wire.data_suggestion_view(suggestion))
+
+
+def test_full_call_views_fit_client_text_view_cap() -> None:
+    text = KANA * wire.MAX_TEXT
+    # parse.ts allows 20 split parts and 50 questions, more than the live playbook.
+    body = replace(
+        _call().body,
+        title=text,
+        playbook_version=text,
+        split=((text, 100),) * 20,
+        state_text=KANA * wire.MAX_STATE_TEXT,
+        questions_text=KANA * wire.MAX_QUESTIONS_TEXT,
+    )
+    call = _call(body=body, outcome="failed", failure="rate_limited")
+    calls = [call] * contracts.MAX_CALLS
+    questions = [(text, KANA * wire.MAX_LABEL, text)] * 50
+    _assert_text_view_fits("calls", wire.calls_view(ON, calls, latest="model"))
+    _assert_text_view_fits("data_calls", wire.data_calls_view(calls))
+    _assert_text_view_fits(
+        "call_detail", wire.call_detail_view(call, questions=questions, largest_question=100)
+    )
+
+
+def test_data_summary_fits_client_json_limit_at_worst_case() -> None:
+    examples = wire.example_views()
     cut = len(contracts.TOPICS) + action_registry.MAX_NAMES
     parts = examples["data_summary"]
     many = {
@@ -843,8 +945,9 @@ def test_the_launcher_example_shows_each_seat_type_with_its_actions() -> None:
 
 
 def test_the_launcher_example_shows_each_look_type_with_its_open_action() -> None:
-    """One launcher item per `LOOKS` type with no evidence and one primary action: the vault
-    ones open the vault view in the scope, the messaging one Messaging, the chat ones a chat."""
+    """One launcher item per `LOOKS` type with one primary action and, but for the decision
+    notes' chips, no evidence: the vault ones open the vault view in the scope, the decision notes
+    draft a message, the messaging one opens Messaging, the chat ones a chat."""
     items = {item["candidate"]: item for item in _built()["launcher"]["items"]}
     assert {
         name: (
@@ -856,12 +959,23 @@ def test_the_launcher_example_shows_each_look_type_with_its_open_action() -> Non
     } == {
         "vault_recovery": ("report", [], [("open_vault", True)]),
         "memory_drift": ("ask", [], [("open_vault", True)]),
+        "decision_notes": (
+            "ask",
+            [
+                {
+                    "label": "The garden planner keeps one task list",
+                    "workspace_id": wire._EXAMPLE_SCOPE,
+                    "ref": "decisions/The garden planner keeps one task list.md",
+                }
+            ],
+            [("draft_new", True)],
+        ),
         "bridge_stopped": ("report", [], [("open_messaging", True)]),
         "chat_waiting": ("ask", [], [("open_chat", True)]),
         "send_uncertain": ("report", [], [("open_chat", True)]),
         "mcp_context": ("report", [], [("open_chat", True)]),
     }
-    for name in contracts.VAULT_LOOKS:
+    for name in ("vault_recovery", "memory_drift"):
         (action,) = items[name]["actions"]
         assert action["workspace_id"] == wire._EXAMPLE_SCOPE
 
@@ -876,11 +990,11 @@ def test_missions_block_counts_the_team() -> None:
     assert _page(settings, team=team)["missions"]["team"] == expected
 
 
-def test_the_launcher_example_shows_the_code_look_with_open_in_code_and_take_a_look() -> None:
+def test_the_launcher_example_shows_the_code_look_with_open_project_and_take_a_look() -> None:
     (item,) = [i for i in _built()["launcher"]["items"] if i["candidate"] == "code_look"]
     assert (item["kind"], item["level"], item["evidence"]) == ("suggest", "list", [])
     assert [(a["type"], a["label"], a["primary"]) for a in item["actions"]] == [
-        ("open_code", "Open in Code", True),
+        ("open_code", "Open project", True),
         ("start_prepare", "Take a look", False),
     ]
     assert item["actions"][0]["workspace_id"] == "e84e8a26-0fb1-43b5-8e8b-57f98ba18a62"
@@ -958,7 +1072,7 @@ def test_the_launcher_example_shows_project_plan_offers_and_a_finding() -> None:
         ("open_chat", "Open plan", True)
     ]
     assert stalled_finding["actions"][0]["session_id"] == "8e7d6c5b-4a39-4281-9f0e-1d2c3b4a5f6e"
-    assert len({i["episode_id"] for i in _built()["launcher"]["items"]}) == 35
+    assert len({i["episode_id"] for i in _built()["launcher"]["items"]}) == 36
 
 
 def test_missions_block_counts_todays_project_plans() -> None:
@@ -994,6 +1108,18 @@ def test_the_launcher_example_shows_both_message_drafts() -> None:
     assert "first search it for notes on the same subject" in source_note["actions"][0]["text"]
 
 
+def test_project_openers_and_saved_check_directions_in_the_examples() -> None:
+    views = _built()
+    items = views["launcher"]["items"]
+    actions = [action for item in items for action in item["actions"]]
+    actions.extend(line["action"] for line in views["page"]["picture"]["lines"] if line["action"])
+    assert [a["label"] for a in actions if a["type"] == "open_code"] == ["Open project"] * 5
+    (running,) = [i for i in items if i["candidate"] == "commit_checks" and i["kind"] != "suggest"]
+    assert running["why"] == (
+        "Open a worktree's page in Projects, then its Checks tab, to see their output."
+    )
+
+
 def test_the_launcher_example_shows_a_saved_check_offer_with_run_checks() -> None:
     (item,) = [
         i
@@ -1007,7 +1133,7 @@ def test_the_launcher_example_shows_a_saved_check_offer_with_run_checks() -> Non
     assert (item["kind"], item["level"], item["evidence"]) == ("suggest", "list", [])
     assert item["what"].startswith("garden-app moved to a new commit")
     assert [(a["type"], a["label"], a["primary"], a["workspace_id"]) for a in item["actions"]] == [
-        ("open_code", "Open in Code", True, folder),
+        ("open_code", "Open project", True, folder),
         ("run_checks", "Run checks", False, folder),
     ]
 
@@ -1110,7 +1236,7 @@ def test_the_example_walk_names_each_misfit(
 def test_example_views_are_fresh_each_call() -> None:
     first = wire.example_views()
     first["launcher"]["items"].clear()
-    assert len(wire.example_views()["launcher"]["items"]) == 35
+    assert len(wire.example_views()["launcher"]["items"]) == 36
 
 
 def _client_vocabularies() -> dict[str, Any]:

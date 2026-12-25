@@ -83,6 +83,7 @@ from tests.decision_loop.fakes import (
     FakeSeatHost,
     settings_values,
 )
+from tests.decision_loop.test_playbook import KANJI, _mixed_question, _sized
 from tests.decision_loop.test_vault_watch import old, service, spy_reads, touch, write
 from viki_agent.automation.brief import (
     Goal,
@@ -140,6 +141,8 @@ from viki_agent.decision_loop.contracts import (
     CodeLook,
     ContextHint,
     DecisionLoopError,
+    DecisionNote,
+    DecisionNotes,
     DecisionSettings,
     Finding,
     HeavyServer,
@@ -185,6 +188,8 @@ from viki_agent.decision_loop.engine import (
     TEST_STATE,
     WINDOW_S,
     DecisionLoopEngine,
+    _estimate,
+    _Run,
 )
 from viki_agent.decision_loop.key_store import DecisionKeyStore
 from viki_agent.decision_loop.missions import MissionService
@@ -200,6 +205,7 @@ from viki_agent.decision_loop.vault_watch import (
     VaultChanges,
     read_changes,
 )
+from viki_agent.decision_loop.words import type_words
 from viki_agent.events import PermissionRequested, RequestAnswered, SessionClosed, TurnDone, Usage
 from viki_agent.state import AppState, Prefs
 
@@ -459,6 +465,86 @@ def titles(model: FakeModel) -> list[str]:
     return found
 
 
+@pytest.mark.parametrize("answered", [False, True])
+async def test_an_items_own_showings_reach_the_model_eleven_days_later(
+    rig: Rig, answered: bool
+) -> None:
+    rig.keys.save(KEY)
+    rig.model.answers = dict(STRONG)
+    base = observation(task("Task a", due=TODAY - timedelta(days=1)))
+    alpha = Goal("10-projects/a/a.md", "Alpha", ())
+    rig.observation = replace(base, goals=(alpha,))
+    await rig.engine.recheck()
+    shown = rig.agenda.item(SCOPE, key_of("Task a"))
+    assert shown is not None and shown.level != "silent"
+    assert rig.model.requests[0].state["history"] == {"similar": [], "counts": {}}
+    if answered:
+        rig.store.feedback(
+            SCOPE,
+            episode_id=shown.episode_id,
+            value="later",
+            reason=None,
+            source="launcher",
+            now=rig.clock.wall(),
+        )
+    else:
+        rig.clock.advance(3600)
+        rig.observation = replace(base, goals=(alpha, Goal("10-projects/b/b.md", "Beta", ())))
+        await rig.engine.recheck()
+        owner = rig.model.requests[-1].state["owner"]
+        assert isinstance(owner, dict) and "Task a" in owner["recent"]
+
+    # Change the active project so this open item is asked about again.
+    asked = len(rig.model.requests)
+    rig.clock.advance(timedelta(days=11).total_seconds())
+    rig.observation = replace(base, goals=(Goal("10-projects/c/c.md", "Gamma", ()),))
+    await rig.engine.recheck()
+    # The overdue-tasks plan may have its own request later in this pass.
+    assert titles(rig.model)[asked] == "Task a"
+    state = rig.model.requests[asked].state
+    owner = state["owner"]
+    assert isinstance(owner, dict) and "Task a" not in owner["recent"]
+    if answered:
+        assert any("Task a" in str(past) for past in owner["recent_feedback"])
+    expected = {"shown": "one", "later": "one"} if answered else {"shown": "two"}
+    assert state["history"] == {"similar": [], "counts": expected}
+
+
+async def test_each_item_gets_only_its_own_not_useful_answers(rig: Rig) -> None:
+    rig.keys.save(KEY)
+    rig.model.answers = dict(STRONG)
+    rig.observation = observation(*tasks("a", "b", "c"))
+    await rig.engine.recheck()
+    mark_wrong(rig, "Task a", "Task b", "Task c")
+    rig.clock.advance(WINDOW_S)
+    rig.model.requests.clear()
+    rig.observation = replace(
+        observation(*tasks("a", "b", "c", "d")),
+        goals=(Goal("10-projects/a/a.md", "Alpha", ()),),
+    )
+    await rig.engine.recheck()
+    assert set(titles(rig.model)) == {"Task a", "Task b", "Task c", "Task d"}
+    for title, request in zip(titles(rig.model), rig.model.requests, strict=True):
+        counts = {} if title == "Task d" else {"shown": "one", "wrong": "one"}
+        assert request.state["history"] == {"similar": [], "counts": counts}
+
+
+async def test_unavailable_history_warns_once_a_cycle_and_still_asks(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    def unreadable(scope: str, key: str) -> None:
+        raise DecisionLoopError("unavailable")
+
+    rig.keys.save(KEY)
+    monkeypatch.setattr(rig.engine, "_history_for", unreadable)
+    for names in (("a", "b"), ("c", "d")):
+        rig.observation = observation(*tasks(*names))
+        await rig.engine.recheck()
+    assert titles(rig.model) == ["Task a", "Task b", "Task c", "Task d"]
+    assert all(r.state["history"] == {"similar": [], "counts": {}} for r in rig.model.requests)
+    assert caplog.messages.count("decision history not read: unavailable") == 2
+
+
 # ---- the limits ------------------------------------------------------------------------
 
 
@@ -522,6 +608,259 @@ async def test_daily_cap_counts_measured_spend(rig: Rig) -> None:
     await rig.engine.recheck()
     assert len(rig.model.requests) == 7
     assert rig.store.spent_on(tomorrow) == 99_999 + 4 * 42_000
+
+
+async def test_unreachable_counts_each_estimate_and_waits_longer_until_a_reply(rig: Rig) -> None:
+    rig.keys.save(KEY)
+    rig.observation = observation(task("Task a"))
+    total = 0
+    for n, delay in enumerate((60, 120, 240, 480, 600, 600), 1):
+        rig.model.script(ModelError("unreachable"))
+        await rig.engine.recheck()
+        assert len(rig.model.requests) == n
+        total += cost_micro_usd(_estimate(rig.model.requests[-1]))
+        assert rig.store.spent_on(DAY) == total > 0
+        assert rig.store.add_spend(SCOPE, DAY, 0, WALL) == total
+        assert await rig.status() == "unreachable"
+        rig.clock.advance(delay - 1)
+        await rig.engine.recheck()
+        assert len(rig.model.requests) == n
+        rig.clock.advance(1)
+
+    await rig.engine.recheck()
+    assert await rig.status() == "ready"
+    rig.observation = observation(task("Task b"))
+    rig.model.script(ModelError("unreachable"))
+    await rig.engine.recheck()
+    rig.clock.advance(60)
+    await rig.engine.recheck()
+    assert titles(rig.model) == ["Task a"] * 7 + ["Task b"] * 2
+
+
+async def test_a_key_test_can_end_the_wait_for_the_model(rig: Rig) -> None:
+    rig.keys.save(KEY)
+    rig.observation = observation(*tasks("a", "b"))
+    rig.model.script(ModelError("unreachable"))
+    await rig.engine.recheck()
+    assert titles(rig.model) == ["Task a"]
+    assert isinstance(await rig.engine.test_key(), ModelReply)
+    assert await rig.status() == "ready"
+    rig.model.script(ModelError("unreachable"))
+    await rig.engine.recheck()
+    assert len(rig.model.requests) == 3
+    rig.clock.advance(60)
+    await rig.engine.recheck()
+    assert len(rig.model.requests) == 5
+
+
+async def test_a_halt_during_unreachable_spend_finishes_the_write(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rig.keys.save(KEY)
+    rig.observation = observation(*tasks("a", "b"))
+    rig.model.script(ModelError("unreachable"))
+    add = rig.store.add_spend
+    writing, release = asyncio.Event(), threading.Event()
+    loop = asyncio.get_running_loop()
+
+    def delayed(scope: str, day: str, cost: int, now: datetime) -> int:
+        if scope == SCOPE:
+            loop.call_soon_threadsafe(writing.set)
+            assert release.wait(HANG_GUARD_S)
+        return add(scope, day, cost, now)
+
+    monkeypatch.setattr(rig.store, "add_spend", delayed)
+    pending = asyncio.create_task(rig.engine.recheck())
+    pending.add_done_callback(lambda _: writing.set())
+    try:
+        await asyncio.wait_for(writing.wait(), HANG_GUARD_S)
+        assert not pending.done()
+        # An answer arriving while the old failure is being recorded stays current.
+        reply = await rig.engine.test_key()
+        assert isinstance(reply, ModelReply)
+        await rig.engine.stop()
+        assert not pending.done()
+    finally:
+        release.set()
+        await asyncio.wait_for(pending, HANG_GUARD_S)
+    sent, _ = rig.model.requests
+    assert rig.store.spent_on(DAY) == cost_micro_usd(_estimate(sent)) + cost_micro_usd(
+        reply.input_tokens
+    )
+    assert rig.engine._reserved == 0
+    assert rig.engine._retry_step == 0 and await rig.status() == "ready"
+
+
+async def test_a_failed_estimate_write_still_holds_the_next_request(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    def unavailable(*args: Any) -> None:
+        raise DecisionLoopError("unavailable")
+
+    rig.keys.save(KEY)
+    rig.observation = observation(*tasks("a", "b"))
+    rig.model.script(ModelError("unreachable"))
+    monkeypatch.setattr(rig.store, "add_spend", unavailable)
+    await rig.engine.recheck()
+    assert titles(rig.model) == ["Task a"]
+    assert await rig.status() == "unreachable"
+    assert "decision estimate not saved: unavailable" in caplog.messages
+    assert rig.engine._reserved == 0
+
+
+def _small_request() -> ModelRequest:
+    return ModelRequest(
+        model=MODEL_IDS["pinned"],
+        state=TEST_STATE,
+        questions={TEST_QUESTION: playbook.questions()[TEST_QUESTION]},
+    )
+
+
+@pytest.mark.parametrize("cancel", [False, True])
+async def test_overlapping_asks_reserve_the_last_estimate_and_release_it(
+    rig: Rig, cancel: bool
+) -> None:
+    request = _small_request()
+    cap = 2 * cost_micro_usd(_estimate(request))
+
+    async def ask() -> ModelError | ModelReply | None:
+        return await rig.engine._ask(_Run("change"), SCOPE, request, KEY, None, DAY, cap)
+
+    held = rig.model.gate = asyncio.Event()
+    first = asyncio.create_task(ask())
+    await rig.until(lambda: rig.model.in_flight == 1)
+    rig.model.gate = None
+    try:
+        assert await ask() is None
+        assert rig.model.requests == [request]
+    finally:
+        if cancel:
+            first.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await asyncio.wait_for(first, HANG_GUARD_S)
+        else:
+            held.set()
+            assert isinstance(await asyncio.wait_for(first, HANG_GUARD_S), ModelReply)
+    assert isinstance(await ask(), ModelReply)
+
+
+async def test_a_delayed_cap_read_accounts_for_a_key_test_paid_in_the_meantime(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rig.keys.save(KEY)
+    rig.values["decision.daily_cap_usd"] = 0.1
+    rig.store.add_spend(OTHER_SCOPE, DAY, 60_000, WALL)
+    rig.model.input_tokens = 1_000_000
+    rig.observation = observation(task("Task a"))
+    read = rig.store.spent_on
+    arrived, release = asyncio.Event(), threading.Event()
+    loop = asyncio.get_running_loop()
+
+    def delayed(day: str) -> int:
+        spent = read(day)
+        loop.call_soon_threadsafe(arrived.set)
+        assert release.wait(HANG_GUARD_S)
+        return spent
+
+    monkeypatch.setattr(rig.store, "spent_on", delayed)
+    pending = asyncio.create_task(rig.engine.recheck())
+    try:
+        await asyncio.wait_for(arrived.wait(), HANG_GUARD_S)
+        assert isinstance(await rig.engine.test_key(), ModelReply)
+        assert read(DAY) == 102_000
+    finally:
+        release.set()
+        await asyncio.wait_for(pending, HANG_GUARD_S)
+    assert len(rig.model.requests) == 1
+    assert await rig.status() == "capped"
+
+
+@pytest.mark.parametrize("committed", [False, True])
+async def test_key_charge_counts_once_while_its_worker_is_still_running(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch, committed: bool
+) -> None:
+    rig.keys.save(KEY)
+    loop = asyncio.get_running_loop()
+    writing, reading, release = asyncio.Event(), asyncio.Event(), threading.Event()
+    finished = asyncio.Event()
+    add, read = rig.store.add_spend, rig.store.spent_on
+    request = _small_request()
+    estimate = cost_micro_usd(_estimate(request))
+    rig.model.input_tokens = 700
+    charge = cost_micro_usd(700)
+    # The charge fits once in the first case, and must hold a send in the second.
+    room = charge + 1 if committed else 1
+    assert charge > 1
+
+    def delayed(scope: str, day: str, cost: int, now: datetime) -> int:
+        assert scope == TEST_SCOPE and cost == charge
+        paid = add(scope, day, cost, now) if committed else 0
+        loop.call_soon_threadsafe(writing.set)
+        assert release.wait(HANG_GUARD_S)
+        if not committed:
+            paid = add(scope, day, cost, now)
+        loop.call_soon_threadsafe(finished.set)
+        return paid
+
+    def observed(day: str) -> int:
+        spent = read(day)
+        loop.call_soon_threadsafe(reading.set)
+        return spent
+
+    monkeypatch.setattr(rig.store, "add_spend", delayed)
+    probe = asyncio.create_task(rig.engine.test_key())
+    try:
+        await asyncio.wait_for(writing.wait(), HANG_GUARD_S)
+        if not committed:
+            # Cancelling the caller cannot cancel the worker's write.
+            probe.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await asyncio.wait_for(probe, HANG_GUARD_S)
+        monkeypatch.setattr(rig.store, "spent_on", observed)
+        pending = asyncio.create_task(
+            rig.engine._ask(_Run("change"), SCOPE, request, KEY, None, DAY, estimate + room)
+        )
+        await asyncio.wait_for(reading.wait(), HANG_GUARD_S)
+    finally:
+        release.set()
+        await asyncio.gather(probe, return_exceptions=True)
+    answer = await asyncio.wait_for(pending, HANG_GUARD_S)
+    await asyncio.wait_for(finished.wait(), HANG_GUARD_S)
+    assert read(DAY) == charge
+    if committed:
+        assert isinstance(answer, ModelReply)
+    else:
+        assert answer is None
+    assert len(rig.model.requests) == 1 + int(committed)
+
+
+async def test_a_waiting_ask_observes_a_new_backoff_before_sending(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    request = _small_request()
+    first = _Run("change")
+    waiting, release = asyncio.Event(), asyncio.Event()
+    slot = rig.engine._slot
+
+    async def delayed(run: _Run) -> bool:
+        if run is first:
+            waiting.set()
+            await release.wait()
+        return await slot(run)
+
+    monkeypatch.setattr(rig.engine, "_slot", delayed)
+    rig.model.script(ModelError("unreachable"))
+    ask = rig.engine._ask
+    pending = asyncio.create_task(ask(first, SCOPE, request, KEY, None, DAY, 100_000))
+    try:
+        await asyncio.wait_for(waiting.wait(), HANG_GUARD_S)
+        result = await ask(_Run("change"), SCOPE, request, KEY, None, DAY, 100_000)
+        assert isinstance(result, ModelError) and result.code == "unreachable"
+    finally:
+        release.set()
+    assert await asyncio.wait_for(pending, HANG_GUARD_S) is None
+    assert len(rig.model.requests) == 1
+    assert rig.engine._reserved == 0
 
 
 async def test_failures_fall_back_without_retry(rig: Rig, caplog: pytest.LogCaptureFixture) -> None:
@@ -904,10 +1243,32 @@ async def test_allowed_prepare_starts_a_mission(rig: Rig, monkeypatch: pytest.Mo
     assert again.session_id != session and again.item_key == key_of("Task a")
 
 
-async def test_a_refused_start_is_not_retried(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_a_daily_limit_still_blocks_each_attempt(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
     rig.keys.save(KEY)
     rig.model.answers = dict(PREPARE)
     rig.values["decision.limit.drafts"] = 0  # every prepare start is refused: limit
+    rig.observation = observation(task("Task a"))
+    starts = count_starts(rig, monkeypatch)
+    await rig.engine.recheck()
+    await rig.engine.recheck()
+    assert starts == [key_of("Task a")] * 2
+    assert rig.host.calls == [] and rig.rows("decision_missions") == []
+
+    rig.values["decision.limit.drafts"] = 1
+    await rig.engine.recheck()
+    assert starts == [key_of("Task a")] * 3
+    (mission,) = rig.missions.running()
+    assert (mission.item_key, mission.work) == (key_of("Task a"), "prepare")
+
+
+async def test_a_refusal_for_a_tried_item_is_not_retried(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rig.keys.save(KEY)
+    rig.model.answers = dict(PREPARE)
+    monkeypatch.setattr(rig.missions, "_refusal", lambda *args, **kwargs: "tried")
     rig.observation = observation(task("Task a"))
     starts = count_starts(rig, monkeypatch)
     await rig.engine.recheck()
@@ -1098,6 +1459,7 @@ async def test_recheck_is_bounded_and_halts_cleanly(rig: Rig) -> None:
     # The request in flight is cancelled; the item before it stays committed, the item it was
     # for and the one after it stay as they were.
     assert (rig.model.cancelled, rig.model.in_flight) == (1, 0)
+    assert rig.engine._reserved == 0
     refused = rig.agenda.item(SCOPE, key_of("Task a"))
     assert refused is not None and (refused.level, refused.answers_json) == ("list", None)
     assert rig.agenda.item(SCOPE, key_of("Task b")) is None
@@ -2088,6 +2450,30 @@ async def test_a_proposal_opened_between_beats_hides_question_tune_at_once(rig: 
     assert [row["state"] for row in items_of(rig, "question_tune")] == ["open"]
 
 
+@pytest.mark.parametrize(
+    "wording",
+    [_sized(400, KANJI), _sized(2914, KANJI), _mixed_question(453)],
+    ids=["short", "dense", "mixed"],
+)
+async def test_question_tune_keeps_the_approved_unicode_wording(
+    rig: Rig, wording: dict[str, object]
+) -> None:
+    proposals = rig.engine.proposals
+    trial = proposals.create(SCOPE, "goal_link", wording, WALL)
+    proposals.act(SCOPE, trial.proposal_id, "approve", trial.revision, None, WALL)
+    await labelled_five(rig)
+    await rig.engine._beat()
+    await rig.engine.recheck()
+
+    [row] = items_of(rig, "question_tune")
+    assert row["state"] == "open"
+    item = rig.agenda.item(SCOPE, row["item_key"])
+    assert item is not None
+    [draft] = [action.text for action in item.body.actions if action.text]
+    assert playbook.wording_json(wording) in draft
+    assert "decision-question" in draft
+
+
 async def test_question_tune_stale_wording_dropped(rig: Rig) -> None:
     """A beat's cached question_tune quotes the wording in use at that beat. Approving a
     different wording for the same question, with no trial and no new beat in between, moves
@@ -2355,6 +2741,114 @@ async def test_cap_skips_asks(rig: Rig) -> None:
     assert titles(rig.model)[asked:] == []
     assert [state_of(rig, key) for key in keys] == ["done", "stale", "stale"]
     assert rig.engine.changes.today(DAY) == 3
+
+
+async def test_a_complete_scan_drops_gone_changes_before_filing(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    file_row(rig, SCOPE, "note_link", NOTE_A, NOTE_B, WALL - timedelta(days=1))
+    await rig.engine.recheck()  # no complete scan
+    assert len(rows_of(rig)) == 1
+    rig.observation = replace(
+        with_changes(ticked=(ticked_tasks(),)), notes=frozenset({NOTE_A, TASKS})
+    )
+    file = rig.engine.changes.file
+    before: list[int] = []
+
+    def filing(*args: Any, **kwargs: Any) -> ChangeRecord:
+        before.append(len(rows_of(rig)))
+        return file(*args, **kwargs)
+
+    monkeypatch.setattr(rig.engine.changes, "file", filing)
+    await rig.engine.recheck()
+    assert before == [0]
+    assert [row[0] for row in rows_of(rig)] == ["tasks_ticked"]
+    rig.observation = replace(observation(), notes=frozenset())
+    await rig.engine.recheck()
+    assert [row[0] for row in rows_of(rig)] == ["tasks_ticked"]  # filed today, so it counts today
+    rig.clock.advance(timedelta(days=1).total_seconds())
+    await rig.engine.recheck()
+    assert rows_of(rig) == []
+
+
+async def test_a_gone_change_still_counts_toward_its_day_s_limit(rig: Rig) -> None:
+    """A change filed today whose note goes keeps its row, and so its place in today's limit; the
+    next day's first complete scan removes it, and that day files anew."""
+    rig.keys.save(KEY)
+    rig.model.answers = dict(CHANGE_YES)
+    rig.values["decision.limit.changes"] = 1
+    first = with_changes(links=(link(note(NOTE_A), note(NOTE_B)),))
+    rig.observation = replace(first, notes=frozenset({NOTE_A, NOTE_B}))
+    await rig.engine.recheck()
+    filed = [("note_link", "open", "Link alpha planning to beta planning")]
+    assert rows_of(rig) == filed
+
+    second = with_changes(links=(link(note(OLDER), note(NEWER)),))
+    rig.observation = replace(second, notes=frozenset({NOTE_A, OLDER, NEWER}))
+    for _ in range(2):
+        await rig.engine.recheck()
+        assert rows_of(rig) == filed and rig.engine.changes.today(DAY) == 1
+
+    rig.clock.advance(timedelta(days=1).total_seconds())
+    await rig.engine.recheck()
+    assert rows_of(rig) == [("note_link", "open", "Link gamma plan one to gamma plan two")]
+
+
+@pytest.mark.parametrize("days", [0, 1])
+async def test_a_change_is_offered_again_once_its_note_is_back(rig: Rig, days: int) -> None:
+    """A complete scan that misses a note once (a branch switch, a rename undone) loses no
+    proposal: today's row waits for the note, and an older one is filed anew."""
+    rig.keys.save(KEY)
+    rig.model.answers = dict(CHANGE_YES)
+    links = (link(note(NOTE_A), note(NOTE_B)),)
+    there = replace(with_changes(links=links), notes=frozenset({NOTE_A, NOTE_B}))
+    rig.observation = there
+    await rig.engine.recheck()
+    filed = [("note_link", "open", "Link alpha planning to beta planning")]
+    assert rows_of(rig) == filed
+
+    rig.clock.advance(timedelta(days=days).total_seconds())
+    rig.observation = replace(with_changes(), notes=frozenset({NOTE_A}))
+    await rig.engine.recheck()
+    assert rows_of(rig) == ([] if days else filed)
+
+    rig.observation = there
+    for _ in range(2):
+        await rig.engine.recheck()
+        assert rows_of(rig) == filed
+    assert state_of(rig, item_key("note_link", NOTE_A, NOTE_B)) == "done"
+
+
+@pytest.mark.parametrize(("action", "state"), [("reject", "rejected"), ("approve", "approved")])
+async def test_a_change_the_user_answered_is_not_offered_again(
+    rig: Rig, action: str, state: str
+) -> None:
+    rig.keys.save(KEY)
+    rig.model.answers = dict(CHANGE_YES)
+    links = (link(note(NOTE_A), note(NOTE_B)),)
+    there = replace(with_changes(links=links), notes=frozenset({NOTE_A, NOTE_B}))
+    rig.observation = there
+    await rig.engine.recheck()
+    act_on(rig, "note_link", action)
+    rig.clock.advance(timedelta(days=1).total_seconds())
+    for scan in (replace(with_changes(), notes=frozenset({NOTE_A})), there):
+        rig.observation = scan
+        await rig.engine.recheck()
+        assert rows_of(rig) == [("note_link", state, "Link alpha planning to beta planning")]
+        assert state_of(rig, item_key("note_link", NOTE_A, NOTE_B)) == "done"
+
+
+async def test_failed_gone_note_cleanup_still_files_new_changes(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    def unavailable(*args: Any) -> None:
+        raise DecisionLoopError("unavailable")
+
+    monkeypatch.setattr(rig.engine.changes, "forget_gone", unavailable)
+    rig.observation = replace(with_changes(ticked=(ticked_tasks(),)), notes=frozenset({TASKS}))
+    await rig.engine.recheck()
+    assert [row[0] for row in rows_of(rig)] == ["tasks_ticked"]
+    assert caplog.messages.count("decision changes not cleared: unavailable") == 1
 
 
 async def test_changes_filed_once(rig: Rig) -> None:
@@ -3475,6 +3969,88 @@ async def test_the_vault_look_is_read_only_while_vault_health_is_on(rig: Rig) ->
     assert state_of(rig, drift) == "stale"
 
 
+async def test_the_decision_notes_are_read_only_while_their_switch_is_on(rig: Rig) -> None:
+    """While its switch is on, the cycle runs the decision read the gather left, once and off the
+    event loop, adds its failure words to the observation's and lists what waits, in a protected
+    vault too; with the switch off the read does not run and its item closes."""
+    threads: list[int] = []
+    seen: list[Observation] = []
+    waiting = DecisionNote("decisions/a.md", "proposed", None, WALL - timedelta(days=2))
+
+    def read_decisions() -> DecisionNotes:
+        threads.append(threading.get_ident())
+        return DecisionNotes((waiting,), ("decisions_partial",))
+
+    def detect(obs: Observation, *rest: Any) -> Sequence[Candidate]:
+        seen.append(obs)
+        return detectors.detect(obs, *rest)
+
+    rig.engine = rig.build(rig.keys, detect)
+    rig.observation = replace(
+        observation(),
+        policy="protected",
+        failures=("goals_unknown",),
+        read_decisions=read_decisions,
+    )
+    await rig.engine.recheck()
+    assert len(threads) == 1 and threads[0] != threading.get_ident()
+    assert seen[0].decisions is not None and seen[0].decisions.notes == (waiting,)
+    assert (seen[0].read_decisions, seen[0].failures) == (
+        None,
+        ("goals_unknown", "decisions_partial"),
+    )
+    key = item_key("decision_notes", SCOPE, "")
+    assert state_of(rig, key) == "open"
+
+    rig.values["decision.watch.decisions"] = False
+    await rig.engine.recheck()
+    assert (len(threads), seen[1].decisions, seen[1].failures) == (1, None, ("goals_unknown",))
+    assert state_of(rig, key) == "stale"
+
+
+async def test_a_dismissed_decisions_item_stays_away_until_another_comes_up(rig: Rig) -> None:
+    """Neither an answered note nor one a read missed brings a dismissed item back; a decision
+    whose wait ends after that does. The model is never asked about any of it, and a request about
+    another item does not mention it."""
+    a = DecisionNote("decisions/a.md", "proposed", None, WALL - timedelta(days=2))
+    b = DecisionNote("decisions/b.md", "proposed", None, WALL - timedelta(days=3))
+    soon = DecisionNote("decisions/c.md", "proposed", None, WALL - timedelta(hours=23))
+    known: list[DecisionNote] = [a, b, soon]
+    rig.keys.save("k")
+    rig.observation = replace(observation(), read_decisions=lambda: DecisionNotes(tuple(known)))
+
+    def listed() -> list[tuple[str, ...]]:
+        items, _ = rig.agenda.open_items(SCOPE)
+        return [
+            tuple(chip.ref or "" for chip in item.body.evidence)
+            for item in items
+            if item.candidate == "decision_notes" and item.level == "list"
+        ]
+
+    await rig.engine.recheck()
+    assert listed() == [(b.ref, a.ref)]
+    rig.agenda.set_state(
+        SCOPE, item_key("decision_notes", SCOPE, ""), "dismissed", rig.clock.wall()
+    )
+    for left in ([a, b, soon], [b, soon], [soon], []):
+        known[:] = left
+        rig.clock.advance(60)
+        await rig.engine.recheck()
+        assert listed() == []
+
+    known[:] = [a, soon]
+    rig.clock.advance(3600)  # c has waited a day now
+    await rig.engine.recheck()
+    assert listed() == [(a.ref, soon.ref)]
+    assert rig.model.requests == []
+
+    rig.model.answers = dict(STRONG)
+    rig.observation = replace(rig.observation, vault=observation(task("Task a")).vault)
+    await rig.engine.recheck()
+    sent = [canonical_json(request.state) for request in rig.model.requests]
+    assert sent and not any(type_words("decision_notes") in state for state in sent)
+
+
 @pytest.mark.parametrize(
     ("switch", "flags", "listed"),
     [
@@ -3726,7 +4302,7 @@ async def test_ask_first_offers_take_a_look_and_starts_nothing(
     assert found is not None
     assert (found.state, found.kind, found.level) == ("open", "suggest", "list")
     actions = [(action.type, action.label) for action in found.body.actions]
-    assert actions == [("open_code", "Open in Code"), ("start_prepare", "Take a look")]
+    assert actions == [("open_code", "Open project"), ("start_prepare", "Take a look")]
     assert found.body.actions[0].workspace_id == FOLDER
     assert starts == [] and rig.host.calls == [] and rig.rows("decision_missions") == []
 
@@ -5235,7 +5811,7 @@ async def test_allowed_runs_a_waiting_folders_checks_at_that_check(rig: Rig) -> 
     assert running is not None and running.kind == "inform"
     actions = [(a.type, a.label, a.workspace_id) for a in running.body.actions]
     assert actions == [
-        ("open_code", "Open in Code", GARDEN_APP),
+        ("open_code", "Open project", GARDEN_APP),
         ("stop_checks", "Stop", GARDEN_APP),
     ]
 
@@ -5256,7 +5832,7 @@ async def test_ask_first_offers_run_checks_and_starts_nothing(
     assert (found.state, found.kind, found.level) == ("open", "suggest", "list")
     actions = [(a.type, a.label, a.workspace_id) for a in found.body.actions]
     assert actions == [
-        ("open_code", "Open in Code", GARDEN_APP),
+        ("open_code", "Open project", GARDEN_APP),
         ("run_checks", "Run checks", GARDEN_APP),
     ]
     assert check_starts(host) == [] and starts == [] and rig.rows("decision_missions") == []

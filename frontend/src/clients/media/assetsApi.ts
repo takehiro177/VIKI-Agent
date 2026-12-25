@@ -84,6 +84,13 @@ const RELINK_CODES: Record<number, ReadonlySet<string>> = {
   409: new Set(["asset_mismatch", "asset_changed"]),
 };
 
+const DOCUMENT_CODES: Record<number, string> = {
+  401: "unauthorized",
+  408: "intake_timeout",
+  413: "too_large",
+  429: "overloaded",
+};
+
 /** Server message text is never kept, only a code allowlisted for the response's own status. */
 function uploadError(
   request: XMLHttpRequest,
@@ -295,9 +302,18 @@ export function createAssetsApi(token: string, fetchImpl: typeof fetch = fetch):
       body: file,
       signal: AbortSignal.timeout(ASSET_TIMEOUT_MS),
     });
+    if (!response.ok) {
+      const body = (await boundedJson(response, 4096).catch(() => null)) as {
+        error?: { code?: unknown };
+      } | null;
+      const code = DOCUMENT_CODES[response.status];
+      throw new AssetsApiError(
+        response.status,
+        code && body?.error?.code === code ? code : "no_text",
+      );
+    }
     const data = await boundedJson(response, 2 * 1024 * 1024);
     if (
-      !response.ok ||
       !data ||
       typeof data !== "object" ||
       !("text" in data) ||

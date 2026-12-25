@@ -384,14 +384,16 @@ def _cost(inp: ArbiterInput, read: _Read, focus: bool) -> dict[str, float]:
 
 def _work(inp: ArbiterInput) -> str:
     """When P(prepare) + P(run) + P(coordinate) reaches 0.7, the likelier of prepare and run
-    (prepare on a tie) among those the item allows and the user has not turned off; else none."""
+    (prepare on a tie) among those the item allows and the user has not turned off; else none.
+    If all options together exceed 1, divide the combined chance by that total first."""
     answer = inp.answers.get("work")
     if not isinstance(answer, ChoiceAnswer):
         return "none"
     chance = {
         name: _unit(answer.probabilities.get(name)) for name in ("prepare", "run", "coordinate")
     }
-    if sum(chance.values()) < _WORK_FLOOR:
+    total = sum(_unit(p) for p in answer.probabilities.values())
+    if sum(chance.values()) / max(1.0, total) < _WORK_FLOOR:
         return "none"
     grants = {"prepare": inp.settings.grant_prepare, "run": inp.settings.grant_run}
     open_work = [

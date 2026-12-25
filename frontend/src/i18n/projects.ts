@@ -158,7 +158,7 @@ export const catalog = defineCatalog({
     // Clean up asks first: the card names what goes, ignored files included.
     "projects.cleanup.title": "Clean up {name}?",
     "projects.cleanup.body":
-      "This deletes the worktree's folder, including git-ignored files such as .env and build output. When its work is proven merged, its local branch {branch} is deleted too; otherwise its work is archived and the branch stays.",
+      "This deletes the worktree's folder, including git-ignored files such as .env and build output. If its work is proven merged, VIKI Agent tries to delete the local branch {branch}. Otherwise, it archives the work and keeps the branch.",
     "projects.cleanup.confirm": "Clean up",
     "projects.done.removed": "The worktree and its ignored files are removed.",
     "projects.done.archived":

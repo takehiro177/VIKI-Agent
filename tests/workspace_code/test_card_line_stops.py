@@ -38,10 +38,52 @@ from tests.workspace_code.test_worktrees import (
 )
 from viki_agent.automation.routines import parse_stamp, stamp
 from viki_agent.code.card_line import RETRY_WAIT_S
+from viki_agent.messaging import card_claims
 from viki_agent.messaging.bot_episodes import Episode, EpisodeStore
 from viki_agent.session import now_iso
 
 pytestmark = needs_git
+
+
+@pytest.mark.parametrize("kind", ["check", "fix"])
+async def test_unclaim_frees_only_an_unprepared_live_review_claim(
+    copies: Copies, line: Line, kind: Literal["check", "fix"]
+) -> None:
+    def claim(session_id: str, run_kind: Literal["check", "fix"]) -> str:
+        with copies.store._connection(write=True) as connection:
+            run_id, replay = card_claims.claim_run(
+                connection,
+                bot_id=copies.bot_id,
+                session_id=session_id,
+                ref=REF,
+                kind=run_kind,
+                review_key="a" * 64,
+                now=now_iso(),
+            )
+        assert not replay
+        return run_id
+
+    if kind == "fix":
+        check = ident()
+        claim(check, "check")
+        line.end_runs()
+        assert not await line.unclaim(check)
+    before = line.runs()
+    session_id = ident()
+    run_id = claim(session_id, kind)
+    assert (run_id, session_id, kind, "live") in line.runs()
+    assert await line.refused() == "card_held"
+    assert not await line.unclaim(ident())
+    assert await line.unclaim(session_id)
+    assert line.runs() == before
+    assert await line.checked() is None
+
+    # The same review key is available for the next attempt. A prepared run stays claimed.
+    started = ident()
+    new_run = claim(started, kind)
+    copies.prepare(started)
+    assert not await line.unclaim(started)
+    assert (new_run, started, kind, "live") in line.runs()
 
 
 def turn_ended(line: Line, status: Literal["success", "cancelled", "error"]) -> None:

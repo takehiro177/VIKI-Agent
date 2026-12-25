@@ -128,6 +128,18 @@ test("specific requests respect negation and do not treat a topic preference as 
   expect(answerDecision("Don't watch my inbox", launcher, {}).text).toContain(
     "Off also stops inbox suggestions",
   );
+  for (const off of ["Turn off Decisions", "Stop watching my decisions", "Ignore decision notes"])
+    expect(answerDecision(off, launcher, {}).proposal, off).toMatchObject({
+      key: "decision.watch.decisions",
+      value: false,
+    });
+  expect(
+    answerDecision("Watch decisions", launcher, { "decision.watch.decisions": false }).proposal,
+  ).toMatchObject({ key: "decision.watch.decisions", value: true });
+  for (const page of ["What is on the Decision page?", "Turn off Decision", "Open Decision"])
+    expect(answerDecision(page, launcher, {}), page).not.toMatchObject({
+      watchKey: "decision.watch.decisions",
+    });
   for (const question of [
     "Check inbox every 5 minutes",
     "Fewer nudges about tasks",

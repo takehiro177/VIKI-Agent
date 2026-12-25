@@ -6,12 +6,16 @@ import asyncio
 import uuid
 from typing import Any, cast
 
+import pytest
 from starlette.applications import Starlette
 from starlette.requests import Request
 from starlette.testclient import TestClient
 
+from viki_agent.api_json import json_response
+from viki_agent.messaging import dream_reply
 from viki_agent.messaging.bot_learning import LearningError
 from viki_agent.messaging.bot_learning_api import BASE, bot_learning_routes
+from viki_agent.messaging.bot_proposals import Stored, summary
 
 BOT = str(uuid.uuid4())
 PROPOSAL = str(uuid.uuid4())
@@ -20,9 +24,10 @@ PROPOSAL = str(uuid.uuid4())
 class _Learning:
     def __init__(self) -> None:
         self.calls: list[tuple[str, str]] = []
+        self.rows: list[dict[str, Any]] = [{"bot_id": BOT}]
 
     def open_proposals(self) -> dict[str, Any]:
-        return {"workspace_id": "active", "proposals": [{"bot_id": BOT}]}
+        return {"workspace_id": "active", "proposals": self.rows}
 
     def overview(self, bot_id: str) -> dict[str, Any]:
         if bot_id != BOT:
@@ -82,6 +87,47 @@ def test_open_is_not_read_as_a_bot_id() -> None:
     response = client.get(path, headers=AUTH)
     assert response.status_code == 200 and response.headers["cache-control"] == "no-store"
     assert response.json() == {"workspace_id": "active", "proposals": [{"bot_id": BOT}]}
+
+
+@pytest.mark.parametrize("claim_chars", [150, 300, 500, 700, dream_reply.MAX_CLAIM])
+def test_open_returns_the_longest_prefix_that_fits_the_encoded_body(claim_chars: int) -> None:
+    learning = _Learning()
+    char = "\u5ead"
+    quote = char * min(claim_chars // 2, dream_reply.MAX_QUOTE)
+    stored = Stored(
+        proposal_id=PROPOSAL,
+        run_id=BOT,
+        workspace_id=BOT,
+        bot_id=BOT,
+        op="record_supersede",
+        target_id=BOT,
+        target_sha256="0" * 64,
+        state="open",
+        result_id=None,
+        created_at="2026-12-19T00:00:00.000Z",
+        decided_at=None,
+        body={
+            "claim": char * claim_chars,
+            "target_claim": char * claim_chars,
+            "why": char * dream_reply.MAX_WHY,
+            "evidence": [{"session_id": BOT, "quote": quote}] * dream_reply.MAX_EVIDENCE,
+        },
+    )
+    row = {**summary(stored), "bot_id": BOT}
+    for item in row["evidence"]:
+        item["card"] = None
+    rows = [{**row, "proposal_id": f"00000000-0000-4000-8000-{n:012d}"} for n in range(200)]
+    learning.rows = rows
+    response = _client(learning).get(f"{BASE}/open", headers=AUTH)
+    limit = 1536 * 1024
+    assert response.status_code == 200
+    assert len(response.content) <= limit
+    count = len(response.json()["proposals"])
+    assert count > 0
+    assert response.json() == {"workspace_id": "active", "proposals": rows[:count]}
+    if count < len(rows):
+        more = json_response({"workspace_id": "active", "proposals": rows[: count + 1]})
+        assert len(more.body) > limit
 
 
 def test_requests_without_the_window_token_or_from_another_origin_are_refused() -> None:

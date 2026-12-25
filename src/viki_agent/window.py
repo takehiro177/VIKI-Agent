@@ -17,6 +17,7 @@ from typing import Protocol, cast
 from viki_agent import winproc
 
 log = logging.getLogger(__name__)
+MAX_WINDOWS = 16
 
 
 class Window(Protocol):
@@ -87,6 +88,10 @@ class WindowManager:
         """Open windows plus admitted spawns that have not finished yet."""
         return self.count + len(self._pending)
 
+    @property
+    def closing(self) -> bool:
+        return self._stop.is_set()
+
     async def start(self) -> None:
         if self._stopping is not None:
             await self.stop()
@@ -141,10 +146,17 @@ class WindowManager:
             window.release()
         await asyncio.gather(*pending, return_exceptions=True)
 
+    def _reserve(self, opening: asyncio.Task[object]) -> bool:
+        if self.closing:
+            return False
+        if self.admitted_count >= MAX_WINDOWS:
+            log.warning("window limit reached")
+            return False
+        self._pending.add(opening)
+        return True
+
     async def open(self, session_id: str | None = None) -> bool:
-        """Open one window; False when none was opened (the app is closing, or the spawn
-        failed). Targeted opens admit at most eight open or pending windows; ordinary launches
-        retain their existing behavior."""
+        """Open one window if a slot is available. Pending spawns count toward the limit."""
         if session_id is not None:
             try:
                 if str(uuid.UUID(session_id)) != session_id or self._target_argv is None:
@@ -154,15 +166,13 @@ class WindowManager:
         opening = asyncio.current_task()
         assert opening is not None
         if session_id is None:
-            if self._stop.is_set():
-                return False
             # Ordinary launches spawn before the registration lease, as second launches did.
-            self._pending.add(opening)
+            if not self._reserve(opening):
+                return False
         else:
             async with self.admission_lock:
-                if self._stop.is_set() or self.admitted_count >= 8:
+                if not self._reserve(opening):
                     return False
-                self._pending.add(opening)
         window: Window | None = None
         opened = False
         try:
@@ -178,6 +188,7 @@ class WindowManager:
                 return False
             async with self.admission_lock:
                 if not self._stop.is_set():  # stop may have begun during spawn or the lock wait
+                    self._pending.discard(opening)
                     self._windows.add(window)
                     self._close_pending = True
                     self._keep(asyncio.create_task(self._track(window)))
@@ -187,7 +198,7 @@ class WindowManager:
             if window is not None and not opened:
                 window.kill_tree()
                 window.release()
-            if session_id is None:
+            if not opened and session_id is None:
                 # Cancellation must release an ordinary spawn even while registration is held.
                 self._pending.discard(opening)
                 if self._close_pending and not self.admitted_count and not self._stop.is_set():
@@ -195,7 +206,7 @@ class WindowManager:
                     self._keep(cleanup)
                     if not opening.cancelling():
                         await asyncio.shield(cleanup)
-            else:
+            elif not opened:
                 cleanup = asyncio.create_task(self._release_pending(opening))
                 cancelled = False
                 while True:

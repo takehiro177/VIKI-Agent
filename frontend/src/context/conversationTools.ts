@@ -131,9 +131,16 @@ export function parseReadOnlyArchive(input: unknown): ReadOnlyConversationArchiv
       ...(attachments ? { attachments } : {}),
     } as ArchiveTurn;
   });
-  const references = new Map(
-    turns.flatMap((turn) => (turn.attachments ?? []).map((item) => [item.asset_id, item] as const)),
-  );
+  const references = new Map<string, Attachment>();
+  for (const turn of turns) {
+    for (const item of turn.attachments ?? []) {
+      const prior = references.get(item.asset_id);
+      // parseAttachments rebuilds each record in the same field order.
+      if (prior && JSON.stringify(prior) !== JSON.stringify(item))
+        throw new ArchiveParseError("invalid attachments");
+      references.set(item.asset_id, item);
+    }
+  }
   let media: ArchiveMedia[] | undefined;
   if (root.media !== undefined) {
     if (!Array.isArray(root.media) || root.media.length > references.size)

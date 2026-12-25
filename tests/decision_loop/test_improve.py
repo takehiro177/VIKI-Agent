@@ -6,15 +6,18 @@ the small closed vocabularies (`SKILL_TRIGGERS`, a question name)."""
 
 from __future__ import annotations
 
+import json
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
 
+from tests.decision_loop.test_playbook import KANJI, _mixed_question, _sized
+from tests.decision_loop.test_templates import _outcome
 from viki_agent.automation.brief import InboxFacts, InboxItem, TaskFacts, TickedFile, VaultFacts
 from viki_agent.automation.routines import stamp
-from viki_agent.decision_loop import arbiter, contracts, improve, playbook, rules
+from viki_agent.decision_loop import arbiter, contracts, improve, playbook, rules, templates, wire
 from viki_agent.decision_loop.cycle import encode_answers
 from viki_agent.decision_loop.detectors import Observation
 from viki_agent.decision_loop.stats import LearningRow
@@ -646,6 +649,41 @@ def test_question_tune_picks_the_drifting_feature() -> None:
     assert tune.work_allowed == ()
     assert tune.words == {}
     assert tune.facts["wording_json"] == contracts.canonical_json(playbook.questions()["goal_link"])
+
+
+_FULL_WORDINGS = [_sized(2914, KANJI), _mixed_question(453)]
+
+
+@pytest.mark.parametrize("name", playbook.TUNABLE)
+@pytest.mark.parametrize("question", _FULL_WORDINGS, ids=["dense", "mixed"])
+def test_the_review_shows_the_whole_wording(name: str, question: dict[str, Any]) -> None:
+    checked = playbook.check_question(name, question)
+    assert json.loads(wire._wording_text(checked)) == question
+
+
+@pytest.mark.parametrize("name", arbiter.FEATURES)
+@pytest.mark.parametrize("question", _FULL_WORDINGS, ids=["dense", "mixed"])
+def test_a_draft_keeps_the_whole_wording_and_reply_instructions(
+    name: str, question: dict[str, Any]
+) -> None:
+    checked = playbook.check_question(name, question)
+    rows = _balanced_answers(name)
+    items = improve.from_rows(rows, scope=WID, wording={name: checked}, trial_open=False, now=NOW)
+    [tune] = [item for item in items if item.type == "question_tune"]
+    body = templates.render(
+        tune, _outcome(work="none"), {}, mission=None, grants={"prepare": "off", "run": "off"}
+    )
+    [draft] = [action for action in body.actions if action.text]
+    sent = wire._action(draft)
+    assert sent is not None and sent["text"] == draft.text
+    assert "decision-question" in sent["text"]
+    assert playbook.wording_json(checked) in sent["text"]
+
+
+@pytest.mark.parametrize("astral", [454, 1050, 1720])
+def test_a_question_must_fit_the_whole_review_and_draft(astral: int) -> None:
+    with pytest.raises(ValueError, match="question too long"):
+        playbook.check_question("news", _mixed_question(astral))
 
 
 def test_question_tune_wording_json_follows_an_accepted_override() -> None:

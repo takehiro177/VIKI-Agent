@@ -41,6 +41,7 @@ from viki_agent.domain import (
     Workspace,
 )
 from viki_agent.drivers.base import StartError
+from viki_agent.drivers.claude.record import CLAUDE
 from viki_agent.session import WorkerLaunch
 from viki_agent.state import AppState, Prefs
 from viki_agent.storage import SessionStore, StateError
@@ -497,6 +498,10 @@ def _setting(**changes: Any) -> Callable[[Rig, pytest.MonkeyPatch], None]:
     return apply
 
 
+def _no_worker_modes(_rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(module, "provider", lambda agent: replace(CLAUDE, worker_modes=None))
+
+
 def _held(rig: Rig, _monkeypatch: pytest.MonkeyPatch) -> None:
     rig.held = True
 
@@ -550,6 +555,7 @@ def _vault(**changes: Any) -> Callable[[Rig, pytest.MonkeyPatch], None]:
         ("workers_off", _setting(values={"chat.worker_agent": None})),
         ("workers_off", _setting(error=StateError("busy"))),
         ("workers_off", _setting(read_only=True)),
+        ("workers_off", _no_worker_modes),
         ("workers_held", _held),
         ("workers_held", _unbound),
         ("workers_held", _hold_raises),

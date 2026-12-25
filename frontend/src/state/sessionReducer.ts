@@ -123,7 +123,7 @@ function reduceEnvelope(
       return {
         ...base,
         steers: (view.steers ?? []).filter((s) => s.steer_id !== envelope.data.steer_id),
-        // "dropped" means it never reached Claude Code; say so where the user is looking.
+        // "dropped" means it never reached the provider; say so where the user is looking.
         turns:
           envelope.data.outcome === "dropped"
             ? pushBlock(
@@ -223,7 +223,12 @@ function reduceEnvelope(
         ...base,
         // A subagent's card outlives the turn: its run may still be going in the background, and
         // the CLI ends turns of its own while one does (scenario 28). The chat's own cards end here.
-        cards: view.cards.filter((card) => card.kind === "permission" && card.data.agent !== ""),
+        cards: view.cards.filter(
+          (card) =>
+            card.kind === "permission" &&
+            typeof card.data.agent === "string" &&
+            card.data.agent !== "",
+        ),
         contextPercent: envelope.data.context_percent ?? view.contextPercent,
         turns: applyToTurns(view.turns, envelope, String(seq), false),
       };
@@ -241,8 +246,13 @@ function reduceEnvelope(
 /** A snapshot reconstructs live turns and open requests; history conversion would close them. */
 export function applySnapshot(before: SessionView, snapshot: SessionSnapshot): SessionView {
   const sameGeneration = before.generation === snapshot.generation;
+  const state = snapshot.data.state;
+  // Replay needs the provider before the first event, even on a fresh connection.
+  const provider = (sameGeneration ? before.provider : undefined) ?? state.info?.provider;
   let view: SessionView = {
     ...emptyView(snapshot.session_id),
+    ...(provider ? { provider } : {}),
+    info: state.info,
     generation: snapshot.generation,
     requestId: snapshot.request_id,
   };
@@ -283,7 +293,6 @@ export function applySnapshot(before: SessionView, snapshot: SessionSnapshot): S
         };
     }
   }
-  const state = snapshot.data.state;
   return {
     ...view,
     ...(sameGeneration && before.provider

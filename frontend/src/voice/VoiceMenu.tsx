@@ -13,7 +13,7 @@ import * as Dropdown from "@radix-ui/react-dropdown-menu";
 import { type ReactElement, useContext, useEffect, useState } from "react";
 import { type VoiceboxApi, VoiceboxContext, type VoiceboxStatus } from "./voiceboxApi";
 import {
-  installedState,
+  packFilesInstalled,
   type SpeechEngine,
   VOICEBOX_RELEASES_URL,
   type VoicePackStatus,
@@ -77,7 +77,7 @@ function canGetVoicebox(outcome: Outcome): boolean {
  * installed, and isn't flatly unsupported on this platform. */
 function showPackLink(pack: VoicePackStatus | null): boolean {
   if (pack === null) return true;
-  if (installedState(pack.state)) return false;
+  if (packFilesInstalled(pack)) return false;
   return !(pack.state === "unsupported" && pack.reason === "platform");
 }
 
@@ -138,7 +138,7 @@ export function VoiceMenu({
     outcome !== null && outcome !== "pending" && outcome !== "error" ? outcome.profiles : [];
   const line = engine === "voicebox" ? statusLine(outcome, url) : null;
   const names = new Intl.DisplayNames(["en"], { type: "language" });
-  const packInstalled = pack !== null && installedState(pack.state);
+  const packInstalled = pack !== null && packFilesInstalled(pack);
   const speakWhileWritingEnabled =
     (engine === "pack" && packInstalled) || (engine === "voicebox" && profile !== null);
   const radioValue =

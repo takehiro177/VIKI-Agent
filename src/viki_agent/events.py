@@ -11,22 +11,24 @@ pages travel outside it (`HistoryPage`).
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass, field
-from typing import Any, ClassVar, Literal, get_args
+from typing import Any, ClassVar, Literal
 
 from viki_agent.conversations.artifacts import ArtifactResult, ArtifactStart
+from viki_agent.drivers.provider import AgentProvider
 from viki_agent.turn_input import Attachment
 
 VERSION = 2
 
 TurnStatus = Literal["success", "cancelled", "error"]
-AgentProvider = Literal["claude", "codex"]
-CHAT_AGENTS: tuple[AgentProvider, ...] = get_args(AgentProvider)
 # A Bot-owned session's part: the Bot's own chat, a chat opened with it, or anything else it owns.
 BotRole = Literal["main", "chat", "run"]
 ErrorCode = Literal[
     "cli_missing",
     "not_logged_in",
     "billing",
+    # The plan's usage is spent, so the turn ended and nothing runs until the reset. The rate_limit
+    # event just before that end names the reset when the agent tells it.
+    "usage_limit",
     # The process ended on its own: a nonzero exit, or an exit the app did not ask for, whose
     # stderr matched nothing more specific. Never a stop-kill and never a failed send (below).
     "crashed",

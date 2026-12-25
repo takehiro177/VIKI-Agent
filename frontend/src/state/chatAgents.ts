@@ -50,8 +50,17 @@ export const CHAT_CAPABILITIES = {
 >;
 export const CHAT_AGENTS = Object.keys(CHAT_CAPABILITIES) as ChatAgent[];
 
+export function isChatAgent(value: unknown): value is ChatAgent {
+  return CHAT_AGENTS.some((agent) => agent === value);
+}
+
+/** The end of a branch per agent: a new agent fails the type check here, not as Claude Code. */
+export function unreachableAgent(agent: never): never {
+  throw new Error(`No branch for chat agent ${String(agent)}`);
+}
+
 export function defaultChatAgent(value: unknown): ChatAgent {
-  return CHAT_AGENTS.find((agent) => agent === value) ?? "claude";
+  return isChatAgent(value) ? value : "claude";
 }
 
 export function sessionAgent(
@@ -122,9 +131,7 @@ export function useAgentDrafts(
     },
     choose(key: string, agent: ChatAgent): void {
       setChoices((current) => new Map(current).set(key, agent));
-      if (agent !== "codex") {
-        forgetModel(key);
-      } else {
+      if (agent === "codex") {
         setCodex((current) => (current.has(key) ? current : new Map(current).set(key, defaults)));
       }
     },

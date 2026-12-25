@@ -67,6 +67,29 @@ test("observeSessions keeps the owner fields when present, null or absent", () =
   expect(observed.sessions[4]).not.toHaveProperty("bot_id");
 });
 
+test("observeSessions leaves out only the chat of a provider it does not know", () => {
+  const listed = [
+    sessionRow({ session_id: "a" }),
+    sessionRow({ session_id: "b", provider: "codex" }),
+    { ...sessionRow({ session_id: "c" }), provider: "antigravity" },
+  ];
+  const observed = observeSessions({ sessions: listed, state: "ready", reason: "", omitted: 0 });
+  expect(observed).toEqual({
+    sessions: listed.slice(0, 2),
+    status: "partial",
+    reason: "read_failed",
+    omitted: 1,
+  });
+  // A listing that already left rows out keeps its own reason and counts this one too.
+  const partial = { sessions: listed, state: "partial", reason: "time_budget", omitted: 2 };
+  expect(observeSessions(partial)).toMatchObject({ reason: "time_budget", omitted: 3 });
+  // Anything but a name is still a body this window cannot trust.
+  const numbered = [{ ...sessionRow({ session_id: "d" }), provider: 7 }];
+  expect(
+    observeSessions({ sessions: numbered, state: "ready", reason: "", omitted: 0 }).reason,
+  ).toBe("malformed");
+});
+
 test("observeSessions rejects a non-string bot_id and an unknown bot_role", () => {
   const good = { sessions: rows, state: "ready", reason: "", omitted: 0 };
   for (const extra of [

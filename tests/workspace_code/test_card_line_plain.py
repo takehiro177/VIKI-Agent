@@ -1,6 +1,6 @@
 """A plain card's Start (`CardLine`): a card with a status and no `project/` tag is worked in the
 vault, so the owner's Start and the window's automatic Start claim its task run and make no copy
-or link. The automatic one needs the vault not in `bots.manual_vaults` (`auto_vault_off`), holds,
+or link. The automatic one needs approval, a vault outside `bots.manual_vaults`, holds,
 the first-start rule and the cap of 2 shared with code cards; a card with any `worktree_cards`
 link is `card_changed` (AC-3, AC-4)."""
 
@@ -61,11 +61,18 @@ def plain(line: Line, status: str = "todo", ref: str = REF) -> None:
     line.card(status, PLAIN, ref)
 
 
+def approve(line: Line, ref: str = REF) -> None:
+    """A card approved at upgrade whose earlier run is no longer present."""
+    wid = line.copies.wid
+    line.copies.sql("INSERT INTO card_approvals VALUES (?,?,?)", wid, card_key(wid, ref), now_iso())
+
+
 def plains(line: Line, count: int) -> list[str]:
-    """`count` more todo plain cards, beside `REF`."""
+    """`count` more approved todo plain cards, beside `REF`."""
     refs = [f"kanban/Plain {n}.md" for n in range(count)]
     for ref in refs:
         plain(line, ref=ref)
+        approve(line, ref)
     return refs
 
 
@@ -170,6 +177,7 @@ async def test_an_automatic_plain_start_needs_no_setting_by_default(
     copies: Copies, line: Line
 ) -> None:
     plain(line)  # no `bots.manual_vaults` stored: the vault's Bots work on their own
+    approve(line)
     assert await line.checked(auto=True) is None
     session_id = ident()
     started = await line.start(session_id, auto=True)
@@ -181,6 +189,7 @@ async def test_an_automatic_plain_start_with_the_vault_on_starts_and_is_remember
     copies: Copies, line: Line
 ) -> None:
     plain(line)
+    approve(line)
     vault(line)
     assert await line.checked(auto=True) is None
     session_id = ident()
@@ -217,6 +226,7 @@ async def test_an_automatic_plain_start_is_held_while_the_owners_start_works(lin
 
 async def test_a_plain_card_that_started_before_is_card_started(line: Line) -> None:
     plain(line)
+    approve(line)
     vault(line)
     await line.start(auto=True)
     line.end_runs()
@@ -233,6 +243,7 @@ async def test_a_stopped_plain_card_stays_started_after_its_runs_are_pruned(
     """A vault card has no link, so its newest task run is its only record that it started: prune
     past the cap keeps it, and after a restart the card still waits for the owner's Start."""
     plain(line)
+    approve(line)
     vault(line)
     await line.start(auto=True)
     line.end_runs()
@@ -262,6 +273,7 @@ async def test_two_automatic_plain_starts_fill_the_cap(copies: Copies, line: Lin
     vault(line)
     plain(line)
     first, second = plains(line, 2)
+    approve(line)
     await line.start(ref=REF, auto=True)
     await line.start(ref=first, auto=True)
     assert await line.checked(ref=second, auto=True) == "auto_full"
@@ -294,6 +306,7 @@ async def test_three_automatic_plain_starts_at_once_start_two(line: Line) -> Non
     vault(line)
     refs = [REF, *plains(line, 2)]
     plain(line)
+    approve(line)
     gated(line, 3)
     results = await asyncio.gather(*(outcome(line, ref=ref, auto=True) for ref in refs))
     assert sorted(results) == ["auto_full", "started", "started"]
@@ -304,6 +317,7 @@ async def test_a_failed_automatic_plain_start_leaves_no_run(
     line: Line, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     plain(line)
+    approve(line)
     vault(line)
     monkeypatch.setattr(line.line, "_still_admitted", lambda admitted: False)
     assert await line.refused(auto=True) == "auto_held"
@@ -342,6 +356,7 @@ async def test_a_plain_card_with_a_given_back_link_is_card_changed_for_an_automa
     assert await line.unclaim(session_id) is True
     assert len(line.links()) == 1
     plain(line)
+    approve(line)
     assert await line.checked(auto=True) == "card_changed"
     before = line.state()
     assert await line.refused(auto=True) == "card_changed"

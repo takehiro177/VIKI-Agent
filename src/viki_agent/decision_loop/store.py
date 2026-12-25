@@ -13,8 +13,10 @@ Each method checks its arguments, then the store's privacy, then runs one transa
 one except that `preferences`, `review_seen_at`, `spent_on`, `usage_on`, `showings_since`,
 `exposures_since`, `get_json`, `saved_restarts`, `learn_since` and `decision_records` only read;
 `delete_decisions` removes selected episodes; `record` and `report` also prune the
-scope to its newest `MAX_EPISODES` rows no older than `RETENTION_DAYS`. A counter
-(exposures, a feedback revision, a preference revision) stops at its column's ceiling. Refusals
+scope to `MAX_EPISODES` rows no older than `RETENTION_DAYS`, keeping the rows just inserted
+and then the newest others. While a clock correction leaves future dates, insertion order
+decides which other rows to keep. A counter (exposures, a feedback revision, a preference revision)
+stops at its column's ceiling. Refusals
 are `DecisionLoopError` codes: invalid_request, unknown_item, not_applicable, and unavailable for
 store and protection failures. Nothing here logs.
 """
@@ -424,22 +426,44 @@ def _decision(shared: Mapping[str, object], entry: EpisodeInput) -> dict[str, ob
     }
 
 
-def _insert(connection: sqlite3.Connection, row: Mapping[str, object]) -> None:
-    connection.execute(
+def _insert(connection: sqlite3.Connection, row: Mapping[str, object]) -> bool:
+    result = connection.execute(
         f"INSERT INTO decision_episodes ({','.join(row)}) "
         f"VALUES ({','.join('?' for _ in row)}) ON CONFLICT(scope,dedupe_key) DO NOTHING",
         tuple(row.values()),
     )
+    return result.rowcount == 1
 
 
-def _prune(connection: sqlite3.Connection, scope: str, now: datetime) -> None:
-    """Delete the scope's rows created before RETENTION_DAYS ago and those past the newest
-    MAX_EPISODES."""
+def _prune(
+    connection: sqlite3.Connection, scope: str, now: datetime, keep: tuple[str, ...] = ()
+) -> None:
+    """Reserve places for each insert, including when the clock went back between writes."""
+    # An engine cycle records its decisions in separate transactions. When old
+    # dates are ahead of the clock, pruning by date would discard the preceding
+    # decision as soon as the next one arrived. Only that case needs row order.
+    future = (
+        keep
+        and connection.execute(
+            "SELECT 1 FROM decision_episodes WHERE scope=? AND created_at>? LIMIT 1",
+            (scope, stamp(now)),
+        ).fetchone()
+    )
+    order = "rowid DESC" if future else "created_at DESC,episode_id DESC"
+    cutoff = stamp(now - timedelta(days=RETENTION_DAYS))
     connection.execute(
         "DELETE FROM decision_episodes WHERE scope=? AND (created_at<? OR episode_id IN "
-        "(SELECT episode_id FROM decision_episodes WHERE scope=? "
-        "ORDER BY created_at DESC,episode_id DESC LIMIT -1 OFFSET ?))",
-        (scope, stamp(now - timedelta(days=RETENTION_DAYS)), scope, MAX_EPISODES),
+        "(SELECT episode_id FROM decision_episodes WHERE scope=? AND created_at>=? "
+        "AND episode_id NOT IN (SELECT value FROM json_each(?)) "
+        f"ORDER BY {order} LIMIT -1 OFFSET ?))",
+        (
+            scope,
+            cutoff,
+            scope,
+            cutoff,
+            json.dumps(keep),
+            max(0, MAX_EPISODES - len(keep)),
+        ),
     )
 
 
@@ -597,8 +621,10 @@ class DecisionLoopStore:
         shared = _shared(scope, trigger, now, day)
         rows = [_decision(shared, entry) for entry in entries]
         with self._transaction() as connection:
+            inserted: list[str] = []
             for row in rows:
-                _insert(connection, row)
+                if _insert(connection, row):
+                    inserted.append(str(row["episode_id"]))
             found = [
                 connection.execute(
                     f"SELECT {_RECORDED} FROM decision_episodes WHERE scope=? AND dedupe_key=?",
@@ -606,7 +632,7 @@ class DecisionLoopStore:
                 ).fetchone()
                 for row in rows
             ]
-            _prune(connection, scope, now)
+            _prune(connection, scope, now, tuple(inserted))
         return [Recorded(*row) for row in found]
 
     def observe(self, scope: str, *, event: str, episode_ids: Sequence[str], now: datetime) -> int:
@@ -666,7 +692,7 @@ class DecisionLoopStore:
         )
         with self._transaction() as connection:
             _insert(connection, row)
-            _prune(connection, scope, now)
+            _prune(connection, scope, now, (episode_id,))
         return episode_id
 
     def feedback(

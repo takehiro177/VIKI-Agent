@@ -756,6 +756,43 @@ describe("waitState", () => {
     });
   });
 
+  it.each([" Done.md", "Done .md", "Done.markdown", "Done.MD"])(
+    "resolves a waits link to the completed card %s",
+    (file) => {
+      const ctx = ctxOf({ cards: [card(`kanban/${file}`, { status: "done" })] });
+      expect(waitState(waits("Done"), ctx).state).toBe("met");
+      expect(waitState(waits(" Done "), ctx).state).toBe("met");
+    },
+  );
+
+  it.each([" Done.md", "Done .md", "Done.markdown", "Done.MD"])(
+    "an exact waiting card wins over a completed alias %s in either order",
+    (file) => {
+      const exact = card("kanban/Done.md", { status: "working" });
+      const alias = card(`kanban/${file}`, { status: "done" });
+      for (const cards of [
+        [exact, alias],
+        [alias, exact],
+      ]) {
+        const ctx = ctxOf({ cards });
+        expect(ctx.cards.get("Done")?.ref).toBe(exact.ref);
+        expect(waitState(waits("Done"), ctx).state).toBe("waiting");
+      }
+    },
+  );
+
+  it("ambiguous active aliases cannot complete a wait or fall through to an archive", () => {
+    const a = card("kanban/ Done.md", { status: "working" });
+    const b = card("kanban/Done.markdown", { status: "done" });
+    const archive = { Done: { ref: "90-archive/kanban/Done.md", status: "done" } };
+    for (const cards of [
+      [a, b],
+      [b, a],
+    ]) {
+      expect(waitState(waits("Done"), ctxOf({ cards, archive })).state).toBe("waiting");
+    }
+  });
+
   it("a review card is met only with a passed check on its current key", () => {
     const review = card("kanban/Review.md", { status: "review" });
     const pass = reviewSource("Verdict: PASS");

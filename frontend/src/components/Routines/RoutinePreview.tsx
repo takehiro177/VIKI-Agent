@@ -168,6 +168,8 @@ export function RoutinePreview({
         <h4 className="lbl">{t("routines.preview.next")}</h4>
         {kind === "manual" ? (
           <p>{t("routines.preview.manual")}</p>
+        ) : slots.length === 0 ? (
+          <p>{t("routines.preview.none")}</p>
         ) : (
           <ul className="routine-preview-slots">
             {slots.map((slot, index) => (

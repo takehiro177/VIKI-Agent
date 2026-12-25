@@ -39,6 +39,7 @@ const ROUTINE_FULL = {
     schedule: { kind: "weekly", times: ["08:00"], days: [1, 2, 3, 4, 5], timezone: "Asia/Tokyo" },
     profile: { profile_id: "p1", name: "Research assistant" },
     workspace: { workspace_id: "w1", name: "Garden vault" },
+    cards_seat: "research",
     prompt: "Summarize the week.",
   },
   expires_in_s: 600,
@@ -136,6 +137,12 @@ test("a routine_enable's malformed schedule drops only the schedule, never the c
 test("a routine_enable with none of the new fields still parses (an older server)", async () => {
   const fetchImpl = reply({ seq: 1, changes: [ROUTINE] });
   const result = await createAgentChangesApi("tok", fetchImpl).list();
+  expect(result.changes).toEqual([ROUTINE]);
+});
+
+test("a routine that takes no cards has no card seat", async () => {
+  const none = { ...ROUTINE, summary: { ...ROUTINE.summary, cards_seat: null } };
+  const result = await createAgentChangesApi("tok", reply({ seq: 1, changes: [none] })).list();
   expect(result.changes).toEqual([ROUTINE]);
 });
 
@@ -391,6 +398,7 @@ const NOTICE = {
     profile: { profile_id: "p1", name: "Researcher" },
     workspace: { workspace_id: "w1", name: "Garden vault" },
     runs_as_bot: true,
+    cards_seat: "research",
     prompt: "Sweep the inbox.",
   },
 };
@@ -407,6 +415,28 @@ test("list parses notices, drops a malformed one, and treats a missing field as 
   expect(older.notices).toEqual([]);
 });
 
+test("a Bot notice needs all four summary fields", async () => {
+  const notice = {
+    kind: "bot_added",
+    change_id: "b1",
+    session_id: "s1",
+    summary: { bot_id: "bot", name: "Review helper", profile_id: "p1", workspace_id: "w1" },
+  };
+  const malformed = Object.keys(notice.summary).map((key) => ({
+    ...notice,
+    summary: { ...notice.summary, [key]: null },
+  }));
+  const fetchImpl = reply({
+    seq: 1,
+    changes: [],
+    notices: [NOTICE, notice, ...malformed],
+  });
+  expect((await createAgentChangesApi("tok", fetchImpl).list()).notices).toEqual([
+    NOTICE,
+    { ...notice, stopped: false },
+  ]);
+});
+
 test("decide sends dismiss", async () => {
   const fetchImpl = reply({ state: "dismissed" });
   await createAgentChangesApi("tok", fetchImpl).decide("n1", "dismiss");
@@ -421,7 +451,7 @@ test("a notice's stopped flag parses, defaulting to false, and decide sends stop
     "tok",
     reply({ seq: 1, changes: [], notices: [on, old] }),
   ).list();
-  expect(result.notices.map((n) => n.stopped)).toEqual([true, false]);
+  expect(result.notices.map((n) => n.kind === "routine_added" && n.stopped)).toEqual([true, false]);
   const fetchImpl = reply({ state: "stopped" });
   await createAgentChangesApi("tok", fetchImpl).decide("n1", "stop");
   const init = (fetchImpl as unknown as ReturnType<typeof vi.fn>).mock.calls[0]?.[1] as RequestInit;
