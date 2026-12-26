@@ -704,8 +704,8 @@ def plan_of(**use: float) -> dict[str, object]:
 def test_terminal_and_limit_flags_at_their_limits() -> None:
     assert pic(readings=with_terminals(terminal(ago=599))).lines == ()
     assert flags(pic(readings=with_terminals(terminal(ago=600)))) == [("t1", "waiting")]
-    assert pic(plan=plan_of(five_hour=0.79)).lines == ()
-    assert flags(pic(plan=plan_of(five_hour=0.8))) == [("five_hour", "nearly_full")]
+    assert pic(plan=plan_of(seven_day=0.79)).lines == ()
+    assert pic(plan=plan_of(five_hour=0.8)).lines == ()
     assert flags(pic(plan=plan_of(seven_day=0.8))) == [("seven_day", "nearly_full")]
 
 
@@ -767,20 +767,17 @@ def test_a_limit_line_has_no_action_and_names_the_window_percent_and_reset() -> 
     )
 
 
-def test_limit_lines_cap_their_percent_and_follow_the_window_order() -> None:
-    result = pic(plan=plan_of(seven_day=0.95, five_hour=1.4))
-    assert [(line.key, line.percent) for line in result.lines] == [
-        ("five_hour", 100),
-        ("seven_day", 95),
-    ]
+def test_weekly_limit_line_caps_its_percent() -> None:
+    result = pic(plan=plan_of(seven_day=1.4))
+    assert [(line.key, line.percent) for line in result.lines] == [("seven_day", 100)]
 
 
 def test_a_limit_whose_reset_is_not_ahead_or_past_the_calendar() -> None:
-    stale = {"windows": {"five_hour": {"utilization": 0.9, "resets_at": int(WALL.timestamp())}}}
+    stale = {"windows": {"seven_day": {"utilization": 0.9, "resets_at": int(WALL.timestamp())}}}
     assert pic(plan=stale).lines == ()
-    ahead = {"windows": {"five_hour": {"utilization": 0.9, "resets_at": int(WALL.timestamp()) + 1}}}
-    assert flags(pic(plan=ahead)) == [("five_hour", "nearly_full")]
-    far = {"windows": {"five_hour": {"utilization": 0.9, "resets_at": 10**18}}}
+    ahead = {"windows": {"seven_day": {"utilization": 0.9, "resets_at": int(WALL.timestamp()) + 1}}}
+    assert flags(pic(plan=ahead)) == [("seven_day", "nearly_full")]
+    far = {"windows": {"seven_day": {"utilization": 0.9, "resets_at": 10**18}}}
     (line,) = pic(plan=far).lines
     assert line.until is None
 
@@ -791,7 +788,7 @@ def test_a_limit_whose_reset_is_not_ahead_or_past_the_calendar() -> None:
         pytest.param(None, id="no-reading"),
         pytest.param({}, id="no-windows"),
         pytest.param({"windows": "full"}, id="windows-not-a-mapping"),
-        pytest.param({"windows": {"five_hour": "full", "seven_day": None}}, id="parts-not-maps"),
+        pytest.param({"windows": {"seven_day": "full"}}, id="parts-not-maps"),
         pytest.param({"utilization": 0.99, "resets_at": RESET}, id="only-top-level"),
     ],
 )

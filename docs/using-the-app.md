@@ -2312,7 +2312,7 @@ The status bar starts with the Git chip, which shows your vault's branch and sta
 
 - **Clicking the chip:** shows the repository, branch, HEAD and last commit. A project's changes
   are on the chat's **Work** tab and on its worktree page in **Projects**.
-- Codex shows weekly usage. Claude Code shows five-hour and weekly usage.
+- Claude Code and Codex show weekly usage.
   The status bar shows available reset times in local time. A dash means the percentage is unavailable. The bar also shows notices such as
   missing Git.
 
