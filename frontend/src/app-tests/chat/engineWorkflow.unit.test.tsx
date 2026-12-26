@@ -11,6 +11,7 @@ import {
   snapshotData,
 } from "../../accept/m3b/fakes";
 import type { RootsApi, SessionRootJson } from "../../clients/code/rootsApi";
+import { DurableApiError } from "../../clients/conversations/durableApi";
 import { ProfileLaunchApiError } from "../../clients/profiles/profileLaunchApi";
 import type { Envelope, EventMap, SessionRow, SessionStartedData } from "../../protocol";
 import { quotedContinuation } from "../../state/chatHandoff";
@@ -457,6 +458,60 @@ test.each(ENGINES)(
     send();
     await waitFor(() => expect(durable.submissions).toHaveLength(1), WAIT);
     expect(controls()).toHaveLength(2);
+  },
+  TEST_HANG_GUARD_MS,
+);
+
+test(
+  "a new chat shows the sent words until the server's own copy arrives",
+  async () => {
+    const durable = fakeDurable();
+    const { socket } = mount(durable);
+    nextChatMode(socket, "default");
+    fireEvent.click(await screen.findByText("New session", {}, WAIT));
+    fireEvent.change(message(), { target: { value: PROMPT } });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(durable.submissions).toHaveLength(1), WAIT);
+    await waitFor(() => expect(message().value).toBe(""), WAIT);
+    const row = () => document.querySelector(".outgoing-turn");
+    expect(row()?.textContent).toBe(`${PROMPT}Sending…`);
+
+    const id = String(durable.submissions[0]?.session_id);
+    act(() =>
+      socket.receive(
+        frame(id, 1, "user.message", { text: PROMPT, command: "", at: "2026-12-26T00:00:00Z" }),
+      ),
+    );
+    expect(row()).toBeNull();
+    expect(document.querySelectorAll(".user-turn")).toHaveLength(1);
+  },
+  TEST_HANG_GUARD_MS,
+);
+
+test(
+  "a refused send takes its row away and keeps the words in the box",
+  async () => {
+    const durable = fakeDurable();
+    const { socket } = mount(durable);
+    nextChatMode(socket, "default");
+    let refuse = () => {};
+    vi.spyOn(durable, "submitCommand").mockImplementationOnce(
+      () =>
+        new Promise((_resolve, reject) => {
+          refuse = () => reject(new DurableApiError(409, "turn_running"));
+        }),
+    );
+    fireEvent.click(await screen.findByText("New session", {}, WAIT));
+    fireEvent.change(message(), { target: { value: PROMPT } });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(durable.submitCommand).toHaveBeenCalled(), WAIT);
+    expect(document.querySelector(".outgoing-turn")?.textContent).toContain(PROMPT);
+    expect(message().classList.contains("sending")).toBe(true);
+
+    await act(async () => refuse());
+    await waitFor(() => expect(document.querySelector(".outgoing-turn")).toBeNull(), WAIT);
+    expect(message().value).toBe(PROMPT);
+    expect(message().classList.contains("sending")).toBe(false);
   },
   TEST_HANG_GUARD_MS,
 );

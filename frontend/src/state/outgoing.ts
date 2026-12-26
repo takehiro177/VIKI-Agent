@@ -17,29 +17,54 @@ export interface Outgoing {
   /** Set once the send is accepted, so its record can be asked how it ended. */
   commandId: string | null;
   /** What the chat showed last when Send was pressed; anything newer ends the wait. */
-  seen: readonly unknown[];
+  seen: Shown;
+  /** The steers already waiting then: one of them becoming a message does not answer for this. */
+  waiting: readonly string[];
   /** Send reopens a closed chat, so only a chat that closes afterwards ends the wait. */
   wasClosed: boolean;
 }
 
-function lastSeen(view: Seen | undefined): readonly unknown[] {
+interface Shown {
+  user: string | null;
+  steer: string | null;
+  error: Seen["error"];
+}
+
+function lastLiveUser(view: Seen | undefined) {
+  return view?.turns.findLast((turn) => turn.user && !turn.history)?.user;
+}
+
+function shownBy(view: Seen | undefined): Shown {
   // By value: reopening or reconnecting rebuilds the same message as a new object.
-  const user = view?.turns.findLast((turn) => turn.user)?.user;
-  return [
-    user ? `${user.at}\n${user.command ?? ""}\n${user.text}` : null,
-    view?.steers?.at(-1)?.steer_id ?? null,
-    view?.error ?? null,
-  ];
+  const user = lastLiveUser(view);
+  return {
+    user: user ? `${user.at}\n${user.command ?? ""}\n${user.text}` : null,
+    steer: view?.steers?.at(-1)?.steer_id ?? null,
+    error: view?.error ?? null,
+  };
 }
 
 export function outgoingOf(text: string, images: number, view: Seen | undefined): Outgoing {
-  return { text, images, commandId: null, seen: lastSeen(view), wasClosed: view?.closed ?? false };
+  return {
+    text,
+    images,
+    commandId: null,
+    seen: shownBy(view),
+    waiting: (view?.steers ?? []).map((steer) => steer.text),
+    wasClosed: view?.closed ?? false,
+  };
 }
 
-/** Whether the chat still shows nothing of its own for `item`. */
+/** Whether the chat still shows nothing of its own for `item`. Something that goes away, such as
+ * an old error or a steer, is no answer, and neither is saved history that loads late. */
 export function stillOutgoing(item: Outgoing, view: Seen | undefined): boolean {
   if (view?.closed && !item.wasClosed) return false;
-  return lastSeen(view).every((value, index) => value === item.seen[index]);
+  const now = shownBy(view);
+  if (now.steer !== null && now.steer !== item.seen.steer) return false;
+  if (now.error !== null && now.error !== item.seen.error) return false;
+  if (now.user === null || now.user === item.seen.user) return true;
+  const text = lastLiveUser(view)?.text ?? "";
+  return item.waiting.some((steer) => text.startsWith(steer));
 }
 
 export interface OutgoingMessages {
