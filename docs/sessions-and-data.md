@@ -14,7 +14,8 @@ second transcript database.
   the list and search and cannot be resumed there. If you had only archived it, VIKI Agent also
   deletes that archive label, unless it is a profile chat. Otherwise it is listed under
   **Conversations whose record is missing**, where **Remove** deletes its labels; a profile chat
-  that has not started is listed there with **Open** instead.
+  that has not started is listed there with **Open** instead. In a chat whose agent changed, only
+  that part goes, and the chat shows what the next agent was told of it.
 - **Archiving:** hides a chat from the active sidebar list. You can archive a listed chat even
   when it shows "This conversation is unavailable."
 
@@ -27,8 +28,9 @@ For Between chats, VIKI Agent also reads Claude Code's list of running sessions 
 
 Codex stores its sign-in and chats under `codex/` in the app data folder. VIKI reads the history
 through the installed Codex CLI. Reopen a Codex chat from the sidebar to resume its thread.
-When you continue with a different agent, VIKI opens a new draft with recent messages for
-review. Each chat stays tied to the history of the agent that ran it.
+When you change the agent of a chat, each agent's history holds the part it answered. VIKI Agent
+shows the parts as one chat. It records their ids, order, times, agents and models, and no
+message text.
 
 Work a chat [hands to another agent](using-the-app.md#hand-work-to-another-agent) is a chat of its own
 in that agent's history. VIKI Agent adds a record of ids, times and how the work ended, without

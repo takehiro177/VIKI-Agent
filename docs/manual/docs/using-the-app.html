@@ -108,13 +108,20 @@ thread name or preview from Codex. If neither is available, VIKI can show the la
 received or the start of your first message. You can still open a chat listed as <strong>Codex chat</strong>.</p>
 <p>To change agents, open the agent menu and choose <strong>Continue with Codex</strong> or <strong>Continue with
 Claude Code</strong>. Your draft stays as you typed it. You can choose the new agent&#x27;s model and
-effort before you send. These choices leave the original chat&#x27;s settings intact.
-On the next <strong>Send</strong>, VIKI passes up to six recent exchanges, including failed and
-stopped replies labelled as such, as background to the selected agent in the same tab. Long messages are shortened to 1,600 characters each.
-VIKI leaves out attached vault excerpts and drops the oldest exchanges first if space runs
-short. If even the most recent exchange will not fit, shorten your new message.
-Switching agents keeps the permission mode and the same trusted folders. Finish the active
-turn and handle pending approvals first. Use plain text for the first message after a switch.
+effort before you send. It stays one chat, with one tab and one row in the sidebar. A line shows
+where the agent changed, and each reply shows the logo of the agent that wrote it.</p>
+<p>On the next <strong>Send</strong>, VIKI passes what the selected agent has not seen of the chat as background:
+the whole chat the first time, and what came after its last reply when you go back to it. Going
+back resumes that agent&#x27;s own session. Failed and stopped replies are labelled as such. Up to
+128 KiB goes along. From a longer chat VIKI passes your last message, its reply and your first
+message, then the newest ones. It leaves out images and attached vault excerpts.</p>
+<p>The chat keeps its trusted folders. The permission mode belongs to the agent: its default from
+<strong>Settings</strong> the first time, and the mode it had when you go back to it. The line above the
+message box names the agent and its mode before you send.</p>
+<p>Finish the active turn and handle pending approvals first, and wait for agents that work in the
+background. Commands that the agent you leave runs in the background stop with the change. Use
+plain text for the first message after a change. Retry, edit, fork and <strong>Select for export</strong> work
+on the messages since the last change.
 Each agent keeps its own native history. <a href="bots.html#choose-an-agent-for-a-bot">Bot chats</a>
 keep their original agent. Profile previews and routine runs use Claude Code.</p>
 <p>When an agent stops at its usage limit, a card in the chat says when usage resets. Its
@@ -1610,9 +1617,10 @@ to stop the turn. <a href="security.html#worker-chats">Worker safeguards</a> dif
 <p>An upgrade leaves one <a href="troubleshooting.html#read-only-recovery-window">backup</a> at the database
 version it started from. Schema 49 added worker records, 50 added lesson scores, 51 added
 actions and 55 added saved actions. Version 56 records approvals for vault cards and keeps
-cards with recorded runs approved. Version 57 records work a chat hands to another agent. An
-upgrade from 56 leaves <code>app.sqlite3.v56-backup-&lt;id&gt;.sqlite3</code>. An older VIKI Agent refuses a
-newer database. Restoring the backup loses changes made since the upgrade.</p>
+cards with recorded runs approved. Version 57 records work a chat hands to another agent, and 58
+the parts of a chat whose agent changed. An upgrade from 57 leaves
+<code>app.sqlite3.v57-backup-&lt;id&gt;.sqlite3</code>. An older VIKI Agent refuses a newer database. Restoring
+the backup loses changes made since the upgrade.</p>
 </li>
 <li>
 <p>Going back to a version before schema 49 also drops every worker&#x27;s record. Don&#x27;t reopen worker

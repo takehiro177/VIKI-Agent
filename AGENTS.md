@@ -10,9 +10,9 @@ Both map their frames to the app's event protocol. The server serves a React UI 
 app window (Edge `--app` on Windows, a Chromium-family browser on macOS and Linux) or the
 Electron app's own window (`desktop/`, ADR-053). VIKI Agent supports Windows 11, macOS on
 Apple silicon, and desktop Linux with glibc 2.28 or later.
-The composer selects the agent. In an ordinary chat, continuing with the other agent keeps the
-tab and sends recent conversation text with the next explicit message. Each agent owns its own
-native session. Claude Code uses its own sign-in, instructions,
+The composer selects the agent. An ordinary chat can go on with the other agent and back: it
+stays one chat made of parts (`conversations/chat_parts.py`), and the next explicit message
+carries the conversation text that agent has not seen. Each agent owns its own native session. Claude Code uses its own sign-in, instructions,
 skills, hooks and permissions. A Bot session skips the vault's own instruction files (hard rule 4).
 An explicitly selected model connection instead sends Claude Code's inference through the
 capability-authenticated loopback gateway (`llm/gateway.py`) to the user's configured endpoint.

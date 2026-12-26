@@ -63,12 +63,15 @@ The next send resumes the same thread with the new permissions. Changes already 
 in place. Chats saved under the old shared modes reopen with **Ask for approval**.
 
 Selecting **Continue with Codex** or **Continue with Claude Code** leaves your draft unchanged.
-Your next **Send** shares up to six recent exchanges with the other provider. This includes
-failed and stopped replies, labelled as such. Each message is limited to 1,600 characters. This text may contain private information from earlier replies.
-VIKI quotes it as background in the new provider's first request. The provider's history may
-retain it. VIKI leaves out tool events, reasoning blocks, images and attached vault excerpts.
-A reply can still quote a note. Choose **New chat** to send a message without sharing earlier
-exchanges.
+Your next **Send** shares the messages of this chat that the other agent has not seen with its
+provider: the whole chat the first time, and what came after its last reply when you go back to
+it. This includes failed and stopped replies, labelled as such, and the titles of work handed to
+another agent. At most 128 KiB goes along. From a longer chat VIKI sends your last message, its
+reply and your first message, then the newest ones, and says how many it left out. This text may
+contain private information from earlier replies. VIKI quotes it as background in the agent's
+next request. The provider's history may retain it. VIKI leaves out tool events, reasoning
+blocks, images and the text of attached vault excerpts. A reply can still quote a note. Choose
+**New chat** to send a message without sharing earlier ones.
 
 ## Custom model connections
 

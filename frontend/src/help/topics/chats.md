@@ -18,7 +18,9 @@ VIKI Agent runs up to 30 sessions at once by default, including chats from eithe
 
 ## Resume a chat or change agents
 
-Select a conversation in the sidebar to resume it with its agent and history. To use the other agent for a follow-up, open the agent menu and choose **Continue with Codex** or **Continue with Claude Code**. Your draft stays as you typed it. On your next **Send**, VIKI shares up to six recent exchanges with the selected agent in the same tab, including failed and stopped replies, labelled as such. Each message is limited to 1,600 characters. VIKI leaves out attached vault excerpts and the automatic spoken-answer request on voice messages. It drops the oldest exchanges first if space runs short. Use plain text for the first message. Choose **New chat** to start without earlier messages.
+Select a conversation in the sidebar to resume it with its agent and history. To change agents, open the agent menu and choose **Continue with Codex** or **Continue with Claude Code**. Your draft stays as you typed it, and it stays one chat: a line shows where the agent changed, and each reply shows the logo of the agent that wrote it.
+
+On your next **Send**, VIKI shares what the selected agent has not seen of the chat: the whole chat the first time, and what came after its last reply when you go back to it. Failed and stopped replies are labelled as such. Up to 128 KiB goes along; from a longer chat, your last message, its reply and your first message go first, then the newest ones. VIKI leaves out images, attached vault excerpts and the automatic spoken-answer request on voice messages. Use plain text for the first message. Choose **New chat** to start without earlier messages.
 
 When an agent stops at its usage limit, a card in the chat says when usage resets. Its **Continue with Codex** or **Continue with Claude Code** button switches the chat to the other agent and, if the message box is empty, adds a short request to continue. Nothing is sent until you press **Send**, and VIKI Agent does not continue on its own when usage resets.
 
