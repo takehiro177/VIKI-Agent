@@ -795,9 +795,10 @@ test("a fork of handed-over work is a chat of its own", async () => {
   expect(other.getAttribute("aria-disabled")).not.toBe("true");
 });
 
-test("a chat that was asked for a check has no Fork", async () => {
+/** ONE was asked for a check, TWO for other work. */
+const mountCheck = () => {
   const own = { provider: "claude" } as const;
-  const { socket } = mount([listed(ASKER), handed(ONE, ASKER, own), handed(TWO, ASKER, own)], {
+  return mount([listed(ASKER), handed(ONE, ASKER, own), handed(TWO, ASKER, own)], {
     ...organized(),
     handoversApi: {
       list: async (asked) => ({ entries: [], askedBy: ASKER, reads: asked === ONE }),
@@ -805,6 +806,10 @@ test("a chat that was asked for a check has no Fork", async () => {
       give: async () => {},
     },
   });
+};
+
+test("a chat that was asked for a check has no Fork", async () => {
+  const { socket } = mountCheck();
   await settled();
   report(socket, [ONE, TWO]);
   for (const item of [ONE, TWO]) chat(socket, item).synced("claude");
@@ -819,6 +824,26 @@ test("a chat that was asked for a check has no Fork", async () => {
     expect(items.map((entry) => entry.textContent)).toContain("Close session");
     forks.push(items.some((entry) => entry.textContent === "Fork"));
     fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
+  }
+  expect(forks).toEqual([false, true]);
+});
+
+test("a chat that was asked for a check and is open elsewhere offers no fork either", async () => {
+  const { socket } = mountCheck();
+  await settled();
+  report(socket, [ONE, TWO]);
+  for (const item of [ONE, TWO]) chat(socket, item).synced("claude");
+  await settled();
+  await press(blockLine());
+  const forks: boolean[] = [];
+  for (const item of [ONE, TWO]) {
+    await openRow(item);
+    chat(socket, item).say("session.blocked", {
+      reason: "live_elsewhere",
+      holder: { session_id: item, entrypoint: "cli", pid: 123, title: "" },
+    });
+    await screen.findByText(/This conversation is still open in/);
+    forks.push(screen.queryByRole("button", { name: "Continue in a fork" }) !== null);
   }
   expect(forks).toEqual([false, true]);
 });
