@@ -211,6 +211,10 @@ MSG_STOP_KILLED = (
 )
 MSG_INTERNAL = "Part of the received data couldn't be processed."
 MSG_COMMAND_LIMIT = "This command is too long to review. Ask for a shorter command."
+MSG_READER = (
+    "Not allowed: this chat reads a frozen copy of the folder and gets no permission for more. "
+    "Work with what the copy holds, and report what you could not check."
+)
 MSG_REQUEST_LIMIT = (
     "This request is too long to show in full on its approval card, so it was refused. "
     "Ask for a shorter one."
@@ -1905,7 +1909,9 @@ class ClaudeDriver:
         app_card: AppToolCard | None = None,
     ) -> PermissionResult:
         """Show the request's card, or the app's own for one of its tools, and wait for the
-        owner's answer."""
+        owner's answer. A reader gets no card: the answer is no."""
+        if self._launch.reader:
+            return PermissionResultDeny(message=MSG_READER)
         # A request with no tool-use id gets its own, so no two cards ever share a key.
         tool_use_id = ctx.tool_use_id or f"viki-card-{uuid.uuid4()}"
         if self._overflowed or self._closing:

@@ -225,16 +225,16 @@ class ChatWatch:
     def bind_wake(self, fn: Callable[[], None]) -> None:
         self._wake = fn
 
-    def observe(self, session_id: str, read_only: bool, envelope: Mapping[str, Any]) -> None:
-        if read_only:  # VIKI's own read-only runs never show: no entry to evict a chat, no wake
+    def observe(self, session_id: str, own_run: bool, envelope: Mapping[str, Any]) -> None:
+        if own_run:  # VIKI's own read-only runs never show: no entry to evict a chat, no wake
             return
         mono = self._monotonic()
         chat = self._chats.get(session_id)
         if chat is None:
             if len(self._chats) >= MAX_CHATS:
                 self._evict()
-            chat = self._chats[session_id] = _Chat(read_only, mono)
-        chat.read_only = read_only
+            chat = self._chats[session_id] = _Chat(own_run, mono)
+        chat.read_only = own_run
         chat.last_event = mono
         kind = envelope.get("type")
         if not isinstance(kind, str):

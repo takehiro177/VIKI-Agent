@@ -461,6 +461,38 @@ async def test_root_of_and_transcript_roots_give_the_spawn_cwd(env: Env) -> None
     assert roots.transcript_roots() == {SESSION: folder, FORK: path}
 
 
+async def test_a_chat_that_reads_a_copy_is_looked_up_at_its_copy(
+    env: Env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Claude Code files its transcript under that folder's name, which outlives the folder."""
+    reads, works, stamp = str(uuid.uuid4()), str(uuid.uuid4()), now_iso()
+    workspace_id = env.code()
+    with env.store._connection(write=True) as connection:
+        connection.executemany(
+            "INSERT INTO worker_chats VALUES (?,?,NULL,?,?,?,'owner',?)",
+            [
+                (chat, SESSION, workspace_id, stamp, stamp, role)
+                for chat, role in ((reads, "review"), (works, "work"))
+            ],
+        )
+    copies = env.tmp_path / "copies"
+    roots = SessionRoots(
+        env.store,
+        env.service,
+        exists=env.known.__contains__,
+        actor=env.actors.get,
+        copies=copies.joinpath,
+    )
+    await roots.prepare(SESSION, workspace_id, None)
+    found = {SESSION: Path(env.display(workspace_id)), reads: copies / reads}
+    assert not copies.exists()
+    assert [roots.root_of(chat) for chat in (SESSION, reads, works)] == [*found.values(), None]
+    assert roots.roots_for([SESSION, reads, works]) == found
+    assert roots.transcript_roots() == found and roots.transcript_roots_page() == (found, False)
+    monkeypatch.setattr(session_roots, "MAX_ROOT_ROWS", 0)
+    assert roots.transcript_roots_page()[1]
+
+
 def test_lookup_store_failures_answer_nothing_and_log_no_id(
     env: Env, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:

@@ -63,3 +63,17 @@ test("reads which results wait, and gives them with one post", async () => {
     Response.json({ error: { code: "busy" } }, { status: 409 })) as typeof fetch);
   await expect(refused.give(SESSION)).rejects.toThrow();
 });
+
+test("reads what a check is: its entry, its changed files and the chat that was asked", async () => {
+  const check = { ...ENTRY, role: "review", copiedAt: "2026-01-01T00:00:01Z", moved: 2 };
+  const api = createHandoversApi("t", (async () =>
+    Response.json({
+      handovers: [check, { ...ENTRY, moved: null }],
+      role: "review",
+    })) as typeof fetch);
+  const read = await api.list(SESSION);
+  expect(read.reads).toBe(true);
+  expect(read.entries[0]).toMatchObject({ review: true, moved: 2 });
+  expect(read.entries[1]).not.toHaveProperty("moved");
+  expect(read.entries[1]).not.toHaveProperty("review");
+});

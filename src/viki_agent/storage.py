@@ -727,7 +727,28 @@ HANDOVER_SCHEMAS = {
 HANDOVER_INDEXES = {
     "handovers_child": "CREATE INDEX handovers_child ON handovers(child_session)",
 }
-SCHEMA_VERSION = HANDOVER_SCHEMA_STEP
+# Step 58: a handed-over chat has a `role`, 'work', or 'review' for one that only reads a frozen
+# copy of the asking chat's folder. An ask of a review keeps when that copy was made (`copied_at`)
+# and how many files of the folder had changed when the work ended (`moved`, NULL when it could not
+# be told): no file name, no text. The step adds the columns by ALTER TABLE, which writes them into
+# the step-57 text ahead of the table's own checks; a fresh store is created with that same text.
+READER_SCHEMA_STEP = 58
+ROLE_COLUMN = "role TEXT NOT NULL DEFAULT 'work' CHECK(role IN ('work','review'))"
+COPY_COLUMNS = (
+    "copied_at TEXT CHECK(copied_at IS NULL OR length(copied_at) = 24)",
+    "moved INTEGER CHECK(moved IS NULL OR moved >= 0)",
+)
+WORKER_SCHEMAS_V58 = {
+    "worker_chats": WORKER_SCHEMAS_V57["worker_chats"].replace(
+        ",\n    CHECK((ended_at", f", {ROLE_COLUMN},\n    CHECK((ended_at"
+    ),
+}
+HANDOVER_SCHEMAS_V58 = {
+    "handovers": HANDOVER_SCHEMAS["handovers"].replace(
+        ",\n    PRIMARY KEY", f", {', '.join(COPY_COLUMNS)},\n    PRIMARY KEY"
+    ),
+}
+SCHEMA_VERSION = READER_SCHEMA_STEP
 _CODEX_SESSION_SCHEMA = """CREATE TABLE codex_sessions (
     session_id TEXT PRIMARY KEY NOT NULL REFERENCES sessions(session_id),
     scope TEXT NOT NULL,
@@ -823,6 +844,7 @@ _RECOGNISED_VERSIONS = (
     BOT_TAINT_ORIGIN_SCHEMA_STEP,
     DECISION_SAVED_SCHEMA_STEP,
     CARD_APPROVAL_SCHEMA_STEP,
+    HANDOVER_SCHEMA_STEP,
     SCHEMA_VERSION,
 )
 _APPROVAL_FIELDS = (
@@ -1657,7 +1679,13 @@ class SessionStore:
             expected.extend(("table", name, name, sql) for name, sql in CARD_LINK_SCHEMAS.items())
             expected.sort(key=lambda value: value[1])
         if version >= WORKER_SCHEMA_STEP:
-            workers = WORKER_SCHEMAS_V57 if version >= HANDOVER_SCHEMA_STEP else WORKER_SCHEMAS
+            workers = (
+                WORKER_SCHEMAS_V58
+                if version >= READER_SCHEMA_STEP
+                else WORKER_SCHEMAS_V57
+                if version >= HANDOVER_SCHEMA_STEP
+                else WORKER_SCHEMAS
+            )
             expected.extend(("table", name, name, sql) for name, sql in workers.items())
             expected.extend(
                 ("index", name, "worker_chats", sql) for name, sql in WORKER_INDEXES.items()
@@ -1744,7 +1772,8 @@ class SessionStore:
             expected.append(("table", "card_approvals", "card_approvals", CARD_APPROVAL_SCHEMA))
             expected.sort(key=lambda value: value[1])
         if version >= HANDOVER_SCHEMA_STEP:
-            expected.extend(("table", name, name, sql) for name, sql in HANDOVER_SCHEMAS.items())
+            asks = HANDOVER_SCHEMAS_V58 if version >= READER_SCHEMA_STEP else HANDOVER_SCHEMAS
+            expected.extend(("table", name, name, sql) for name, sql in asks.items())
             expected.extend(
                 ("index", name, "handovers", sql) for name, sql in HANDOVER_INDEXES.items()
             )
@@ -1924,7 +1953,7 @@ class SessionStore:
                 connection.execute(sql)
             for sql in (*CHECK_SCHEMAS_V47.values(), *CHECK_INDEXES_V47.values()):
                 connection.execute(sql)
-            for sql in (*WORKER_SCHEMAS_V57.values(), *WORKER_INDEXES.values()):
+            for sql in (*WORKER_SCHEMAS_V58.values(), *WORKER_INDEXES.values()):
                 connection.execute(sql)
             for sql in SKILL_SCHEMAS.values():
                 connection.execute(sql)
@@ -1956,7 +1985,7 @@ class SessionStore:
             for sql in DECISION_SAVED_SCHEMAS.values():
                 connection.execute(sql)
             connection.execute(CARD_APPROVAL_SCHEMA)
-            for sql in (*HANDOVER_SCHEMAS.values(), *HANDOVER_INDEXES.values()):
+            for sql in (*HANDOVER_SCHEMAS_V58.values(), *HANDOVER_INDEXES.values()):
                 connection.execute(sql)
             connection.executemany(
                 "INSERT INTO sessions (session_id, mode, effort, model) VALUES (?, ?, ?, ?)",
@@ -2548,6 +2577,15 @@ class SessionStore:
                 connection.execute(sql)
             counts["worker_chats"] = workers
             target, added = HANDOVER_SCHEMA_STEP, tuple(HANDOVER_SCHEMAS)
+        elif version == HANDOVER_SCHEMA_STEP:
+            # Step 58 gives every worker chat the role it had so far, `work`, and every ask two
+            # empty columns. A build through 57 refuses the store by its header: rollback means
+            # reverting to that build and restoring this step's verified backup
+            # (app.sqlite3.v57-backup-<id>.sqlite3), which loses every change made since then.
+            connection.execute("ALTER TABLE worker_chats ADD COLUMN " + ROLE_COLUMN)
+            for column in COPY_COLUMNS:
+                connection.execute("ALTER TABLE handovers ADD COLUMN " + column)
+            target, added = READER_SCHEMA_STEP, ()
         else:
             connection.execute(
                 "ALTER TABLE session_profile_bindings ADD COLUMN " + LAUNCH_ORIGIN_COLUMN
@@ -4365,6 +4403,32 @@ class SessionStore:
                 ).fetchall()
             found.update((row[0], row[1]) for row in rows)
         return found
+
+    def review_sessions(self, session_ids: list[str]) -> list[str]:
+        """Those of `session_ids` whose chat only reads a frozen copy (`worker_chats.role`), read
+        in chunks like `session_root_paths`."""
+        found: list[str] = []
+        unique = sorted(set(session_ids))
+        for start in range(0, len(unique), ROOT_LOOKUP_CHUNK):
+            chunk = unique[start : start + ROOT_LOOKUP_CHUNK]
+            with self._connection() as connection:
+                rows = connection.execute(
+                    "SELECT session_id FROM worker_chats WHERE role='review' "
+                    f"AND session_id IN ({','.join('?' * len(chunk))})",
+                    chunk,
+                ).fetchall()
+            found.extend(row[0] for row in rows)
+        return found
+
+    def list_review_sessions(self, limit: int) -> tuple[list[str], bool]:
+        """Every such chat, newest first; the bool says more than `limit` exist."""
+        with self._connection() as connection:
+            rows = connection.execute(
+                "SELECT session_id FROM worker_chats WHERE role='review' "
+                "ORDER BY created_at DESC,session_id LIMIT ?",
+                (limit + 1,),
+            ).fetchall()
+        return [row[0] for row in rows[:limit]], len(rows) > limit
 
     def session_roots_in_worktree(self, worktree_id: str) -> list[str]:
         with self._connection() as connection:

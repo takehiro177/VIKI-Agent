@@ -302,3 +302,11 @@ test("an idle chat's record is read again after an ask ended", async () => {
     vi.useRealTimers();
   }
 });
+
+test("a chat that was asked for a check is known by its own record", async () => {
+  const list = vi.fn(async () => ({ entries: [], askedBy: "parent", reads: true }));
+  const store = createHandoversStore({ list, stop: vi.fn(), give: vi.fn() } as HandoversApi);
+  expect(store.reads("child")).toBe(false);
+  await store.refresh("child");
+  expect(store.reads("child")).toBe(true);
+});

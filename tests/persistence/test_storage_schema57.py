@@ -18,7 +18,10 @@ from viki_agent import storage
 from viki_agent.state import AppState, Prefs
 
 VAULT = _id(4000)
-_WORKER = "INSERT INTO worker_chats VALUES (?,?,?,?,?,?,?)"
+_WORKER = (
+    "INSERT INTO worker_chats (session_id,parent_session,worktree_id,vault_id,created_at,"
+    "ended_at,ended_by) VALUES (?,?,?,?,?,?,?)"
+)
 _ASK = {
     "parent_session": SID,
     "call_id": "toolu_1",
@@ -57,9 +60,13 @@ def test_v56_store_upgrades_with_backup_and_keeps_every_worker(tmp_path: Path) -
     fresh = AppState(tmp_path / "fresh" / "state.json", Prefs()).store
     schema = "SELECT type,name,tbl_name,sql FROM sqlite_schema ORDER BY type,name"
     with store._connection() as connection, fresh._connection() as empty:
-        assert connection.execute("PRAGMA user_version").fetchone() == (57,)
+        assert connection.execute("PRAGMA user_version").fetchone() == (58,)
         assert connection.execute(schema).fetchall() == empty.execute(schema).fetchall()
-        assert _every_row(connection) == {**before, "handovers": []}
+        assert _every_row(connection) == {
+            **before,
+            "worker_chats": [(*row, "work") for row in before["worker_chats"]],
+            "handovers": [],
+        }
 
     (backup,) = tmp_path.glob("app.sqlite3.v56-backup-*.sqlite3")
     upgraded = database.read_bytes()

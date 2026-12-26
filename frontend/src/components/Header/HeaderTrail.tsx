@@ -63,6 +63,7 @@ export function HeaderTrail({
   codex = false,
   codexBot = false,
   codexWorker = false,
+  readOnly = false,
   tools,
   children,
 }: {
@@ -75,6 +76,8 @@ export function HeaderTrail({
   codex?: boolean;
   codexBot?: boolean;
   codexWorker?: boolean;
+  /** The chat reads a copy for another one: there is no mode to choose. */
+  readOnly?: boolean;
   tools?: ToolsToggle;
   children?: ReactNode;
 }): ReactElement {
@@ -115,7 +118,17 @@ export function HeaderTrail({
         </button>
       ) : null}
       {codex && codexBot && <span className="bot-mode">Codex</span>}
-      {mode && codexWorker ? (
+      {readOnly ? (
+        <button
+          type="button"
+          className="mode-chip"
+          disabled
+          title={t("handover.read_only.why")}
+          aria-label={`Mode: ${t("handover.read_only")}. ${t("handover.read_only.why")}`}
+        >
+          {t("handover.read_only")}
+        </button>
+      ) : mode && codexWorker ? (
         <button
           type="button"
           className="mode-chip"

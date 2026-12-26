@@ -462,7 +462,7 @@ async def test_the_idea_runs_own_session_never_shows_in_the_picture(
     watch = ChatWatch(monotonic=rig.clock.monotonic)
 
     def observe(actor: SessionActor, envelope: Any) -> None:  # as server.py's observer
-        watch.observe(actor.session_id, actor.read_only_tools, envelope)
+        watch.observe(actor.session_id, actor.own_run, envelope)
 
     manager.bind_observer(observe)
     add_unserved_card(rig)

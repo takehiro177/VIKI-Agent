@@ -154,6 +154,14 @@ class _Look:
     missed: tuple[str, ...]  # what Git tracks or would add and the copy can't take
 
 
+def check(git: CodeGit, root: Path) -> None:
+    """Refuse a folder `make` can take no copy of whatever its files: one without history, or
+    with a submodule. Quick, so it can be asked before the user is."""
+    with _reading(git, root):
+        _where(git, root)
+        _tracked(git, root)
+
+
 def make(git: CodeGit, root: Path, dest: Path, *, base: str | None) -> ReviewCopy:
     """Copy `root` into `dest`, or bring the copy there to the folder's state of now.
 
@@ -254,8 +262,8 @@ def _ask(git: CodeGit, root: Path, *args: str) -> str:
     return _run(git, root, *args, config=LONG_PATHS, timeout=FILES_TIMEOUT_S)
 
 
-def _look(git: CodeGit, root: Path) -> _Look:
-    """The folder now. It writes nothing, so its refusals come before any write."""
+def _where(git: CodeGit, root: Path) -> tuple[str, str, str, str, str]:
+    """The work tree's top, the folder below it, the objects, the commit and its branch."""
     if not any(os.path.lexists(folder / ".git") for folder in (root, *root.parents)):
         raise CopyRefused("no_history")
     asked = ("--show-toplevel", "--show-prefix", "--git-path", "objects", "HEAD^{commit}")
@@ -267,6 +275,12 @@ def _look(git: CodeGit, root: Path) -> _Look:
             raise CopyRefused("no_history") from None  # a repository without a commit
         raise
     top, prefix, objects, head, branch, _ = answer.split("\n")
+    return top, prefix, objects, head, branch
+
+
+def _tracked(git: CodeGit, root: Path) -> tuple[dict[str, tuple[str, str]], set[str]]:
+    """Mode and object id of each path in the index, and the paths whose flag says that they
+    are not on disk."""
     tracked: dict[str, tuple[str, str]] = {}
     skipped: set[str] = set()
     for record in nul_fields(_ask(git, root, "ls-files", "-z", "-s", "-v")):
@@ -278,6 +292,13 @@ def _look(git: CodeGit, root: Path) -> _Look:
             tracked[path] = mode, oid
         if tag in "Ss":
             skipped.add(path)
+    return tracked, skipped
+
+
+def _look(git: CodeGit, root: Path) -> _Look:
+    """The folder now. It writes nothing, so its refusals come before any write."""
+    top, prefix, objects, head, branch = _where(git, root)
+    tracked, skipped = _tracked(git, root)
     others = nul_fields(_ask(git, root, "ls-files", "-z", "-o", "--exclude-standard"))
     files, barred = _on_disk(root, (*tracked, *others))
     sparse = frozenset(skipped - files.keys())

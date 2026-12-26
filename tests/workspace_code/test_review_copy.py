@@ -36,6 +36,7 @@ from viki_agent.code.review_copy import (
     CopyRefused,
     ReviewCopy,
     changed_since,
+    check,
     delete,
     make,
     sweep,
@@ -97,6 +98,15 @@ def _refusal(tmp_path: Path, root: Path, *, git: CodeGit | None = None) -> str:
         make(git or _code_git(tmp_path), root, _dest(tmp_path), base=None)
     assert str(refused.value).endswith(".")  # plain words beside the code
     return refused.value.code
+
+
+def _early(tmp_path: Path, root: Path) -> str:
+    """The refusal before anything is asked of the user, "" for none."""
+    try:
+        check(_code_git(tmp_path), root)
+    except CopyRefused as refused:
+        return refused.code
+    return ""
 
 
 def _head(root: Path) -> str:
@@ -736,15 +746,16 @@ def test_a_folder_without_history_is_refused(tmp_path: Path, folder: str) -> Non
         _repo(root)
     _write(root, {"a.txt": "one\n"})
 
-    assert _refusal(tmp_path, root) == "no_history"
+    assert _refusal(tmp_path, root) == "no_history" == _early(tmp_path, root)
     assert not _dest(tmp_path).parent.exists()
 
 
 def test_a_submodule_is_refused(tmp_path: Path) -> None:
     root = _base_repo(tmp_path)
+    assert _early(tmp_path, root) == ""
     _git(root, "update-index", "--add", "--cacheinfo", f"160000,{_head(root)},module")
 
-    assert _refusal(tmp_path, root) == "submodule"
+    assert _refusal(tmp_path, root) == "submodule" == _early(tmp_path, root)
 
 
 def test_a_git_failure_is_refused_in_plain_words(

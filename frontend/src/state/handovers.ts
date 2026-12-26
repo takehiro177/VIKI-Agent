@@ -21,11 +21,14 @@ export interface HandoversStore {
   give(parentId: string): Promise<void>;
   /** The chat that handed `sessionId` its work, from that chat's own last read. */
   askedBy(sessionId: string): string | null;
+  /** Whether `sessionId` was asked for a check, from its own last read. */
+  reads(sessionId: string): boolean;
 }
 
 export function createHandoversStore(api: HandoversApi): HandoversStore {
   let entries: ReadonlyMap<string, readonly HandoverEntry[]> = new Map();
   const askers = new Map<string, string | null>();
+  const readers = new Set<string>();
   const listeners = new Set<() => void>();
   const reading = new Set<string>();
   const stale = new Set<string>();
@@ -47,6 +50,7 @@ export function createHandoversStore(api: HandoversApi): HandoversStore {
         stale.delete(parentId);
         const read = await api.list(parentId);
         askers.set(parentId, read.askedBy);
+        if (read.reads) readers.add(parentId);
         set(parentId, read.entries);
       } while (stale.has(parentId));
     } catch {
@@ -80,6 +84,7 @@ export function createHandoversStore(api: HandoversApi): HandoversStore {
       }
     },
     askedBy: (sessionId) => askers.get(sessionId) ?? null,
+    reads: (sessionId) => readers.has(sessionId),
   };
 }
 

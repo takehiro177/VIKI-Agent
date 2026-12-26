@@ -125,6 +125,10 @@ implemented one.
   or a Stop all, or by an earlier launch, never without a window, right after a failed turn, while
   starts are held (a missing plan reading holds none), or in a mode that reaches full.
   `handover.returned` takes the place of `user.message` for the app's message, live and from history.
+  A check (role `review`, kept in `worker_chats.role`) runs in a frozen copy of the asking chat's
+  folder, `<data>/review-runs/<session id>`, made before each ask (`code/review_copy.py`,
+  `code/review_folders.py`). Making it writes nothing in that folder or its `.git`, and nothing
+  there that an agent takes as settings or orders reaches the copy as the change left it.
 - **Bundled Magpie:** `llm/magpie.py` supervises the pinned stock Magpie CLI and its dashboard.
   Magpie manages providers, routing groups, retries and failover behind the saved
   connection; pinning that connection does not pin its ultimate upstream provider or model.
@@ -310,9 +314,11 @@ route or control only once it is implemented and tested. The read and wire contr
    `--console`, `--sso` or `--email`. The third:
    `--tools=Read,Glob,Grep` and `--strict-mcp-config`, with no
    `--mcp-config`, passed only for the inbox suggestion run's session, a Bot's reflect or dream
-   run (`Launch.read_only_tools`; `messaging/bot_reflect.py`, ADR-090) and Decision's idea run,
+   run (`Launch.read_only_tools`; `messaging/bot_reflect.py`, ADR-090), Decision's idea run,
    which runs in its own new, empty private folder, `<data>/idea-runs/<session id>`, as its
-   working folder (`decision_loop/idea_runs.py`). None is a Bot-bound session: it gets no
+   working folder (`decision_loop/idea_runs.py`), and a chat asked for a check, which runs in its
+   frozen copy and is refused every permission it asks for (`Launch.reader`, always `manual`).
+   None is a Bot-bound session: it gets no
    `--settings` and no system prompt, and only the idea run gets a hook, its one
    deny-every-tool `PreToolUse` callback (`Launch.no_tools`, hard rule 5).
    Never a JSON-string value, a
@@ -473,6 +479,10 @@ route or control only once it is implemented and tested. The read and wire contr
    stores Ask (the default) as `manual` and Auto as `auto`, and Off starts none; the calling chat
    names no mode. A handed-over chat gets the lower rung of the asking chat's mode and that setting,
    never above auto (`worker_chats.handover_mode`, over each provider's `modes`), or is refused.
+   A chat asked for a check has one mode, `Provider.reader_mode`, whatever the asking chat's is.
+   Its driver holds it to reading: Codex by the `readOnly` sandbox and approval policy `never`,
+   given again with each turn. The role is read from the store at every spawn, and a mode change
+   or fork is refused.
    The app's own tools pass without a card for the chat's own agent and are denied to its
    subagents; `hand_over` itself shows a card before it starts a new handover, unless that setting
    is Auto and the asking chat's mode reaches auto. Every spawn of a worker, resume included, and

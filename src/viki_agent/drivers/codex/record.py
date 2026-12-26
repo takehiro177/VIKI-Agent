@@ -9,6 +9,7 @@ CODEX = Provider(
     name="Codex",
     home=".codex",
     worker_modes={"ask": "ask", "auto": "auto_review"},
+    reader_mode="ask",
     modes={"ask": "ask", "auto_review": "auto", "full_access": "full"},
     app_tools=True,
     plan_pause=False,

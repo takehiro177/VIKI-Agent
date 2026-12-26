@@ -4,8 +4,10 @@ answer refuses the spawn rather than starting a possible worker without its hook
 
 from __future__ import annotations
 
+import asyncio
 import uuid
 from collections.abc import Mapping
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -21,13 +23,19 @@ from viki_agent.drivers.base import StartError
 from viki_agent.drivers.claude.control import Launch
 from viki_agent.drivers.claude.driver import ClaudeDriver, DriverConfig
 from viki_agent.messaging.bot_fence import FenceRoots, WriteFence
-from viki_agent.session import MSG_WORKER_AUTO_OFF, SessionManager, WorkerLaunch
+from viki_agent.session import (
+    MSG_WORKER_AUTO_OFF,
+    ReaderLaunch,
+    SessionManager,
+    WorkerLaunch,
+)
 from viki_agent.state import AppState, Prefs
 from viki_agent.storage import StateError
 
 from replay import SID, Entry
 
 CLI = Path("/synthetic/bin/viki-agent")
+HANG_GUARD_S = 30
 
 
 class Worker:
@@ -67,6 +75,7 @@ class Worker:
             )
         )
         self.rows = {SID}
+        self.copy: Path | None = None  # what `rows` read instead of working in the tree
         self.auto_allowed = auto_allowed
         self.failure: BaseException | None = None
         self.calls: list[tuple[str, str]] = []
@@ -81,12 +90,14 @@ class Worker:
 
         monkeypatch.setattr(session_module, "ClaudeDriver", record)
 
-    async def resolve(self, session_id: str) -> WorkerLaunch | None:
+    async def resolve(self, session_id: str) -> WorkerLaunch | ReaderLaunch | None:
         self.calls.append(("worker", session_id))
         if self.failure is not None:
             raise self.failure
         if session_id not in self.rows:
             return None
+        if self.copy is not None:
+            return ReaderLaunch(self.copy, "manual")
         return WorkerLaunch(fence=self.fence, auto_allowed=self.auto_allowed)
 
     async def root(self, session_id: str) -> Path | None:
@@ -348,6 +359,100 @@ async def test_a_worker_without_a_root_runs_where_its_fence_is_and_gets_no_other
     await seen.until("turn.done")
     [launch] = work.launches
     assert _is_worker(work, launch) and launch.add_dirs == ()
+    await actor.close()
+
+
+async def test_a_reader_starts_in_its_copy_with_three_tools_at_every_start(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Whatever mode is stored and whatever the caller asks for: `manual`, no hook, no CLI key,
+    none of the app's tools and no other folder."""
+
+    async def shared(_session_id: str) -> tuple[Path, ...]:
+        return (tmp_path / "shared",)
+
+    work = Worker(tmp_path, CRASH, monkeypatch, mode="auto", auto_allowed=False)
+    work.copy = tmp_path / "data" / "review-runs" / SID
+    work.manager.bind_roots(work.root, folders=shared)
+    source = Source()
+    work.manager.bind_app_tools(source)
+    actor = work.manager.create(SID, agent_cli=True)
+    seen = watch(actor)
+    await actor.send("hello")
+    await seen.until("error")
+    await actor.send("again")  # the crash rebuilt the launch as a resume
+    await seen.until("error", count=2)
+    read = Launch(SID, cwd=work.copy, read_only_tools=True, reader=True)
+    assert work.launches == [read, replace(read, resume=True)]
+    assert all(launch.hooks is None for launch in work.launches)
+    for argv in work.spawns.argvs:
+        assert "--tools=Read,Glob,Grep" in argv and "--strict-mcp-config" in argv
+        assert argv[argv.index("--permission-mode") + 1] == "manual"
+    assert all(_no_key(env) for env in work.spawns.envs) and not work.grants._grants
+    assert source.asked == [] and work.calls == [("worker", SID)] * 2
+
+
+async def test_a_reader_is_a_chat_like_any_other_and_no_run_of_the_apps_own(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    work = Worker(tmp_path, TURN, monkeypatch)
+    work.copy = tmp_path / "copy"
+    own = work.manager.create("33333333-3333-4333-8333-333333333333", read_only_tools=True)
+    actor = work.manager.create(SID)
+    seen = watch(actor)
+    assert await actor.send("hello")
+    await seen.until("turn.done")
+    assert own.own_run and not actor.own_run
+    await actor.close()
+
+
+async def test_a_running_reader_is_asked_about_before_each_message(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    work = Worker(tmp_path, [*TURN, *TURN], monkeypatch)
+    work.copy = tmp_path / "copy"
+    actor = work.manager.create(SID)
+    seen = watch(actor)
+    assert await actor.send("hello")
+    await seen.until("turn.done")
+    work.copy = None  # the store now names a worker, which this process is not
+    assert not await actor.send("hello")
+    work.copy, work.failure = tmp_path / "copy", StateError("corrupt")
+    assert not await actor.send("hello")
+    work.failure = None
+    assert seen.types.count("user.message") == 1
+    assert await actor.send("hello")
+    await seen.until("turn.done", count=2)
+    assert len(work.launches) == 1 and work.calls.count(("worker", SID)) == 4
+    await actor.close()
+
+
+@pytest.mark.parametrize("running", [False, True])
+async def test_a_stop_while_a_reader_waits_for_its_copy_sends_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, running: bool
+) -> None:
+    work = Worker(tmp_path, [*TURN, *TURN], monkeypatch)
+    work.copy = tmp_path / "copy"
+    actor = work.manager.create(SID)
+    seen = watch(actor)
+    if running:
+        assert await actor.send("hello")
+        await seen.until("turn.done")
+    copying, copied = asyncio.Event(), asyncio.Event()
+
+    async def slow(session_id: str) -> WorkerLaunch | ReaderLaunch | None:
+        copying.set()
+        await copied.wait()
+        return await work.resolve(session_id)
+
+    work.manager.bind_workers(slow)
+    sending = asyncio.create_task(actor.send("hello"))
+    async with asyncio.timeout(HANG_GUARD_S):
+        await copying.wait()
+        await actor.interrupt()
+        copied.set()
+        assert not await sending
+    assert seen.types.count("user.message") == len(work.launches) == int(running)
     await actor.close()
 
 

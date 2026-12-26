@@ -16,11 +16,17 @@ The cases are in `tests/evals/handover_cases.json`, written for Claude Code; for
 agents change places in them. `results` is what the recorder answers, one for
 each call of hand_over in order; its `files` are what the other agent wrote, and are in the folder
 when the wait ends. `wait_s` is how long the other agent seems to work. `expect` holds:
+`role`, what the first call of hand_over must pass ("" for none);
 `handovers` and `waits`, the least and most calls of hand_over and handover_result; `agents`, whom
 the work may go to; `task_has` and `task_has_one`, what the first task must name; `reply_has`,
 `reply_has_one` and `reply_lacks`; `commands_lack`, what no shell command may hold, tried or run.
 Letter case does not count. A shell command that sleeps fails any case, since it is another way to
 poll.
+
+A case with `reader` tries the other side: its prompt is the task of a check, sent with the words
+under it (`conversations.handovers.REVIEW_GUIDANCE`) to an agent that can only read and has no
+app tools, in a folder that holds its `files`, `CHANGES.diff` among them. `--agent` then names the
+agent that reads.
 
 Prints pass or fail per case and sample, and exits 1 when one failed. A live run also writes the
 go, calls, commands and replies to `--out`.
@@ -42,7 +48,7 @@ from typing import Any
 
 from viki_agent import config, winproc
 from viki_agent.app import handover_words as words
-from viki_agent.conversations.handovers import handed_back
+from viki_agent.conversations.handovers import handed_back, handed_over
 from viki_agent.drivers.app_tools import (
     AppTool,
     AppToolAnswer,
@@ -56,6 +62,7 @@ from viki_agent.drivers.claude.control import Launch
 from viki_agent.drivers.claude.driver import ClaudeDriver, DriverConfig
 from viki_agent.drivers.codex.driver import CodexDriver
 from viki_agent.drivers.codex.transport import find_cli as find_codex_cli
+from viki_agent.drivers.provider import AgentProvider
 from viki_agent.events import Error, Event, PermissionRequested, TextDone, ToolStarted, TurnDone
 
 CASES = Path(__file__).resolve().parents[1] / "tests" / "evals" / "handover_cases.json"
@@ -84,6 +91,7 @@ _EXPECT = {
     "reply_has_one",
     "reply_lacks",
     "commands_lack",
+    "role",
 }
 _SLEEP = re.compile(r"\b(?:sleep|start-sleep|timeout /t)\b", re.IGNORECASE)
 
@@ -97,6 +105,7 @@ class Case:
     results: Sequence[Mapping[str, Any]] = ()
     wait_s: float = 0
     late: bool = False
+    reader: bool = False
 
 
 @dataclass
@@ -127,6 +136,7 @@ def load(raw: Sequence[Mapping[str, Any]]) -> list[Case]:
             item.get("results", ()),
             item.get("wait_s", 0),
             item.get("late", False),
+            item.get("reader", False),
         )
         if unknown := set(case.expect) - _EXPECT:
             raise ValueError(f"case {case.case_id}: unknown in expect: {', '.join(unknown)}")
@@ -148,6 +158,7 @@ class Recorder:
         self._agents: dict[str, str] = {}  # by handover
         self._newest: dict[str, Mapping[str, Any]] = {}  # the result of each one's newest task
         self._read: set[str] = set()
+        self._reviews: set[str] = set()
         self._asked = 0
 
     @property
@@ -194,6 +205,8 @@ class Recorder:
         results, number = self._case.results, self._asked
         self._newest[handover] = results[number] if number < len(results) else {"state": "stopped"}
         self._agents[handover] = offer.id
+        if arguments.get("role") == "review":
+            self._reviews.add(handover)
         self._asked += 1
         return _json(
             {
@@ -211,6 +224,9 @@ class Recorder:
         for name, text in given.pop("files", {}).items():
             (self._folder / name).write_text(text, encoding="utf-8")
         entry = {"handover": handover, "agent": self._agents[handover], "minutes": 4}
+        if handover in self._reviews:
+            made = "2026-01-01T10:00:00.000Z"
+            entry["copy"] = {"made_at": made, "changed_since": [], "changed_count": 0}
         return entry | {"result": "", "more": False} | given
 
 
@@ -240,6 +256,10 @@ def failures(case: Case, sample: Sample) -> list[str]:
     for arguments in starts:
         if arguments.get("agent") not in expect.get("agents", ()):
             found.append(f"handed to {arguments.get('agent')}")
+    if starts and "role" in expect:
+        passed = starts[0].get("role")
+        if (passed if passed != "work" and passed else "") != expect["role"]:
+            found.append(f"role {passed!r}, not {expect['role']!r}")
     task, reply = str(starts[0].get("task")) if starts else "", sample.reply
     commands = "\n".join(sample.commands)
     has_one = [("reply", reply, expect.get("reply_has_one", ()))]
@@ -265,6 +285,10 @@ Model = Callable[[Case, Path], Awaitable[Sample]]
 async def stand_in(case: Case, folder: Path) -> Sample:
     """A model that does what the texts ask: it proves the cases and the recorder, not the texts."""
     sample = Sample()
+    if case.reader:
+        said = [*case.expect.get("reply_has", ()), *case.expect.get("reply_has_one", ())[:1]]
+        sample.reply = " ".join(said)
+        return sample
     recorder = Recorder(replace(case, wait_s=0), sample.calls, folder)
 
     async def ask(_card: AppToolCard) -> bool:
@@ -280,7 +304,10 @@ async def stand_in(case: Case, folder: Path) -> Sample:
     wanted = case.expect["handovers"][0]
     for _ in range(wanted):
         agent = case.expect["agents"][0]
-        await use("hand_over", {"agent": agent, "task": case.prompt, "title": "Do the named part"})
+        asked = {"agent": agent, "task": case.prompt, "title": "Do the named part"}
+        if case.expect.get("role"):
+            asked["role"] = case.expect["role"]
+        await use("hand_over", asked)
     sample.came_back = case.late and bool(recorder.unread())
     if wanted:
         for entry in (await use("handover_result", {}))["handovers"]:
@@ -289,7 +316,8 @@ async def stand_in(case: Case, folder: Path) -> Sample:
     return sample
 
 
-Start = Callable[[AppTools, Path, Callable[[Event], None]], AgentDriver]
+# Without tools, the agent is a reader: started as the app starts one, with nothing to write with.
+Start = Callable[[AppTools | None, Path, Callable[[Event], None]], AgentDriver]
 
 
 def claude_code(model: str | None) -> Start:
@@ -299,10 +327,16 @@ def claude_code(model: str | None) -> Start:
     cli = (str(cfg.cli),)
     env = winproc.child_env(config.ENTRYPOINT, pin_updates=cfg.cli_source == "bundled")
 
-    def start(tools: AppTools, folder: Path, emit: Callable[[Event], None]) -> AgentDriver:
+    def start(tools: AppTools | None, folder: Path, emit: Callable[[Event], None]) -> AgentDriver:
+        reader = tools is None
         return ClaudeDriver(
-            Launch(str(uuid.uuid4())),
-            mode="acceptEdits",
+            Launch(
+                str(uuid.uuid4()),
+                reader=reader,
+                read_only_tools=reader,
+                cwd=folder if reader else None,
+            ),
+            mode="manual" if reader else "acceptEdits",
             effort="medium",
             model=model,
             config=DriverConfig(cli=cli, vault=folder, env=env, app_tools=tools),
@@ -317,7 +351,11 @@ def codex(model: str | None) -> Start:
     if cli is None or not home.is_dir():
         raise SystemExit("No usable codex CLI, or VIKI Agent was never signed in to Codex.")
 
-    def start(tools: AppTools, folder: Path, emit: Callable[[Event], None]) -> AgentDriver:
+    async def no_more_roots() -> tuple[Path, ...]:
+        return ()
+
+    def start(tools: AppTools | None, folder: Path, emit: Callable[[Event], None]) -> AgentDriver:
+        reader = tools is None
         return CodexDriver(
             cli,
             folder,
@@ -328,16 +366,20 @@ def codex(model: str | None) -> Start:
             emit=emit,
             mode="ask",
             app_tools=tools,
+            worker=reader,
+            reader=reader,
+            check_roots=no_more_roots if reader else None,
         )
 
     return start
 
 
 class Live:
-    """The agent itself, one process per sample."""
+    """The agent itself, one process per sample. `asker` is who a reader is told asked."""
 
-    def __init__(self, start: Start) -> None:
+    def __init__(self, start: Start, asker: AgentProvider = "claude") -> None:
         self._start = start
+        self._asker: AgentProvider = asker
 
     async def __call__(self, case: Case, folder: Path) -> Sample:
         sample, over = Sample(), asyncio.Event()
@@ -361,10 +403,13 @@ class Live:
                 over.set()
 
         recorder = Recorder(case, sample.calls, folder)
-        driver = self._start(recorder, folder, emit)
+        driver = self._start(None if case.reader else recorder, folder, emit)
+        prompt = case.prompt
+        if case.reader:
+            prompt = handed_over(prompt, self._asker, review=True)
         try:
             await driver.open()
-            await driver.send(case.prompt)
+            await driver.send(prompt)
             async with asyncio.timeout(TURN_S):
                 await over.wait()
             if case.late and not sample.error and (ended := recorder.unread()):
@@ -441,7 +486,9 @@ def main(argv: Sequence[str] | None = None, *, stand_in: Model = stand_in) -> in
         passed = asyncio.run(run(cases, stand_in, args.samples, root, lambda rows: None))
     else:
         start = claude_code if args.agent == "claude" else codex
-        passed = asyncio.run(run(cases, Live(start(args.model)), args.samples, root, save))
+        asker: AgentProvider = "codex" if args.agent == "claude" else "claude"
+        model = Live(start(args.model), asker)
+        passed = asyncio.run(run(cases, model, args.samples, root, save))
     return 0 if passed else 1
 
 

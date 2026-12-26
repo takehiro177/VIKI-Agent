@@ -715,6 +715,7 @@ function handoverBlock({ block_id: id, handover }: ToolStartedData): Block | nul
     title: handover.title,
     model: handover.model,
     followUpTo: handover.follow_up_to,
+    ...(handover.role === "review" ? { review: true } : {}),
     handover: "",
     childId: "",
     status: "starting",

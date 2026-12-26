@@ -139,7 +139,7 @@ def test_claude_code_works_asks_and_its_result_is_in_the_same_reply(
         app.allow_start()
         waiting = app.until("needs_user")
         child = waiting["session_id"]
-        assert app.read(child) == {"handovers": [], "asked_by": ASKING}
+        assert app.read(child) == {"handovers": [], "asked_by": ASKING, "role": "work"}
         app.answer(child, allow=True)
         [entry] = json.loads(chat.reply())["handovers"]
         assert (entry["agent"], entry["state"], entry["result"]) == ("claude", "finished", DONE)

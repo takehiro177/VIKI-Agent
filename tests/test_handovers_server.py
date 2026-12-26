@@ -30,6 +30,7 @@ from viki_agent import protection, server
 from viki_agent.accounts import ClaudeAccounts
 from viki_agent.app.agent_grants import ENV_KEY
 from viki_agent.app.codex_login import CodexLogin
+from viki_agent.app.diagnostics import Readiness
 from viki_agent.app.settings import SettingsService
 from viki_agent.catalog import Catalog
 from viki_agent.code import handover_returns
@@ -119,6 +120,7 @@ class Stage:
         vault, _ = spaces.register_existing(str(uuid.uuid4()), str(self.vault))
         spaces.select(str(uuid.uuid4()), vault.workspace_id)
         self.vault_id = vault.workspace_id
+        self.git = False  # whether the app found Git at its start
         self.picks: dict[str, str] = {}  # the Claude account of a folder's new chats
         # `scripts` by session: what Claude Code does in the next processes of that chat.
         self.scripts: dict[str, list[list[Entry]]] = {}
@@ -221,6 +223,7 @@ class App:
         )
         work = {"id": WORK, "label": "Work", "folder": str(stage.work)}
         accounts = ClaudeAccounts(stage.home, [work], picks=lambda: stage.picks)
+        found = Readiness(config=config, launch_id=str(uuid.uuid4()), git_available=lambda: True)
         self.starlette = server.create_app(
             config=config,
             token=TOKEN,
@@ -230,6 +233,7 @@ class App:
             workspaces=service_at(stage.root, self.state.store),
             codex_login=CodexLogin(stage.data),
             agent_cli=stage.root / "viki-agent",
+            readiness=found if stage.git else None,
             opener=lambda _url: None,
             settings=self.settings,
             accounts=accounts,
@@ -373,7 +377,7 @@ def test_codex_works_asks_and_its_result_is_in_the_same_reply(stage: Stage, plac
         waiting = app.until("needs_user")
         child = waiting["session_id"]
         assert (waiting["call_id"], waiting["done_at"]) == ("toolu_1", None)
-        assert app.read(child) == {"handovers": [], "asked_by": ASKING}
+        assert app.read(child) == {"handovers": [], "asked_by": ASKING, "role": "work"}
         assert app.actor(child).started is not None
         assert app.actor(child).codex_mode == "ask"
         assert "turn.done" not in app.seen[ASKING].types
@@ -945,7 +949,8 @@ def test_the_routes_refuse_what_their_neighbours_refuse(stage: Stage) -> None:
     foreign = {**WINDOW, "origin": "https://example.com"}
     with stage.launch() as app:
         client = app.client
-        assert client.get(listed, headers=BEARER).json() == {"handovers": [], "asked_by": None}
+        nothing = {"handovers": [], "asked_by": None, "role": None}
+        assert client.get(listed, headers=BEARER).json() == nothing
         assert client.get(listed).status_code == 401
         assert client.get(listed, headers=foreign).status_code == 403
         assert client.get(f"{listed}?a=1", headers=BEARER).status_code == 400

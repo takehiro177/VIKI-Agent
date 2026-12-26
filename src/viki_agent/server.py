@@ -134,6 +134,7 @@ from viki_agent.code.previews_api import preview_routes
 from viki_agent.code.projects import ProjectError, ProjectService
 from viki_agent.code.pulls import PullIndex, PullReader
 from viki_agent.code.pulls_api import pull_routes
+from viki_agent.code.review_folders import ReviewFolders
 from viki_agent.code.roots_api import root_routes
 from viki_agent.code.session_roots import RootError, SessionRoots
 from viki_agent.code.storage_api import storage_routes
@@ -281,6 +282,7 @@ from viki_agent.session import (
     CodexScope,
     CommandDispatchRejected,
     Envelope,
+    ReaderLaunch,
     SessionActor,
     SessionManager,
     WorkerLaunch,
@@ -929,10 +931,13 @@ class DecisionWorkers:
         for row in self._chats.running():
             tree = row.worktree_id
             view = None if tree is None else self._trees.view(tree)
+            place = "the asking chat's folder"
+            if row.role == "review":
+                place = f"a copy of {place}"
             found.append(
                 WorkerChat(
                     row.session_id,
-                    view.name if view is not None else tree or "the asking chat's folder",
+                    view.name if view is not None else tree or place,
                     None if view is None else view.project,
                     row.created_at,
                 )
@@ -1079,6 +1084,7 @@ def create_app(
     profile_launch: ProfileLaunchService | None = None
     publications: VaultPublicationService | None = None
     session_roots: SessionRoots | None = None
+    review_folders: ReviewFolders | None = None
     worktree_service: WorktreeService | None = None
     worktree_ready: WorktreeReady | None = None
     outside_service: OutsideService | None = None
@@ -1858,7 +1864,11 @@ def create_app(
             if source is not None:
                 return catalog.transcript_home(source) or claude_accounts.default_home
             bot_id = None if profile_launch is None else profile_launch.session_bot(session_id)
-            root = manager.app_state.store.get_session_root(session_id)
+            # A chat that reads a copy has no root: the asking chat's folder has the pick.
+            store = manager.app_state.store
+            row = worker_row(store, session_id)
+            rooted = row.parent_session if row is not None and row.role == "review" else session_id
+            root = store.get_session_root(rooted)
             workspace_id = active_workspace_id if root is None else root["workspace_id"]
             return claude_accounts.for_new(account, bot_id, workspace_id)
 
@@ -2106,6 +2116,7 @@ def create_app(
             or prefs["mode"] not in ("ask", "auto_review")
         ):
             raise SessionTargetUnavailable
+        reader = worker is not None and worker.role == "review"
         if profile and (
             profile_launch is None or binding["rooted"] or prefs["mode"] not in CODEX_MODES
         ):
@@ -2117,6 +2128,10 @@ def create_app(
             return await session_roots.codex_folders(session_id)
 
         async def resolve(session_id: str) -> Path:
+            if reader:
+                if worker_chats is None:
+                    raise StartError("bad_request", MSG_WORKERS_UNAVAILABLE)
+                return await worker_chats.reading(session_id)
             if not binding["rooted"]:
                 return await asyncio.to_thread(launch_root, workspace_service)
             if session_roots is not None:
@@ -2221,7 +2236,14 @@ def create_app(
                     )
                 )
 
-            if row is not None:
+            if reader:
+                # Its own copy and nothing else: no workspace, no share, no protected place.
+                if row is not None:
+                    raise StartError("bad_request", "This Codex chat's roots have changed.")
+                info = cwd.stat()
+                admitted.append(cwd)
+                pins.append((str(cwd), info.st_dev, info.st_ino))
+            elif row is not None:
                 # SessionRoots checks the recorded identities and removal holds for the
                 # whole selection. Check each worktree against the actual launch as well.
                 entries = (row, *row.get("additional_roots", []))
@@ -2320,6 +2342,7 @@ def create_app(
             resolve_scope=resolve_scope,
             profile=profile,
             worker=worker is not None,
+            reader=reader,
         )
 
     async def _actor_for(
@@ -2801,6 +2824,12 @@ def create_app(
             def current() -> bool:
                 return manager.get(sid) is actor
 
+            if kind in {"session.set_mode", "session.fork"}:
+                row = await run_sync(worker_row, manager.app_state.store, sid)
+                if row is not None and row.role == "review":
+                    actor.report_reader_only()
+                    reason = "invalid_mode" if kind == "session.set_mode" else "invalid_command"
+                    return receipt(msg, "rejected", reason)
             guard: dict[str, Any] = {"expected_generation": generation, "current": current}
             if actor.provider == "codex" and kind == "session.set_mode":
                 reason = await actor.set_codex_mode(msg["mode"], **guard)
@@ -3109,6 +3138,8 @@ def create_app(
         if handovers is not None:
             # No chat outlives its launch: work an earlier one left open ended with it.
             await asyncio.to_thread(handovers.recover)
+        if review_folders is not None:
+            review_folders.sweep()
         # Beside the first launches: a new folder never takes a name this purge deletes.
         session_temp_purge = asyncio.create_task(purge_session_temp())
         try:
@@ -3358,6 +3389,8 @@ def create_app(
                             await codex_login.close()
                     finally:
                         await magpie.close()
+                if review_folders is not None:
+                    await review_folders.close()
                 await tasks.close()
                 await session_temp_purge  # a thread: it finishes rather than cancels
                 if draft_workers:
@@ -3738,12 +3771,12 @@ def create_app(
             resets_at=until,
         )
 
-    async def resolve_worker(session_id: str) -> WorkerLaunch | None:
+    async def resolve_worker(session_id: str) -> WorkerLaunch | ReaderLaunch | None:
         # The worker service is looked up at each spawn, so it may be built below; without it
         # a worker row alone refuses, so no worker spawns without its hooks.
         service = worker_chats
         if service is not None:
-            return await asyncio.to_thread(service.spawn_guard, session_id)
+            return await service.launch(session_id)
         await asyncio.to_thread(worker_row_refuses, manager.app_state.store, session_id)
         return None
 
@@ -3933,6 +3966,9 @@ def create_app(
                 code_files, code_git, authorized=authorized, origins=origins, workers=vault_workers
             )
         )
+        # The frozen copies that reviewing chats read. No chat outlives its launch, so whatever is
+        # there at the next one is swept.
+        review_folders = ReviewFolders(config.data_dir / "review-runs", code_git)
         # The one ProjectService: a vault chat's spawn asks it for each ticked project's work-home
         # folder, and the worktree and outside services below place and adopt through it. It
         # fences the data folder and the Bot copy area out of the folders it shares.
@@ -3951,6 +3987,7 @@ def create_app(
             actor=manager.get,
             ticked=settings.workspace_ids if settings is not None else tuple,
             shared_folder=project_service.shared_folder,
+            copies=review_folders.folder,
         )
         manager.bind_roots(
             session_roots.resolve, context=session_roots.context, folders=session_roots.folders
@@ -4403,6 +4440,7 @@ def create_app(
                 else None,
                 claude_homes=claude_homes,
                 account_of=account_of,
+                copies=review_folders,
             )
         decision_workers: DecisionWorkers | None = None
         if worker_chats is not None and worktree_service is not None and settings is not None:
@@ -4881,7 +4919,7 @@ def create_app(
         finally:
             if decision_watch is not None:
                 try:
-                    decision_watch.observe(actor.session_id, actor.read_only_tools, envelope)
+                    decision_watch.observe(actor.session_id, actor.own_run, envelope)
                 except Exception:
                     if not decision_watch_failed:  # the code only: no envelope content
                         decision_watch_failed = True
@@ -4896,6 +4934,8 @@ def create_app(
                 card_publisher.observe(actor.session_id, envelope)
             if handovers is not None:
                 handovers.observe(actor.session_id, envelope, closing=actor.closed)
+            if review_folders is not None and envelope["type"] == "session.closed":
+                review_folders.closed(actor.session_id)
             if schedule_capture is not None and envelope["type"] == "turn.done":
                 schedule_capture(actor.session_id)
 

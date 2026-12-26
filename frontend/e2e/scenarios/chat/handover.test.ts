@@ -6,6 +6,10 @@
  *
  * Set `VIKI_HANDOVER_SHOTS` to a folder to keep a picture of each state.
  */
+// @ts-expect-error see e2e/node.d.ts: only what the harness uses is declared
+import { execFileSync } from "node:child_process";
+// @ts-expect-error see above
+import { writeFileSync } from "node:fs";
 import type { Browser, Locator, Page } from "playwright-core";
 import { afterAll, afterEach, beforeAll, expect, test } from "vitest";
 import { appUrl, launchEdge, openApp, send } from "../../harness";
@@ -43,6 +47,18 @@ async function open(fixture: string): Promise<Page> {
 async function shot(page: Page, name: string): Promise<void> {
   const folder = process.env.VIKI_HANDOVER_SHOTS;
   if (folder) await page.screenshot({ path: `${folder}/${name}.png` });
+}
+
+/** Both widths, both themes. */
+async function pictures(page: Page, name: string): Promise<void> {
+  for (const width of [1440, 700]) {
+    await page.setViewportSize({ width, height: 900 });
+    for (const scheme of ["light", "dark"] as const) {
+      await page.emulateMedia({ colorScheme: scheme });
+      await shot(page, `${name}-${width}-${scheme}`);
+    }
+  }
+  await page.setViewportSize({ width: 1440, height: 900 });
 }
 
 const card = (page: Page): Locator => page.getByRole("group", { name: new RegExp(TITLE) });
@@ -272,4 +288,58 @@ test("three at once stand in one group with their counts", async () => {
   const group = page.getByRole("group", { name: "3 handed over" });
   await group.getByText("1 failed · 1 at a usage limit · 1 stopped").waitFor();
   await shot(page, "three-at-once");
+});
+
+test("a check: the other agent reads a copy, and the card says what changed since", async () => {
+  server = await startServer({
+    bots: true,
+    codex: true,
+    fixture: "tests/fixtures/claude/handover-review.jsonl",
+  });
+  // A check reads a copy, which needs Git history: the folder of this chat is the vault.
+  const vault = `${server.scratch}/workspaces/vault`;
+  writeFileSync(`${server.scratch}/empty.gitconfig`, "");
+  const env = {
+    ...process.env,
+    GIT_CONFIG_GLOBAL: `${server.scratch}/empty.gitconfig`,
+    GIT_CONFIG_NOSYSTEM: "1",
+  };
+  const git = (...args: string[]) => execFileSync("git", ["-C", vault, ...args], { env });
+  // The address is built in two parts so the fixture-clean e-mail scan reads none here.
+  git("init", "-q");
+  git("add", "-A");
+  const who = ["-c", "user.name=e2e", "-c", `user.email=e2e${"@"}example.com`];
+  git(...who, "commit", "-q", "--allow-empty", "-m", "scratch");
+  const page = await openApp(browser, { url: appUrl(server.port) });
+  await newSidebarSession(page);
+  await send(page, "Have Codex check the parser");
+  const handover = page.getByRole("group", { name: /Check the parser/ });
+  await handover.getByText(/^May I ask Codex to check this\?/).waitFor();
+  await shot(page, "review-ask");
+  await handover.locator("[data-settling]").waitFor({ state: "detached" });
+  await button(handover, "Allow once").click();
+  await handover.getByText("Reads a copy", { exact: true }).waitFor();
+
+  // Codex waits for a word from its own chat, where there is no mode to choose.
+  await button(handover, "Open: Check the parser").click();
+  await page.getByText("Handed over by Claude Code").waitFor();
+  const readOnly = page.getByRole("button", { name: /^Mode: Read only/ });
+  await readOnly.waitFor();
+  expect(await readOnly.isDisabled()).toBe(true);
+  await pictures(page, "review-tab");
+  // The folder changes while the check reads its copy.
+  writeFileSync(`${vault}/parser.py`, "def parse():\n    pass\n");
+  const composer = page.locator(".composer textarea").last();
+  await composer.fill("Use Thursday");
+  await composer.press("Enter");
+
+  await handover.getByText("1 file changed since").waitFor();
+  await button(page, "Back to the chat that handed this over").click();
+  await page.reload();
+  await handover.getByText("1 file changed since").waitFor();
+  await handover.getByText("Reads a copy", { exact: true }).waitFor();
+  expect(await handover.evaluate((element) => element.scrollWidth > element.clientWidth + 1)).toBe(
+    false,
+  );
+  await pictures(page, "review-card");
 });

@@ -14,6 +14,7 @@ from typing import Any, cast
 import pytest
 
 from viki_agent.app import handover_tools
+from viki_agent.app import handover_words as words
 from viki_agent.app.codex_login import CodexLimits, CodexLogin, CodexStatus, CodexWindow
 from viki_agent.app.handover_tools import (
     AgentCheck,
@@ -25,7 +26,7 @@ from viki_agent.app.handover_tools import (
     share,
 )
 from viki_agent.code.handovers import HandoverRefused, Handovers, HandoverView
-from viki_agent.conversations.handovers import split
+from viki_agent.conversations.handovers import REVIEW_GUIDANCE, split
 from viki_agent.drivers.app_tools import AppToolCall, AppToolCard
 from viki_agent.drivers.provider import CHAT_AGENTS, AgentProvider
 from viki_agent.drivers.roster import provider
@@ -62,6 +63,11 @@ class Service:
         self.did: list[tuple[Any, ...]] = []
         self.loaded: list[str] = []
         self.asked_before = False
+        self.checked: list[str] = []
+        self.changed: list[str] | None = []
+
+    async def moved(self, caller: str, number: int) -> list[str] | None:
+        return self.changed
 
     async def load(self, caller: str) -> None:
         self.loaded.append(caller)
@@ -69,7 +75,8 @@ class Service:
     def has(self, caller: str) -> bool:
         return self.asked_before and caller in self.loaded
 
-    async def check(self, caller: str, *, agent: str, task: str) -> bool:
+    async def check(self, caller: str, *, agent: str, task: str, role: str) -> bool:
+        self.checked.append(role)
         if self.refuses:
             raise HandoverRefused(self.refuses)
         return self.must_ask
@@ -135,7 +142,7 @@ async def test_the_task_the_model_and_the_effort_reach_the_other_agent(chat: Cha
     [(call_id, asked)] = chat.service.did
     assert call_id == "toolu_9"
     assert split(asked.pop("task")) == ("Write it.", "claude")
-    assert asked == {"agent": "codex", "model": "gpt-x", "effort": "high"}
+    assert asked == {"agent": "codex", "model": "gpt-x", "effort": "high", "role": "work"}
     [card] = chat.cards
     assert (card.question, card.label) == ("May I hand this work to Codex?", "Hand over")
     assert card.text == "Docs\nWrite it.\nModel: gpt-x\nEffort: high"
@@ -380,3 +387,101 @@ async def test_a_codex_window_that_is_spent_and_not_reset_is_a_limit(
 ) -> None:
     facts = await codex_facts(Login(tmp_path, CodexLimits(window)), True)
     assert (facts.limited, facts.resets_at) == (limited, None)
+
+
+async def test_a_review_is_asked_for_as_one(chat: Chat) -> None:
+    text, ok = await chat.call(role="review", task="Check parser.py.")
+    assert ok, text
+    assert chat.service.checked == ["review"]
+    [(_, asked)] = chat.service.did
+    assert asked["role"] == "review"
+    assert split(asked["task"]) == ("Check parser.py.", "claude")
+    assert REVIEW_GUIDANCE in asked["task"]
+    [card] = chat.cards
+    assert (card.question, card.label) == ("May I ask Codex to check this?", "Ask for a check")
+    assert "Check parser.py." in card.text and "reads a copy" in card.text
+
+
+@pytest.mark.parametrize("role", [None, "", "work"])
+async def test_ordinary_work_has_the_words_and_the_card_of_work(chat: Chat, role: Any) -> None:
+    _, ok = await chat.call(role=role)
+    [(_, asked)] = chat.service.did
+    assert ok and asked["role"] == "work" and REVIEW_GUIDANCE not in asked["task"]
+    assert chat.cards[0].label == "Hand over"
+
+
+@pytest.mark.parametrize("role", ["reviewer", "Review", 1])
+async def test_an_unknown_role_is_refused_and_never_read_as_work(chat: Chat, role: Any) -> None:
+    text, ok = await chat.call(role=role)
+    assert not ok and text.startswith("Not started (wrong_role): ")
+    assert (chat.cards, chat.service.did) == ([], [])
+
+
+async def test_a_follow_up_keeps_the_role_of_its_handover(chat: Chat) -> None:
+    chat.service.now = view(state="finished", role="review")
+    _, ok = await chat.call(follow_up_to="h1", task="Look again.")
+    [(_, _, task)] = chat.service.did
+    assert ok and REVIEW_GUIDANCE in task
+    chat.service.now = view(state="finished")
+    text, ok = await chat.call(follow_up_to="h1", role="review")
+    assert not ok and text.startswith("Not sent (wrong_role): ")
+    assert len(chat.service.did) == 1
+
+
+def reviewed(**more: Any) -> HandoverView:
+    fields = {"role": "review", "copied_at": "2026-12-26T10:00:05.000Z", "moved": 0}
+    return view(state="finished", **(fields | more))
+
+
+async def copy_of(chat: Chat, found: HandoverView) -> Any:
+    chat.service.found = [(found, "No fault.")]
+    text, _ = await chat.call("handover_result")
+    return json.loads(text)["handovers"][0].get("copy")
+
+
+async def test_a_review_result_says_what_it_is_about(chat: Chat) -> None:
+    made = "2026-12-26T10:00:05.000Z"
+    same = await copy_of(chat, reviewed())
+    assert same == {"made_at": made, "changed_since": [], "changed_count": 0}
+    chat.service.changed = ["parser.py", "notes.md"]
+    older = await copy_of(chat, reviewed())
+    assert older == {
+        "made_at": made,
+        "changed_since": ["parser.py", "notes.md"],
+        "changed_count": 2,
+        "note": words.OLDER_STATE,
+    }
+    assert "follow_up_to" in older["note"]
+
+
+async def test_more_changed_files_than_are_named_are_all_counted(chat: Chat) -> None:
+    chat.service.changed = [f"f{number}.py" for number in range(20)]
+    copy = await copy_of(chat, reviewed(moved=31))
+    assert (len(copy["changed_since"]), copy["changed_count"]) == (20, 31)
+
+
+async def test_a_review_that_cannot_tell_what_changed_claims_nothing(chat: Chat) -> None:
+    chat.service.changed = None
+    copy = await copy_of(chat, reviewed(moved=None))
+    assert copy == {"made_at": "2026-12-26T10:00:05.000Z"}
+    copy = await copy_of(chat, reviewed(moved=3))  # told when it ended, not now
+    assert (copy["changed_since"], copy["changed_count"]) == ([], 3)
+    assert copy["note"] == words.OLDER_STATE
+    chat.service.changed = []
+    copy = await copy_of(chat, reviewed(moved=3))  # changed, and changed back
+    assert copy["changed_count"] == 0 and "note" not in copy
+
+
+@pytest.mark.parametrize(
+    "found", [view(state="finished"), view(state="working", role="review", copied_at="x")]
+)
+async def test_no_copy_for_work_or_a_review_still_at_it(chat: Chat, found: HandoverView) -> None:
+    assert await copy_of(chat, found) is None
+
+
+@pytest.mark.parametrize("code", ["no_history", "submodule", "too_large", "git_failed"])
+async def test_a_copy_that_cannot_be_made_is_said_in_words(chat: Chat, code: str) -> None:
+    chat.service.refuses = code
+    text, ok = await chat.call(role="review")
+    assert not ok and text.startswith(f"Not started ({code}): ")
+    assert "yourself" in text and chat.cards == []

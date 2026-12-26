@@ -46,6 +46,13 @@ mode of now, and so is work without questions (auto) at every later start, also 
 window holds the chat of every card on screen. A start and each send first close the ones that are
 done, oldest first, until at most `MAX_LIVE_WORKERS` have a process. `check_beside` makes the
 refusals of such a start before the owner is asked about it.
+
+One started with the role `review` only reads: a frozen copy of the asking chat's folder
+(`review_folders`), with no root of its own, in the one mode its driver holds to reading
+(`Provider.reader_mode`), so no mode rule applies to it. Its row says so for good, and every start
+and every turn asks the row again, also the window's (`launch`, `check_codex`). The copy is made
+inside that start or turn (`reading`): when there is none, and anew for each `send`. The chat then
+already counts as at work and can be stopped; a refused copy or a stop meanwhile sends nothing.
 """
 
 from __future__ import annotations
@@ -61,6 +68,8 @@ from functools import partial
 from pathlib import Path
 from typing import Any, Literal, NamedTuple, Protocol, assert_never, get_args
 
+from viki_agent.code.review_copy import CopyRefused
+from viki_agent.code.review_folders import ReviewFolders
 from viki_agent.code.session_roots import RootError
 from viki_agent.code.worktrees import WorktreeView
 from viki_agent.domain import ActiveWorkspace, EffectiveSettings, Workspace
@@ -68,7 +77,7 @@ from viki_agent.drivers.base import StartError
 from viki_agent.drivers.provider import AgentProvider, ModeReach
 from viki_agent.drivers.roster import PROVIDERS, provider
 from viki_agent.messaging.bot_fence import FenceRoots, WriteFence
-from viki_agent.session import WorkerLaunch, now_iso
+from viki_agent.session import ReaderLaunch, WorkerLaunch, now_iso
 from viki_agent.state import Prefs
 from viki_agent.storage import CodexSessionRow, SessionStore, StateError
 from viki_agent.turn_input import TurnInput, TurnInputError
@@ -94,9 +103,11 @@ MSG_WORKER_ASKER_NOT_AUTO = (
     "The chat that handed over this work is no longer in Auto or Approve for me, so Codex can't "
     "approve its own requests here. Put that chat back, then send again."
 )
+MSG_REVIEW_STOPPED = "This check was stopped before it began, so nothing was sent."
+Role = Literal["work", "review"]
 # What **Worker chats** may be set to besides Off, and how far each lets a worker go.
 _CHOICES: Mapping[str, ModeReach] = {"ask": "ask", "auto": "auto"}
-_COLUMNS = "session_id,parent_session,worktree_id,vault_id,created_at,ended_at,ended_by"
+_COLUMNS = "session_id,parent_session,worktree_id,vault_id,created_at,ended_at,ended_by,role"
 
 
 class WorkerError(RuntimeError):
@@ -116,6 +127,7 @@ class WorkerChatRow(NamedTuple):
     created_at: str
     ended_at: str | None
     ended_by: str | None
+    role: Role
 
 
 @dataclass(frozen=True)
@@ -142,6 +154,7 @@ class _Launch:
     model: str | None = None
     effort: str | None = None
     account: str | None = None
+    role: Role = "work"
 
 
 class WorkerSession(Protocol):
@@ -192,6 +205,7 @@ class WorkerRoots(Protocol):
     async def continue_in(
         self, source_id: str, target_id: str, *, primary: bool = False
     ) -> object: ...
+    async def resolve(self, session_id: str) -> Path | None: ...
 
 
 class WorkerTrees(Protocol):
@@ -264,7 +278,8 @@ class WorkerChats:
     `exists(session_id)` says whether a transcript exists (`catalog.exists`), asked in a worker
     thread; `now` stamps rows; `claude_homes` (`bot_fence.claude_code_homes`) go into every
     worker's fence and guard; `account_of(caller)` is the Claude account a caller runs on, which
-    a chat of its own agent that it hands work to runs on too."""
+    a chat of its own agent that it hands work to runs on too; `copies` are what reviewing chats
+    read, None where none can be made."""
 
     def __init__(
         self,
@@ -282,6 +297,7 @@ class WorkerChats:
         now: Callable[[], str] = now_iso,
         claude_homes: tuple[Path, ...] = (),
         account_of: Callable[[str], str | None] = lambda _session_id: None,
+        copies: ReviewFolders | None = None,
     ) -> None:
         self._store = store
         self._workspaces = workspaces
@@ -296,6 +312,9 @@ class WorkerChats:
         self._now = now
         self._claude_homes = claude_homes
         self._account_of = account_of
+        self._copies = copies
+        self._renew: set[str] = set()  # reviewers whose next turn needs a new copy
+        self._refused: dict[str, str] = {}  # why a reviewer's copy was refused, till it is told
         self._lock = asyncio.Lock()
         self._held: Callable[..., bool] | None = None
         self._stops: Callable[[], int] | None = None
@@ -366,43 +385,60 @@ class WorkerChats:
         agent: AgentProvider,
         model: str | None = None,
         effort: str | None = None,
+        role: Role = "work",
     ) -> WorkerStart:
-        """Start `session_id`, a chat of `agent`, in the caller's own folder and send it `message`
-        as it is."""
+        """Start `session_id`, a chat of `agent`, in the caller's own folder, or for a `review` in
+        a copy of it, and send it `message` as it is."""
         admitted = self._stop_count()
-        codex, choice, mode, vault_id = await self._admit_beside(caller, message, agent)
+        codex, choice, mode, vault_id = await self._admit_beside(caller, message, agent, role)
         rooted = await self._read(self._store.get_session_root, caller) is not None
         asking, _ = await self._read(self._asking, caller)
         account = self._account_of(caller) if asking == agent else None
 
         async def recheck() -> None:
             await self._recheck_start(agent, choice, admitted, beside=caller)
-            if await self._read(self._mode_beside, caller, agent, choice) != mode:
+            if role == "work" and (
+                await self._read(self._mode_beside, caller, agent, choice) != mode
+            ):
                 raise WorkerError("worker_mode_changed")
 
         async def place(target: str) -> None:
-            if rooted:
+            if rooted and role == "work":
                 await self._roots.continue_in(caller, target, primary=True)
 
         return await self._launch(
             _Launch(
-                caller, session_id, None, vault_id, message, codex, mode, model, effort, account
+                caller,
+                session_id,
+                None,
+                vault_id,
+                message,
+                codex,
+                mode,
+                model,
+                effort,
+                account,
+                role,
             ),
             admitted,
             recheck,
             place,
         )
 
-    async def check_beside(self, caller: str, message: str, agent: AgentProvider) -> bool:
+    async def check_beside(
+        self, caller: str, message: str, agent: AgentProvider, role: Role = "work"
+    ) -> bool:
         """Refuse a `start_beside` that cannot happen now, and else say whether the owner must
         agree to it first: always under Ask, and under Auto for a caller that itself asks before
         it changes something or while the plan is not known (`_plan_counts`). Starts and closes
         nothing."""
-        _, choice, _, _ = await self._admit_beside(caller, message, agent)
+        _, choice, _, vault_id = await self._admit_beside(caller, message, agent, role)
         if sum(works for _, _, works in await self._others()) >= MAX_LIVE_WORKERS:
             raise WorkerError("workers_full")
         if len(await self._read(self.rows, caller)) >= MAX_WORKERS_PER_CHAT:
             raise WorkerError("workers_used_up")
+        if role == "review":
+            await self._check_copy(caller, vault_id)
         asking, mode = await self._read(self._asking, caller)
         reach = provider(asking).modes.get(mode)
         return (
@@ -416,7 +452,7 @@ class WorkerChats:
         )
 
     async def _admit_beside(
-        self, caller: str, message: str, agent: AgentProvider
+        self, caller: str, message: str, agent: AgentProvider, role: Role
     ) -> tuple[CodexWorkers | None, str, str, str]:
         """What a `start_beside` needs before the live cap: the agent's factory, the setting, the
         mode and the vault."""
@@ -424,9 +460,14 @@ class WorkerChats:
             raise WorkerError("not_allowed")
         _, choice = await self._start_settings(agent)
         codex, _ = self._agent(agent)
-        mode = await self._read(self._mode_beside, caller, agent, choice)
-        if mode is None:
-            raise WorkerError("plan_mode")
+        if role == "review":
+            mode = provider(agent).reader_mode
+            if mode is None or self._copies is None:
+                raise WorkerError("workers_off")
+        else:
+            mode = await self._read(self._mode_beside, caller, agent, choice)
+            if mode is None:
+                raise WorkerError("plan_mode")
         if await self._read(self._holds_start, caller, agent):
             raise WorkerError("workers_held")
         vault_id = await asyncio.to_thread(self._vault_id)
@@ -451,7 +492,7 @@ class WorkerChats:
                 raise WorkerError("workers_full")
             # Both account preflight and the wait for another worker can outlast a change.
             await recheck()
-            await self._read(self._claim, new.caller, session_id, new.worktree_id, new.vault_id)
+            await self._read(self._claim, new)
             try:
                 await place(session_id)
                 await recheck()
@@ -503,11 +544,11 @@ class WorkerChats:
             raise WorkerError("workers_held")
         sent = await self._send(session, new.text)
         if sent is False:
-            if session_id in self._ending:  # a stop came while it was being sent
-                raise WorkerError("workers_held")
-            await self._fail(session_id)
+            stopped = session_id in self._ending  # a stop came while it was being sent
+            await (self._held_off if stopped else self._fail)(session_id)
             await self._close(session_id)
-            raise WorkerError("not_sent")
+            refused = self._refused.pop(session_id, "not_sent")
+            raise WorkerError("workers_held" if stopped else refused)
         return WorkerStart(session_id, new.worktree_id, "sent" if sent else "unknown")
 
     async def send(self, caller: str, session_id: str, message: str) -> Literal["sent", "unknown"]:
@@ -536,6 +577,8 @@ class WorkerChats:
             mode = (await self._read(self._state.prefs, session_id)).mode
 
         async def check_mode(current: EffectiveSettings) -> None:
+            if row.role == "review":
+                return  # it has one mode, which holds it to reading
             if binding is not None:
                 if not _codex_allowed(mode, current):
                     raise WorkerError("worker_mode_changed")
@@ -590,9 +633,16 @@ class WorkerChats:
             if reopened:
                 await self._close(session_id)
             raise WorkerError("workers_held")
-        sent = await self._send(session, text)
+        if row.role == "review":
+            self._refused.pop(session_id, None)
+            self._renew.add(session_id)
+        try:
+            sent = await self._send(session, text)
+        finally:
+            self._renew.discard(session_id)
         if sent is False:
-            raise WorkerError("not_sent")
+            refused = self._refused.pop(session_id, "not_sent")
+            raise WorkerError("workers_held" if session_id in self._ending else refused)
         return "sent" if sent else "unknown"
 
     async def stop(self, caller: str, session_id: str) -> WorkerChatRow:
@@ -692,7 +742,102 @@ class WorkerChats:
         )
         return [row.session_id for row in rows]
 
-    def spawn_guard(self, session_id: str) -> WorkerLaunch | None:
+    async def launch(self, session_id: str) -> WorkerLaunch | ReaderLaunch | None:
+        """What a worker's next start or turn runs with (`spawn_guard`), a reviewer's copy in
+        place."""
+        found = await asyncio.to_thread(self.spawn_guard, session_id)
+        if isinstance(found, ReaderLaunch):
+            await self.reading(session_id)
+        return found
+
+    async def reading(self, session_id: str) -> Path:
+        """A reviewer's folder, its copy in place: made now when there is none, as after the chat
+        was closed, or when `send` wants a new one. Asked inside each start and turn of the chat,
+        so no reply runs in it; a refused copy or a stop meanwhile refuses that turn
+        (`StartError`)."""
+        if self._copies is None:
+            raise StartError("bad_request", MSG_WORKER_UNREADABLE)
+        folder, held = self._copies.folder(session_id), self._manager.get(session_id)
+        if (held is not None and held.busy) or (
+            session_id not in self._renew and await self._copies.ready(session_id)
+        ):
+            return folder
+        self._renew.discard(session_id)
+        stopped = session_id in self._ending  # by a stop that came before
+        try:
+            await self._copies.make(session_id, *await self._copied_folder(session_id))
+        except CopyRefused as exc:
+            self._refused[session_id] = exc.code
+            raise StartError("bad_request", str(exc)) from None
+        if session_id in self._ending and not stopped:
+            raise StartError("bad_request", MSG_REVIEW_STOPPED)
+        return folder
+
+    async def _check_copy(self, caller: str, vault_id: str) -> None:
+        """Refuse a review of a folder that no copy can be made of, before the owner is asked
+        about it."""
+        assert self._copies is not None  # `_admit_beside`, just now
+        try:
+            folder, _ = await self._folder_to_copy(caller, vault_id)
+            await self._copies.check(folder)
+        except CopyRefused as exc:
+            raise WorkerError(exc.code) from None
+        except StartError:
+            raise WorkerError("not_sent") from None
+
+    async def _copied_folder(self, session_id: str) -> tuple[Path, str | None]:
+        """What a reviewer reads a copy of."""
+        try:
+            row = await asyncio.to_thread(self._row, session_id)
+        except StateError:
+            row = None
+        if row is None:
+            raise StartError("bad_request", MSG_WORKER_UNREADABLE)
+        return await self._folder_to_copy(row.parent_session, row.vault_id)
+
+    async def _folder_to_copy(self, asking: str, vault_id: str) -> tuple[Path, str | None]:
+        """The asking chat's primary folder, else the vault, and the commit an app-made worktree
+        there started from."""
+        try:
+            root = await self._roots.resolve(asking)
+            return await asyncio.to_thread(self._with_base, asking, vault_id, root)
+        except StartError:
+            raise
+        except Exception as exc:
+            log.warning("asking chat's folder not readable: %s", type(exc).__name__)
+            raise StartError("bad_request", MSG_WORKER_UNREADABLE) from None
+
+    def _with_base(self, asking: str, vault_id: str, root: Path | None) -> tuple[Path, str | None]:
+        if root is None:
+            if self._vault_id() != vault_id:
+                raise StartError("bad_request", MSG_WORKER_UNREADABLE)
+            return Path(self._workspaces.get(vault_id).root.display), None
+        pinned = self._store.get_session_root(asking)
+        tree_id = None if pinned is None else pinned["worktree_id"]
+        tree = None if tree_id is None else self._worktrees.view(tree_id)
+        # A worktree the app only took over has no start of its own on record.
+        return root, None if tree is None or tree.origin == "adopted" else tree.base_oid
+
+    def copied_at(self, session_id: str) -> str | None:
+        """When a reviewer's newest copy was made."""
+        return None if self._copies is None else self._copies.made_at(session_id)
+
+    async def moved(self, session_id: str, copied_at: str) -> list[str] | None:
+        """The files of the asking chat's folder that changed since a reviewer's copy of
+        `copied_at`; None when that can't be told, whatever the reason: a review's result waits
+        for this answer."""
+        if self._copies is None:
+            return None
+        try:
+            root, _ = await self._copied_folder(session_id)
+            return await self._copies.moved(session_id, root, copied_at)
+        except StartError:
+            return None
+        except Exception as exc:
+            log.warning("changes since a review's copy not read: %s", type(exc).__name__)
+            return None
+
+    def spawn_guard(self, session_id: str) -> WorkerLaunch | ReaderLaunch | None:
         """The worker launch of a session a row names, ended or not; None for any other. A busy
         store is read once more after `BUSY_RETRY_S`; a store, tree or vault that cannot be read
         refuses (`StartError`), the tree and vault read only for a worker."""
@@ -709,6 +854,11 @@ class WorkerChats:
             raise StartError("bad_request", message) from None
         if row is None:
             return None
+        if row.role == "review":
+            mode = provider("claude").reader_mode
+            if self._copies is None or mode is None:
+                raise StartError("bad_request", MSG_WORKER_UNREADABLE)
+            return ReaderLaunch(self._copies.folder(session_id), mode)
         try:
             vault = Path(self._workspaces.get(row.vault_id).root.display)
             folder = self._folder(row, vault)
@@ -808,23 +958,26 @@ class WorkerChats:
         """Work goes one level down, and only from an ordinary chat."""
         return self._row(caller) is not None or self._store.session_origin(caller) == "profile"
 
-    def _claim(self, caller: str, session_id: str, worktree_id: str | None, vault_id: str) -> None:
+    def _claim(self, new: _Launch) -> None:
         """In one write: the tree has no worker and the caller fewer than the total, then the
         row."""
         with self._store._connection(write=True) as connection:
             if connection.execute(
-                "SELECT 1 FROM worker_chats WHERE worktree_id=?", (worktree_id,)
+                "SELECT 1 FROM worker_chats WHERE worktree_id=?", (new.worktree_id,)
             ).fetchone():
                 raise WorkerError("worktree_taken")
             (count,) = connection.execute(
-                "SELECT COUNT(*) FROM worker_chats WHERE parent_session=?", (caller,)
+                "SELECT COUNT(*) FROM worker_chats WHERE parent_session=?", (new.caller,)
             ).fetchone()
             if count >= MAX_WORKERS_PER_CHAT:
                 raise WorkerError("workers_used_up")
             connection.execute(
-                f"INSERT INTO worker_chats ({_COLUMNS}) VALUES (?,?,?,?,?,NULL,NULL)",
-                (session_id, caller, worktree_id, vault_id, self._now()),
-            )
+                f"INSERT INTO worker_chats ({_COLUMNS}) VALUES (?,?,?,?,?,NULL,NULL,?)",
+                (
+                    new.session_id, new.caller, new.worktree_id, new.vault_id, self._now(),
+                    new.role,
+                ),
+            )  # fmt: skip
 
     def _refuse_ended(self, row: WorkerChatRow) -> None:
         """`chat_ended` with who ended it when the row has ended or a stop of this process is
@@ -1009,6 +1162,7 @@ class WorkerChats:
             or current.worktree_id != worker.worktree_id
             or current.parent_session != worker.parent_session
             or current.vault_id != worker.vault_id
+            or current.role != worker.role
             or not self._own_tree(worker)
             or self._vault_id() != worker.vault_id
         ):

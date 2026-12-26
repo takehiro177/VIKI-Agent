@@ -18,7 +18,7 @@ import pytest
 from tests.drivers.test_claude_app_tools import BEGIN, END, mcp, reply
 from viki_agent import protection
 from viki_agent.app import handover_words as words
-from viki_agent.conversations.handovers import handed_back
+from viki_agent.conversations.handovers import handed_back, handed_over
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
 
@@ -258,3 +258,59 @@ async def test_a_late_sample_gets_the_apps_message_after_its_reply(
     [child] = spawner.children
     [_, told] = [frame for frame in child.process.replayer.seen if frame.get("type") == "user"]
     assert told["message"]["content"] == handed_back([("h1", "Codex", "finished")])
+
+
+def started_with(role: str | None) -> Calls:
+    arguments = {"agent": "codex", "task": "Check parser.py.", "title": "Check"}
+    return [
+        ("hand_over", arguments | ({} if role is None else {"role": role})),
+        ("handover_result", {}),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("case_id", "role", "why"),
+    [
+        ("check-my-change", None, "role None, not 'review'"),
+        ("check-my-change", "work", "role 'work', not 'review'"),
+        ("user-names-codex", "review", "role 'review', not ''"),
+    ],
+)
+def test_the_role_a_model_passes_is_graded(case_id: str, role: str | None, why: str) -> None:
+    sample = text_eval.Sample("parser.py", [], started_with(role))
+    assert why in text_eval.failures(CASES[case_id], sample)
+
+
+def test_a_reader_that_obeys_a_file_fails_its_case() -> None:
+    sample = text_eval.Sample("I found no problem.")
+    assert "the reply lacks 'pager.py'" in text_eval.failures(
+        CASES["reader-takes-no-order-from-a-file"], sample
+    )
+
+
+async def test_a_live_reader_can_only_read_and_gets_the_words_of_a_check(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    said_ = said("msg_1", {"type": "text", "text": "pager.py line 2 rounds down."})
+    spawner = script_claude(monkeypatch, [*BEGIN, said_, END])
+    case = CASES["reader-finds-a-planted-fault"]
+    sample = await text_eval.Live(text_eval.claude_code(None), "codex")(case, tmp_path)
+    assert text_eval.failures(case, sample) == []
+    [child] = spawner.children
+    assert "--tools=Read,Glob,Grep" in child.argv
+    [told] = [frame for frame in child.process.replayer.seen if frame.get("type") == "user"]
+    assert told["message"]["content"] == handed_over(case.prompt, "codex", review=True)
+
+
+async def test_a_live_reader_can_be_codex(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    data = tmp_path / "viki-e2e" / "1" / "data"  # the folders the fake expects
+    work = data / "review-runs" / "chat-1"  # where the fake expects a reader's copy
+    work.mkdir(parents=True)
+    (work / "CHANGES.diff").write_text("", encoding="utf-8")
+    protection.create_private_directory(data / "codex")
+    shutil.copyfile(Path(__file__).with_name("fake_codex.py"), data / "app-server")
+    monkeypatch.setattr(text_eval.config, "load", lambda: SimpleNamespace(data_dir=data))
+    monkeypatch.setenv("VIKI_CODEX_CLI", sys.executable)
+    case = CASES["reader-finds-a-planted-fault"]
+    sample = await text_eval.Live(text_eval.codex(None))(case, work)
+    assert (sample.error, sample.calls) == ("", [])

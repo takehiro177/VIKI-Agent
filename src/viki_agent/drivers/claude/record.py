@@ -9,6 +9,7 @@ CLAUDE = Provider(
     name="Claude Code",
     home=".claude",
     worker_modes={"ask": "manual", "auto": "auto"},
+    reader_mode="manual",
     modes={
         "plan": "read",
         "default": "ask",
