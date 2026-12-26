@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import golden from "./botUsage.contract.json";
 import { parseSummary, parseTrace } from "./botUsageApi";

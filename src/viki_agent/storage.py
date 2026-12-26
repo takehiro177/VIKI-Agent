@@ -1127,7 +1127,10 @@ def decode_codex_effort(raw: str) -> str | None:
 
 
 def _error(exc: OSError | sqlite3.Error) -> StateError:
-    code = getattr(exc, "sqlite_errorcode", 0) & 0xFF
+    extended = getattr(exc, "sqlite_errorcode", 0)
+    if extended == sqlite3.SQLITE_READONLY_ROLLBACK:
+        return StateError("recovery_required")
+    code = extended & 0xFF
     if code in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED):
         return StateError("busy")
     if code in (sqlite3.SQLITE_CORRUPT, sqlite3.SQLITE_NOTADB):
@@ -1193,14 +1196,14 @@ def _copy_to(read: Callable[[int, int], bytes], target: BinaryIO) -> None:
     os.fsync(target.fileno())
 
 
-# A Bot session's owner and kind, by the rule Bot usage applies (`bot_usage._SESSIONS`): a routine
-# run, then a Bot-thread seat, then the Bot's current chat, else a task thread.
+# A Bot session's owner, kind and runtime. Kind follows `bot_usage._SESSIONS`: routine run,
+# Bot-thread seat, the Bot's current chat, then task thread.
 BOT_SESSION = (
     "SELECT m.bot_id,b.workspace_id,CASE WHEN b.launch_origin='routine' "
     "OR EXISTS (SELECT 1 FROM task_attempts t WHERE t.session_id=m.session_id) THEN 'routine' "
     "WHEN EXISTS (SELECT 1 FROM bot_thread_sessions r WHERE r.session_id=m.session_id) "
     "THEN 'bot_thread' WHEN EXISTS (SELECT 1 FROM bots x WHERE x.chat_session_id=m.session_id "
-    "AND x.bot_id=m.bot_id) THEN 'main' ELSE 'task' END "
+    "AND x.bot_id=m.bot_id) THEN 'main' ELSE 'task' END,b.runtime "
     "FROM session_bot_memory m JOIN session_profile_bindings b ON b.session_id=m.session_id "
     "WHERE m.session_id=?"
 )
@@ -1278,6 +1281,15 @@ if sys.platform != "win32":
                     os.close(held[0])
 
 
+_STORE_SHAPE = (
+    "SELECT (SELECT application_id FROM pragma_application_id), "
+    "(SELECT user_version FROM pragma_user_version), "
+    "(SELECT journal_mode FROM pragma_journal_mode), "
+    "json_group_array(json_array(type, name, tbl_name, sql)) "
+    "FROM sqlite_schema WHERE name NOT GLOB 'sqlite_*'"
+)
+
+
 class SessionStore:
     def __init__(
         self,
@@ -1285,6 +1297,7 @@ class SessionStore:
         initial_sessions: Callable[[], dict[str, SessionRecord]],
     ) -> None:
         self.path = path.absolute()
+        self._shared = threading.local()
         try:
             exists = self._check_paths()
             if not exists:
@@ -1485,22 +1498,20 @@ class SessionStore:
     def _validate(
         self, connection: sqlite3.Connection, versions: tuple[int, ...] = (SCHEMA_VERSION,)
     ) -> None:
-        # One read snapshot: a migration step committing between these reads would otherwise
-        # pair one version's number with another's schema and answer `incompatible`. Inside a
-        # caller's transaction the reads already share one. `END`, SQLite's alias of COMMIT,
-        # closes it, so a `COMMIT` in a statement trace still marks a published write.
-        snapshot = not connection.in_transaction
-        if snapshot:
-            connection.execute("BEGIN")
-        identity = connection.execute("PRAGMA application_id").fetchone()[0]
-        version = connection.execute("PRAGMA user_version").fetchone()[0]
-        schema = connection.execute(
-            "SELECT type, name, tbl_name, sql FROM sqlite_schema "
-            "WHERE name NOT GLOB 'sqlite_*' ORDER BY name"
-        ).fetchall()
-        journal_mode = connection.execute("PRAGMA journal_mode").fetchone()[0]
-        if snapshot:
-            connection.execute("END")
+        # One statement, so one read snapshot: a migration step committing between two reads would
+        # otherwise pair one version's number with another's schema and answer `incompatible`.
+        # One row, because sqlite3 gives up the interpreter lock on every row it fetches: with
+        # another thread busy in Python, a row per schema object made one check take a second.
+        try:
+            shape = connection.execute(_STORE_SHAPE).fetchone()
+        except sqlite3.OperationalError as exc:
+            if getattr(exc, "sqlite_errorcode", 0) != sqlite3.SQLITE_ERROR:
+                raise
+            # JSON holds no BLOB, and no schema this app wrote has one.
+            raise StateError("incompatible") from None
+        identity, version, journal_mode, objects = shape
+        # Names are unique and ASCII, so this is the order `ORDER BY name` gives.
+        schema = sorted((tuple(row) for row in json.loads(objects)), key=lambda row: row[1])
         session_schema = _SCHEMA if version >= 7 else _SESSION_SCHEMA_V6
         # The three tables that carry a format token were rebuilt twice: at step 6, which added
         # the column, and at step 10, which widened its CHECK to format 3.
@@ -1762,6 +1773,16 @@ class SessionStore:
     def _connection(
         self, *, write: bool = False, versions: tuple[int, ...] = (SCHEMA_VERSION,)
     ) -> Iterator[sqlite3.Connection]:
+        shared: sqlite3.Connection | None = getattr(self._shared, "connection", None)
+        if shared is not None and not write and versions == (SCHEMA_VERSION,):
+            row_factory, shared.row_factory = shared.row_factory, None
+            try:
+                yield shared
+            except (OSError, sqlite3.Error) as exc:
+                raise _error(exc) from None
+            finally:
+                shared.row_factory = row_factory
+            return
         try:
             asyncio.get_running_loop()
         except RuntimeError:
@@ -1797,12 +1818,23 @@ class SessionStore:
                 if write:
                     connection.execute("COMMIT")
             except (OSError, sqlite3.Error) as exc:
-                if (
-                    isinstance(exc, sqlite3.Error)
-                    and getattr(exc, "sqlite_errorcode", 0) == sqlite3.SQLITE_READONLY_ROLLBACK
-                ):
-                    raise StateError("recovery_required") from None
                 raise _error(exc) from None
+
+    @contextlib.contextmanager
+    def shared_read(self) -> Iterator[None]:
+        """Give every read this thread makes until exit one validated connection, for a caller
+        that makes dozens: SQLite parses the whole schema again on each open. It holds no
+        transaction, so each statement still reads what is committed, and a write still opens,
+        checks and reserves its own connection."""
+        if getattr(self._shared, "connection", None) is not None:
+            yield
+            return
+        with self._connection() as connection:
+            self._shared.connection = connection
+            try:
+                yield
+            finally:
+                self._shared.connection = None
 
     def _create(self, records: dict[str, SessionRecord]) -> None:
         descriptor, name = tempfile.mkstemp(

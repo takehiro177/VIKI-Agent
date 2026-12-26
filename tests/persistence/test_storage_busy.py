@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import contextlib
 import itertools
+import json
 import sqlite3
 import threading
 import time
@@ -144,7 +145,7 @@ def test_t3_read_waits_out_a_committing_writer(
     fast(monkeypatch, WAIT_S)
     blocker.execute("BEGIN EXCLUSIVE")  # what a commit holds for its fsyncs
     # The first statement on a fresh connection takes the shared lock the writer excludes.
-    reads, before = count_and_release(blocker, "PRAGMA application_id", release_at=3)
+    reads, before = count_and_release(blocker, storage._STORE_SHAPE, release_at=3)
     record(monkeypatch, before)
     assert state.prefs(SID) == Prefs(mode="plan")
     assert reads == [3]
@@ -199,27 +200,48 @@ def test_t6_no_wait_budget_is_one_attempt(
     assert begins == [1]
 
 
-def test_t8_validation_reads_one_snapshot(
-    state: AppState, blocker: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """A schema change committed between the check's reads must not pair one version's number
-    with another's schema: a waiter retrying through a migration would answer `incompatible`."""
-    landed: list[bool] = []
+def test_t8_validation_reads_one_snapshot(tmp_path: Path) -> None:
+    """A schema change committed while the check runs must not pair one version's number with
+    another's schema: a waiter retrying through a migration would answer `incompatible`. The
+    writer tries to commit such a change at every step SQLite takes through the check."""
+    path = tmp_path / "small.sqlite3"
+    writer = sqlite3.connect(path, isolation_level=None, timeout=0)
+    writer.execute("CREATE TABLE first (x)")
+    writer.execute("PRAGMA user_version=1")
+    blocked = 0
+    for step in itertools.count(1):
+        landed: list[bool] = []
+        steps = [0]
 
-    def before(_: sqlite3.Connection, sql: str) -> None:
-        if sql == "PRAGMA user_version" and not landed:
-            blocker.execute("BEGIN IMMEDIATE")
-            blocker.execute("CREATE TABLE landed_mid_check (x)")
-            try:
-                blocker.execute("COMMIT")
-                landed.append(True)
-            except sqlite3.OperationalError:  # the check's snapshot holds its shared lock
-                blocker.execute("ROLLBACK")
-                landed.append(False)
+        def commit(at: int = step, seen: list[int] = steps, out: list[bool] = landed) -> int:
+            seen[0] += 1
+            if seen[0] == at:
+                writer.execute("BEGIN IMMEDIATE")
+                writer.execute("CREATE TABLE second (x)")
+                writer.execute("PRAGMA user_version=2")
+                try:
+                    writer.execute("COMMIT")
+                    out.append(True)
+                except sqlite3.OperationalError:  # the check's snapshot holds its shared lock
+                    writer.execute("ROLLBACK")
+                    out.append(False)
+            return 0
 
-    record(monkeypatch, before)
-    assert state.prefs(SID) == Prefs(mode="plan")
-    assert landed == [False]
+        reader = sqlite3.connect(path, isolation_level=None, timeout=0)
+        reader.set_progress_handler(commit, 1)
+        try:
+            _, version, _, objects = reader.execute(storage._STORE_SHAPE).fetchone()
+        finally:
+            reader.close()
+        assert (version, len(json.loads(objects))) in {(1, 1), (2, 2)}, step
+        if not landed:
+            break  # the check took fewer steps than this
+        blocked += not landed[0]
+        if landed[0]:
+            writer.execute("DROP TABLE second")
+            writer.execute("PRAGMA user_version=1")
+    writer.close()
+    assert blocked > 10
 
 
 def test_t7_an_error_other_than_busy_is_not_retried(

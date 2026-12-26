@@ -47,13 +47,7 @@ from tests.decision_loop.test_vault_watch import service, spy_reads, write
 from viki_agent.decision_loop.agenda import CLOSED_KEEP_DAYS, DecisionAgenda
 from viki_agent.decision_loop.contracts import MISSION_MINUTES, ItemRecord, MissionRecord
 from viki_agent.events import Error, Event, RequestAnswered, SessionClosed, Status
-from viki_agent.state import AppState, Prefs
 from viki_agent.storage import SessionStore
-
-
-@pytest.fixture
-def store(tmp_path: Path) -> SessionStore:
-    return AppState(tmp_path / "state.json", Prefs()).store
 
 
 @pytest.fixture

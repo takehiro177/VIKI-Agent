@@ -4051,6 +4051,107 @@ async def test_a_dismissed_decisions_item_stays_away_until_another_comes_up(rig:
     assert sent and not any(type_words("decision_notes") in state for state in sent)
 
 
+RULE = DecisionNote("decisions/Plans wait.md", "accepted", None, WALL - timedelta(days=9), ())
+AGAINST: Mapping[str, Answer] = {
+    "covered_by": ChoiceAnswer("first", 0.9, {"first": 0.9, "none": 0.1}),
+    "goes_against": NoulAnswer(0.9),
+}
+
+
+def ruled(rig: Rig, *known: DecisionNote, failures: tuple[str, ...] = ()) -> None:
+    """The next cycles read `known` as the vault's decisions."""
+    read = DecisionNotes(known, failures)
+    rig.observation = replace(rig.observation, read_decisions=lambda: read)
+
+
+async def test_an_item_against_a_decision_starts_nothing_by_itself(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The item offers its start instead, also after a read that failed; the user's own start
+    works. Once no decision speaks against it, VIKI starts it as any other."""
+    rig.keys.save(KEY)
+    rig.model.answers = {**PREPARE, **AGAINST}
+    rig.observation = observation(task("Task a"), task("Task b"))
+    ruled(rig, RULE)
+    starts = count_starts(rig, monkeypatch)
+    await rig.engine.recheck()
+    ruled(rig, failures=("decisions_unknown",))
+    await rig.engine.recheck()
+    assert starts == [] and rig.host.calls == []
+    held = rig.agenda.item(SCOPE, key_of("Task a"))
+    assert held is not None and held.body.why.endswith(templates.HOLD_WHY["against"])
+    assert "start_prepare" in [action.type for action in held.body.actions]
+    own = await rig.missions.start(SCOPE, held, "prepare", by_owner=True)
+    assert own.state == "running"
+    rig.host.actors[own.session_id].emit(TurnDone(status="success", usage=Usage()))
+
+    ruled(rig)  # the decision is gone
+    await rig.engine.recheck()
+    await rig.engine.recheck()
+    assert [mission.item_key for mission in rig.missions.running()] == [key_of("Task b")]
+
+
+@pytest.mark.parametrize(
+    ("first_answer", "next_answer"),
+    [(PREPARE, PREPARE), (PREPARE, RUN), (RUN, PREPARE)],
+    ids=["the same work", "a plan, then work", "work, then a plan"],
+)
+async def test_an_ended_mission_is_not_started_again_when_the_decisions_change(
+    rig: Rig, first_answer: Mapping[str, Answer], next_answer: Mapping[str, Answer]
+) -> None:
+    """A decision added, changed, removed or not read asks the item again at most, under the same
+    state hash: neither this launch nor a store that remembers alone starts its work twice, nor
+    work of another kind the model would name by now."""
+    rig.keys.save(KEY)
+    rig.values["decision.grant.prepare"] = "allowed"
+    rig.values["decision.grant.run"] = "allowed"
+    rig.model.answers = {**first_answer, "covered_by": AGAINST["covered_by"]}
+    rig.observation = observation(task("Task a"))
+    ruled(rig)
+    await rig.engine.recheck()
+    (first,) = rig.missions.running()
+    rig.host.actors[first.session_id].emit(TurnDone(status="success", usage=Usage()))
+    await rig.engine.recheck()
+    before = rig.agenda.item(SCOPE, key_of("Task a"))
+    assert before is not None and before.state_hash is not None
+    rig.model.answers = {**next_answer, "covered_by": AGAINST["covered_by"]}
+    rig.model.requests.clear()
+    other = replace(RULE, ref="decisions/Plans need two readers.md")
+    for known, failures in (((RULE,), ()), ((other,), ()), ((), ("decisions_unknown",)), ((), ())):
+        ruled(rig, *known, failures=failures)
+        rig.engine._attempts.clear()  # as after a restart: only the stored mission remembers
+        rig.clock.advance(60)
+        await rig.engine.recheck()
+        item = rig.agenda.item(SCOPE, key_of("Task a"))
+        assert item is not None and item.state_hash == before.state_hash
+        assert rig.missions.running() == []
+    asked = [request for request in rig.model.requests if "covered_by" in request.questions]
+    assert len(asked) == 2  # under each of the two decisions
+    assert [call for call in rig.host.calls if call[0] == "create"] == [
+        ("create", first.session_id)
+    ]
+
+
+async def test_an_items_title_is_held_by_its_own_note_not_by_its_decision(rig: Rig) -> None:
+    """A Never send folder added since holds the title of an item that names a decision out of the
+    other items' requests, though the decision's chip comes first."""
+    rig.keys.save(KEY)
+    rig.model.answers = {**STRONG, "covered_by": AGAINST["covered_by"]}
+    rig.observation = observation(task("SECRET task"))
+    ruled(rig, RULE)
+    await rig.engine.recheck()
+    listed = rig.agenda.item(SCOPE, key_of("SECRET task"))
+    assert listed is not None and listed.body.evidence[0].ref == RULE.ref
+    rig.model.requests.clear()
+    rig.values["decision.never_send"] = '["10-projects/plan/"]'
+    open_task = replace(task("Another"), ref="10-projects/open/tasks.md")
+    rig.observation = replace(observation(open_task), read_decisions=rig.observation.read_decisions)
+    rig.clock.advance(60)
+    await rig.engine.recheck()
+    assert rig.model.requests
+    assert "SECRET" not in "".join(canonical_json(one.state) for one in rig.model.requests)
+
+
 @pytest.mark.parametrize(
     ("switch", "flags", "listed"),
     [

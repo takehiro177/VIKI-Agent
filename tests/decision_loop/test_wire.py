@@ -24,6 +24,7 @@ from viki_agent.decision_loop import (
     contracts,
     picture,
     playbook,
+    templates,
     wire,
 )
 from viki_agent.decision_loop.changes import change_draft
@@ -2319,6 +2320,13 @@ def test_the_example_draft_is_the_one_changes_words() -> None:
     assert wire.example_views()["change_act"]["draft"] == worded
     assert _examples()["change_act"]["draft"] == worded
     assert worded == CHANGE_DRAFT
+
+
+def test_the_example_draft_about_decisions_is_the_one_templates_words() -> None:
+    """Both examples hold it by hand, as the change draft above."""
+    for views in (wire.example_views(), _examples()):
+        items = [i for i in views["launcher"]["items"] if i["candidate"] == "decision_notes"]
+        assert [a["text"] for i in items for a in i["actions"]] == [templates._DECISION_NOTES_DRAFT]
 
 
 def test_change_act_view_embeds_its_item_and_draft() -> None:

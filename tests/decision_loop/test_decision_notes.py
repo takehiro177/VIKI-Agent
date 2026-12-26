@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import os
 import stat
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime
 from pathlib import Path
 from types import SimpleNamespace
@@ -18,7 +18,8 @@ import pytest
 
 from tests.decision_loop.test_detectors import WID, workspaces
 from viki_agent.decision_loop.contracts import DecisionNote, DecisionNotes
-from viki_agent.decision_loop.decision_notes import MAX_NOTES, DecisionNotesReader
+from viki_agent.decision_loop.decision_notes import MAX_NOTES, DecisionNotesReader, offered
+from viki_agent.vaults.note_metadata import extract_display
 from viki_agent.vaults.vault import VaultError, VaultService
 
 WORKSPACE = "5b8f2c1e-3d4a-4e6b-9c7d-0a1b2c3d4e5f"
@@ -27,6 +28,7 @@ EPOCH = CHANGED.timestamp()
 TEA = "decisions/Tea comes first.md"
 PARTIAL = ("decisions_partial",)
 UNKNOWN = ("decisions_unknown",)
+UNSETTLED = ("proposed", "superseded", None)
 
 
 @dataclass
@@ -60,7 +62,13 @@ class Vault:
         self.reads.append(ref)
         if ref in self.broken:
             raise self.broken[ref]
-        return SimpleNamespace(text=sheet(self.notes[ref]))
+        return note_of(sheet(self.notes[ref]))
+
+
+def note_of(text: str) -> object:
+    """`text` as `VaultService.read` answers it, as far as the reader looks."""
+    display = extract_display(text.encode(), complete=True)
+    return SimpleNamespace(text=text, frontmatter={}, display_metadata=display)
 
 
 def row(name: str, modified: float, size: int = 1, **facts: int) -> tuple[Any, ...]:
@@ -95,9 +103,9 @@ def test_only_new_or_changed_notes_are_read(vault: Vault, reader: DecisionNotesR
     assert first == DecisionNotes(
         (
             DecisionNote(
-                "decisions/b.md", "proposed", None, datetime(2026, 10, 20, 9, 1, tzinfo=UTC)
+                "decisions/b.md", "proposed", None, datetime(2026, 10, 20, 9, 1, tzinfo=UTC), ()
             ),
-            DecisionNote(TEA, "accepted", date(2026, 11, 1), CHANGED),
+            DecisionNote(TEA, "accepted", date(2026, 11, 1), CHANGED, ()),
         )
     )
     assert vault.reads == ["decisions/b.md", TEA]  # the newest change first
@@ -118,7 +126,7 @@ def test_a_memo_belongs_to_its_workspace(vault: Vault) -> None:
 
     def read(workspace_id: str, ref: str) -> object:
         asked.append(workspace_id)
-        return SimpleNamespace(text=sheet(vault.notes[ref]))
+        return note_of(sheet(vault.notes[ref]))
 
     vault.put(TEA)
     listed = SimpleNamespace(
@@ -176,8 +184,9 @@ def test_one_pair_of_matching_quotes_is_stripped(
         return f"{quote}{value}{quote}"
 
     vault.put(TEA, type=quoted("decision"), status=quoted("accepted"), revisit=quoted("2026-11-01"))
+    tags = () if quote == '"' else None  # the display parser reads no single-quoted `type`
     assert reader.read(WORKSPACE).notes == (
-        DecisionNote(TEA, "accepted", date(2026, 11, 1), CHANGED),
+        DecisionNote(TEA, "accepted", date(2026, 11, 1), CHANGED, tags),
     )
 
 
@@ -247,7 +256,7 @@ def test_a_failed_read_keeps_what_was_known_and_says_partial(
     vault.put("decisions/new.md")
     vault.broken = {TEA: error, "decisions/new.md": error}
     found = reader.read(WORKSPACE)
-    assert [(note.ref, note.status) for note in found.notes] == [(TEA, "accepted")]
+    assert [(note.ref, note.status, note.tags) for note in found.notes] == [(TEA, "accepted", None)]
     assert found.failures == PARTIAL
 
     vault.broken = {}
@@ -297,7 +306,8 @@ def test_a_folder_that_cannot_be_listed_leaves_what_was_known(
     vault.put(TEA)
     whole = reader.read(WORKSPACE)
     vault.closed = error
-    assert reader.read(WORKSPACE) == DecisionNotes(whole.notes, UNKNOWN)
+    unsure = tuple(replace(note, tags=None) for note in whole.notes)
+    assert reader.read(WORKSPACE) == DecisionNotes(unsure, UNKNOWN)
     vault.closed = None
     assert (reader.read(WORKSPACE), vault.reads) == (whole, [TEA])
 
@@ -346,7 +356,7 @@ def test_a_note_whose_frontmatter_names_no_decision_is_left_out(text: str) -> No
 def read_text(text: str) -> DecisionNotes:
     vault = SimpleNamespace(
         folder_stamp=lambda *_: (row(TEA.removeprefix("decisions/"), EPOCH),),
-        read=lambda workspace_id, ref: SimpleNamespace(text=text),
+        read=lambda workspace_id, ref: note_of(text),
     )
     return DecisionNotesReader(cast(VaultService, vault)).read(WORKSPACE)
 
@@ -356,7 +366,7 @@ def test_a_change_time_out_of_range_leaves_the_note_out(
 ) -> None:
     vault.put(TEA)
     vault.put("decisions/odd.md", 1e290)
-    assert reader.read(WORKSPACE).notes == (DecisionNote(TEA, "proposed", None, CHANGED),)
+    assert reader.read(WORKSPACE).notes == (DecisionNote(TEA, "proposed", None, CHANGED, ()),)
 
 
 def test_the_folder_is_read_whole_however_large_the_vault(
@@ -387,3 +397,64 @@ def test_a_vault_without_the_folder_has_no_decisions(tmp_path: Path) -> None:
     (tmp_path / "vault").mkdir()
     reader = DecisionNotesReader(VaultService(workspaces(tmp_path / "vault")))
     assert reader.read(WID) == DecisionNotes(())
+
+
+# ---- what the Decision model's request needs of a note -----------------------------------------
+
+
+def test_a_note_tells_its_title_tags_and_day(vault: Vault, reader: DecisionNotesReader) -> None:
+    vault.put(TEA, tags="[Drinks, team/kitchen]", decided_on="2026-10-02 # the offsite")
+    vault.put("decisions/odd.md", tags="{a: b}", decided_on="soon")
+    vault.notes[TEA]["alias"] = "x #Private/tea"  # a tag written inline anywhere counts
+    odd, tea = sorted(reader.read(WORKSPACE).notes, key=lambda note: note.ref, reverse=True)
+    assert (tea.title, tea.decided) == ("Tea comes first", date(2026, 10, 2))
+    assert tea.tags == ("drinks", "team/kitchen", "private/tea")
+    assert (odd.tags, odd.decided) == (None, None)  # tags that cannot be read are unknown
+
+
+@pytest.mark.parametrize(
+    ("fields", "projects"),
+    [
+        ({"up": '"[[Garden]]"'}, ("garden",)),
+        ({"up": "[[garden|The garden]]"}, ("garden",)),
+        ({"up": '"[[10-projects/garden/garden#Goal]]"'}, ("garden",)),
+        ({"up": '"[[Rules MOC]]"', "tags": "[project/Trip, project/x]"}, ("rules moc", "trip")),
+        ({"up": "garden", "tags": "[projects, project/]"}, ()),
+        ({}, ()),
+    ],
+)
+def test_a_note_belongs_to_the_projects_it_links_up_to_and_is_tagged_with(
+    vault: Vault, reader: DecisionNotesReader, fields: dict[str, str], projects: tuple[str, ...]
+) -> None:
+    vault.put(TEA)
+    vault.notes[TEA] |= fields
+    (note,) = reader.read(WORKSPACE).notes
+    assert note.projects == projects
+
+
+def test_the_accepted_decisions_of_the_items_project_come_first_then_the_newest() -> None:
+    def note(name: str, project: str | None, day: int, *, changed: bool = False) -> DecisionNote:
+        return DecisionNote(
+            f"decisions/{name}.md",
+            "accepted",
+            None,
+            datetime(2026, 11, day if changed else 30, tzinfo=UTC),
+            projects=("rules moc", project) if project else (),
+            decided=None if changed else date(2026, 11, day),
+        )
+
+    notes = [
+        note("other", "trip", 20),
+        note("own old", "garden", 1),
+        note("tie b", None, 9),
+        note("tie a", None, 9, changed=True),  # no day of its own: the day it changed
+        note("own new", "garden", 5),
+        *(replace(note(f"not {status}", "garden", 25), status=status) for status in UNSETTLED),
+    ]
+
+    def names(project: str | None) -> list[str]:
+        return [found.title for found in offered(notes, project)]
+
+    assert names("Garden") == ["own new", "own old", "other", "tie a", "tie b"]
+    assert names(None) == ["other", "tie a", "tie b", "own new", "own old"]
+    assert names("nowhere") == names(None)

@@ -4,6 +4,8 @@ import { useState } from "react";
 export interface ForkState {
   editors: ReadonlyMap<string, string>;
   armed: string | null;
+  /** Sources whose fork was cancelled: opening one must not arm it again. */
+  cancelled?: ReadonlySet<string>;
 }
 
 export function useForkDrafts() {
@@ -15,7 +17,16 @@ export function armFork(state: ForkState, source: string, mint: () => string) {
   const editorId = existing ?? mint();
   const editors =
     existing === undefined ? new Map(state.editors).set(source, editorId) : state.editors;
-  return { state: { editors, armed: source }, editorId, minted: existing === undefined };
+  const next: ForkState = { ...state, editors, armed: source };
+  if (state.cancelled?.has(source)) {
+    next.cancelled = new Set([...state.cancelled].filter((id) => id !== source));
+  }
+  return { state: next, editorId, minted: existing === undefined };
+}
+
+/** Unlike `disarm`, which only hides the fork box until its source is opened again. */
+export function cancel(state: ForkState, source: string): ForkState {
+  return { ...state, armed: null, cancelled: new Set(state.cancelled).add(source) };
 }
 
 export function disarm(state: ForkState): ForkState {
@@ -26,7 +37,7 @@ export function sent(state: ForkState, source: string): ForkState {
   const editors = new Map(state.editors);
   editors.delete(source);
   // A delayed target can arrive while the user is typing in a different fork.
-  return { editors, armed: state.armed === source ? null : state.armed };
+  return { ...state, editors, armed: state.armed === source ? null : state.armed };
 }
 
 export function showSource(
@@ -35,7 +46,7 @@ export function showSource(
   hasContent: (editorId: string) => boolean,
 ): ForkState {
   const editor = state.editors.get(source);
-  if (editor === undefined) return disarm(state);
+  if (editor === undefined || state.cancelled?.has(source)) return disarm(state);
   if (hasContent(editor)) return { ...state, armed: source };
   return sent(disarm(state), source);
 }
@@ -46,5 +57,5 @@ export function prune(state: ForkState, hasContent: (editorId: string) => boolea
     if (!hasContent(id)) editors.delete(source);
   }
   const armed = state.armed !== null && editors.has(state.armed) ? state.armed : null;
-  return { editors, armed };
+  return { ...state, editors, armed };
 }

@@ -15,7 +15,8 @@ initialize request, so they hold in every permission mode a Bot runs in:
   Claude Code puts it, may be written by Write, Edit or MultiEdit; the id is the one the hook
   input carries, never the path's, and a plan file without the id suffix is refused; a worker
   chat has no such exception), and, in a tainted one, also the vault's learned memory
-  (`system/memory/`), anything under a `.claude` folder and an instruction file (`CLAUDE.md`,
+  (`system/memory/`), anything under a `.claude`, `.agents` or `.codex` folder (from which Claude
+  Code and Codex load settings, rules and skills) and an instruction file (`CLAUDE.md`,
   `CLAUDE.local.md`, `AGENTS.md`, `AGENTS.override.md`, `GEMINI.md`) at any depth.
 - A session with a card run the app started (`card_runs.GUARDED_KINDS`: a task, check, fix or
   routine row, bound at any time) is refused those same tainted places without being marked
@@ -31,9 +32,10 @@ initialize request, so they hold in every permission mode a Bot runs in:
 - The push guard (`GUARD_MATCHER`, every tool) reads the string `command` of any tool that has one
   (Bash, PowerShell, Monitor, an MCP shell) and refuses a command that pushes or changes anything
   on GitHub (`push_guard.push_reason`) or names Bot memory, the owner's memory records, learned
-  memory, a `.claude` folder, an instruction file, the app's data folder outside
-  `session-tmp` or one of Claude Code's homes (`shell_paths.vault_reason`, a relative name read
-  against the hook's `cwd`). A
+  memory, a `.claude` folder, an instruction file, the app's data folder outside `session-tmp`,
+  one of Claude Code's homes or, in a tainted session (or one whose taint can't be read), an
+  `.agents` or `.codex` folder (`shell_paths.vault_reason`, a relative name read against the
+  hook's `cwd`). A card run alone does not close those two to the shell. A
   call with no `command` is not its concern. It checks in a thread, off the event loop. Like the
   others it answers only nothing or a refusal, and a check that fails, or runs past
   `GUARD_DEADLINE_S`, refuses.
@@ -46,11 +48,11 @@ A worker chat (a chat VIKI started in a worktree it made, E3) runs three of thes
   (`MSG_WORKER_WRITE` elsewhere), and never on a `.git` file or folder below the worktree
   (`MSG_WORKER_GIT`), since Git config and hooks run with the environment of whoever runs Git
   there next, VIKI's key included. Taint plays no part: the tree's own instruction files and
-  `.claude` folder are ordinary work there, and a worker has no taint hook;
+  agent folders are ordinary work there, and a worker has no taint hook;
 - the MCP gate with every server off and no own server, so it refuses every MCP call
   (`MSG_WORKER_MCP`);
 - the push guard, as for a Bot: the vault's places, the data folder and Claude Code's homes,
-  read from the command's text, while the worktree's own `.claude` folder and instruction files
+  read from the command's text, while the worktree's own agent folders and instruction files
   stay ordinary work.
 
 A path is compared after resolving links and with letter case folded. On Windows, that
@@ -78,11 +80,12 @@ file tools; a shell command that writes a file is read by the guard, from its te
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import logging
 import os
 import re
-from collections.abc import Awaitable, Callable, Iterable, Mapping
+from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path, PureWindowsPath
 from typing import Any, cast
@@ -93,9 +96,11 @@ from claude_agent_sdk import HookContext, HookInput, HookJSONOutput, HookMatcher
 from claude_agent_sdk.types import HookEvent
 
 from viki_agent.app.settings import McpOff
+from viki_agent.drivers.codex.record import CODEX
+from viki_agent.drivers.roster import PROVIDER_HOMES
 from viki_agent.messaging.bot_taint import MCP_RESOURCE_TOOLS, taint_source
 from viki_agent.messaging.push_guard import MSG_GUARD_FAILED, command_of, push_reason
-from viki_agent.messaging.shell_paths import SESSION_TMP, vault_reason
+from viki_agent.messaging.shell_paths import SESSION_TMP, folder_reason, vault_reason
 
 log = logging.getLogger(__name__)
 
@@ -118,6 +123,10 @@ GUARD_DEADLINE_S = 20.0
 INSTRUCTION_NAMES = frozenset(
     {"claude.md", "claude.local.md", "agents.md", "agents.override.md", "gemini.md"}
 )
+# The folders Codex loads settings, rules and skills from, and every provider's beside them. Codex
+# reads its skills through the shell, so the shell rule keeps its folders only in a tainted session.
+CODEX_FOLDERS = frozenset({".agents", CODEX.home})
+AGENT_FOLDERS = CODEX_FOLDERS | PROVIDER_HOMES
 
 MSG_BOT_MEMORY = (
     "VIKI Agent keeps Bot memory itself, so Bots don't write memory files. Say in your reply "
@@ -175,7 +184,7 @@ class FenceRoots:
     """Where a Bot session runs and the folders the fence keeps: its working folder (the vault),
     the vault, and the app's own Bot memory area (`<data>/bot-memory`), whose parent is the app's
     data folder. `claude_homes` are Claude Code's own homes (`claude_code_homes`), kept apart
-    from the vault's places, so a worktree's own `.claude` folder and instruction files stay
+    from the vault's places, so a worktree's own agent folders and instruction files stay
     writable."""
 
     cwd: Path
@@ -386,7 +395,7 @@ def _reason_for(
     parts = Path(resolved).parts
     if (
         _within(resolved, roots.vault / "system" / "memory")
-        or ".claude" in parts
+        or not AGENT_FOLDERS.isdisjoint(parts)
         or (parts and parts[-1] in INSTRUCTION_NAMES)
     ):
         return MSG_TAINTED if tainted else MSG_CARD_RUN
@@ -501,7 +510,9 @@ class WriteFence:
     three block, so the hooks call them in a thread. `own` holds the session's own app server
     names. `card_run` reads whether the session works a card run the app started; it blocks
     too, is read at each write and kept once true, and never marks. A worker chat's fence comes
-    from `for_worker` instead, and gives `worker_hooks()` only; a Bot's gives `hooks()` only."""
+    from `for_worker` instead, and gives `worker_hooks()` only; a Bot's gives `hooks()` only.
+    A Codex Bot's driver calls the same checks on Codex's approval requests (`check_command`,
+    `check_write`, `note`)."""
 
     def __init__(
         self,
@@ -566,26 +577,32 @@ class WriteFence:
     def is_tainted(self) -> bool:
         return bool(self._seen) or self._tainted()
 
-    def _card_run_now(self) -> bool:
-        if not self._card_run_seen:
-            self._card_run_seen = bool(self._card_run())
-        return self._card_run_seen
-
     async def _read_mcp_off(self) -> McpOff:
         for _ in range(MCP_READS - 1):
             with contextlib.suppress(Exception):
                 return await run_sync(self._mcp_off)
         return await run_sync(self._mcp_off)
 
-    async def _record(self, source: str | None) -> None:
-        if source is None or source in self._seen:
-            return
+    def _hold(self, source: str) -> bool:
+        if source in self._seen:
+            return False
         # Held here first, so a write later in this process is fenced even if storing fails.
         self._seen.add(source)
+        return True
+
+    async def _store(self, source: str) -> None:
         try:
             await run_sync(self._mark, source)
         except Exception as error:
             log.warning("Bot taint was not stored: %s", type(error).__name__)
+
+    async def _record(self, source: str | None) -> None:
+        if source is not None and self._hold(source):
+            await self._store(source)
+
+    def note(self, source: str) -> None:
+        if self._hold(source):
+            asyncio.create_task(self._store(source))
 
     async def observe(
         self, input_data: HookInput, tool_use_id: str | None, context: HookContext
@@ -602,21 +619,50 @@ class WriteFence:
             return {}
         session_id = data.get("session_id")
         try:
-            tainted = await run_sync(self.is_tainted)
-            card_run = await run_sync(self._card_run_now)
-            reason = fence_reason(
-                data.get("tool_name"),
-                cast(Mapping[str, Any], tool_input),
-                self.roots,
-                tainted=tainted,
-                worker=self._worker,
-                session_id=session_id if isinstance(session_id, str) else None,
-                card_run=card_run,
-            )
+            target = _target(cast(Mapping[str, Any], tool_input))
         except Exception as error:
             log.warning("Bot write fence failed: %s", type(error).__name__)
             return _deny(MSG_FAILED)
+        reason = await self.check_write(
+            [target] if target is not None else [],
+            session_id if isinstance(session_id, str) else None,
+            tool=data.get("tool_name"),
+        )
         return {} if reason is None else _deny(reason)
+
+    async def check_write(
+        self, paths: Sequence[str], session_id: str | None, *, tool: object = "Write"
+    ) -> str | None:
+        def check(tainted: bool, card_run: bool) -> str | None:
+            for path in paths:
+                reason = fence_reason(
+                    tool,
+                    {"file_path": path},
+                    self.roots,
+                    tainted=tainted,
+                    worker=self._worker,
+                    session_id=session_id,
+                    card_run=card_run,
+                )
+                if reason is not None:
+                    return reason
+            return None
+
+        try:
+            tainted = bool(self._seen) or await run_sync(self._tainted, abandon_on_cancel=True)
+            if not self._card_run_seen and await run_sync(self._card_run, abandon_on_cancel=True):
+                self._card_run_seen = True
+            # Only the loop holds new marks. If one arrived while paths resolved, check again
+            # with it. Both flags can only change from false to true.
+            while True:
+                tainted = tainted or bool(self._seen)
+                card_run = self._card_run_seen
+                reason = await run_sync(check, tainted, card_run, abandon_on_cancel=True)
+                if (tainted or not self._seen) and card_run == self._card_run_seen:
+                    return reason
+        except Exception as error:
+            log.warning("Bot write fence failed: %s", type(error).__name__)
+            return MSG_FAILED
 
     async def gate(
         self, input_data: HookInput, tool_use_id: str | None, context: HookContext
@@ -650,20 +696,42 @@ class WriteFence:
         command = command_of(data.get("tool_input"))
         if command is None:
             return {}
-        cwd = data.get("cwd")
+        reason = await self.check_command(command, data.get("cwd"))
+        return {} if reason is None else _deny(reason)
 
-        def check() -> str | None:
-            return push_reason(command) or vault_reason(command, self.roots, cwd)
+    async def check_command(
+        self, command: str, cwd: str | None, *, judge_cwd: bool = False
+    ) -> str | None:
+        """`judge_cwd` also refuses a working folder that is or lies in a kept place. Codex names
+        one per command; for Claude Code's hooks that stays outside what the guard sees."""
+
+        def marked() -> bool:
+            try:
+                return self.is_tainted()
+            except Exception as error:
+                log.warning("Bot taint was not read: %s", type(error).__name__)
+                return True
+
+        def check(tainted: bool) -> str | None:
+            if judge_cwd:
+                reason = folder_reason(cwd or "", self.roots, tainted=tainted)
+                if reason is not None:
+                    return reason
+            return push_reason(command) or vault_reason(command, self.roots, cwd, tainted=tainted)
 
         try:
             # Off the event loop, under a deadline: a check still running is left to finish in
             # its thread, and the call is refused.
             with fail_after(GUARD_DEADLINE_S):
-                reason = await run_sync(check, abandon_on_cancel=True)
+                tainted = await run_sync(marked, abandon_on_cancel=True)
+                reason = await run_sync(check, tainted, abandon_on_cancel=True)
+                if reason is None and not tainted and self._seen:
+                    # A mark arrived while the check ran.
+                    reason = await run_sync(check, True, abandon_on_cancel=True)
+                return reason
         except Exception as error:
             log.warning("Bot push guard failed: %s", type(error).__name__)
-            return _deny(MSG_GUARD_FAILED)
-        return {} if reason is None else _deny(reason)
+            return MSG_GUARD_FAILED
 
 
 FenceResolver = Callable[[str], Awaitable[WriteFence | None]]

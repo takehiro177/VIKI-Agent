@@ -1,4 +1,5 @@
 import { boundedJson } from "../boundedResponse";
+import { parseTextPage, type TextPage } from "../textPage";
 
 // The wire format is the server's Code routes (`/api/v2/code/{id}/...`).
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -97,6 +98,12 @@ export interface CodeSaveResult {
 export interface CodeApi {
   tree(workspaceId: string, path: string, signal?: AbortSignal): Promise<CodeTree>;
   file(workspaceId: string, path: string, signal?: AbortSignal): Promise<CodeFile>;
+  filePage?(
+    workspaceId: string,
+    path: string,
+    before?: number,
+    signal?: AbortSignal,
+  ): Promise<TextPage>;
   search(workspaceId: string, q: string, signal?: AbortSignal): Promise<CodeSearch>;
   changes(workspaceId: string, signal?: AbortSignal): Promise<CodeChanges>;
   diff(workspaceId: string, path: string, signal?: AbortSignal): Promise<CodeDiff>;
@@ -122,7 +129,9 @@ const oneOf = <T extends string>(set: readonly T[], value: unknown): value is T 
   set.includes(value as T);
 const unavailable = () => new CodeApiError("unavailable");
 
-export function createCodeApi(token: string, fetchImpl: typeof fetch = fetch): CodeApi {
+export type CodeApiClient = CodeApi & Required<Pick<CodeApi, "filePage">>;
+
+export function createCodeApi(token: string, fetchImpl: typeof fetch = fetch): CodeApiClient {
   // A refusal carries {error: {code, message[, operation_id]}}; the code alone is acted on.
   function refusalOf(body: Record<string, unknown> | null): CodeApiError {
     const error = record(body?.error);
@@ -231,6 +240,16 @@ export function createCodeApi(token: string, fetchImpl: typeof fetch = fetch): C
       )
         throw unavailable();
       return body as unknown as CodeFile;
+    },
+    async filePage(id, path, before, signal) {
+      const query: Record<string, string> = { path };
+      if (before !== undefined) query.before = String(before);
+      const body = await get(id, "file-page", query, FILE_MAX, signal);
+      try {
+        return parseTextPage(body);
+      } catch {
+        throw unavailable();
+      }
     },
     async search(id, q, signal) {
       const body = await get(id, "search", { q }, SEARCH_MAX, signal);

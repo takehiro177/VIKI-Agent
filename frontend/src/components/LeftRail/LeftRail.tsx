@@ -38,9 +38,6 @@ export interface LeftRailProps {
   /** Destinations that keep their slot but cannot be used yet. */
   waiting?: readonly RailDestination[];
   currentView?: string;
-  routinesAttention?: number;
-  /** Kanban cards waiting for the owner; drawn like `routinesAttention`. */
-  kanbanNeeds?: number;
   workspace?: { label: string; detail?: string };
   onWorkspace?: (modalOrigin?: HTMLElement) => void;
   /** The New menu, drawn on New session's row right after it. */
@@ -65,8 +62,6 @@ export function LeftRail({
   destinations = ["chat", "capabilities"],
   waiting = [],
   currentView,
-  routinesAttention = 0,
-  kanbanNeeds = 0,
   workspace,
   onWorkspace,
   newMenu,
@@ -139,44 +134,28 @@ export function LeftRail({
       </button>
       {onNavigate ? (
         // One row of icons under Search. An icon draws no label, so its name is both the
-        // accessible name and the tooltip, and a count rides on its corner.
+        // accessible name and the tooltip. What waits for the user is a Live now row, not a
+        // count here.
         <nav className="rail-icons" aria-label="Destinations">
-          {destinations.map((destination) => {
-            const attention =
-              destination === "routines"
-                ? routinesAttention
-                : destination === "kanban"
-                  ? kanbanNeeds
-                  : 0;
-            const name =
-              attention <= 0
-                ? DESTINATIONS[destination].label
-                : `${DESTINATIONS[destination].label}, ${attention} need you`;
-            return (
-              <button
-                type="button"
-                key={destination}
-                className="rail-nav-button rail-icon"
-                disabled={waiting.includes(destination)}
-                aria-label={name}
-                title={name}
-                aria-current={currentView === destination ? "page" : undefined}
-                onClick={(event) =>
-                  onNavigate(
-                    destination,
-                    event.currentTarget.closest<HTMLElement>('[aria-modal="true"]') ?? undefined,
-                  )
-                }
-              >
-                <Icon name={DESTINATIONS[destination].icon} />
-                {attention > 0 ? (
-                  <span className="rail-count" aria-hidden="true">
-                    {attention}
-                  </span>
-                ) : null}
-              </button>
-            );
-          })}
+          {destinations.map((destination) => (
+            <button
+              type="button"
+              key={destination}
+              className="rail-nav-button rail-icon"
+              disabled={waiting.includes(destination)}
+              aria-label={DESTINATIONS[destination].label}
+              title={DESTINATIONS[destination].label}
+              aria-current={currentView === destination ? "page" : undefined}
+              onClick={(event) =>
+                onNavigate(
+                  destination,
+                  event.currentTarget.closest<HTMLElement>('[aria-modal="true"]') ?? undefined,
+                )
+              }
+            >
+              <Icon name={DESTINATIONS[destination].icon} />
+            </button>
+          ))}
         </nav>
       ) : null}
       {live ? (

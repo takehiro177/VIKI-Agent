@@ -358,3 +358,45 @@ test("a Codex Bot keeps Codex permission choices while ordinary chats omit the B
   expect(screen.queryByText("Codex")).toBeNull();
   expect(screen.getByRole("button", { name: "Mode: Full access. Change mode" })).toBeTruthy();
 });
+
+test("a Codex Bot keeps the owner's reviewer and describes all three permission choices", () => {
+  const onMode = vi.fn();
+  render(<HeaderTrail codex codexBot mode="auto_review" onMode={onMode} />);
+  fireEvent.click(screen.getByRole("button", { name: "Mode: Approve for me. Change mode" }));
+  const items = screen.getAllByRole("menuitem");
+  expect(items).toHaveLength(3);
+  const picked = items.find((item) => item.textContent?.includes("Approve for me"));
+  expect(picked?.classList.contains("on")).toBe(true);
+  expect(picked?.textContent).toContain("Codex reviews requests and may ask you to decide.");
+  expect(picked?.textContent).toContain(
+    "VIKI Agent's Bot checks don't decide requests in this mode.",
+  );
+  expect(screen.getByText("Ask for approval").closest(".mi")?.textContent).toContain(
+    "VIKI Agent checks each command and file change before asking you.",
+  );
+  expect(screen.getByText("Full access").closest(".mi")?.textContent).toContain(
+    "Works without asking you. VIKI Agent checks commands and file changes",
+  );
+  fireEvent.click(screen.getByText("Full access"));
+  expect(onMode).toHaveBeenCalledWith("full_access");
+});
+
+test("an ordinary Codex chat keeps its own descriptions and can select its reviewer", () => {
+  const onMode = vi.fn();
+  render(<HeaderTrail codex mode="ask" onMode={onMode} />);
+  fireEvent.click(screen.getByRole("button", { name: "Mode: Ask for approval. Change mode" }));
+  expect(screen.getByText("Approve for me").closest(".mi")?.textContent).toContain(
+    "Let Codex review requests for extra access",
+  );
+  expect(screen.getByText(/Work in the selected folders and ask you/)).toBeTruthy();
+  expect(screen.getByText(/Use files, commands and the network/)).toBeTruthy();
+  fireEvent.click(screen.getByText("Approve for me"));
+  expect(onMode).toHaveBeenCalledWith("auto_review");
+});
+
+test("a Codex worker keeps a read-only permission chip", () => {
+  render(<HeaderTrail codex codexWorker mode="auto_review" onMode={vi.fn()} />);
+  const chip = screen.getByTitle("Set by worker permissions");
+  expect(chip.hasAttribute("disabled")).toBe(true);
+  expect(chip.textContent).toContain("Approve for me");
+});

@@ -56,6 +56,13 @@ function dotsLabel(overflow: string): string {
   return `<div style="width:100px;overflow:hidden"><div style="overflow:${overflow};white-space:nowrap;text-overflow:ellipsis"><span class="txt">A long label cut mid-letter without dots</span></div></div>`;
 }
 
+// A 100 px strip of tabs that cuts its second tab, with what `list` adds after the strip.
+function tabStrip(list: string): string {
+  const tab = (button: string) =>
+    `<div class="session-tab" style="flex:none;width:90px">${button}</div>`;
+  return `<div class="session-strip"><div style="display:flex;width:100px;overflow-x:auto">${tab("<button>Near</button>")}${tab('<button id="far">Far</button>')}</div>${list}</div>`;
+}
+
 const FIXTURES: Record<CheckId, Fixtures> = {
   "page-overflow": {
     failing: [
@@ -131,10 +138,12 @@ const FIXTURES: Record<CheckId, Fixtures> = {
         html: '<div data-region="rail" style="width:100px;height:60px;overflow:auto"><button id="wide" style="width:160px">Wide</button></div>',
         element: "[data-region=rail] button#wide",
       },
+      { html: tabStrip(""), element: "button#far" },
     ],
     // The deep button is far below the window but inside a scroller on y.
     fixed: [
       '<button id="ok" style="margin:10px">Inside</button><div style="width:100px;height:60px;overflow-y:auto"><div style="height:400px"></div><button id="deep">Deep</button></div>',
+      tabStrip('<button class="tab-list-button">All 2</button>'),
     ],
   },
   "second-scrollbar": {

@@ -249,17 +249,20 @@ export async function send(page: Page, text: string): Promise<void> {
  */
 
 /**
- * Keeps the server's next JSON answer to `method` on `path` (or anywhere under it when it ends in
- * "/") and passes it to the page unchanged. Call it before the action; the returned function waits for the answer.
+ * Keeps the server's next JSON answer to `method` on `path` (a pattern, or a path that covers
+ * everything under it when it ends in "/") and passes it to the page unchanged. Call it before
+ * the action; the returned function waits for the answer.
  * The app reads most answers as size-limited streams, and Chrome does not always keep a streamed
  * body, so `response.json()` on a `waitForResponse` result can fail with "No data found".
  */
-export async function catchAnswer(page: Page, method: string, path: string) {
+export async function catchAnswer(page: Page, method: string, path: string | RegExp) {
   // biome-ignore lint/suspicious/noExplicitAny: a test reads the server's document as it is
   const answer = Promise.withResolvers<{ status: number; body: any }>();
   answer.promise.catch(() => undefined);
-  const matches = (url: URL) =>
-    url.pathname === path || (path.endsWith("/") && url.pathname.startsWith(path));
+  const matches = ({ pathname }: URL) =>
+    typeof path === "string"
+      ? pathname === path || (path.endsWith("/") && pathname.startsWith(path))
+      : path.test(pathname);
   let taken = false;
   const keep = async (route: Route) => {
     if (taken || route.request().method() !== method) return route.fallback();

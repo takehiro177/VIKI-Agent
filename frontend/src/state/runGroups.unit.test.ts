@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * runGroups.ts: grouping, attribution and wording for the right rail's run groups. One test per
  * rule in the module's own header comment.
@@ -620,7 +621,7 @@ test("runLine on a row with one pending request names its tool and summary, with
   const withRequest = row(block, {
     requests: [permissionCard("req-1", "researcher", { tool: "Write", summary: "a.md" }).data],
   });
-  expect(runLine(withRequest)).toBe("Waiting for approval · Write a.md");
+  expect(runLine(withRequest)).toBe("Wants to write a.md");
 });
 
 test("runLine on a row with several pending requests adds how many more are waiting", () => {
@@ -630,7 +631,7 @@ test("runLine on a row with several pending requests adds how many more are wait
     permissionCard("req-2", "researcher", { tool: "Edit", summary: "b.md" }).data,
     permissionCard("req-3", "researcher", { tool: "Bash", summary: "ls" }).data,
   ];
-  expect(runLine(row(block, { requests }))).toBe("Waiting for approval · Write a.md (+2 more)");
+  expect(runLine(row(block, { requests }))).toBe("Wants to write a.md (+2 more)");
 });
 
 test("runLine on a running row with no requests shows its newest nested tool row, trailing an ellipsis while it is not done", () => {

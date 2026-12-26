@@ -22,7 +22,7 @@ A plan card asks **Proceed with this plan?** Choose **Approve** to exit plan mod
 
 ## Everything waiting in one place
 
-**Needs you** stays above the right sidebar's tabs and shows how many items are waiting. Select **Open Approvals** to open the **Approvals** dialog and review every request and proposed change in one place.
+**Needs you** stays above the right sidebar's tabs and shows how many items are waiting, the same number as at the top of the left sidebar. Select **Open Approvals** to open the **Approvals** dialog and review every request and proposed change in one place.
 
 A tool permission from a chat that's off screen can be answered in the list with **Allow once** or **Deny**. The row shows the whole command beside the buttons, on the lines it was written on. A long command scrolls, and a line under it says when part of it is out of view. For half a second after the buttons appear or move, a mouse click on **Allow once** or **Deny** is ignored and the buttons look dimmed; the keyboard still works. An agent run opened from the VIKI panel lists its waiting tool requests the same way, with the same buttons. Open the conversation to review a Codex command or file change, a plan or a question.
 
@@ -40,10 +40,12 @@ Decision can also raise a vault-change proposal on its own, before any reply off
 
 A new Claude Code chat starts in the mode set by **Claude Code permissions** in **Settings** › **Chat**, or by a profile's own **Permission mode** setting. To switch an open chat, use the mode chip in its header; a profile's chat keeps its profile's mode. **Manual** asks before edits and commands that Claude Code's settings do not allow. Reading files in the chat's folders does not need a card. **Accept edits** lets Claude edit files and run `rm`, `mv`, `cp` and `sed` in those folders without asking. **Auto** lets Claude Code's own classifier review actions first; a request it still makes arrives as a card. **Plan** has VIKI plan first, for you to approve before it acts. See [Claude Code's permission guide](https://code.claude.com/docs/en/permissions) for the rest.
 
-Set **Codex permissions** for ordinary chats in **Settings** › **Chat**. Change the current chat's choice in its header between turns. Each new Codex Bot chat starts with **Full access**, independently of the default for ordinary chats.
+Set **Codex permissions** for ordinary chats in **Settings** › **Chat**. Change the current chat's choice in its header between turns. In an ordinary chat, choose how much access to give Codex.
 
 - **Full access** is the default. Codex can change files and run commands anywhere your account allows, including on the network, without asking first.
 - **Ask for approval** lets Codex edit files in the working folder and shared projects. Commands start without network access. You review requests for extra access.
 - **Approve for me** uses the same sandbox. Codex reviews eligible requests for extra access and decides whether to allow them.
+
+Every new Codex Bot chat starts with **Full access**. VIKI Agent checks each command and file change Codex requests and answers without asking you. **Ask for approval** shows you a card for each request that passes. In **Approve for me**, those Bot checks are off. Codex reviews eligible requests and can still ask you to decide.
 
 These choices apply even in protected and read-only vaults and chats without a folder. Codex changes files directly. VIKI's own Save controls still follow vault policy. Chats saved under the previous Codex modes reopen with **Ask for approval**.

@@ -15,7 +15,8 @@ export type SceneId =
   | "bot-home-drawer"
   | "bot-settings-mcp"
   | "kanban"
-  | "projects-worktree";
+  | "projects-worktree"
+  | "busy-window";
 
 export interface SceneMeta {
   id: SceneId;
@@ -166,6 +167,18 @@ export const SCENES: Record<SceneId, SceneMeta> = {
       "nav.projects-tree li.projects-row",
       // A changed-file row on the page's Changes tab, from the fake review client.
       "section.worktree-page .review-entries .review-entry",
+    ],
+  },
+  // 18 chats in tabs (`live-list.test.ts` opens it at more sizes).
+  "busy-window": {
+    id: "busy-window",
+    viewport: { width: 1440, height: 860 },
+    theme: "dark",
+    scale: 1,
+    expects: [
+      '[data-region="left-rail"] .live-now-group[data-group="needs"] [data-kind="card"]',
+      ".session-strip .tab-list-button",
+      '[data-region="right-rail"] .needs-you',
     ],
   },
 };

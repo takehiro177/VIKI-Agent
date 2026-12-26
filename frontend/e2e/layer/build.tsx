@@ -6,6 +6,7 @@
  */
 import type { AppProps } from "../../src/App";
 import { fakeRest, fakeViki, sessionRow } from "../../src/accept/m3b/fakes";
+import type { KeySpec } from "../../src/clients/app/shellApi";
 import type { EventMap } from "../../src/protocol";
 import { serializeLayout } from "../../src/state/paneFormat";
 import { moveTab, openTab, singlePane } from "../../src/state/panes";
@@ -21,6 +22,7 @@ import {
   SESSION,
   vaultShell,
 } from "./fakes/bots";
+import { BUSY_CHATS, busyRuns, busySessions, playBusyChat } from "./fakes/busy";
 import { codeProps, withCodeProject } from "./fakes/code";
 import { contextApi, feeder, frame, limitsApi, makeLive, until } from "./fakes/kit";
 import type { SceneId, SceneMeta } from "./scenes";
@@ -273,6 +275,70 @@ const projectsPage: Builder = (meta) => {
   };
 };
 
+const RAIL_WIDTH: KeySpec = {
+  scope: "app",
+  applies: "now",
+  kind: "number",
+  allowed: null,
+  default: null,
+  personal: false,
+};
+
+/** 18 chats in tabs, seven things that need the user, and the chat in front working. On a wide
+ * window the user has dragged both sidebars wider. */
+const busyWindow: Builder = (meta) => {
+  const front = BUSY_CHATS.find((chat) => chat.title === "Retry only the failed rows");
+  if (!front) throw new Error("busy-window: no chat in front");
+  const layout = [...BUSY_CHATS, front].reduce(
+    (tree, chat) => openTab(tree, chat.id),
+    singlePane(),
+  );
+  window.sessionStorage.setItem(PANES_STORAGE_KEY, serializeLayout(layout));
+  window.sessionStorage.setItem("viki.selected", front.id);
+  const wide = window.innerWidth > 2000;
+  const { props, socket } = botApp({
+    bots: chiefBots(),
+    vaultApi: cardVault(chiefCards()),
+    shell: vaultShell(
+      {
+        "appearance.theme": meta.theme,
+        "accessibility.font_scale": meta.scale,
+        ...(wide ? { "layout.left_rail_width": 426, "layout.right_rail_width": 435 } : {}),
+      },
+      { "layout.left_rail_width": RAIL_WIDTH, "layout.right_rail_width": RAIL_WIDTH },
+    ),
+    rest: fakeRest({ sessions: busySessions() }),
+    document: chiefDocument(),
+  });
+  return {
+    props: {
+      ...props,
+      runsApi: busyRuns,
+      organization: {
+        list: async () => [],
+        patch: async () => {
+          throw new Error("not used by the scene");
+        },
+        remove: async () => true,
+      },
+    },
+    async after() {
+      socket.open();
+      for (const chat of BUSY_CHATS) props.viki.actions.openSession(chat.id);
+      await until("every tab opened its chat", () =>
+        BUSY_CHATS.every((chat) =>
+          socket.sent.some((m) => m.type === "session.open" && m.session_id === chat.id),
+        ),
+      );
+      makeLive(
+        socket,
+        BUSY_CHATS.map((chat) => chat.id),
+      );
+      for (const chat of BUSY_CHATS) playBusyChat(socket, chat);
+    },
+  };
+};
+
 /** One entry per scene; a scene without one fails typecheck. */
 export const BUILDERS: Record<SceneId, Builder> = {
   "composer-narrow-scale": composerNarrowScale,
@@ -287,4 +353,5 @@ export const BUILDERS: Record<SceneId, Builder> = {
   "bot-settings-mcp": botPage,
   kanban: botPage,
   "projects-worktree": projectsPage,
+  "busy-window": busyWindow,
 };

@@ -19,7 +19,11 @@ The agent and Codex choices apply to this Bot in this vault. Claude Code model a
 
 Existing chats keep their agent and model settings. Each fresh chat in a shared thread uses that Bot's current choice. Routines and automatic card runs use Claude Code. A Bot chat keeps its agent when it receives a card.
 
-A new Codex Bot chat starts with **Full access** even if you changed the default for ordinary chats. The Bot can run commands, change files and use the network with your account's permissions without asking. Change permissions in the chat header before sending or between turns. Reopening a chat keeps its last choice.
+A new Codex Bot chat starts with **Full access** even if you changed the default for ordinary chats. The Bot can use the network and change files with your account's permissions. VIKI Agent checks each command and file change Codex requests and answers without asking you.
+
+Choose **Ask for approval** to see a card for each request that passes those checks. **Approve for me** turns off VIKI Agent's Bot checks on commands and file changes. Codex reviews eligible requests and can still ask you to decide.
+
+Change permissions in the chat header before sending or between turns. Reopening a chat keeps its last choice.
 
 If a saved Codex model or level becomes unavailable, update the Bot and start a new chat. VIKI includes your saved instructions and team roster, skips memory recall and leaves out Claude Code settings and model connections. If the thread reports MCP servers, VIKI stops before sending. For MCP tools, select Claude Code and start a new chat.
 
@@ -52,7 +56,7 @@ Each Bot's **Learning** card has **Reflect now** for recently finished work and 
 
 An ordinary vault saves new records in `memory/`. Protected and read-only vaults keep new Bot records in VIKI Agent's data folder on this computer, outside vault backups. Only an ordinary vault can save facts about you. Removing a Bot keeps its records.
 
-A chat that used web or MCP tools stays out of learning. A card that only inherited a mark can still contribute local work. Its write restrictions remain in effect. Use **Clear** only after checking a marked chat. Bot file tools cannot write in `memory/` or `bot-memory/`. Marked chats and app card runs also cannot write in `.claude` folders or instruction files.
+A chat that used web or MCP tools stays out of learning. A card that only inherited a mark can still contribute local work. Its write restrictions remain in effect. Use **Clear** only after checking a marked chat. Bot file tools cannot write in `memory/` or `bot-memory/`. In marked chats and app card runs, they also cannot write in `.claude`, `.agents` or `.codex` folders or instruction files. Shell commands that name an `.agents` or `.codex` folder in the vault are refused only in marked chats, so in other chats a command can still change files there.
 
 On the Bot page, the memory card shows the Bot's auto memory notes, if it has any. It names the Bot's own folder and offers **Ask to review**, **Ask to forget all…** and the dynamic Ask [Bot name] to change… action (the Bot's name fills in for [Bot name]). The change action opens an unsent draft in the Bot's main chat; review and forget open unsent task-thread drafts. The card's **View memory** opens the file dialog. In a main chat or task thread, the **Memory** button in the Bot's Home header (the right sidebar) opens the dialog when the active vault's policy matches the Bot's. In the dialog, **Open in Vault** (only for memory kept in the vault) opens the selected file read-only; **Refresh memory** reloads the list and **Close** closes it. The list shows exact paths. An incomplete list, failed scan or file read, and unsupported, cut-off or unread title details each have a status.
 
@@ -96,7 +100,7 @@ In a Bot chat the right sidebar shows **Needs you** first. Its **Home** tab then
 - The Bot's Kanban cards by state, which you answer in place. A working card shows its worktree, a closed card how it ended. **Needs you** and **In progress** are open, **Planned** and **Closed** are folded. Each group shows five rows, then **Show N more**.
 - **Automations**: the Bot's routines with **Run now**, and the latest run with **Open latest run chat**.
 
-The Kanban icon in the left sidebar shows how many cards wait for you. The Bots themselves are in the left sidebar's **Bots** section.
+A card that waits for you is also a row under **Needs you** at the top of the left sidebar. The Bots themselves are in its **Bots** section.
 In a Bot's chat or task thread, a message that is one list of two or more items offers to send it as task threads. Each item, after any text above the list, starts its own task thread at once, up to **Tasks at once per Bot** less the Bot's chats with a reply running and its routine runs. A longer list starts nothing and says how many places are free.
 
 ## When a card starts by itself

@@ -6,7 +6,7 @@ import asyncio
 import json
 import re
 import uuid
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import asdict
 from typing import Any
 
@@ -22,12 +22,17 @@ from viki_agent.code.code_files import CodeError, CodeFiles
 from viki_agent.code.code_git import CodeGit
 from viki_agent.code.code_save import CodeSaver
 from viki_agent.code.code_search import search
+from viki_agent.text_pages import page_json, parse_before
 from viki_agent.vaults.vault import VaultError
 from viki_agent.vaults.vault_api import _decode_query_value
 from viki_agent.vaults.vault_mutation import MAX_PUBLICATION_BYTES, MutationError
 from viki_agent.vaults.vault_publication import PublicationError
 
 MAX_CODE_REQUESTS = 4
+MAX_PAGE_REQUESTS = 2
+FILE_PAGE = "/api/v2/code/{workspace_id}/file-page"
+# Only the window can read a page. No chat CLI operation maps to it.
+OWNER_GATES = frozenset({("GET", FILE_PAGE)})
 # JSON may escape one Unicode code point as six ASCII bytes; bound the envelope while still
 # accepting every valid 2 MiB string.
 MAX_SAVE_BYTES = 6 * MAX_PUBLICATION_BYTES + 4096
@@ -113,6 +118,27 @@ def _query_value(request: Request, key: bytes | None, *, required: bool) -> str:
         raise CodeError("invalid_query") from None
 
 
+def _page_query(request: Request) -> tuple[str, int | None]:
+    """One path and an optional decimal byte offset, in either order."""
+    raw = request.scope.get("query_string", b"")
+    if len(raw) > MAX_QUERY_BYTES:
+        raise CodeError("invalid_query")
+    values: dict[bytes, bytes] = {}
+    for item in raw.split(b"&"):
+        name, equals, value = item.partition(b"=")
+        if name not in (b"path", b"before") or not equals or name in values:
+            raise CodeError("invalid_query")
+        values[name] = value
+    if b"path" not in values:
+        raise CodeError("invalid_query")
+    try:
+        ref = _decode_query_value(values[b"path"])
+        before = parse_before(values[b"before"].decode("ascii")) if b"before" in values else None
+    except VaultError, ValueError:
+        raise CodeError("invalid_query") from None
+    return ref, before
+
+
 def _canonical(workspace_id: str) -> bool:
     try:
         return str(uuid.UUID(workspace_id)) == workspace_id
@@ -128,13 +154,13 @@ def code_routes(
     origins: frozenset[str],
     workers: set[asyncio.Task[Any]],
 ) -> list[Route]:
-    capacity = anyio.CapacityLimiter(MAX_CODE_REQUESTS)
-
-    def handler(
-        key: bytes | None, *, required: bool, call: Callable[[str, str], Any]
-    ) -> Callable[[Request], Any]:
-        async def perform(workspace_id: str, value: str) -> Response:
-            return json_response(asdict(await run_sync(call, workspace_id, value)))
+    def reader[Q](
+        parse: Callable[[Request], Q],
+        call: Callable[[str, Q], object],
+        capacity: anyio.CapacityLimiter,
+    ) -> Callable[[Request], Awaitable[Response]]:
+        async def perform(workspace_id: str, value: Q) -> Response:
+            return json_response(await run_sync(call, workspace_id, value))
 
         async def endpoint(request: Request) -> Response:
             if not authorized(request):
@@ -146,7 +172,7 @@ def code_routes(
             if not _canonical(workspace_id):
                 return _error(CodeError("unknown_workspace"))
             try:
-                value = _query_value(request, key, required=required)
+                value = parse(request)
             except CodeError as exc:
                 return _error(exc)
             permit = object()
@@ -171,6 +197,28 @@ def code_routes(
 
         return endpoint
 
+    capacity = anyio.CapacityLimiter(MAX_CODE_REQUESTS)
+
+    def handler(
+        key: bytes | None, *, required: bool, call: Callable[[str, str], Any]
+    ) -> Callable[[Request], Awaitable[Response]]:
+        return reader(
+            lambda request: _query_value(request, key, required=required),
+            lambda id_, value: asdict(call(id_, value)),
+            capacity,
+        )
+
+    read_page = reader(
+        _page_query,
+        lambda id_, args: page_json(files.read_page(id_, *args)),
+        anyio.CapacityLimiter(MAX_PAGE_REQUESTS),
+    )
+
+    async def file_page(request: Request) -> Response:
+        response = await read_page(request)
+        response.headers["Cache-Control"] = "no-store"
+        return response
+
     base = "/api/v2/code/{workspace_id}"
     return [
         Route(
@@ -183,6 +231,7 @@ def code_routes(
             handler(b"path", required=True, call=files.read),
             methods=["GET"],
         ),
+        Route(FILE_PAGE, file_page, methods=["GET"]),
         Route(
             f"{base}/search",
             handler(b"q", required=True, call=lambda id_, q: search(git, id_, q)),

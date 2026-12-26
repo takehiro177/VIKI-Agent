@@ -248,9 +248,10 @@ The Bot's icon changes with its state:
 - **Dimmed:** while it is not started.
 - **A star:** marks Chief, the front door.
 
-A Bot's chats, task threads and Bot-thread turns also appear in **Live now** at the top of the left
-list while they need you, work, fail or have just finished, each row naming the Bot (see
-[Live now](using-the-app.md#live-now)).
+A Bot's chats, task threads and Bot-thread turns also appear in
+[the live list](using-the-app.md#the-live-list) at the top of the left sidebar while they need you,
+work, fail or have just finished. Under **Needs you** the row's second line names the Bot; in the
+other groups, point at the row to see it.
 
 ### Bots in the left sidebar
 
@@ -277,7 +278,7 @@ you set in memory only, so a reload starts fresh.
 
 Under an unfolded Bot, its main chat comes first. The row uses the chat title when available. Chats that need you or failed come next, then
 chats that are working, then the rest, each group with the newest first. A chat with a state shows
-that state's mark, the same mark as in **Live now**. A provider icon identifies the agent. A session linked to a recent card run shows its task type,
+that state's mark, the same mark as in the live list. A provider icon identifies the agent. A session linked to a recent card run shows its task type,
 worktree and pull request number when known. Chats that settled more than a day ago fold under **Show N older** when there are two or
 more of them; a chat that is in front stays in the list. **Hide older** folds them again.
 
@@ -287,7 +288,7 @@ Bot that cannot open its chat at all, for example because its profile or its con
 archived: the Bots page says what blocks it.
 
 Routine runs and the turns of a shared Bot thread are not listed under a Bot. They show in
-**Live now** while they are live. A task thread that a Bot works a Kanban card in is one of its
+[the live list](using-the-app.md#the-live-list) while they are live. A task thread that a Bot works a Kanban card in is one of its
 chats and is listed with them.
 
 Under the Bots, the section lists this vault's shared threads, one row each. A row shows the
@@ -405,10 +406,17 @@ notification or follow-up sent to a Bot chat uses that chat's agent. Linking a t
 shared thread to a Kanban card leaves its agent and permissions in place.
 
 New Codex Bot chats start with **Full access**, even if you chose a different default for
-ordinary chats. The Bot can run commands, use the network and change files anywhere your
-account can, without asking first. This includes protected and read-only vaults. To change
-permissions for this chat, select **Full access** in its header before sending or between
-turns. VIKI remembers that choice when you reopen the chat.
+ordinary chats. The Bot can use the network and change files with your account's permissions,
+including in protected and read-only vaults. VIKI Agent checks each command and file change
+Codex requests and answers without asking you.
+
+Choose **Ask for approval** to see a card for each request that passes the checks. In
+**Approve for me**, VIKI Agent's Bot checks on commands and file changes are off. Codex
+reviews eligible requests and can still ask you to decide.
+[What the checks cover](security.md#codex-bot-permissions)
+
+Use the chat header to change permissions before sending or between turns. VIKI remembers
+that choice when you reopen the chat.
 
 A Codex Bot uses the app's Codex sign-in. If its selected model or thinking level becomes
 unavailable, VIKI stops before sending. Update the Bot and start a new task thread to try a
@@ -1284,11 +1292,13 @@ Use **Clear** only after checking the chat.
 
 ### The write fence
 
+For Codex, see [Codex Bot permissions](security.md#codex-bot-permissions).
+
 Every Claude Code Bot chat, task thread, Bot-thread turn and routine run starts with a write fence: Claude
 Code asks VIKI Agent, through a `PreToolUse` hook, before its `Write`, `Edit`, `MultiEdit` and
 `NotebookEdit` tools run. The fence refuses a write into `memory/`, `bot-memory/` or the data
-folder's Bot memory area, and, in a marked chat, also into `system/memory/`, any `.claude`
-folder, or a file named `CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md`, `AGENTS.override.md` or
+folder's Bot memory area, and, in a marked chat, also into `system/memory/`, any `.claude`,
+`.agents` or `.codex` folder, or a file named `CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md`, `AGENTS.override.md` or
 `GEMINI.md`. A task thread, check, fix or routine run that VIKI Agent started for a Kanban card is
 refused the same places as a marked chat, from its first write after the run is tied to the card,
 without being marked. On Windows, it also refuses, in every chat, a target whose raw or resolved path
@@ -1312,7 +1322,9 @@ that turns on Git's `ext::` transport (`protocol.ext.allow` or `protocol.allow` 
 but `never`, `GIT_ALLOW_PROTOCOL` naming `ext`), a `gh` command outside a read-only list and a
 shell command naming `memory/`, `bot-memory/`, `system/memory/`, a `.claude` folder or an
 instruction file; an error, a command over 100,000 characters and a check that runs past 20
-seconds refuse. A shell command that names VIKI Agent's data folder
+seconds refuse. In a marked chat it also refuses a shell command naming an `.agents` or `.codex`
+folder in the vault. In any other chat, a card run included, commands can read and change files
+there. A shell command that names VIKI Agent's data folder
 (`%LOCALAPPDATA%\viki-agent` on Windows, `~/Library/Application Support/viki-agent` on macOS,
 `$XDG_DATA_HOME/viki-agent` on Linux) is refused too, and so is a file-tool write in it; the
 fence leaves `session-tmp/` under it open. Bot worktrees live beside it, in `<data>-worktrees`.
