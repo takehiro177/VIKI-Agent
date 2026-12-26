@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * liveNow.ts: who is in Live now (membership by state, the on-screen pin, background agents), the
  * line sources and their cut, markup-looking text, kind and caption, `since`, and the groups,

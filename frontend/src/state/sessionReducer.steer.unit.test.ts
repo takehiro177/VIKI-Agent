@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * Unit tests for the steer events the reducer folds: SessionView.steers (the waiting rows)
  * and Turn.steered (a turn Claude Code folded a later message into before it finished on its

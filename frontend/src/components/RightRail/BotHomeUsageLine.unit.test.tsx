@@ -64,7 +64,7 @@ test("draws the plan bar, the text with its title and the next run", async () =>
 });
 
 test("draws no bar when the plan refuses", async () => {
-  const a = apis({ limits: async () => reading({ status: "rejected" }) });
+  const a = apis({ limits: async () => reading({ status: "rejected", limiting: "seven_day" }) });
   const { container } = setup(a);
   await flush();
   expect(container.querySelector(".bot-home-usage-bar")).toBeNull();

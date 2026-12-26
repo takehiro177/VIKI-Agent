@@ -1,6 +1,7 @@
 import type { ReactElement } from "react";
 import { OrganizedSessionMenu } from "./OrganizedSessionMenu";
 import type { SessionArchive, SessionOrganization } from "./SessionList";
+import type { TestWait } from "./useTestWaits";
 
 export interface SessionMenuProps {
   sessionId: string;
@@ -13,6 +14,7 @@ export interface SessionMenuProps {
   onStop?: () => void;
   onFork?: () => void;
   onClose?: () => void;
+  testWait?: TestWait;
 }
 
 /** A chat's ⋯ menu: the same actions wherever its row is, in the dated list or in Live now. */

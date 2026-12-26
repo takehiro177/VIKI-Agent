@@ -13,17 +13,18 @@ import type { SessionColor } from "../../clients/conversations/sessionMetadataAp
 import type { SessionRow } from "../../protocol";
 import { SESSION_COLOR_LABELS } from "../../state/accentLabels";
 import { agentLabel, CHAT_CAPABILITIES } from "../../state/chatAgents";
-import type { LiveNowState } from "../../state/liveNow";
 import type { SessionGroup } from "../../state/rows";
 import { rowTitle, timeLabel } from "../../state/rows";
 import { AgentIcon } from "../AgentMark/AgentMark";
+import { Icon } from "../Icon/Icon";
 import { CHAT_DRAG_TYPE } from "../Panes/paneDrop";
 import { RootLabel } from "../RootLabel/RootLabel";
 import { RowMenu } from "./RowMenu";
-import { type RowContext, rowMetaParts, rowState } from "./rowState";
+import { type RowContext, type RowState, rowMetaParts, rowState } from "./rowState";
 import { SessionMenu } from "./SessionMenu";
 import "./rowState.css";
 import { StateMark } from "./StateMark";
+import type { TestWait } from "./useTestWaits";
 
 export interface SessionRowMenu {
   onFork: (sessionId: string) => void;
@@ -78,6 +79,7 @@ export interface SessionListProps {
   archive?: SessionArchive;
   /** App-owned metadata actions on listed rows, including transcripts this window does not hold. */
   organization?: SessionOrganization;
+  testWaitOf?: (sessionId: string) => TestWait | undefined;
   /** Each row is a drag source carrying its chat id as `CHAT_DRAG_TYPE`, for a pane or tab
    * strip to drop. */
   dragRows?: boolean;
@@ -97,6 +99,7 @@ export function SessionList({
   startedByViki,
   archive,
   organization,
+  testWaitOf,
   dragRows,
 }: SessionListProps): ReactElement {
   const [showOther, setShowOther] = useState(false);
@@ -169,21 +172,31 @@ export function SessionList({
    * decides whether a plain row shows its time, and this must not second-guess it. A row with
    * a `mark` shows that state's StateMark in the dot slot, in place of the dot; aria-hidden
    * keeps the row's name as it was. */
-  function stateMeta(session: SessionRow, context: RowContext, mark: LiveNowState | null) {
-    const state = rowState(session, context);
+  function stateMeta(session: SessionRow, context: RowContext, state: RowState) {
     if (state === "plain") return null;
     const parts = rowMetaParts(session, state, context, nowMs);
+    if (state === "testQueue") {
+      return {
+        className: "m sess-meta-test",
+        children: (
+          <span className="sess-test-wait" title="Marked as waiting for tests in this window">
+            <Icon name="clock" size={14} />
+            {parts.text}
+          </span>
+        ),
+      } satisfies Meta;
+    }
     const dotClass = parts.dot === "ring" ? "sess-dot sess-dot-live" : "sess-dot breathe";
     let dot: ReactNode = null;
-    if (mark)
+    if (parts.mark)
       dot = (
         <span aria-hidden="true" key="dot">
-          <StateMark state={mark} />
+          <StateMark state={parts.mark} />
         </span>
       );
     else if (parts.dot !== "none") dot = <span className={dotClass} aria-hidden="true" key="dot" />;
     return {
-      className: state === "writing" ? "m sess-meta-writing" : "m",
+      className: parts.mark === "working" ? "m sess-meta-writing" : "m",
       children: [
         parts.chip ? (
           <span className={parts.chipDim ? "chip dim" : "chip"} key="chip">
@@ -214,22 +227,7 @@ export function SessionList({
   function row(session: SessionRow, showTime: boolean): ReactElement {
     const id = session.session_id;
     const live = liveIds.has(id);
-    const state = rowContext ? rowState(session, rowContext) : null;
-    const view = rowContext?.app.sessions[id];
-    const latestTurn = view?.turns.at(-1);
-    // Idle and replayed history are not evidence that this window observed a successful turn.
-    const completed =
-      state === "live" &&
-      view &&
-      !view.closed &&
-      !view.blocked &&
-      !view.error &&
-      !view.rateLimit &&
-      !view.compacting &&
-      latestTurn?.status === "success" &&
-      latestTurn.history === false;
-    const mark: LiveNowState | null =
-      state === "writing" ? "working" : state === "waiting" ? "needs" : completed ? "done" : null;
+    const state = rowContext ? rowState(session, rowContext) : "plain";
     const classes = ["sess"];
     if (id === selectedId) classes.push("sess-selected");
     if (live) classes.push("sess-live");
@@ -243,10 +241,13 @@ export function SessionList({
     // mean something; a transcript row we are not holding gets no `⋯` (the design draws it on
     // the live row alone).
     const organized = organization && archive;
+    const testWait = state === "live" && organized && !archived ? testWaitOf?.(id) : undefined;
     const hasMenu = !organized && menu !== undefined && live;
     const folder = folderOf?.(id) ?? null;
     const meta =
-      (rowContext ? stateMeta(session, rowContext, mark) : null) ??
+      (rowContext
+        ? stateMeta(session, rowContext, testWait?.marked ? "testQueue" : state)
+        : null) ??
       plainMeta(session, live, showTime) ??
       (folder || organization ? { className: "m", children: null } : null);
     return (
@@ -316,6 +317,7 @@ export function SessionList({
                   organization.onPin(id);
                 }}
                 onArchive={() => actArchive(id, archive.onToggle)}
+                {...(testWait ? { testWait } : {})}
                 {...(live && menu
                   ? {
                       ...(CHAT_CAPABILITIES[session.provider ?? "claude"].fork

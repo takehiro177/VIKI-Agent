@@ -325,6 +325,17 @@ The number under **Needs you** is the one count of what waits for you. The right
 **Needs you** shows the same number, and so does a sidebar's button in the top bar when the window
 is too narrow to dock it (`frontend/src/state/liveNow.ts` `placeLiveNow`).
 
+In the dated list, **Awaiting result** means the chat has yet to receive a command result.
+**Using tool…** means a different tool has a request open. After a reply ends, the row shows
+what the agent still reports as active. **Background command** and **Background agent** name
+the kind of work. **Background work** means both. **Needs review** takes priority when the
+chat needs your answer.
+
+If tests are in a separate queue, you can mark an open, idle chat in this window. In its
+**Session menu**, choose **Mark as waiting for tests**. A clock and **Test queue** appear in
+the dated list. The mark does not start or track tests. Choose **Clear test wait** to remove it.
+Starting the next turn or closing the chat also clears it.
+
 ### Attachments and turn actions
 
 Use the plus button or drop a document on the message box. Select **Insert into message** to

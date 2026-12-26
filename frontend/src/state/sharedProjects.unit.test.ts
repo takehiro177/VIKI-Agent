@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import type { WorkspaceJson } from "../clients/app/shellApi";
 import { MAX_SHARED, pruned, shareable, sharedIds, withShare } from "./sharedProjects";

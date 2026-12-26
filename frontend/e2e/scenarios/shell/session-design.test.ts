@@ -4,7 +4,7 @@ import { afterAll, beforeAll, expect, inject, test } from "vitest";
 import * as events from "../../../src/accept/m2b/fakes";
 import { GENERATION, sessionRow, snapshotData } from "../../../src/accept/m3b/fakes";
 import type { SessionMetadata } from "../../../src/clients/conversations/sessionMetadataApi";
-import type { SnapshotItem } from "../../../src/protocol";
+import type { SnapshotItem, SnapshotState } from "../../../src/protocol";
 import { capabilitiesFixture, settingsFixture } from "../../../src/testShell";
 import {
   ACCEPTED_MEDIA_TYPES,
@@ -36,22 +36,24 @@ async function open(width: number, height: number, scale = 1, dirty = false) {
     pinned: false,
     archived: false,
   };
-  let update: (events: SnapshotItem[]) => void = () => {
+  let update: (events: SnapshotItem[], state?: Partial<SnapshotState>) => void = () => {
     throw new Error("no subscribed session");
   };
   // Closing asks nothing (App.tsx requestClose): the real proof a click reached Close is the
   // close request it sends, mirroring closeChat.unit.test.tsx's own closeSends helper.
   const closeRequests: string[] = [];
+  const commands: string[] = [];
   await page.routeWebSocket("**/ws", (socket) => {
     socket.onMessage((raw) => {
       const message = JSON.parse(String(raw));
+      if (message.command_id) commands.push(message.type);
       if (message.type === "session.close") {
         closeRequests.push(String(message.session_id));
         return;
       }
       if (message.type !== "session.open") return;
       let seq = 0;
-      update = (events) => {
+      update = (events, state) => {
         const identity = {
           v: 2,
           session_id: ID,
@@ -63,7 +65,11 @@ async function open(width: number, height: number, scale = 1, dirty = false) {
           JSON.stringify({
             ...identity,
             type: "session.snapshot",
-            data: { ...snapshotData(), events, state: { ...snapshotData().state, live: true } },
+            data: {
+              ...snapshotData(),
+              events,
+              state: { ...snapshotData().state, live: true, ...state },
+            },
           }),
         );
         socket.send(JSON.stringify({ ...identity, type: "session.synced", data: {} }));
@@ -73,6 +79,7 @@ async function open(width: number, height: number, scale = 1, dirty = false) {
   });
   await page.route("**/api/**", (route) => {
     const path = new URL(route.request().url()).pathname;
+    if (path === "/api/v2/commands" && route.request().method() === "POST") commands.push(path);
     if (path === `/api/v2/session-metadata/${ID}` && route.request().method() === "PATCH") {
       const input = route.request().postDataJSON();
       metadata = { ...metadata, ...input.patch, revision: metadata.revision + 1 };
@@ -135,7 +142,12 @@ async function open(width: number, height: number, scale = 1, dirty = false) {
   await page.evaluate(async () => {
     await document.fonts.ready;
   });
-  return { page, update: (events: SnapshotItem[]) => update(events), closeRequests };
+  return {
+    page,
+    update: (...args: Parameters<typeof update>) => update(...args),
+    closeRequests,
+    commands,
+  };
 }
 
 async function rail(page: Page) {
@@ -312,6 +324,90 @@ test("session rows show the shared state marks, and a finished row's check never
     await page.close();
   }
 });
+
+test.each([
+  [1440, 900, 1],
+  [400, 700, 1.5],
+])(
+  "dated row distinguishes test and command waits at %s×%s scale %s",
+  async (width, height, scale) => {
+    const { page, update, commands } = await open(width, height, scale);
+    try {
+      await (await rail(page)).click();
+      const row = await rail(page);
+      const meta = row.locator(".m");
+      const idle = meta.filter({ hasText: "live · idle" });
+      const done = meta.locator('.state-mark[data-state="done"]');
+      const clock = meta.locator('svg[data-icon="clock"]');
+      const trigger = row.getByRole("button", { name: "Session menu" });
+      async function choose(name: string) {
+        await trigger.click();
+        const item = page.getByRole("menuitem", { name, exact: true });
+        await item.waitFor();
+        expect(
+          await page.getByRole("menu").evaluate((node) => node.scrollWidth <= node.clientWidth + 1),
+        ).toBe(true);
+        await item.click();
+      }
+      async function waiting(label: string) {
+        await meta.filter({ hasText: label }).waitFor();
+        expect(await idle.count()).toBe(0);
+        expect(await done.count()).toBe(0);
+        expect(await meta.evaluate((node) => node.scrollWidth <= node.clientWidth + 1)).toBe(true);
+        await trigger.click({ trial: true });
+      }
+
+      await idle.waitFor();
+      expect(await done.count()).toBe(0);
+      await choose("Mark as waiting for tests");
+      await waiting("Test queue");
+      await clock.waitFor();
+      expect(await clock.evaluate((node) => node.getAnimations({ subtree: true }).length)).toBe(0);
+      await choose("Clear test wait");
+      await idle.waitFor();
+      expect(await clock.count()).toBe(0);
+
+      await choose("Mark as waiting for tests");
+      await waiting("Test queue");
+      const running: SnapshotItem[] = [
+        { type: "turn.started", data: { turn_id: "next" } },
+        {
+          type: "tool.started",
+          data: {
+            block_id: "cmd",
+            tool: "Shell",
+            parent_id: "",
+            row: { head: "Synthetic command", rest: "", tail: "" },
+          },
+        },
+      ];
+      update(running);
+      await waiting("Awaiting result");
+      const finished: SnapshotItem[] = [
+        ...running,
+        {
+          type: "tool.done",
+          data: { block_id: "cmd", is_error: false, summary: "ok", preview: "", tail: "" },
+        },
+        {
+          type: "turn.done",
+          data: { status: "success", usage: events.USAGE, context_percent: null, duration_ms: 0 },
+        },
+      ];
+      update(finished, {
+        shells: [{ block_id: "cmd", description: "Synthetic command", started_at: events.AT }],
+      });
+      await waiting("Background command");
+      update(finished);
+      await idle.waitFor();
+      await done.waitFor();
+      expect(await clock.count()).toBe(0);
+      expect(commands).toEqual([]);
+    } finally {
+      await page.close();
+    }
+  },
+);
 
 test("held session Close remains pointer-accessible in a short scaled drawer", async () => {
   const { page, update, closeRequests } = await open(400, 450, 1.5, true);

@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * collectDecisions: what the decision inbox is allowed to show, and nothing it is not — a
  * closed view or a card without a native request must never surface (hard rule 6).
