@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * chatStatus.ts: the first-match state of one chat (including Stopped, which Live now lacks, and
  * the chat on screen, which Live now hides when done), its line, `since`, turn number and askedAt.

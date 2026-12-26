@@ -35,9 +35,20 @@
   flex-direction: column;
 }
 
+/* Turns off screen are not laid out: in a long chat every late Markdown answer and every key
+   typed in the message box otherwise laid out the whole transcript again. `auto` keeps each
+   turn's real height once it has been drawn. The clip margin keeps focus rings and the routing
+   outline, which reach past the turn's edge, whole. */
+.conversation-list > .turn {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 500px;
+  overflow-clip-margin: 8px;
+}
+
 /* .user-turn is the bubble itself (the acceptance tests select it directly); this wrapper only
    right-aligns it and the timestamp under it. */
-.turn-user {
+.turn-user,
+.outgoing-turn {
   align-self: flex-end;
   display: flex;
   flex-direction: column;
@@ -45,7 +56,8 @@
   max-width: min(100%, 560px);
 }
 
-.user-turn {
+.user-turn,
+.outgoing-text {
   background: var(--chat-prompt-fill);
   border: 1px solid var(--b2);
   border-inline-start: 3px solid var(--chat-prompt);
@@ -55,6 +67,11 @@
   line-height: 24px;
   color: var(--t0);
   white-space: pre-wrap;
+}
+
+.outgoing-text {
+  overflow-wrap: anywhere;
+  opacity: 0.7;
 }
 
 .cmd-chip {
@@ -533,20 +550,24 @@ html[data-motion="reduce"] .thought--running .tool-icon {
    and --t3, is the tokens.css role token --t-head, so each theme sets its own. */
 
 .notice-row {
-  display: flex;
-  gap: 8px;
+  display: grid;
+  grid-template-columns: 14px minmax(0, 1fr);
+  column-gap: 8px;
   color: var(--t-head);
 }
 
 .notice-mark {
-  flex: none;
-  width: 14px;
   text-align: center;
   color: var(--chat-tool);
 }
 
-.notice-tail {
+.notice-tail,
+.notice-next {
   color: var(--t3);
+}
+
+.notice-next {
+  grid-column: 2;
 }
 
 /* --- header title ---------------------------------------------------------------------------- */

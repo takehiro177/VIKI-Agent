@@ -12,6 +12,7 @@ export interface OrganizedSessionMenuProps {
   color?: SessionColor | null;
   onUnread?: () => void;
   onColor?: (color: SessionColor | null) => void;
+  testWait?: TestWait;
   onNewWindow?: () => void;
   newWindowPending?: boolean;
   newWindowError?: string | null;
@@ -34,6 +35,7 @@ export function OrganizedSessionMenu({
   color = null,
   onUnread,
   onColor,
+  testWait,
   onNewWindow,
   newWindowPending = false,
   newWindowError,
@@ -45,6 +47,19 @@ export function OrganizedSessionMenu({
   const [copyStatus, setCopyStatus] = useState<string | null>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const pointerClick = useRef(false);
+  // Set by an item that moves focus itself, so closing the menu does not take it back.
+  const focusMoves = useRef(false);
+
+  useEffect(() => {
+    if (copyStatus !== "ID copied") return;
+    const timer = setTimeout(() => setCopyStatus(null), 2000);
+    return () => clearTimeout(timer);
+  }, [copyStatus]);
+
+  function handOff(action: () => void) {
+    focusMoves.current = true;
+    action();
+  }
 
   async function copyId() {
     setCopyStatus(null);
@@ -90,6 +105,10 @@ export function OrganizedSessionMenu({
             onPointerDown={(event) => event.stopPropagation()}
             onClick={(event) => event.stopPropagation()}
             onKeyDown={(event) => event.stopPropagation()}
+            onCloseAutoFocus={(event) => {
+              if (focusMoves.current) event.preventDefault();
+              focusMoves.current = false;
+            }}
           >
             {onNewWindow && (
               <Dropdown.Item
@@ -129,19 +148,25 @@ export function OrganizedSessionMenu({
                 portalContainer={triggerRef.current?.closest<HTMLElement>(".rail-drawer") ?? null}
               />
             )}
+            {testWait && (
+              <Dropdown.Item className="mi" disabled={pending} onSelect={() => testWait.toggle()}>
+                <Icon name="clock" size={14} />
+                {testWait.marked ? "Clear test wait" : "Mark as waiting for tests"}
+              </Dropdown.Item>
+            )}
             <Dropdown.Item className="mi" onSelect={() => void copyId()}>
               <Icon name="copy" size={14} />
               Copy ID
             </Dropdown.Item>
             {onFork && (
-              <Dropdown.Item className="mi" onSelect={onFork}>
+              <Dropdown.Item className="mi" onSelect={() => handOff(onFork)}>
                 <Icon name="fork" size={14} />
                 Fork
               </Dropdown.Item>
             )}
 
             {onExport && (
-              <Dropdown.Item className="mi" onSelect={() => onExport()}>
+              <Dropdown.Item className="mi" onSelect={() => handOff(onExport)}>
                 <Icon name="export" size={14} />
                 Select turns to export
               </Dropdown.Item>
@@ -180,8 +205,9 @@ export function OrganizedSessionMenu({
 }
 
 import * as Dropdown from "@radix-ui/react-dropdown-menu";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { SessionColor } from "../../clients/conversations/sessionMetadataApi";
 import { Icon } from "../Icon/Icon";
 import { SessionColorMenu } from "./SessionColorMenu";
+import type { TestWait } from "./useTestWaits";
 import "./OrganizedSessionMenu.css";

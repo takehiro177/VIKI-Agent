@@ -483,3 +483,63 @@ test("Providers saves the same agent key as Chat without changing model routes",
   fireEvent.change(select, { target: { value: "codex" } });
   await waitFor(() => expect(store.patch).toHaveBeenCalledWith({ "chat.default_agent": "codex" }));
 });
+
+const idleApi = {
+  status: async () => ({ running: false, agents: [] }),
+  updateAll: async () => ({ running: false, agents: [] }),
+};
+
+function olderSnapshot(source: "installed" | "bundled"): ShellSnapshot {
+  return snapshotFixture({
+    capabilities: capabilitiesFixture({
+      provider: {
+        version: "2.1.200",
+        version_status: "older",
+        tested: ["2.1.281", "2.1.282"],
+        source,
+      },
+    }),
+  });
+}
+
+test("with Update all, an older CLI points at the card under the two agent cards", async () => {
+  const { container } = render(
+    <ProvidersPage
+      store={fakeStore(vi.fn())}
+      snapshot={olderSnapshot("installed")}
+      onOpenUrl={() => {}}
+      cliUpdatesApi={idleApi}
+    />,
+  );
+  expect(
+    screen.getByText(
+      "Update Claude Code to 2.1.281 or newer: choose Update all below, or run one of these and then choose Check Claude Code:",
+    ),
+  ).toBeTruthy();
+  expect(screen.queryByText(/does not run this for you/)).toBeNull();
+  const card = await screen.findByRole("region", { name: "Update agents" });
+  expect(container.querySelector(".provider-pair")?.nextElementSibling).toBe(card);
+});
+
+test("on the SDK copy, an older CLI keeps the manual sentence and the terminal note", async () => {
+  render(
+    <ProvidersPage
+      store={fakeStore(vi.fn())}
+      snapshot={olderSnapshot("bundled")}
+      onOpenUrl={() => {}}
+      cliUpdatesApi={idleApi}
+    />,
+  );
+  await screen.findByRole("region", { name: "Update agents" });
+  expect(
+    screen.getByText("Update Claude Code to 2.1.281 or newer, then choose Check Claude Code:"),
+  ).toBeTruthy();
+  expect(screen.getByText(/does not run this for you/)).toBeTruthy();
+});
+
+test("without the API there is no Update all card", () => {
+  render(
+    <ProvidersPage store={fakeStore(vi.fn())} snapshot={snapshotFixture()} onOpenUrl={() => {}} />,
+  );
+  expect(screen.queryByRole("region", { name: "Update agents" })).toBeNull();
+});

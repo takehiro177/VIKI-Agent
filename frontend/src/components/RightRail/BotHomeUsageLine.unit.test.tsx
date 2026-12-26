@@ -18,7 +18,7 @@ function reading(over: Partial<PlanLimitReading> = {}): PlanLimitReading {
     limiting: null,
     utilization: null,
     resets_at: null,
-    windows: { five_hour: { utilization: 0.38, resets_at: at(14) / 1000 }, seven_day: null },
+    windows: { five_hour: null, seven_day: { utilization: 0.38, resets_at: at(14) / 1000 } },
     ...over,
   };
 }
@@ -64,7 +64,7 @@ test("draws the plan bar, the text with its title and the next run", async () =>
 });
 
 test("draws no bar when the plan refuses", async () => {
-  const a = apis({ limits: async () => reading({ status: "rejected" }) });
+  const a = apis({ limits: async () => reading({ status: "rejected", limiting: "seven_day" }) });
   const { container } = setup(a);
   await flush();
   expect(container.querySelector(".bot-home-usage-bar")).toBeNull();

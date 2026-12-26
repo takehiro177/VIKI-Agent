@@ -2195,7 +2195,9 @@ newer release exists a minute after it starts and every 6 hours while **Settings
 and About**'s **Check for updates automatically** is on, and when you choose that page's **Check
 now**. Each check is a request for the release's update file (`latest*.yml`): GitHub gets that
 request's IP address and user agent, and counts it as a download of that file. **Download**
-opens the release page in your browser; the app downloads and installs nothing itself.
+opens the release page in your browser; the app downloads and installs nothing itself. The same
+switch covers a second lookup: opening **Settings › Providers** asks the npm registry for the
+newest Claude Code and Codex releases ([Claude Code updates](configuration.md#claude-code-updates)).
 
 ## Sharing diagnostics and backups
 

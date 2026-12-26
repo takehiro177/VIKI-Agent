@@ -379,7 +379,7 @@ minutes. It skips the read while both of VIKI Agent's `gh` slots are busy. Switc
 readings are dropped, so no pull request line stays and **Pull requests** counts 0.
 
 **Chats and runs** also turns the terminals and the git part off: with it off, no terminal is
-shown and no worktree is read, so no git line shows. The plan windows have no switch.
+shown and no worktree is read, so no git line shows. The weekly plan window has no switch.
 
 The row says when VIKI last looked ("As of" a time), and its durations are as of that look. While
 **Proactive VIKI** is paused, the row keeps the last picture. A part Decision does not read (its

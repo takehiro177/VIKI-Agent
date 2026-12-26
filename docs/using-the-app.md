@@ -310,6 +310,17 @@ while a reply runs, and **Close session**.
 Below 800 px wide, where the list is a drawer, the top bar's button for it shows a dot and how many
 rows wait for you (`frontend/src/state/liveNow.ts` `liveNowOf`).
 
+In the dated list, **Awaiting result** means the chat has yet to receive a command result.
+**Using tool…** means a different tool has a request open. After a reply ends, the row shows
+what the agent still reports as active. **Background command** and **Background agent** name
+the kind of work. **Background work** means both. **Needs review** takes priority when the
+chat needs your answer.
+
+If tests are in a separate queue, you can mark an open, idle chat in this window. In its
+**Session menu**, choose **Mark as waiting for tests**. A clock and **Test queue** appear in
+the dated list. The mark does not start or track tests. Choose **Clear test wait** to remove it.
+Starting the next turn or closing the chat also clears it.
+
 ### Attachments and turn actions
 
 Use the plus button or drop a document on the message box. Select **Insert into message** to
@@ -327,8 +338,11 @@ warning if your changes cannot be saved.
 - **Dictation:** when available, puts recognized words into the box for review. It does not send
   them.
 - **More actions (⋯):** under each finished turn, holds **Quote into draft**,
-  **New chat with this turn**, **Edit in a new chat** and **Select for export**. A selected turn
-  shows Selected for export.
+  **New chat with this turn**, **Edit in a new chat** and **Select for export**.
+- **Selecting turns to export:** **Select for export**, or **Select turns to export** in the chat's
+  row menu, puts a checkbox on each finished turn and shows a bar with **Select all**,
+  **Export Markdown** and **Export JSON with attachments**. **Close selection** (×) or `Esc` clears
+  the selection; `Esc` here does not stop a running reply.
 - **Resizing the box:** drag the line above the message box to resize it. Double-click the line, or
   press Enter on it, to reset its height.
 
@@ -808,10 +822,10 @@ Press `Ctrl`+`K` (⌘+`K` on macOS) to search session titles and the text you an
   transcript.
 
 The search button in the chat header, or `Ctrl`+`F` (⌘+`F` on macOS), opens the chat's own tools
-under the header. `Esc` closes them. With them you can:
+under the header. **Close** (×) or `Esc` closes them. With them you can:
 
 - search this conversation
-- select turns to export
+- export the selected turns
 - import a read-only copy
 
 In the code editor, `Ctrl`+`F` searches the file instead.
@@ -2316,7 +2330,7 @@ The status bar starts with the Git chip, which shows your vault's branch and sta
 
 - **Clicking the chip:** shows the repository, branch, HEAD and last commit. A project's changes
   are on the chat's **Work** tab and on its worktree page in **Projects**.
-- Codex shows weekly usage. Claude Code shows five-hour and weekly usage.
+- Claude Code and Codex show weekly usage.
   The status bar shows available reset times in local time. A dash means the percentage is unavailable. The bar also shows notices such as
   missing Git.
 

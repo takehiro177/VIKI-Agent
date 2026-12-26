@@ -63,7 +63,7 @@ Only skills in this vault appear here. Personal skills and project chats are exc
 
 To install a Markdown project skill, ask Codex to save `.agents/skills/<name>/SKILL.md`, then start your message with `/<name>`. Skills with scripts or other files need a separate installation step. **Draft in vault** on a Markdown code block opens the New note editor for a manual save.
 
-In a Codex chat, the model menu shows the reasoning levels and the default for the selected model. A saved choice applies on the next turn, including when you reopen the chat. A model without that level uses its own default. Both agents can show a context ring beside the model when context use is known. In Codex, select the ring to open **Context**. Claude Code also reports a breakdown of token use. The status bar shows weekly usage for Codex and five-hour and weekly usage for Claude Code, with local reset times when available.
+In a Codex chat, the model menu shows the reasoning levels and the default for the selected model. A saved choice applies on the next turn, including when you reopen the chat. A model without that level uses its own default. Both agents can show a context ring beside the model when context use is known. In Codex, select the ring to open **Context**. Claude Code also reports a breakdown of token use. The status bar shows weekly usage for Claude Code and Codex, with local reset times when available.
 
 ## Reply actions
 
@@ -107,6 +107,10 @@ Rows that need you or failed come first, then the rest by title. A row shows a s
 ## Tidy the list
 
 A session's row menu offers **Rename…**, **Pin**, **Color label** and **Mark as unread**. It also offers **Fork**, **Select turns to export**, **Archive** and **Close session**. **Archive** hides a chat from the list but keeps no transcript. **Close session** also closes its tab. The left sidebar's **Archived** count shows how many chats you have archived.
+
+**Select turns to export** opens the chat and puts a checkbox on each finished turn. A bar shows how many are selected, with **Select all**, **Export Markdown** and **Export JSON with attachments**. Selecting **Select for export** under a reply shows the same bar. Press **Close selection** (×) or `Esc` to clear the selection and return to the message box. `Esc` here does not stop a running reply.
+
+**Fork** arms your next message to start a copy of the chat. Select **Cancel** in the note above the message box to stop that. What you typed, attached or quoted for the fork is kept apart from the chat's own message box, and choosing **Fork** on that chat again brings it back while this window stays open. A fork that is being sent cannot be cancelled.
 
 ## Chat status and Outline
 
