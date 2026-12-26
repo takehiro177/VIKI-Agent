@@ -733,7 +733,7 @@ class BotService:
             connection.execute(
                 "UPDATE card_runs SET interrupted=1 WHERE bot_id=? AND kind='check' "
                 "AND proof_key IS NOT NULL AND owner_stopped IS NULL "
-                "AND coalesce(landing,'')<>'merged' "
+                "AND coalesce(landing,'') NOT IN ('merged','merged_other') "
                 f"AND coalesce(landing,'') NOT IN {LANDING_HOLDS_SQL} "
                 "AND (reasons=? OR NOT EXISTS(SELECT 1 FROM bot_episodes e "
                 "WHERE e.session_id=card_runs.session_id))",

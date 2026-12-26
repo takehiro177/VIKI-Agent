@@ -2761,6 +2761,55 @@ describe("KanbanView card line: Start, Publish and release (C3)", () => {
       },
     );
 
+    it("offers Approve at once and never says Proven for a merge of unchecked changes", async () => {
+      const { api, botsApi } = await provenCard({
+        landing: "merged_other",
+        landing_at: new Date().toISOString(),
+      });
+      const cardCopy = () => ({ openPr: false, merged: true, lands: true });
+      const write = writeOf(vi.fn<VaultApi["saveNote"]>());
+      setup(api, { botsApi, ...handlers().props, cardCopy, write });
+      const needs = await screen.findByRole("region", { name: /Needs you/ });
+      await waitFor(() =>
+        expect(within(needs).getByRole("button", { name: "Approve" })).toBeTruthy(),
+      );
+      const words = "Merged on GitHub with changes Verifier hasn't checked";
+      expect(tileOf().getByText(words)).toBeTruthy();
+      expect(tileOf().queryByText(t("kanban.card.merged_approve"))).toBeNull();
+      expect(
+        within(needs).getByText(new RegExp(`^${words}\\. Check the main branch`)),
+      ).toBeTruthy();
+      expect(screen.queryByText(/^Proven/)).toBeNull();
+      expect(tileOf().queryByRole("button", { name: "Publish" })).toBeNull();
+    });
+
+    it.each(["auto_off", "no_proof_command"])(
+      "offers Approve and no Publish once a card the server will not land has a pull request (%s)",
+      async (landing) => {
+        const h = handlers();
+        const { api, botsApi } = await provenCard({ landing, landing_pr: 7 });
+        const write = writeOf(vi.fn<VaultApi["saveNote"]>());
+        const open = () => ({ openPr: true, merged: false, lands: false });
+        const view = setup(api, { botsApi, ...h.props, cardCopy: open, write });
+        const needs = await screen.findByRole("region", { name: /Needs you/ });
+        const one = async () => {
+          await waitFor(() =>
+            expect(within(needs).getByRole("button", { name: "Approve" })).toBeTruthy(),
+          );
+          expect(tileOf().queryByRole("button", { name: "Publish" })).toBeNull();
+          expect(tileOf().queryByText(t("kanban.card.publish_waiting"))).toBeNull();
+        };
+        await one();
+        expect(tileOf().getByText(/^Merge it on GitHub, then choose Approve\./)).toBeTruthy();
+        const merged = () => ({ openPr: false, merged: true, lands: false });
+        view.rerender(<KanbanView {...view.props} {...h.props} cardCopy={merged} write={write} />);
+        await waitFor(() =>
+          expect(tileOf().getByText(t("kanban.card.merged_approve"))).toBeTruthy(),
+        );
+        await one();
+      },
+    );
+
     it.each([
       ["github", true],
       [undefined, true],
@@ -2793,7 +2842,7 @@ describe("KanbanView card line: Start, Publish and release (C3)", () => {
             ? {}
             : { landing, ...(landing === "merged" ? { closing: true } : {}) },
         );
-        const cardCopy = () => ({ openPr: false, merged: true });
+        const cardCopy = () => ({ openPr: false, merged: true, lands: true });
         setup(api, { botsApi, ...handlers().props, cardCopy, write: writeOf(saveNote) });
         await waitFor(() => expect(tileOf().getByText(/^Proven/)).toBeTruthy());
         const approve = { name: t("kanban.needs.approve") };

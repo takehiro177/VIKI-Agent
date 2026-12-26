@@ -855,6 +855,7 @@ describe("waitState", () => {
       ["trunk_red"],
       ["merged"],
       ["merged", "base_unproven"],
+      ["merged_other"],
     ] as const) {
       const code = {
         ...proven,

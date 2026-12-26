@@ -1817,3 +1817,100 @@ def test_a_closed_card_stays_closed_whatever_bot_is_removed(
             f"SELECT 1 FROM card_runs r WHERE {card_landing._ELIGIBLE}"
         ).fetchall()
         assert not landable or removed != "verifier"
+
+
+@pytest.mark.parametrize(
+    "landing",
+    [
+        None,
+        "waiting",
+        "merging",
+        "queued",
+        "postcheck",
+        "trunk_red",
+        "reverting",
+        "merged",
+        "merged_other",
+    ],
+)
+def test_a_removed_verifiers_landing_stays_listed_until_it_is_settled(
+    service: bots.BotService, landing: str | None
+) -> None:
+    from tests.messaging.test_card_runs import _seed
+
+    writer = _bot(service)
+    vault = writer["workspace_id"]
+    old, new, ops = (_bot(service, workspace_id=vault) for _ in range(3))
+    ref = "kanban/release.md"
+    note = (
+        "---\nstatus: review\ntags: [project/demo, owner/writer]\n---\n## Request\nA note.\n"
+        "## Done when\n- [x] A note\n## Handoff\n- 2026-12-20 \u00b7 writer \u00b7 review\n"
+    )
+    same = {
+        "workspace_id": vault,
+        "card_key": card_key(vault, ref),
+        "ref": ref,
+        "state": "ended",
+        "ended_at": _STAMP,
+        "proof_key": proof_key(note),
+    }
+    key = digest(handoff_key_text(note) or "")
+    with service.store._connection(write=True) as db:
+        _seed(db, **same, bot_id=writer["bot_id"])
+        check = {**same, "kind": "check", "review_key": key}
+        session = _seed(
+            db,
+            **check,
+            bot_id=old["bot_id"],
+            verdict="PROVEN",
+            landing=landing,
+            landing_pr=41 if landing else None,
+        )["session_id"]
+    service.remove(old["bot_id"], 1)
+
+    def listed() -> dict[str, Any]:
+        with service.store._connection() as db:
+            [item] = card_runs.kanban_runs(db, vault, (ref,))
+        return item
+
+    def next_step() -> str | None:
+        with service.store._connection() as db:
+            db.row_factory = sqlite3.Row
+            rows = db.execute("SELECT * FROM card_runs ORDER BY rowid DESC").fetchall()
+        shown = Card(ref, "Release", "review", ("project/demo", "owner/writer"), datetime.now(UTC))
+        team = {"writer": writer, "verifier": new, "ops": ops}
+        action = choose(vault, shown, note, team, [dict(row) for row in rows])
+        return action.kind if action else None
+
+    if landing in (None, "waiting"):
+        # Nothing was submitted, so its landing ended with the proof. The new Verifier checks.
+        assert listed()["bot_id"] == writer["bot_id"]
+        assert next_step() == "check"
+        with service.store._connection(write=True) as db:
+            fresh = _seed(db, **check, bot_id=new["bot_id"], verdict="PROVEN")["run_id"]
+        item = listed()
+        assert (item["bot_id"], item["run"]["run_id"]) == (new["bot_id"], fresh)
+        assert "removed" not in item
+        return
+    item = listed()
+    assert {k: v for k, v in item.items() if k != "run"} == {
+        "bot_id": old["bot_id"],
+        "workspace_id": vault,
+        "removed": True,
+    }
+    shown = item["run"]
+    assert (shown["session_id"], shown["landing"], shown["landing_pr"]) == (session, landing, 41)
+    assert "verdict" not in shown and "run_id" not in shown  # its proof is gone
+    assert shown.get("closing") == (False if landing == "merged" else None)
+    assert next_step() is None
+    # A later assignment takes over the card, as it does for a seated Bot.
+    with service.store._connection(write=True) as db:
+        _seed(db, **{**same, "bot_id": writer["bot_id"], "kind": "fix", "review_key": key})
+    assert listed()["bot_id"] == writer["bot_id"]
+    service.remove(writer["bot_id"], 1)
+    with service.store._connection() as db:
+        left = card_runs.kanban_runs(db, vault, (ref,))
+    # An unsettled merge still shows. A settled one says nothing about the newer work.
+    assert [entry["run"]["landing"] for entry in left] == (
+        [] if landing in ("merged", "merged_other") else [landing]
+    )

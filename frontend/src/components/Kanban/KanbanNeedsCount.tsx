@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useRef } from "react";
 import type { BotRow } from "../../clients/messaging/botsApi";
 import type { VaultApi } from "../../state/vaultApi";
-import { ownerClosedRefs } from "./cardChecks";
 import type { HealView } from "./cardHeals";
 import { cardRuns, cardsAwaitingStart, kanbanLanes, needsYouSet } from "./kanbanCards";
+import { type CardCopyFacts, reviewPlaces } from "./reviewRoute";
 import { type UseKanbanReadOptions, useKanbanRead, useLandingTime } from "./useKanbanRead";
 
 export interface CardTitles {
@@ -19,6 +19,8 @@ export interface KanbanNeedsCountProps {
   /** Session ids of the chats waiting on the owner; a card whose live run is one counts. */
   asking?: ReadonlySet<string>;
   awaitingStart?: ReadonlySet<string> | undefined;
+  /** Each card's worktree copy in this vault, so the badge follows its pull request as Kanban does. */
+  copies?: ReadonlyMap<string, CardCopyFacts> | undefined;
   changes: UseKanbanReadOptions["changes"];
   online: UseKanbanReadOptions["online"];
   /** The heal runner's view: a stopped card it is healing is not counted; without it, today's rule. */
@@ -38,6 +40,7 @@ export function KanbanNeedsCount({
   bots,
   asking,
   awaitingStart,
+  copies,
   changes,
   online,
   heal,
@@ -84,18 +87,20 @@ export function KanbanNeedsCount({
       state.bodies,
       heal?.workspaceId === workspaceId ? heal : undefined,
       landingTime,
-      ownerClosedRefs(
+      reviewPlaces(
         lanes.flatMap((lane) => lane.cards),
         state.bodies,
         state.listing.modified,
         bots,
         workspaceId,
+        landingTime,
+        (ref) => copies?.get(ref) ?? null,
       ),
     );
     const starts = cardsAwaitingStart(lanes, runs, awaitingStart, bots, workspaceId);
     return new Set([...set.cards, ...set.stopped, ...set.asking, ...starts].map((card) => card.ref))
       .size;
-  }, [state, bots, workspaceId, asking, heal, awaitingStart, landingTime]);
+  }, [state, bots, workspaceId, asking, heal, awaitingStart, landingTime, copies]);
 
   const onCountRef = useRef(onCount);
   onCountRef.current = onCount;

@@ -83,6 +83,8 @@ LANDING_STATES = (
     # The author or the owner closes the card.
     "merged",
     "published",
+    # Its pull request merged at a commit the app did not prove. The owner closes the card.
+    "merged_other",
     # Held, and tried again on every pass. Most need the owner first.
     "trunk_red",
     "merge_refused",
@@ -758,7 +760,9 @@ def _stopped(connection: sqlite3.Connection, bot_id: str, result: list[dict[str,
 def kanban_runs(
     connection: sqlite3.Connection, workspace_id: str, refs: tuple[str, ...]
 ) -> list[dict[str, Any]]:
-    """The actual newest run per visible card, independent of the 16 recent entries per Bot."""
+    """The actual newest run per visible card, independent of the 16 recent entries per Bot. The
+    check of a removed Bot stays while its merge is not settled, and once merged until newer work
+    on the card. Its entry has `removed: true` and the `workspace_id` no Bot row can give."""
     keys = {card_key(workspace_id, ref) for ref in refs[:MAX_KANBAN_NOTES]}
     if not keys:
         return []
@@ -769,10 +773,13 @@ def kanban_runs(
     fixes: dict[str, int] = {}
     starts: dict[tuple[str, str], int] = {}
     for row in connection.execute(
-        f"SELECT r.*,{_REGISTERED_SQL} AS registered FROM card_runs r "
-        "JOIN bots b ON r.bot_id=b.bot_id "
+        f"SELECT r.*,{_REGISTERED_SQL} AS registered,b.bot_id IS NULL AS removed "
+        "FROM card_runs r LEFT JOIN bots b ON r.bot_id=b.bot_id "
         "AND b.workspace_id=r.workspace_id "
         "WHERE r.workspace_id=? AND r.interrupted IS NULL "
+        "AND (b.bot_id IS NOT NULL OR (r.kind='check' AND "
+        f"(r.landing IN {LANDING_HOLDS_SQL} OR (r.landing IN ('merged','merged_other') "
+        f"AND {LATEST_WORK_SQL})))) "
         f"ORDER BY (r.state='live') DESC, {PROOF_WORK_SQL} DESC, "
         "r.owner_stopped DESC, r.rowid DESC",
         (workspace_id,),
@@ -814,7 +821,12 @@ def kanban_runs(
             view["landing_reason"] = row["landing_detail"]
         if not view.get("verdict"):
             grouped.setdefault(bot, []).append(view)
-        return {"bot_id": bot, "run": view}
+        gone: dict[str, Any] = {}
+        if row["removed"]:
+            gone = {"workspace_id": workspace_id, "removed": True}
+            if row["landing_pr"] is not None:  # its lost verdict left this out
+                view["landing_pr"] = row["landing_pr"]
+        return {"bot_id": bot, "run": view, **gone}
 
     result = []
     for key, row in by_key.items():

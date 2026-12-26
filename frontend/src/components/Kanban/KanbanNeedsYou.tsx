@@ -10,11 +10,12 @@ import { t, tf } from "../../i18n/t";
 import { botName } from "../Bots/team";
 import { Icon, type IconName } from "../Icon/Icon";
 import "./Kanban.css";
-import type { OwnerCloses, reviewAssessment } from "./cardChecks";
+import type { reviewAssessment } from "./cardChecks";
 import type { CardAnswer, CardOption, CardRead } from "./kanbanBody";
 import type { KanbanCard, KanbanNotice } from "./kanbanCards";
 import { CARD_TEXT_CAP } from "./kanbanMessage";
 import type { LandingLine } from "./landingLines";
+import type { OwnerCloses } from "./reviewRoute";
 
 export interface NeedsYouItem {
   card: KanbanCard;
@@ -22,7 +23,7 @@ export interface NeedsYouItem {
   /** Only a run for this exact handoff can supply a current verdict. */
   review?: ReturnType<typeof reviewAssessment>;
   proofRequired?: boolean;
-  /** `ownerCloses`: Approve closes this proof card on the owner's own judgement. */
+  /** `reviewRoute`: Approve closes this proof card on the owner's own judgement. */
   closes?: OwnerCloses | null;
   /** The landing of the card's current proof in words. */
   landing?: LandingLine | null;
@@ -373,9 +374,7 @@ function NeedsYouArticle({
       ? t("kanban.card.merged_approve")
       : closes === "no_verifier"
         ? t("kanban.needs.no_verifier")
-        : closes === "unproven_base" // said even once the card's text no longer fits its check
-          ? `${t("kanban.landing.unproven_base")}. ${t("kanban.landing.next.unproven_base")}`
-          : landingNote;
+        : landingNote;
   const showRequest =
     closeNote === null && reason !== null && ownerBotName !== null && !item.review?.eligible;
   const what = read?.body.what;
@@ -632,7 +631,9 @@ function NeedsYouArticle({
         ) : null}
         {item.review?.verdict === "PASS" ? <span>{t("kanban.card.verifier_pass")}</span> : null}
         {item.review?.verdict === "FAIL" ? <span>{t("kanban.card.verifier_fail")}</span> : null}
-        {item.review?.verdict === "PROVEN" ? <span>{t("kanban.card.proven")}</span> : null}
+        {item.review?.verdict === "PROVEN" && closes !== "merged_other" ? (
+          <span>{t("kanban.card.proven")}</span>
+        ) : null}
         {item.review?.verdict === "NOT PROVEN" ? <span>{t("kanban.card.unproven")}</span> : null}
         {publishWaiting ? <span>{t("kanban.card.publish_waiting")}</span> : null}
         <button type="button" className="btn txt sm" onClick={() => onOpenNote(card.ref)}>

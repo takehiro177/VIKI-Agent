@@ -305,7 +305,10 @@ export function requiresProof(
   bots: readonly BotRow[],
   workspaceId: string,
 ): boolean {
-  return workerEntries(bots, workspaceId, card.ref).some(({ run }) => run.proof_key || run.verdict);
+  return (
+    removedRuns(bots, workspaceId, card.ref).length > 0 ||
+    workerEntries(bots, workspaceId, card.ref).some(({ run }) => run.proof_key || run.verdict)
+  );
 }
 
 export function isProven(
@@ -328,62 +331,33 @@ export const LANDING_IN_FLIGHT: ReadonlySet<string> = new Set([
   "reverting",
 ]);
 
-export type OwnerCloses =
-  | "published"
-  | "merged"
-  | "unproven_base"
-  | "nothing_to_publish"
-  | "no_verifier";
-
-/** Why a review card is the owner's to close with Approve although it needs proof: its merge is done
- * and the server will not close it, the owner published its draft, it has no change to merge, or no Verifier is seated to check
- * it. Null while a run is live or the server is landing it. It is never proof of anything. */
-export function ownerCloses(
-  entry: CardCheckEntry,
-  bots: readonly BotRow[],
-  workspaceId: string,
-): OwnerCloses | null {
-  if (entry.card.status !== "review") return null;
-  const runs = runsForRef(bots, workspaceId, entry.card.ref);
-  if (runs.some(({ run }) => run.state === "live")) return null;
-  const newest = newestOf(runs)?.run;
-  const landing = newest?.kind === "check" ? newest.landing : undefined;
-  // An answer without `closing` has no live run left to close the card.
-  if (landing === "merged") {
-    if (newest?.closing === true) return null;
-    return newest?.landing_reason === "base_unproven" ? "unproven_base" : "merged";
-  }
-  if (landing !== undefined && LANDING_IN_FLIGHT.has(landing)) return null;
-  // The owner merges a published draft on GitHub, then closes the card.
-  if (
-    (landing === "published" || landing === "nothing_to_publish") &&
-    isProven(entry, bots, workspaceId)
-  )
-    return landing;
+/** Whether a Bot that can check holds the Verifier seat; the server skips archived profiles too. */
+export function verifierUsable(bots: readonly BotRow[], workspaceId: string): boolean {
   const verifier = teamRoster(bots, workspaceId).seats.find((s) => s.seat.seat === "verifier")?.bot;
-  return verifier?.profile && !verifier.profile.archived ? null : "no_verifier";
+  return Boolean(verifier?.profile && !verifier.profile.archived);
 }
 
-/** The review cards of `cards` that are the owner's to close, so `needsYouSet` never holds them. */
-export function ownerClosedRefs(
-  cards: readonly KanbanCard[],
-  bodies: ReadonlyMap<string, CardRead>,
-  modified: ReadonlyMap<string, number>,
+const removedRuns = (bots: readonly BotRow[], workspaceId: string, ref: string): BotCardRun[] =>
+  bots
+    .flatMap((bot) => bot.kanban_removed ?? [])
+    .filter((item) => item.workspace_id === workspaceId && item.run.ref === ref)
+    .map((item) => item.run);
+
+/** The card's newest run, a removed Verifier's landing check included. */
+export function newestRun(
   bots: readonly BotRow[],
   workspaceId: string,
-): ReadonlySet<string> {
-  const refs = new Set<string>();
-  for (const card of cards) {
-    const read = bodies.get(card.ref) ?? null;
-    const entry = {
-      card,
-      read,
-      modifiedS: modified.get(card.ref),
-      key: read?.reviewKey ?? null,
-    };
-    if (ownerCloses(entry, bots, workspaceId) !== null) refs.add(card.ref);
-  }
-  return refs;
+  ref: string,
+): BotCardRun | null {
+  const runs = [
+    ...runsForRef(bots, workspaceId, ref).map(({ run }) => run),
+    ...removedRuns(bots, workspaceId, ref),
+  ];
+  return runs.reduce<BotCardRun | null>(
+    (best, run) =>
+      best === null || Date.parse(run.started_at) > Date.parse(best.started_at) ? run : best,
+    null,
+  );
 }
 
 /** A code dependency becomes available only once the merged base has passed proof. */

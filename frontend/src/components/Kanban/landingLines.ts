@@ -40,6 +40,7 @@ export const LANDING_LINES: Readonly<Record<string, Line>> = {
   project_held: app("kanban.landing.project_held"),
   auto_held: app("kanban.landing.auto_held", "kanban.landing.next.auto_held"),
   merged: app("kanban.landing.merged", "kanban.landing.next.closing"),
+  merged_other: owner("kanban.landing.merged_other", "kanban.landing.next.merged_other"),
   reverted: app("kanban.landing.reverted", "kanban.landing.next.bot"),
   sent_back: SENT_BACK,
   head_changed: SENT_BACK,

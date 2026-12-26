@@ -133,6 +133,9 @@ export interface BotRow {
   kanban_runs?: BotCardRun[];
   /** Original work preceding an Ops or Chief intervention in Kanban. */
   kanban_workers?: BotCardRun[];
+  /** Checks of removed Bots that still land or have merged, of any vault. No Bot row is theirs, so
+   * the list's first row carries them for the whole list. */
+  kanban_removed?: { workspace_id: string; run: BotCardRun }[];
   /** Absent from an older server's rows; null when the Bot's profile can start a chat. */
   launch?: BotLaunch | null;
 }
@@ -956,6 +959,7 @@ export function createBotsApi(token: string, fetchImpl: typeof fetch = fetch): B
         return invalid("invalid_response");
       const byBot = new Map<string, BotCardRun[]>();
       const workers = new Map<string, BotCardRun[]>();
+      const removed: NonNullable<BotRow["kanban_removed"]> = [];
       const refs = new Set<string>();
       let vault: string | undefined;
       for (const item of body.kanban_runs) {
@@ -964,11 +968,27 @@ export function createBotsApi(token: string, fetchImpl: typeof fetch = fetch): B
             "bot_id",
             "run",
             ...(object(item) && "worker" in item ? ["worker"] : []),
+            ...(object(item) && "removed" in item ? ["removed", "workspace_id"] : []),
           ]) ||
           !uuid(item.bot_id) ||
           !cardRunEntry(item.run)
         )
           return invalid("invalid_response");
+        if ("removed" in item) {
+          if (
+            item.removed !== true ||
+            "worker" in item ||
+            !uuid(item.workspace_id) ||
+            (vault && vault !== item.workspace_id) ||
+            item.run.kind !== "check" ||
+            refs.has(item.run.ref)
+          )
+            return invalid("invalid_response");
+          vault = item.workspace_id;
+          refs.add(item.run.ref);
+          removed.push({ workspace_id: item.workspace_id, run: item.run });
+          continue;
+        }
         const bot = result.bots.find((row) => row.bot_id === item.bot_id);
         if (!bot || (vault && vault !== bot.workspace_id) || refs.has(item.run.ref))
           return invalid("invalid_response");
@@ -1008,6 +1028,9 @@ export function createBotsApi(token: string, fetchImpl: typeof fetch = fetch): B
             }
           : bot,
       );
+      const [first, ...rest] = bots;
+      if (first && removed.length > 0)
+        return { ...result, bots: [{ ...first, kanban_removed: removed }, ...rest] };
       return { ...result, bots };
     },
     async get(botId, signal) {

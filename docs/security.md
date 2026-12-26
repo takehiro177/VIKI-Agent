@@ -635,6 +635,8 @@ gh pr merge <number> --repo=<owner>/<name> --squash --match-head-commit=<40-hex 
   refused merge, for the recorded commit. Workflow triggers require separate project permission. Landing is held while
   any Codex chat of the vault's Bots uses **Approve for me**, or when that setting cannot be read.
   A ruleset requiring review is respected.
+- **Pauses:** **Stop all** also pauses landing for one check interval. The Claude plan usage pause
+  holds new model runs, not landing.
 - **Merge** pins the checked commit and uses the repository's normal rules. A failed command or
   forge check sends the work back. A failed check after the merge holds further work in that
   project. A rollback can restore the prior verified tree only for the matching squash and an
@@ -1305,7 +1307,7 @@ permission. The server applies these checks.
   eligible card may start to get it and the others wait, even when the usage pause is **Off**.
 - **Not held by Proactive VIKI:** **Off**, **Pause** and quiet hours do not hold it; the project
   or the vault's `bots.manual_vaults` setting does.
-- **Label:** "Started by itself" on the card comes from server memory only, so it ends with an app
+- **Label:** "Started by itself" on the card is stored with the run, so it stays after an app
   restart.
 
 #### The card healer

@@ -240,6 +240,7 @@ import {
   startThreadMessage,
   waitOverThreadMessage,
 } from "./components/Kanban/kanbanMessage";
+import type { CardCopyFacts } from "./components/Kanban/reviewRoute";
 import type { WakeResult } from "./components/Kanban/useCardAnswer";
 import { AgentsSection } from "./components/LeftRail/AgentsSection";
 import { ArchiveBar } from "./components/LeftRail/ArchiveBar";
@@ -5632,13 +5633,17 @@ export function App({
   const autoSetting = shellSnapshot.settings?.effective["bots.auto_projects"];
   // Stable while the setting is, so the runners' props do not change on every render.
   const autoIds = useMemo(() => new Set(sharedIds(autoSetting)), [autoSetting]);
-  // The projects whose proven cards the server lands: switched on, with a proof command.
+  // The projects whose proven cards the server lands: switched on, writable, with a proof command.
   const proofSetting = shellSnapshot.settings?.effective[PROOF_COMMANDS];
+  const folderRows = shellSnapshot.workspaces?.workspaces;
   const settingsReadOnly = shellSnapshot.settings?.read_only === true;
   const landingIds = useMemo(() => {
     const commands = settingsReadOnly ? null : proofPolicies(proofSetting);
-    return new Set([...autoIds].filter((id) => commands?.has(id)));
-  }, [autoIds, proofSetting, settingsReadOnly]);
+    const writable = new Set(
+      folderRows?.flatMap((row) => (row.policy === "ordinary" ? [row.workspace_id] : [])),
+    );
+    return new Set([...autoIds].filter((id) => commands?.has(id) && writable.has(id)));
+  }, [autoIds, proofSetting, settingsReadOnly, folderRows]);
   const botMemoryReader = activeVault?.policy === "ordinary" ? vaultApi : appMemoryApi;
   const botMemoryApi =
     botMemoryReader &&
@@ -9416,6 +9421,17 @@ export function App({
     );
   }
 
+  function copyFacts(row: ProjectRow): CardCopyFacts {
+    const pr = row.facts.pr;
+    const state = pr?.read === "ok" ? pr.pull?.state : undefined;
+    return {
+      openPr: state === "open",
+      merged: state === "merged",
+      ...(pr?.read === "ok" ? {} : { unread: true }),
+      lands: landingIds.has(row.workspaceId),
+    };
+  }
+
   /** The runner's view of card `ref`'s copy in the active vault, for an automatic publish: null
    * while there is no copy or its pull request read is not `ok` (so a closed or open pull request
    * is never judged from an unread state), else the copy's project and what its pull request is. */
@@ -9850,13 +9866,7 @@ export function App({
       autoVault: vaultAutoOn(shellSnapshot, vaultId),
       cardCopy: (ref) => {
         const row = cardCopyRow(vaultId, ref);
-        if (row === null) return null;
-        const pr = row.facts.pr;
-        return {
-          openPr: pr?.read === "ok" && pr.pull?.state === "open",
-          merged: pr?.read === "ok" && pr.pull?.state === "merged",
-          lands: landingIds.has(row.workspaceId),
-        };
+        return row === null ? null : copyFacts(row);
       },
       readPublish: (card) => readCardPublish(vaultId, card),
       onPublishCard: (card, values) => publishCard(vaultId, card, values),
@@ -12295,6 +12305,25 @@ export function App({
   );
   // Home's cards come from the active vault only, as the Kanban view's own condition.
   const homeVault = vaultApi && activeVault?.kind === "vault" && !codeActive ? activeVault : null;
+  // Keyed by its text: the rows are new objects each render, and the badge recounts per new map.
+  const copiesKey = JSON.stringify(
+    homeVault
+      ? projectGroups
+          .flatMap((group) => group.rows)
+          .filter(
+            (row) =>
+              row.card?.vault_id === homeVault.workspace_id &&
+              row.facts.card === true &&
+              row.worktreeId !== null,
+          )
+          .map((row) => [row.card?.ref ?? "", copyFacts(row)] as const)
+          .reverse() // The first row wins, as in `cardCopyRow`.
+      : [],
+  );
+  const cardCopies = useMemo(
+    () => new Map(JSON.parse(copiesKey) as [string, CardCopyFacts][]),
+    [copiesKey],
+  );
   // The Files tab's "Written by" section follows Home's Bot test and its vault test: the server
   // answers 409 for a Bot outside the open vault, so that Bot gets no section and no read.
   const writtenFor =
@@ -12532,6 +12561,7 @@ export function App({
   const kanbanCount =
     botsAvailable && vaultApi && homeVault ? (
       <KanbanNeedsCount
+        copies={cardCopies}
         key={`needs-count:${homeVault.workspace_id}`}
         api={vaultApi}
         workspaceId={homeVault.workspace_id}
@@ -13132,6 +13162,7 @@ export function App({
                   autoVault={vaultAutoOn(shellSnapshot, homeVault?.workspace_id)}
                   onWake={wakeBot}
                   onResume={resumeCard}
+                  copies={cardCopies}
                   asking={askingSessions}
                   awaitingStart={homeVault ? awaitingStart.get(homeVault.workspace_id) : undefined}
                   {...(cardLineApi && homeVault

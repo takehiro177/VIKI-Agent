@@ -10,7 +10,6 @@ import {
   checkPassed,
   isProven,
   LANDING_IN_FLIGHT,
-  ownerCloses,
   reviewAssessment,
   reviewKey,
   runsForRef,
@@ -18,6 +17,7 @@ import {
 } from "./cardChecks";
 import type { CardBody, CardRead } from "./kanbanBody";
 import type { KanbanCard } from "./kanbanCards";
+import { reviewRoute } from "./reviewRoute";
 
 // Real seat profile ids from `components/Bots/team.ts`'s fixed TEAM roster, so `teamRoster` seats
 // a fixture Bot the same way it would seat a real one.
@@ -686,7 +686,7 @@ describe("workerRun", () => {
   });
 });
 
-describe("ownerCloses", () => {
+describe("reviewRoute closes", () => {
   const bot = (profile: string, runs: Partial<BotCardRun>[], archived = false): BotRow =>
     ({
       bot_id: profile,
@@ -707,7 +707,7 @@ describe("ownerCloses", () => {
     }) as BotRow;
   const entry: CardCheckEntry = { card: card(), read: read(), modifiedS: 0, key: "k" };
   const of = (bots: BotRow[], over: Partial<CardCheckEntry> = {}) =>
-    ownerCloses({ ...entry, ...over }, bots, WORKSPACE);
+    reviewRoute({ ...entry, ...over }, bots, WORKSPACE).closes;
 
   it("answers no_verifier only without a usable Verifier, on a review card nobody works on", () => {
     const worker = bot(ENGINEER_PROFILE, [{}]);

@@ -29,8 +29,10 @@ import type {
 import { HANG_GUARD_MS } from "../../testing/hangGuard";
 import type { BotStatus } from "../Bots/botStatus";
 import { TEAM } from "../Bots/team";
+import { withProofKeys } from "../Kanban/cardChecks";
 import type { HealView } from "../Kanban/cardHeals";
 import { KanbanView } from "../Kanban/KanbanView";
+import { type CardRead, readCard } from "../Kanban/kanbanBody";
 import { wakeMessage, wakeThreadMessage } from "../Kanban/kanbanMessage";
 import type { KanbanWrite, WakeResult } from "../Kanban/useCardAnswer";
 import { BotHome, type BotHomeProps, type BotHomeWork } from "./BotHome";
@@ -511,6 +513,47 @@ describe("BotHome answers match Kanban", () => {
     expect(screen.getByRole("button", { name: t("kanban.needs.approve") })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: t("kanban.start.open_bots") }));
     expect(onOpenSeat).toHaveBeenCalledWith("verifier");
+  });
+
+  it("offers Approve on a proven card once its pull request is the owner's to merge", async () => {
+    const ref = "kanban/c.md";
+    const source =
+      "---\ntype: card\nstatus: review\n---\n\n## Request\nShip it.\n\n## Done when\n- [x] a\n\n" +
+      "## Check\nVerdict: PROVEN\n\n" +
+      "## Handoff\n- 2026-10-31 · engineer · review · this card · check · none\n";
+    const read = await withProofKeys(readCard(rawNote(source)) as CardRead);
+    const check = runOf({
+      ref,
+      run_id: "00000000-0000-4000-8000-0000000000f1",
+      kind: "check",
+      review_key: read.reviewKey ?? null,
+      state: "ended",
+      started_at: "2026-10-31T01:00:00.000Z",
+      ended_at: "2026-10-31T01:05:00.000Z",
+      verdict: "PROVEN",
+      proof_key: read.proofKey ?? "",
+      check_context: read.checkContext ?? "",
+      head_oid: "c".repeat(40),
+      landing: "auto_off",
+      landing_at: new Date(NOW - 60_000).toISOString(),
+    });
+    const verifier = botNamed("Verifier", "verifier", { kanban_runs: [check] });
+    const view = setup(
+      {
+        ...cardsApi({ [ref]: { status: "review", tags: OWN } }),
+        note: async () => rawNote(source),
+      },
+      {
+        write: writeOf(vi.fn<VaultApi["saveNote"]>()),
+        botsApi: botsOf([{ ...engineer, kanban_runs: [] }, verifier]),
+        copies: new Map([[ref, { openPr: true, lands: false }]]),
+      },
+    );
+    const approve = { name: t("kanban.needs.approve") };
+    expect(await screen.findByRole("button", approve)).toBeTruthy();
+    expect(screen.getByText(/Merge it on GitHub, then choose Approve\./)).toBeTruthy();
+    view.rerender(<BotHome {...view.props} copies={new Map([[ref, { openPr: false }]])} />);
+    await waitFor(() => expect(screen.queryByRole("button", approve)).toBeNull());
   });
 
   it("tells how to release a review card the server holds for the owner's Start", async () => {

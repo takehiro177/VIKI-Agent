@@ -13,12 +13,9 @@ import { RECEIPT_LABELS } from "../Bots/BotChatActivity";
 import type { BotStatus } from "../Bots/botStatus";
 import { botName, teamRoster } from "../Bots/team";
 import {
-  type CardCheckEntry,
   checkPassed,
   currentCheck,
   isProven,
-  ownerClosedRefs,
-  ownerCloses,
   requiresProof,
   reviewAssessment,
   workerEntries,
@@ -39,7 +36,7 @@ import {
   wakeTarget,
 } from "../Kanban/kanbanCards";
 import { answerWake, cardLineWords } from "../Kanban/kanbanMessage";
-import { type LandingLine, landingLine } from "../Kanban/landingLines";
+import { type CardCopyFacts, NO_ROUTE, reviewPlaces, reviewRoute } from "../Kanban/reviewRoute";
 import { type KanbanWrite, useCardAnswer, type WakeResult } from "../Kanban/useCardAnswer";
 import { useCardKeys } from "../Kanban/useCardKeys";
 import { useKanbanRead } from "../Kanban/useKanbanRead";
@@ -113,6 +110,8 @@ export interface BotHomeProps {
   onOpenChat(sessionId: string): void;
   /** Session ids of the chats waiting on the owner; their cards join Needs you. */
   asking?: ReadonlySet<string>;
+  /** Each card's worktree copy in this vault, as Kanban's `cardCopy` answers it. */
+  copies?: ReadonlyMap<string, CardCopyFacts> | undefined;
   /** Cards the server keeps for the owner's first Start; they join Needs you with Start. */
   awaitingStart?: ReadonlySet<string> | undefined;
   onOpenNote(ref: string): void;
@@ -247,6 +246,7 @@ function BotHomeRead({
   onShowBot,
   onOpenChat,
   asking,
+  copies,
   awaitingStart,
   onOpenNote,
   onOpenKanban,
@@ -318,6 +318,7 @@ function BotHomeRead({
     rule
       ? (workerRun(card, workerEntries(bots, workspaceId, card.ref), opsBotId) ?? undefined)
       : runs.get(card.ref);
+  const copyOf = (ref: string) => copies?.get(ref) ?? null;
   const set: NeedsYouSet = ready
     ? needsYouSet(
         lanes,
@@ -328,12 +329,14 @@ function BotHomeRead({
         ready.bodies,
         rule,
         nowMs,
-        ownerClosedRefs(
+        reviewPlaces(
           lanes.flatMap((lane) => lane.cards),
           ready.bodies,
           ready.listing.modified,
           bots,
           workspaceId,
+          nowMs ?? Date.now(),
+          copyOf,
         ),
       )
     : { cards: [], held: [], stopped: [], asking: [] };
@@ -429,13 +432,6 @@ function BotHomeRead({
   const sourceOf = (sessionId: string): string | null =>
     sessionTitles.get(sessionId) ?? labelOf?.(sessionId) ?? null;
 
-  /** As Kanban words it, without naming the card a project waits for. */
-  function landingOf(entry: CardCheckEntry): LandingLine | null {
-    const check =
-      botsRead && !ready?.stale && !ready?.reading ? currentCheck(entry, bots, workspaceId) : null;
-    return check?.verdict === "PROVEN" ? landingLine(check) : null;
-  }
-
   function needsItem(card: KanbanCard): NeedsYouItem {
     const target = wakeTarget(card.owners, bots, workspaceId);
     const stoppedBot = stoppedRefs.has(card.ref) ? stoppedRun(card)?.bot : undefined;
@@ -449,6 +445,10 @@ function BotHomeRead({
       modifiedS: ready?.listing.modified.get(card.ref),
       key: read?.reviewKey ?? review.get(card.ref) ?? null,
     };
+    const route =
+      botsRead && !ready?.stale && !ready?.reading
+        ? reviewRoute(entry, bots, workspaceId, copyOf(card.ref))
+        : NO_ROUTE;
     return {
       card,
       read,
@@ -460,9 +460,8 @@ function BotHomeRead({
         !isProven(entry, bots, workspaceId),
       ...(startRefs.has(card.ref) ? { start: startControl(card) } : {}),
       proofRequired: !knownRuns || requiresProof(card, bots, workspaceId),
-      closes:
-        botsRead && !ready?.stale && !ready?.reading ? ownerCloses(entry, bots, workspaceId) : null,
-      landing: landingOf(entry),
+      closes: route.closes,
+      landing: route.line,
       ...(onOpenSeat ? { onAddVerifier: () => onOpenSeat("verifier") } : {}),
       review: reviewAssessment(
         entry,
@@ -655,21 +654,19 @@ function BotHomeRead({
           const card = lanes
             .find((lane) => lane.id === "done")
             ?.cards.find((card) => card.ref === ref);
+          const entry = card && {
+            card,
+            read,
+            modifiedS: ready?.listing.modified.get(ref),
+            key: read?.reviewKey ?? null,
+          };
           const proven =
-            !!card &&
+            !!entry &&
             !!ready &&
             botsRead &&
             !ready.stale &&
-            isProven(
-              {
-                card,
-                read,
-                modifiedS: ready.listing.modified.get(ref),
-                key: read?.reviewKey ?? null,
-              },
-              bots,
-              workspaceId,
-            );
+            isProven(entry, bots, workspaceId) &&
+            currentCheck(entry, bots, workspaceId)?.landing !== "merged_other";
           return closedResult({
             read,
             proven,

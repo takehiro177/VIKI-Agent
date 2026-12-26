@@ -23,10 +23,6 @@ import {
   checkPassed,
   currentCheck,
   isProven,
-  LANDING_IN_FLIGHT,
-  type OwnerCloses,
-  ownerClosedRefs,
-  ownerCloses,
   requiresProof,
   reviewAssessment,
   workerEntries,
@@ -71,7 +67,14 @@ import {
   wakeTarget,
 } from "./kanbanCards";
 import { answerWake, cardLineWords, cardMessage } from "./kanbanMessage";
-import { type LandingLine, landingLine } from "./landingLines";
+import type { LandingLine } from "./landingLines";
+import {
+  type CardCopyFacts,
+  NO_ROUTE,
+  type ReviewRoute,
+  reviewPlaces,
+  reviewRoute,
+} from "./reviewRoute";
 import { type KanbanWrite, useCardAnswer, type WakeResult } from "./useCardAnswer";
 import { useCardKeys } from "./useCardKeys";
 import { useCardMotion } from "./useCardMotion";
@@ -133,7 +136,7 @@ export interface KanbanViewProps {
   /** The card's card-copy row in the Projects facts, by card ref: null with none, `openPr` true
    * once its branch has an open pull request. App computes it. */
   /** `lands`: the server publishes and merges this project's proven cards itself. */
-  cardCopy?: (ref: string) => { openPr: boolean; merged?: boolean; lands?: boolean } | null;
+  cardCopy?: (ref: string) => CardCopyFacts | null;
   /** One fresh health read of the card copy's row for a Publish click: exactly the values the
    * confirm shows and `onPublishCard` sends. Rejects when the row cannot be read. */
   readPublish?: (card: KanbanCard) => Promise<CardPublishValues>;
@@ -456,12 +459,14 @@ export function KanbanView({
         ready.bodies,
         rule,
         nowMs ?? landingTime,
-        ownerClosedRefs(
+        reviewPlaces(
           lanes.flatMap((lane) => lane.cards),
           ready.bodies,
           ready.listing.modified,
           bots,
           workspaceId,
+          nowMs ?? landingTime,
+          cardCopy,
         ),
       )
     : { cards: [], held: [], stopped: [], asking: [] };
@@ -565,32 +570,31 @@ export function KanbanView({
     };
   }
 
-  /** Publish is available ("a publish is waiting"): a review card whose Verifier passed on
-   * its current key, with a card-copy row and no open pull request, and the three props. A card
-   * proven on a commit has one route at a time: Publish only while the server does not land its
-   * project's cards and has not begun to land this one. */
+  /** Who finishes a review card (`reviewRoute`), from a settled read only: no action shows while the
+   * runs or the card are read again. */
+  function routeOf(entry: CardCheckEntry): ReviewRoute {
+    return botsRead && !ready?.stale && !ready?.reading
+      ? reviewRoute(entry, bots, workspaceId, cardCopy?.(entry.card.ref), holderOf(entry.card))
+      : NO_ROUTE;
+  }
+
+  /** Publish is available ("a publish is waiting") with the three props and a card copy: on an older
+   * card whose Verifier passed on its current key and that has no pull request open or merged, and
+   * on a proven card where it is the route. */
   function publishAvailable(entry: CardCheckEntry): boolean {
     if (!cardCopy || !readPublish || !onPublishCard) return false;
     if (entry.card.status !== "review") return false;
     const copy = cardCopy(entry.card.ref);
+    if (copy === null) return false;
     return (
-      !ready?.stale &&
-      !ready?.reading &&
-      botsRead &&
-      copy !== null &&
-      !copy.openPr &&
-      (checkPassed(entry, bots, workspaceId) ||
-        (!copy.lands &&
-          isProven(entry, bots, workspaceId) &&
-          landingOpen(currentCheck(entry, bots, workspaceId))))
+      (!ready?.stale &&
+        !ready?.reading &&
+        botsRead &&
+        !copy.openPr &&
+        !copy.merged &&
+        checkPassed(entry, bots, workspaceId)) ||
+      routeOf(entry).action === "publish"
     );
-  }
-
-  /** Only a settled read says so: Approve stays away while the runs or the card are read again. */
-  function closes(entry: CardCheckEntry): OwnerCloses | null {
-    return botsRead && !ready?.stale && !ready?.reading
-      ? ownerCloses(entry, bots, workspaceId)
-      : null;
   }
 
   /** The title of the other card of this project whose merge is under way, when this vault has it. */
@@ -604,13 +608,6 @@ export function KanbanView({
           other.project === card.project &&
           LANDING_HOLDS.has(runs.get(other.ref)?.run.landing ?? ""),
       )?.title;
-  }
-
-  /** The words for a proven card's landing in Needs you, from a settled read only. */
-  function landingOf(entry: CardCheckEntry): LandingLine | null {
-    const check =
-      botsRead && !ready?.stale && !ready?.reading ? currentCheck(entry, bots, workspaceId) : null;
-    return check?.verdict === "PROVEN" ? landingLine(check, holderOf(entry.card)) : null;
   }
 
   /** A review card whose check or fix the server refused until the owner's Start. A verdict that
@@ -630,14 +627,15 @@ export function KanbanView({
     askingRun?: CardRunView,
   ): NeedsYouItem {
     const entry = checkEntry(card);
+    const route = routeOf(entry);
     const target = wakeTarget(card.owners, bots, workspaceId);
     return {
       card,
       read: entry.read,
       ownerTags: ownerTags(card, bots, workspaceId),
       proofRequired: !knownRuns || requiresProof(card, bots, workspaceId),
-      closes: closes(entry),
-      landing: landingOf(entry),
+      closes: route.closes,
+      landing: route.line,
       onAddVerifier: () => onOpenSeat("verifier"),
       review: reviewAssessment(
         entry,
@@ -1318,12 +1316,11 @@ export function KanbanView({
                         const closed =
                           body && lane.id === "done" ? newestHandoff(body.source) : null;
                         const proofNeeded = review && requiresProof(card, bots, workspaceId);
-                        const why = entry ? closes(entry) : null;
+                        const route = entry ? routeOf(entry) : NO_ROUTE;
                         const finish =
                           lane.id === "review" &&
-                          (why === "merged" ||
-                            ((!proofNeeded || why === "published" || why === "no_verifier") &&
-                              cardCopy?.(card.ref)?.merged === true));
+                          (route.closes === "merged" ||
+                            (!proofNeeded && cardCopy?.(card.ref)?.merged === true));
                         const stoppedView = rule?.stopped.has(card.ref)
                           ? stoppedRun(card)
                           : undefined;
@@ -1359,18 +1356,18 @@ export function KanbanView({
                             {needsYouItems.some((item) => item.card.ref === card.ref) ? (
                               <span className="kanban-badge">{t("kanban.card.needs_you")}</span>
                             ) : null}
-                            {check?.verdict ? (
+                            {route.check ? (
                               <LandingStatus
                                 key={JSON.stringify([
                                   card.ref,
-                                  check.run_id,
-                                  check.head_oid,
-                                  check.landing,
+                                  route.check.run_id,
+                                  route.check.head_oid,
+                                  route.check.landing,
                                 ])}
-                                run={check}
-                                line={landingLine(check, holderOf(card))}
+                                run={route.check}
+                                line={route.line}
                                 next={lane.id === "review" && !finish}
-                                release={entry && publishAvailable(entry) ? undefined : onLetItLand}
+                                release={route.action === "release" ? onLetItLand : undefined}
                               />
                             ) : null}
                             {lane.id === "done" &&
@@ -1480,20 +1477,6 @@ const LANDING_HOLDS: ReadonlySet<string> = new Set([
   "reverting",
 ]);
 
-/** The states in which the server has begun or finished with a proven commit. */
-const LANDING_TAKEN: ReadonlySet<string> = new Set([
-  ...LANDING_IN_FLIGHT,
-  "merged",
-  "reverted",
-  "sent_back",
-  "published",
-  "nothing_to_publish",
-]);
-
-function landingOpen(check: CardRunView["run"] | null): boolean {
-  return Boolean(check?.head_oid) && !LANDING_TAKEN.has(check?.landing ?? "");
-}
-
 function LandingStatus({
   run,
   release,
@@ -1521,8 +1504,19 @@ function LandingStatus({
   return (
     <>
       <p className="kanban-card-note">
-        {t(run.verdict === "PROVEN" ? "kanban.card.proven" : "kanban.card.unproven")}
-        {line ? ` · ${line.text}` : ""}
+        {[
+          // The proof is of another commit than the merged one.
+          landing === "merged_other"
+            ? null
+            : run.verdict === "PROVEN"
+              ? t("kanban.card.proven")
+              : run.verdict === "NOT PROVEN"
+                ? t("kanban.card.unproven")
+                : null,
+          line?.text,
+        ]
+          .filter(Boolean)
+          .join(" · ")}
       </p>
       {line && next ? <p className="kanban-card-note">{line.next}</p> : null}
       {hold && release ? (

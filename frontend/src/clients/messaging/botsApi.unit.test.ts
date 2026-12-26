@@ -858,6 +858,26 @@ describe("Bots API", () => {
           kanban_runs: [{ bot_id: BOT, run: { ...check, auto_kind: "other" } }],
         }),
       ).rejects.toThrow();
+      // A removed Bot's landing check has no row here, so it names its own vault.
+      const { verdict: _lost, ...left } = { verdict: "", ...kanban[0]?.run };
+      const run = { ...left, landing: "postcheck" };
+      const vault = bot.workspace_id;
+      const gone = {
+        bot_id: "99999999-2222-4333-8444-555555555555",
+        run,
+        workspace_id: vault,
+        removed: true,
+      };
+      const kept = await list({ ...response(), kanban_runs: [gone] });
+      expect(kept.bots[0]?.kanban_removed).toEqual([{ workspace_id: vault, run }]);
+      for (const bad of [
+        { ...gone, removed: false },
+        { ...gone, workspace_id: "elsewhere" },
+        { ...gone, run: { ...run, kind: "task", review_key: null } },
+        { bot_id: gone.bot_id, run },
+      ])
+        await expect(list({ ...response(), kanban_runs: [bad] })).rejects.toThrow();
+      await expect(list({ ...response(), kanban_runs: [gone, gone] })).rejects.toThrow();
       await expect(list(response({ landing_pr: 0 }))).rejects.toThrow();
       await expect(list(response({ landing_at: "not a time" }))).rejects.toThrow();
     });

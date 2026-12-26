@@ -2172,7 +2172,7 @@ of the vault that works its owner seat, shows **Start**.
    [Prove and merge](bots.md#prove-and-merge).
 4. When the server does not land the card (no saved command, or the switch is off), choose
    **Publish** on the proven card, merge the draft pull request on GitHub, then choose **Approve**
-   to close the card. An older card checked before this version keeps **Publish**, **Merge** and
+   to close the card. Once it is merged, the card reads "Merged — Approve to finish". An older card checked before this version keeps **Publish**, **Merge** and
    **Approve**. An old **PASS** by itself cannot start a push or a merge.
 5. Cleanup removes a released worktree when its work is proven merged. It keeps an open pull
    request's copy and otherwise archives the worktree with its branch. A reopened card can continue
@@ -2214,8 +2214,8 @@ Decision's **Stop all** interrupts cards that started automatically and holds ne
 merges for one check interval. New starts also wait while Claude plan usage is at or above your
 threshold. After a restart, one eligible card may start first to get Claude Code's plan usage
 report, and the others wait for it. Turning off or pausing **Proactive VIKI** and setting quiet
-hours leave these starts enabled. A card that started by itself shows "Started by itself" until
-the app restarts. Card work that is running when you close the last window keeps VIKI Agent going
+hours leave these starts enabled. A card that started by itself shows "Started by itself", also
+after a restart. Card work that is running when you close the last window keeps VIKI Agent going
 for up to 12 hours.
 
 A card that can't start because of its tag

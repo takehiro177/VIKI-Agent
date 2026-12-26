@@ -647,25 +647,71 @@ test("the Verifier waits for an owner start without retrying a refused review", 
   expect(review.queryByText(t("kanban.needs.check_eligible"))).toBeNull();
 });
 
+/** The Verifier's proof of the review card, and the report the card ends in. */
+async function provenRun(over: Partial<BotCardRun> = {}) {
+  const report = "1. PROVEN · login test · passed\nVerdict: PROVEN\n";
+  const card = readCard({ note: { source: reviewSource(report), sha256: "a".repeat(64) } });
+  if (card === null) throw new Error("Expected a card");
+  const keys = await withProofKeys(card);
+  const [check] = verifier().card_runs ?? [];
+  const proven = {
+    ...check,
+    run_id: ENGINEER,
+    verdict: "PROVEN",
+    proof_key: keys.proofKey,
+    check_context: keys.checkContext,
+    head_oid: HEAD,
+    ...over,
+  } as BotCardRun;
+  return { report, proven };
+}
+
+// The server's hold is a minute old, so the badge leaves it alone until the owner can close it.
+test.each([
+  ["no", null, "Publish"],
+  ["an open", "OPEN", "Approve"],
+  ["a merged", "MERGED", "Approve"],
+] as const)(
+  "a proven card the server will not land, with %s pull request, offers only its route",
+  async (_, state, route) => {
+    const { report, proven } = await provenRun({
+      landing: "no_proof_command",
+      landing_at: new Date(Date.now() - 60_000).toISOString(),
+    });
+    mount({
+      auto: [CODE_ID],
+      check: report,
+      bots: [engineer, verifier([proven])],
+      proofCommands: "{}",
+      over: {
+        pullsApi: fakePullsApi(WORKTREE_ID, state && pullJson(HEAD, { state })).api,
+      },
+    });
+    await openKanban();
+    const publish = () => tileOf(REVIEW_REF).queryAllByRole("button", { name: "Publish" });
+    const approve = () => screen.queryAllByRole("button", { name: "Approve" });
+    const badge = (n: number) => icons().queryByRole("button", { name: `Kanban, ${n} need you` });
+    if (route === "Publish") {
+      await waitFor(() => expect(publish()).toHaveLength(1));
+      await settled();
+      expect(approve()).toHaveLength(0);
+      expect(badge(1)).toBeNull();
+      return;
+    }
+    await waitFor(() => expect(approve()).toHaveLength(1));
+    await waitFor(() => expect(badge(1)).toBeTruthy());
+    expect(publish()).toHaveLength(0);
+    expect(tileOf(REVIEW_REF).queryByText(t("kanban.card.publish_waiting"))).toBeNull();
+  },
+);
+
 test.each([
   ["with", true, false],
   ["without", false, true],
 ])(
   "a proven card in an automatic project %s a proof command offers one route",
   async (_, command, publishes) => {
-    const report = "1. PROVEN · login test · passed\nVerdict: PROVEN\n";
-    const card = readCard({ note: { source: reviewSource(report), sha256: "a".repeat(64) } });
-    if (card === null) throw new Error("Expected a card");
-    const keys = await withProofKeys(card);
-    const [check] = verifier().card_runs ?? [];
-    const proven = {
-      ...check,
-      run_id: ENGINEER,
-      verdict: "PROVEN",
-      proof_key: keys.proofKey,
-      check_context: keys.checkContext,
-      head_oid: HEAD,
-    } as BotCardRun;
+    const { report, proven } = await provenRun();
     mount({
       auto: [CODE_ID],
       check: report,
@@ -675,7 +721,9 @@ test.each([
       ),
     });
     await openKanban();
-    await waitFor(() => expect(tileOf(REVIEW_REF).getByText("Proven")).toBeTruthy());
+    await waitFor(() =>
+      expect(tileOf(REVIEW_REF).getByText("Proven · Not merged yet")).toBeTruthy(),
+    );
     await settled();
     expect(tileOf(REVIEW_REF).queryAllByRole("button", { name: "Publish" })).toHaveLength(
       publishes ? 1 : 0,

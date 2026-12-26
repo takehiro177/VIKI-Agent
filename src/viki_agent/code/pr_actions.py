@@ -152,7 +152,7 @@ class LandingGate:
 
     base: str
     body: str
-    require_checks: bool
+    settled: Callable[[Pull], bool]
     guard: Callable[[], None]
     reserve: Callable[[int], None]
     creating: Callable[[], None]
@@ -480,7 +480,8 @@ class PullActions:
     ) -> tuple[str, str, str | None]:
         """Inspect the exact PR from the admitted project, even after the Bot copy is gone. One
         that GitHub shows at another commit or base is `pr_moved`: a merge pinned to `head` can no
-        longer happen there. An answer that cannot be read is `pr_changed`."""
+        longer happen there. When it merged there, the code is `merged_other`. An answer that
+        cannot be read is `pr_changed`."""
         _require_oid(head)
         _require_number(number)
         with self._gh.slot(wait=GH_TIMEOUT_S):
@@ -512,7 +513,7 @@ class PullActions:
         ):
             raise CodeError("pr_changed")
         if item["headRefOid"] != head or item["baseRefName"] != base:
-            raise CodeError("pr_moved")
+            raise CodeError("merged_other" if item["state"] == "MERGED" else "pr_moved")
         merge = item.get("mergeCommit")
         oid = merge.get("oid") if isinstance(merge, dict) else None
         if item["state"] == "MERGED":
@@ -716,8 +717,7 @@ class PullActions:
             args += [f"--match-head-commit={head_oid}"]
             if landing is not None:
                 if (
-                    landing.require_checks
-                    and not pull.checks
+                    not landing.settled(pull)
                     or pull.mergeable != "MERGEABLE"
                     or pull.merge_state != "CLEAN"
                 ):

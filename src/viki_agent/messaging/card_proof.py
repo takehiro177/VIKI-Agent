@@ -190,6 +190,8 @@ def verdict_for(
         return None
     if verdict != "PROVEN":
         return verdict
+    if landing == "merged_other":
+        return None  # the base holds a commit nobody proved
     if not context:
         return None
     if head:

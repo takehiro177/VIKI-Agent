@@ -4564,6 +4564,22 @@ class SessionStore:
             (link[2],),
         )
 
+    def retire_card_copy(self, worktree_id: str, *, live: Callable[[str], bool]) -> None:
+        """Make the card copy `worktree_id` `former` with its files kept, so the card's next work
+        gets a new one. `card_busy` as `release_card`."""
+        with self._connection(write=True) as connection:
+            link = connection.execute(
+                "SELECT vault_id,card_key FROM worktree_cards WHERE worktree_id=?", (worktree_id,)
+            ).fetchone()
+            if link is None:
+                raise StateError("not_found")
+            self._require_card_idle(connection, link[0], link[1], live)
+            connection.execute(
+                "UPDATE bot_code_copies SET state='former' WHERE worktree_id=? "
+                "AND state IN ('bound','released')",
+                (worktree_id,),
+            )
+
     def release_card_copy(self, worktree_id: str, *, live: Callable[[str], bool]) -> bool:
         """Release the card copy `worktree_id` as `release_card` does: True when this call
         released it, False when it was not bound; `not_found` when the worktree is no card

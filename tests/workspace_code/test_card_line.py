@@ -615,6 +615,46 @@ async def test_a_card_with_only_former_copies_starts_fresh(copies: Copies, line:
     assert found is not None and found["worktree_id"] == second["worktree_id"]
 
 
+@pytest.mark.parametrize("auto", [False, True])
+async def test_a_card_whose_pull_request_merged_elsewhere_gets_a_new_copy(
+    copies: Copies, line: Line, auto: bool
+) -> None:
+    from tests.messaging.test_card_runs import _seed  # it imports this module
+
+    line.switch()
+    first = await line.start()
+    line.end_runs()
+    with copies.store._connection(write=True) as db:
+        _seed(
+            db,
+            workspace_id=copies.wid,
+            bot_id=copies.bot_id,
+            card_key=line.key,
+            ref=REF,
+            kind="check",
+            review_key="e" * 64,
+            state="ended",
+            ended_at=now_iso(),
+            verdict="PROVEN",
+            check_worktree_id=first["worktree_id"],
+            landing="merged_other",
+        )
+    line.card("todo")  # the owner sent it back
+    assert await line.checked(auto=False) is None  # the dry run changes nothing
+    if auto:
+        key = "f" * 64
+        second = await line.line.start(
+            copies.wid, REF, copies.bot_id, keyed_session(copies.wid, REF, key),
+            auto=True, start_key=key,
+        )  # fmt: skip
+    else:
+        second = await line.start()
+    assert second["made"] is True
+    assert second["worktree_id"] != first["worktree_id"] and second["branch"] != first["branch"]
+    old = copies.store.get_worktree(first["worktree_id"])
+    assert old is not None and Path(old["path"]).is_dir()  # its files stay
+
+
 # --- Automatic Start (E1b) -----------------------------------------------------------------------
 
 

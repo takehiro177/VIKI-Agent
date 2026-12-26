@@ -586,6 +586,7 @@ export function useLandingTime(bots: readonly BotRow[], workspaceId: string): nu
     const alarms = bots
       .filter((bot) => bot.workspace_id === workspaceId)
       .flatMap((bot) => bot.kanban_runs ?? bot.card_runs ?? [])
+      .concat(bots.flatMap((bot) => (bot.kanban_removed ?? []).map((item) => item.run)))
       .flatMap((run) => (run.landing_at ? [Date.parse(run.landing_at) + LANDING_WAIT_MS] : []));
     const next = Math.min(...alarms.filter((time) => time > current));
     if (!Number.isFinite(next)) return;

@@ -55,6 +55,10 @@ _OWNER_MERGED = "owner_merged"  # somebody merged the pull request on GitHub: ne
 MAX_MERGE_TRIES = 3
 # `gh` ends within its own time limit, so a merge it started has run or never will by now.
 SETTLE_S = 120
+# A project's workflows may never run on its pull requests. This long after GitHub first showed one
+# clean without a check, none is expected any more.
+NO_CHECKS_S = 600
+_CLEAN_SINCE = "clean:"  # with that time, a word of `landing_releases`: it outlives a restart
 _SWITCHED_OFF = ("auto_off", "no_proof_command")
 _ENDED = "('closing_ended','base_unproven')"
 _FIELDS = (
@@ -157,7 +161,8 @@ class CardLanding:
                 for row in db.execute(
                     "SELECT run_id FROM card_runs r WHERE workspace_id=? AND "
                     f"(landing IN {LANDING_HOLDS_SQL} OR ({_ELIGIBLE} AND "
-                    "coalesce(landing,'') NOT IN ('merged','published'))) ORDER BY r.rowid",
+                    "coalesce(landing,'') NOT IN ('merged','published','merged_other'))) "
+                    "ORDER BY r.rowid",
                     (vault_id,),
                 )
             ]
@@ -626,8 +631,11 @@ class CardLanding:
         try:
             state, target, oid = await asyncio.to_thread(self._recover, active)
         except CodeError as exc:
-            if exc.code == "pr_moved" and active.landing in ("merging", "queued"):
-                return await asyncio.to_thread(self._let_go, run_id, "forge")
+            if active.landing in ("merging", "queued"):
+                if exc.code == "merged_other":
+                    return await asyncio.to_thread(self._let_go, run_id, "merged_other")
+                if exc.code == "pr_moved":
+                    return await asyncio.to_thread(self._let_go, run_id, "forge")
             raise
         assert active.number is not None
         if state == "MERGED":
@@ -705,7 +713,7 @@ class CardLanding:
                     actions.recover_landing, target.project, target.base, number, head
                 )
             except CodeError as exc:
-                if exc.code != "pr_moved":
+                if exc.code not in ("pr_moved", "merged_other"):
                     raise
                 state = "CLOSED"
             if state == "OPEN":
@@ -786,7 +794,7 @@ class CardLanding:
                 project = check.project
             else:
                 check = await asyncio.to_thread(self._run, run_id)
-                if check.landing in {"merged", "published"}:
+                if check.landing in {"merged", "published", "merged_other"}:
                     return check.landing
                 row = await asyncio.to_thread(self._store.get_worktree, check.worktree_id)
                 if row is None:
@@ -896,7 +904,7 @@ class CardLanding:
             target.base,
             f"Bots built and verified this change. No person reviewed it.\n\n"
             f"Commit {head}\nProven items: {target.items}\nProject proof exit code: 0",
-            target.checks,
+            lambda pull: self._settled(check.run_id, pull, target.checks),
             lambda: self._guard(target, pushed=True),
             lambda number: self._reserve(target, number),
             lambda: self._creating(target),
@@ -905,9 +913,15 @@ class CardLanding:
             self._context, target.folder, target.base
         ):
             raise CodeError("remote_changed")
-        pull = await read()
         previous = await asyncio.to_thread(self._previous_pull, target)
         number = check.number or (previous[0] if previous else None)
+        try:
+            pull = await read()
+        except CodeError as exc:
+            if exc.code == "forge" and number is not None:
+                # The branch lists no pull request of this commit. Ask what became of its own one.
+                await asyncio.to_thread(actions.recover_landing, project, target.base, number, head)
+            raise
         old = None
         if (
             pull is not None
@@ -934,16 +948,18 @@ class CardLanding:
                 await asyncio.to_thread(self._guard, target, pushed=True)
                 number = pull.number
                 await state("waiting", number)
-            if pull.number != number or pull.base_ref_name != target.base:
+            if pull.number != number:
                 raise CodeError("forge")
-            if pull.state != "OPEN":
+            if pull.state == "MERGED":
+                raise CodeError("merged_other")
+            if pull.base_ref_name != target.base or pull.state != "OPEN":
                 raise CodeError("forge")
             if pull.head_ref_oid != head:
                 if previous != (number, pull.head_ref_oid) or check.number is not None:
                     raise CodeError("forge")
                 old = pull.head_ref_oid
             elif not pull.is_draft:
-                self._ready(pull, target.checks)
+                await asyncio.to_thread(self._ready, check.run_id, pull, target.checks)
         elif number is not None:
             raise CodeError("forge")
 
@@ -1004,7 +1020,7 @@ class CardLanding:
             or pull.state != "OPEN"
         ):
             raise CodeError("forge")
-        self._ready(pull, target.checks)
+        await asyncio.to_thread(self._ready, check.run_id, pull, target.checks)
         try:
             merged = await actions.merge(*local, number, head, target.base, landing=gate)
         except MergeNotSubmitted as refused:
@@ -1017,8 +1033,48 @@ class CardLanding:
             return "merging"  # the next pass asks GitHub whether it is queued
         return await self._after_merge(target, pull.number)
 
-    @staticmethod
-    def _ready(pull: Pull, checks: bool) -> None:
+    def _settled(self, run_id: str, pull: Pull, expected: bool) -> bool:
+        """Whether every check of the pull request passed. Where the project has workflows, none
+        at all counts only once GitHub has shown the pull request clean without any for
+        `NO_CHECKS_S`. The time of the first such answer is stored, and a check that appears or
+        a pull request that is not clean ends it."""
+        if pull.checks:
+            passed = all(
+                c.conclusion in {"SUCCESS", "SKIPPED", "NEUTRAL"}
+                and c.status in (None, "COMPLETED")
+                for c in pull.checks
+            )
+        elif not expected:
+            return True
+        else:
+            passed = False
+        clean = not pull.checks and pull.mergeable == "MERGEABLE" and pull.merge_state == "CLEAN"
+        # GitHub answers UNKNOWN while it computes. That neither counts nor starts again.
+        unknown = not pull.checks and "UNKNOWN" in (pull.mergeable, pull.merge_state)
+        now = self._now()
+        with self._store._connection(write=True) as db:
+            row = db.execute(
+                "SELECT coalesce(landing_releases,'') FROM card_runs WHERE run_id=?", (run_id,)
+            ).fetchone()
+            words = [word for word in (row[0] if row else "").split(",") if word]
+            since = next((w for w in words if w.startswith(_CLEAN_SINCE)), None)
+            if clean and since is None:
+                kept = [*words, _CLEAN_SINCE + now]
+            elif not clean and not unknown:
+                kept = [word for word in words if word != since]
+            else:
+                kept = words
+            if kept != words:
+                db.execute(
+                    "UPDATE card_runs SET landing_releases=? WHERE run_id=?",
+                    ("".join(f"{word}," for word in kept), run_id),
+                )
+        if passed or not clean or since is None:
+            return passed
+        waited = parse_stamp(now) - parse_stamp(since.removeprefix(_CLEAN_SINCE))
+        return waited.total_seconds() >= NO_CHECKS_S
+
+    def _ready(self, run_id: str, pull: Pull, expected: bool) -> None:
         # A failed required check commonly makes GitHub report BLOCKED as well.
         for check in pull.checks:
             if check.conclusion in FAILED_CONCLUSIONS:
@@ -1028,11 +1084,7 @@ class CardLanding:
         if pull.review_decision in {"REVIEW_REQUIRED", "CHANGES_REQUESTED"}:
             raise CodeError("forge")
         # GitHub also reports BLOCKED while a required check has yet to end.
-        pending = (checks and not pull.checks) or any(
-            c.conclusion not in {"SUCCESS", "SKIPPED", "NEUTRAL"}
-            or c.status not in (None, "COMPLETED")
-            for c in pull.checks
-        )
+        pending = not self._settled(run_id, pull, expected)
         if not pending and pull.merge_state in {"BLOCKED", "HAS_HOOKS"}:
             raise CodeError("forge")
         if pending or pull.is_draft or pull.mergeable != "MERGEABLE" or pull.merge_state != "CLEAN":
@@ -1208,9 +1260,15 @@ class CardLanding:
 
         with self._store._connection(write=True) as db:
             reason = "base_changed" if standing == REPLACED else "trunk_red"
+            # The server saw this itself, so it counts without the Verifier, removed or not.
+            db.execute(
+                "UPDATE card_runs SET verdict='PROVEN' "
+                "WHERE run_id=? AND verdict IS NULL AND reasons=?",
+                (run_id, REMOVED_PROOF),
+            )
             sent_back = send_back(db, run_id, reason, self._now())
             if not sent_back:
-                # The Verifier can be removed or superseded while a rollback is queued.
+                # Newer work can supersede the check while a rollback is queued.
                 db.execute(
                     "UPDATE card_runs SET verdict=NULL,reasons=NULL WHERE run_id=?", (run_id,)
                 )

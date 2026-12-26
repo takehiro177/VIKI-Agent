@@ -54,9 +54,10 @@ BODY_CUT = "\n\n[VIKI Agent shows only the start of this issue's text.]"
 # `gh help exit-codes`: 4 means it needs a sign-in.
 GH_SIGNED_OUT = 4
 # What `gh` prints when GitHub, or `gh` before it sent anything, says no to a write. A lost reply, a
-# timeout or GitHub's own failure ("Something went wrong") is not one: the write may have run.
+# timeout or GitHub's own failure ("Something went wrong") is not one: the write may have run. Nor
+# is "already in progress": that merge can still end.
 _REFUSED = re.compile(
-    r"(?m)^(?:gh: )?(?:GraphQL: (?!Something went wrong)[^\n]*"
+    r"(?m)^(?:gh: )?(?:GraphQL: (?!Something went wrong|[^\n]*already in progress)[^\n]*"
     r"\((?:mergePullRequest|enablePullRequestAutoMerge|enqueuePullRequest)[^()\n]*\)\s*$"
     r"|(?:\S+ )?Pull request \S+ is not mergeable\b"
     r"|HTTP 4(?!08)[0-9]{2}\b)"

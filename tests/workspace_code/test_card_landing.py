@@ -7,7 +7,7 @@ import sys
 import threading
 import time
 from collections.abc import Callable
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -28,6 +28,7 @@ from tests.workspace_code.test_issues import Done
 from tests.workspace_code.test_pulls import _out, _pr
 from tests.workspace_code.test_roots_api import _empty_git_environment  # noqa: F401
 from viki_agent.automation.card_runner import CardRunner
+from viki_agent.automation.routines import stamp
 from viki_agent.code import card_landing, card_revert, issues, proof_command
 from viki_agent.code.card_publish import CardPublish
 from viki_agent.code.code_files import CodeError
@@ -1666,6 +1667,7 @@ async def test_a_blocked_pull_request_waits_for_its_running_checks(
     "stderr,refused",
     [
         (REFUSAL, True),
+        ("GraphQL: Merge already in progress (mergePullRequest)", False),
         ("GraphQL: Head branch was modified. Review and try again. (mergePullRequest)", True),
         ("X Pull request octo/repo#41 is not mergeable: the base branch policy says no.", True),
         ("HTTP 403: Resource not accessible (https://api.github.com/graphql)", True),
@@ -1745,3 +1747,122 @@ def test_a_stored_landing_is_always_one_the_window_knows(project: Rig) -> None:
     landing._state(run_id, "merging", workspace)
     landing._failed(run_id, workspace, "gh_timeout")
     assert _row(project, "landing,landing_detail") == ("merging", "failed")
+
+
+async def test_an_undone_merge_goes_back_for_repair_after_its_verifier_was_removed(
+    project: Rig,
+) -> None:
+    publisher, run_id, forge = _submitted(project, RED)
+    forge.merge(41)
+    with project.code.store._connection(write=True) as db:
+        db.execute(
+            "UPDATE card_runs SET verdict=NULL,reasons=? WHERE run_id=?",
+            (card_runs.REMOVED_PROOF, run_id),
+        )
+    base = _git(project.path, "rev-parse", f"{project.head}~1^{{tree}}").strip()
+    restored = _git(
+        project.path,
+        *("-c", "user.name=Test", "-c", "user.email=test@example.com"),
+        *("commit-tree", base, "-p", project.head, "-m", "restore"),
+    ).strip()
+    _git(project.path, "push", "origin", f"{restored}:refs/heads/main")
+    assert await publisher.land(run_id) == "reverted"
+    # The server saw it fail itself. Without a verdict its review key would block every new check.
+    assert _row(project, "verdict,reasons,landing") == ("NOT PROVEN", "trunk_red", "reverted")
+
+
+def _with_workflows(project: Rig) -> tuple[CardPublish, str, Forge, list[datetime]]:
+    """A project whose workflow runs on its main branch only, so its pull requests get no check."""
+    deploy = "on:\n  push:\n    branches: [main]\njobs:\n  a:\n    runs-on: x\n"
+    project.on_base({".github/workflows/deploy.yml": deploy})
+    project.head = _git(project.path, "rev-parse", "HEAD").strip()
+    _, run_id, forge = _opened(project)
+    clock = [datetime(2026, 12, 5, 12, tzinfo=UTC)]
+    return _clocked(project, clock), run_id, forge, clock
+
+
+def _clocked(project: Rig, clock: list[datetime]) -> CardPublish:
+    policy = LandingPolicy((sys.executable, "-c", GREEN), 30, workflows=True)
+    return project.build(
+        project.area, landing_policy=lambda *_: policy, now=lambda: stamp(clock[0])
+    )
+
+
+async def test_a_project_without_pull_request_checks_lands_after_a_while(project: Rig) -> None:
+    publisher, run_id, forge, clock = _with_workflows(project)
+    start = clock[0]
+    assert await publisher.land(run_id) == "waiting"
+    clock[0] = start + timedelta(minutes=9)
+    restarted = _clocked(project, clock)  # the time is stored
+    assert await restarted.land(run_id) == "waiting" and not forge.merges()
+    # GitHub computes again. That is no answer, and the time goes on.
+    forge.pulls[41]["shown"] = {"mergeable": "UNKNOWN", "mergeStateStatus": "UNKNOWN"}
+    clock[0] = start + timedelta(minutes=11)
+    assert await restarted.land(run_id) == "waiting" and not forge.merges()
+    forge.pulls[41]["shown"] = {}
+    assert await restarted.land(run_id) == "merged"
+    assert len(forge.merges()) == 1
+
+
+@pytest.mark.parametrize("shown", ["check", "blocked"])
+async def test_a_check_that_appears_counts_and_starts_the_wait_again(
+    project: Rig, shown: str
+) -> None:
+    publisher, run_id, forge, clock = _with_workflows(project)
+    assert await publisher.land(run_id) == "waiting"
+    clock[0] += timedelta(minutes=11)
+    forge.pulls[41]["shown"] = (
+        {"statusCheckRollup": [RUNNING]} if shown == "check" else {"mergeStateStatus": "BLOCKED"}
+    )
+    assert await publisher.land(run_id) == "waiting"
+    forge.pulls[41]["shown"] = {}
+    assert await publisher.land(run_id) == "waiting" and not forge.merges()
+    clock[0] += timedelta(minutes=11)
+    assert await publisher.land(run_id) == "merged"
+
+
+@pytest.mark.parametrize("late", ["running", "gone"])
+async def test_the_checks_count_again_right_before_the_merge(
+    project: Rig, monkeypatch: pytest.MonkeyPatch, late: str
+) -> None:
+    publisher, run_id, forge, clock = _with_workflows(project)
+    if late == "running":
+        assert await publisher.land(run_id) == "waiting"
+        clock[0] += timedelta(minutes=11)
+    else:  # a check passed, and then GitHub shows none, for the first time
+        forge.pulls[41]["shown"] = {"statusCheckRollup": [PASSED]}
+    merge = project.actions.merge
+
+    async def later(*args: Any, **kwargs: Any) -> Any:
+        forge.pulls[41]["shown"] = {"statusCheckRollup": [RUNNING] if late == "running" else []}
+        return await merge(*args, **kwargs)
+
+    monkeypatch.setattr(project.actions, "merge", later)
+    assert await publisher.land(run_id) not in ("merged", "merging")
+    assert not forge.merges()
+
+
+@pytest.mark.parametrize("found", ["listed", "after-submit"])
+async def test_a_merge_at_another_commit_is_the_owners_to_close(project: Rig, found: str) -> None:
+    publisher, run_id, forge = _opened(project) if found == "listed" else _submitted(project)
+    other = project.commit("base work", "x.txt")  # the owner's Update branch on GitHub
+    _git(project.path, "push", "origin", f"HEAD:refs/heads/{BRANCH}")
+    _git(project.path, "reset", "--hard", project.head)
+    forge.pulls[41] |= {"head": other, "state": "MERGED"}
+    _git(project.bare, "update-ref", "refs/heads/main", other)
+    for _ in range(2):
+        assert await publisher.land(run_id) == "merged_other"
+    assert _row(project, "landing,verdict") == ("merged_other", "PROVEN")
+    assert publisher.pending(VAULT) == publisher.merged(VAULT) == publisher.to_finish(VAULT) == []
+    assert publisher._landing._in_flight(run_id) is None  # other cards of the project go on
+    assert not project.pushes and not forge.merges() and 42 not in forge.pulls
+    with project.code.store._connection() as db:
+        assert card_proof.verdict_for(db, VAULT, REF, card()) is None  # no credit, waits stay
+
+
+async def test_a_merge_already_in_progress_is_not_a_refusal(project: Rig) -> None:
+    publisher, run_id, forge = _opened(project)
+    forge.refusal = "GraphQL: Merge already in progress (mergePullRequest)"
+    assert await publisher.land(run_id) == "merging"
+    forge.merge(41)
+    assert await publisher.land(run_id) == "merged" and len(forge.merges()) == 1

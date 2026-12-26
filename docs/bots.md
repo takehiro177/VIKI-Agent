@@ -1693,7 +1693,7 @@ holds new model runs. After a restart, one eligible card may start first so Clau
 your plan usage, and other automatic work waits for that report. Quiet hours and turning off or
 pausing **Proactive VIKI** leave automatic card starts enabled.
 
-A card that started by itself shows "Started by itself" until the app restarts. A card that
+A card that started by itself shows "Started by itself", also after a restart. A card that
 can't start because of its tag or its Bot says what is missing on the card. If no Bot holds the
 card's seat, choose **Open Bots** to open the Bots page. A code card needs the project switch,
 its one `project/<slug>` tag of a registered, trusted project, and a Bot of the vault that works
@@ -1756,10 +1756,16 @@ and pull request merges. Public repositories make pushed work public. Connected 
 can act on it. **Remove proof command** takes that permission back, and turning off **Bots work on their own**
 clears the command too. A settings reset removes saved commands as well.
 
-A proven code card has one route at a time. With **Bots work on their own** on and a command saved,
-VIKI Agent lands the card and **Publish** is hidden. Otherwise the card stays in review: choose
-**Publish**, merge the draft pull request on GitHub, then choose **Approve** to close the card. With
-the switch on and no command, its status reads "This project has no proof command". Publish
+A proven code card has one route at a time. While VIKI Agent lands the project's cards, the card
+has no **Publish**. When it does not, for example with no command or with the switch off, the card
+stays in review and what you do depends on its pull request:
+
+- **None yet:** choose **Publish**.
+- **Open:** merge it on GitHub, then choose **Approve**. You can also turn automatic merging back
+  on in the project's settings.
+- **Merged:** choose **Approve**.
+
+With the switch on and no command, the card reads "This project has no proof command". Publish
 refuses a card whose check is missing or out of date, a branch with work Verifier hasn't checked,
 and a card VIKI Agent is already merging. Send the card back to have it checked again. A project that needs
 workflows on push or pull request also needs the workflow switch.
@@ -1804,13 +1810,14 @@ restored commit. The previous worktree stays available for inspection and counts
 toward the worktree limit. The repair that follows such a rollback may start without a new
 approval from you. See [Security](security.md#pull-request-writes-from-the-window).
 
-**When a merge pauses.** The card shows one of these under its verdict, with the next step. A
-pause that needs you shows on the card at once. After 24 hours it also appears under **Needs
-you**.
+**When a merge pauses.** The card shows one of these under its verdict, with the next step. An
+open or merged pull request that waits for you puts the card in **Needs you** at once. Other pauses
+that need you show on the card at once and appear in **Needs you** after 24 hours.
 
 | What you see | Why | What the card says to do |
 | --- | --- | --- |
-| GitHub's checks are running | The pull request's checks haven't finished | VIKI Agent continues by itself. |
+| Waiting for GitHub's checks | The pull request's checks haven't finished, or none has appeared yet | VIKI Agent continues by itself. |
+| Merged on GitHub with changes Verifier hasn't checked | The pull request was merged at a commit Verifier didn't prove, for example after **Update branch**. The card doesn't count as proven and shows in **Needs you** at once | Check the main branch, then choose Approve to finish, or send the card back. |
 | Merged. Checking the project's main branch | Your command is running on the merged branch, or the branch can't be read yet and VIKI Agent tries again | VIKI Agent continues by itself. |
 | GitHub refused the merge | GitHub did not run the merge. VIKI Agent tries at most three times | Fix the reason on GitHub or in the project, then choose Let it land. You can also merge it on GitHub. |
 | The pull request can't merge on GitHub yet | A repository rule, such as a required review, blocks it | Open the pull request on GitHub and clear what blocks it. |
@@ -1820,8 +1827,11 @@ you**.
 | The project's check hasn't passed on its main branch | Your command failed on the main branch after the merge | VIKI Agent checks it again by itself and resumes once it passes. Repair the branch. The card then finishes if its change is still there, and goes back if not. |
 | Waiting for another card's merge in this project | Another card's merge is not settled. The line names the card when it can | VIKI Agent continues by itself. |
 | The project's GitHub repository or main branch changed | It is not the one the merge began with | Point the project back to the repository and branch it had when the merge began. |
-| This project has no proof command | No command is saved | Add one in Project settings, or choose Publish. |
-| Automatic merge is off | **Bots work on their own** is off | Turn on Bots work on their own in Project settings, or choose Publish. |
+| This project has no proof command | No command is saved | Add one in Project settings. Or choose Publish. |
+| Automatic merge is off | **Bots work on their own** is off | Turn on Bots work on their own in Project settings. Or choose Publish. |
+| Workflows need permission | The repository's workflows could run on the push or pull request | Allow them in Project settings. Or choose Publish. |
+| Bot protections unavailable | A Codex chat of the vault's Bots uses **Approve for me** | Turn off Approve for me in your Codex Bots' chats. Or choose Publish. |
+| The pull request is open on GitHub | Automatic merging is off | Merge it on GitHub, then choose Approve. Or turn automatic merging back on in Project settings. |
 | Merged, but the main branch wasn't checked after it | Automatic work was switched off before the merge was settled | Check the main branch, then choose Approve to finish. |
 
 **Stop all** pauses landing for one check interval only. To switch it off for good, choose
@@ -2178,9 +2188,19 @@ approval from you.
 Card work that is running when you close the last window can continue for up to 12 hours.
 Quitting the app ends it.
 
-**Closing a card yourself.** **Approve** shows on a finished card when the vault has no Verifier
-Bot, after you merged a pull request you published, and when a merged card did not close by itself.
-It means you accept the work. It never counts as proof, and it never publishes or merges anything.
+**Closing a card yourself.** **Approve** shows on a card in review in these cases:
+
+- the vault has no Verifier Bot;
+- you publish its pull request, or merge it yourself;
+- automatic merging is off and its pull request is open or merged;
+- it merged and did not close by itself;
+- it has no code change to merge;
+- it merged but the main branch wasn't checked afterwards;
+- it was merged on GitHub with changes Verifier hasn't checked.
+
+Approving means you accept the work. It never counts as proof, and it never publishes or merges
+anything. If you remove the Verifier Bot, a merge already under way carries on, and you can still
+close its card.
 
 ### Updating from Checker
 

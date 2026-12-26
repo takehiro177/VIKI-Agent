@@ -1050,7 +1050,11 @@ class CardLine:
             with self._store._connection() as connection:
                 require(connection, vault_id, ref, key, auto, start_key)
         copy = self._store.card_copy(vault_id, key)
-        if copy is not None and not (self._removed(copy) if dry else self._gone(copy)):
+        if copy is not None and not (
+            self._removed(copy) or self._merged_away(copy)
+            if dry
+            else self._retired(copy) or self._gone(copy)
+        ):
             if auto is not None and copy["bot_id"] != bot_id:
                 raise CodeError("card_seat")  # the code stays with the Bot whose worktree it is
             if self._kept_open(copy, folder_id):
@@ -1121,6 +1125,30 @@ class CardLine:
             and row["workspace_id"] == folder_id
             and Path(row["path"]).is_dir()
         )
+
+    def _merged_away(self, copy: BotCodeCopyRow) -> bool:
+        """Whether the copy's pull request merged at another commit than the proven one. Its
+        branch can open no new one, so the card's next work gets a new copy."""
+        with self._store._connection() as connection:
+            return (
+                connection.execute(
+                    "SELECT 1 FROM card_runs WHERE check_worktree_id=? AND kind='check' "
+                    "AND landing='merged_other' LIMIT 1",
+                    (copy["worktree_id"],),
+                ).fetchone()
+                is not None
+            )
+
+    def _retired(self, copy: BotCodeCopyRow) -> bool:
+        """`_merged_away`, and the copy is now `former`: its files stay. `card_busy` while a
+        session of the card is live."""
+        if not self._merged_away(copy):
+            return False
+        try:
+            self._store.retire_card_copy(copy["worktree_id"], live=self._live)
+        except StateError as exc:
+            raise CodeError("card_busy" if exc.code == "card_busy" else "unavailable") from None
+        return True
 
     def _removed(self, copy: BotCodeCopyRow) -> bool:
         """Whether the card's copy is bound but its worktree row is `removed` or missing."""
