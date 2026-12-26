@@ -133,13 +133,18 @@ test("hand over, allow on the card, open beside and back, result in the same rep
 test("the work stands under the chat that asked, in Live now and in the list, by its card's title", async () => {
   const ASKED = "Hand the tests to Codex";
   const page = await open("handover");
-  // The scripted Claude Code keeps no transcript, so the chat that asked gets its row here.
+  // The scripted Claude Code keeps no transcript, so the chat that asked gets its row here, also
+  // in a list that is read before the other chat is in it.
+  let asker: string | null = null;
   await page.route("**/api/sessions", async (route) => {
     const response = await route.fetch().catch(() => null);
     // This page outlives its server.
     if (!response) return route.abort();
     const listing = await response.json();
-    const asker = listing.sessions.find((row: { asked_by?: string }) => row.asked_by)?.asked_by;
+    asker ??= await page.evaluate(() => {
+      const onScreen = document.querySelector('.live-now-row[data-selected="true"]');
+      return onScreen?.getAttribute("data-live-session") ?? null;
+    });
     const modified = new Date().toISOString();
     const row = { title: ASKED, first_prompt: ASKED, modified, entrypoint: "viki-agent" };
     if (asker) listing.sessions.push({ ...row, session_id: asker, cli_version: "", other: false });
