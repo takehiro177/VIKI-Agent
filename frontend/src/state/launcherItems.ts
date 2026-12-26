@@ -1,0 +1,46 @@
+/**
+ * What the launcher lists and what its buttons do, shared with the Decision page. The launcher
+ * owns the reads: App's DecisionLauncher sets this after each one, and the page listens to it here,
+ * so both show one list from one read, and a read redraws the page's list and not the whole window.
+ */
+import type {
+  FeedbackReason,
+  FeedbackValue,
+  ItemAction,
+  ItemView,
+} from "../clients/decisionLoop/types";
+
+export interface LauncherItems {
+  /** The items in the launcher's order; null until a read lands, and after one that failed. */
+  items: readonly ItemView[] | null;
+  /** Why the last read or feedback failed (`DecisionLoopApiError.code`), or null. */
+  error: string | null;
+  /** One of an item's buttons. Answers a promise while its request is in flight. */
+  act(action: ItemAction, item: ItemView): unknown;
+  feedback(item: ItemView, value: FeedbackValue, reason?: FeedbackReason): void;
+  /** Counts these items (by `item_key`) as seen. */
+  shown(keys: string[]): void;
+  retry(): void;
+}
+
+export interface LauncherItemsStore {
+  get(): LauncherItems | null;
+  set(next: LauncherItems | null): void;
+  subscribe(listener: () => void): () => void;
+}
+
+export function createLauncherItems(): LauncherItemsStore {
+  let now: LauncherItems | null = null;
+  const listeners = new Set<() => void>();
+  return {
+    get: () => now,
+    set(next) {
+      now = next;
+      for (const listener of [...listeners]) listener();
+    },
+    subscribe(listener) {
+      listeners.add(listener);
+      return () => void listeners.delete(listener);
+    },
+  };
+}

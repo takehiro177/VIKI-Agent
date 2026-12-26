@@ -31,18 +31,9 @@
   margin: 0 0 4px;
 }
 
-/* "LABEL n" as Bot Home's group heads: the count follows its label, dim; the accent only for what
-   waits on the owner, through a local property so the palette test reads no hue word. */
-.agent-runs {
-  --run-count-needs: var(--or);
-}
-
+/* "LABEL n" as Bot Home's group heads: the count follows its label, dim. */
 .run-group-count {
   color: var(--t3);
-}
-
-.run-group[data-group="needs"] .run-group-count {
-  color: var(--run-count-needs);
 }
 
 .run-mark {
@@ -163,10 +154,6 @@ button.run-open:focus-visible {
 
 .run-line:last-child {
   color: var(--t3);
-}
-
-.run-need .run-body {
-  padding-top: 1px;
 }
 
 .run > .run-body {

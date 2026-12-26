@@ -1,14 +1,20 @@
 # Decision
 
-The Decision Engine recognizes when action is needed, works out what should happen next and tells you why.
+Answer what waits for you here. The Decision Engine recognizes when action is needed, works out what should happen next and tells you why.
 
 With **Proactive VIKI** on, it suggests that step in the launcher or starts the work you allow, within daily limits. A call that needs your judgment comes back to you. The optional Decision model also weighs each item against your goals and feedback.
 
+## Waiting for you
+
+Select **Decide** in the right sidebar, or **Decision** in the left sidebar. The page lists everything that needs you, the longest wait first, beside the one you are answering. Answer a question, a plan or a permission on its own card, and the next one opens. For anything else, the row says why it waits and its button opens the place where you answer it. **When you have time** holds what VIKI suggests.
+
+Picks and typed text stay with a question while you look at another one. For half a second after an entry opens it takes no click and no key, so a double click never answers the next one. `j` and `k` move through the list, `1` to `9` choose an option and `Enter` submits.
+
 ## Turning it on
 
-The page opens with the **Proactive VIKI** card and **How VIKI works**, then groups its controls under **What VIKI notices**, **How VIKI decides**, **How VIKI tells you** and **Work VIKI can start**, with **History and learning** last. While settings can't change, one notice under the page title says so.
+When you turn on Proactive VIKI, the Decision Engine can suggest a next step in the launcher or start work within your permissions and daily limits. **How VIKI decides**, the page's second tab, opens with the **Proactive VIKI** card and **How VIKI works**, then groups its controls under **What VIKI notices**, **What VIKI decides with**, **How VIKI tells you** and **Work VIKI can start**, with **History and learning** last. While settings can't change, one notice above them says so.
 
-Open **Decision** in the left sidebar and select **Turn proactive VIKI on**. Until then Decision does not check for work or start it. You can still chat with VIKI in the launcher. Once it's on, the card shows its switch and the launcher's status line. The card also has **Pause for 1 hour**, **Pause until tomorrow** (**Resume** once paused) and **Focus for 1 hour** (**End focus** once on). The launcher's own menu repeats them alongside **Open Decision**. Pause stops Decision's checks and starts. Focus holds nudges and alerts while Decision keeps watching. Kanban runs separately. Even with Decision off or paused, Kanban can start eligible cards, run Checker and send failed checks back to the worker.
+Open **Decision** in the left sidebar, choose **How VIKI decides** and select **Turn proactive VIKI on**. Until then Decision does not check for work or start it. You can still chat with VIKI in the launcher. Once it's on, the card shows its switch and the launcher's status line. The card also has **Pause for 1 hour**, **Pause until tomorrow** (**Resume** once paused) and **Focus for 1 hour** (**End focus** once on). The launcher's own menu repeats them alongside **Open Decision**. Pause stops Decision's checks and starts. Focus holds nudges and alerts while Decision keeps watching. Kanban runs separately. Even with Decision off or paused, Kanban can start eligible cards, run Checker and send failed checks back to the worker.
 
 **How VIKI works** sits under the card. Its steps are **Notices**, **Decides**, **Tells you** and **Starts work, if you allow**, then Learns and Your data; each opens its settings.
 
@@ -68,7 +74,7 @@ Unmute a kind from **How VIKI may reach you**. An item that still offers a way t
 | **Routines** | Your routines, and your Bots' routine runs waiting for your OK or your answer; the Bot runs VIKI starts or offers follow **Start Bots' work** instead |
 | **Self-improvement** | Offers to improve VIKI and your vault, below |
 | **Kanban** | Kanban cards that need you or stopped moving |
-| **Decisions** | Decisions that wait for your answer or are due a second look |
+| **Decisions** | Decisions that wait for your answer or are due a second look; with the Decision model, the decision that settles a due task or a card |
 | **Vault health** | Stopped saves, deleted notes about to expire, a nearly full store for deleted notes and memories to review |
 | **Messaging** | Messaging bridges that stopped |
 | **Pull requests** | Pull requests and checks of your worktrees' branches, read with your `gh`; off by default |
@@ -90,6 +96,7 @@ With **Pull requests** on, the row also lists failed checks and changes requeste
 
 - Kanban cards: a `blocked` card as a **Question**, a `review` card as **Ready for you**, and a card left `working` for a day or `todo` for three days as a **Report**.
 - Decisions: the notes in `decisions/` still `proposed` after a day, and the `accepted` ones whose `revisit` date has come, together as one **Question**. **Go through them** drafts a message that asks a chat to take them one at a time; a note changes only after you answer.
+- Work a decision settles: with the Decision model, a due task or a card names the accepted decision that settles it, as in “Decided: Releases go out on Thursdays”. When an item goes against one, **Why now** says so, and VIKI leaves the start of a due task to you. The model sees only the note's file name, so name the note after the decision itself.
 - Bot runs: a routine run that waits for your OK or your answer, as a **Question** with **Open session**. While **Start Bots' work** is not **Off**, also the runs VIKI started (with **Stop**), the seats it could start (with **Start**) and why it held a start back.
 - Vault, chats and bridges: stopped saves, deleted notes about to expire, a memory that cites a changed note, a chat whose card has waited five minutes or more, and a stopped messaging bridge. Each has the place that answers it, such as **Open vault** or **Open chat**.
 - Projects: a trusted project whose uncommitted changes have sat for a day, with **Open project** and **Take a look**.
@@ -118,7 +125,7 @@ Use **Message VIKI** to ask “What's due?” or “What else?” about current 
 
 The **What leaves this computer** row controls what Decision may send. **Send level** picks how much: **Titles only**, **Titles and short excerpts (up to 200 characters)** (the default) or **Titles and sections (up to 2,000 characters)**. Add a folder ending in `/` or a tag starting with `#` to **Never send**, and VIKI leaves anything under it out before anything is sent. Select **See the last state sent** to read the exact text, in **Context & loadout**'s **Decision** tab.
 
-Each request also carries the titles of notes changed since yesterday, of items Decision showed you in the last day and of the items you most recently muted or marked wrong, with your recent feedback: titles only, never a note's text. Items for Bot runs, projects, project plans, message drafts, saved checks, inbox suggestions and what VIKI notices elsewhere in the app send only their kind. A waiting chat adds its kind of card and roughly how long it has waited, and a second look adds your chat's title. Card items stay out of every request while **Never send** holds any tag or `kanban/`.
+Each request also carries the titles of notes changed since yesterday, of items Decision showed you in the last day and of the items you most recently muted or marked wrong, with your recent feedback: titles only, never a note's text. Items for Bot runs, projects, project plans, message drafts, saved checks, inbox suggestions and what VIKI notices elsewhere in the app send only their kind. A waiting chat adds its kind of card and roughly how long it has waited, and a second look adds your chat's title. Card items stay out of every request while **Never send** holds any tag or `kanban/`. A request about a due task or a card also carries the titles of up to eight accepted decisions while **Decisions** is on in **What VIKI watches**, never their reasons or anyone's words.
 
 A chat VIKI starts on its own uses Claude Code and sends what it reads to Anthropic. An inbox suggestion run sends the name, the `captured` value and the first 600 characters of up to 100 captures in `00-inbox/`, and your project names, to Claude. A **Never send** rule for any tag, a folder containing a capture or a folder in `10-projects/` holds those automatic runs.
 

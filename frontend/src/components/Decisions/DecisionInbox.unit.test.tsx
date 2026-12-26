@@ -91,7 +91,7 @@ test("a row shows its fields as text, even one that looks like HTML", () => {
   expect(dialog.textContent).toContain("Untitled session");
   expect(dialog.textContent).toContain("Claude Code");
   expect(dialog.textContent).toContain("VIKI");
-  expect(dialog.textContent).toContain("Bash");
+  expect(dialog.textContent).toContain("Wants to run <script>alert(1)</script>");
   expect(dialog.textContent).toContain("#abcdef12");
 });
 
@@ -220,7 +220,7 @@ test("native rows name their kind and explain the permission or conversation ans
 test("main shell and native styles exclude nested inspector headers, lists and proposal kinds", () => {
   render(
     <DecisionInbox
-      items={[toolItem()]}
+      items={[requestItem("mcp__notes__read", "a.md")]}
       sessionLabel={() => "Untitled session"}
       workspaceName={null}
       renderAnswer={() => null}
@@ -457,7 +457,7 @@ test("scrolled approval details retain current callbacks and restore the actual 
   const newOpen = vi.fn();
   const onClose = vi.fn();
   const original = toolItem();
-  const updated = toolItem({ revision: "new-revision", action: "Read current" });
+  const updated = { ...requestItem("Bash", "current"), revision: "new-revision" };
   const props = {
     items: [original],
     sessionLabel: (id: string) => id,
@@ -479,7 +479,7 @@ test("scrolled approval details retain current callbacks and restore the actual 
   expect(details.scrollTop).toBe(180);
   expect(document.activeElement).toBe(close);
   expect(props.renderAnswer).toHaveBeenLastCalledWith(updated);
-  expect(screen.getByText("Read current")).toBeTruthy();
+  expect(screen.getByText("Wants to run current")).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Open conversation" }));
   expect(oldOpen).not.toHaveBeenCalled();
   expect(newOpen).toHaveBeenCalledExactlyOnceWith(updated, dialog);
@@ -704,9 +704,18 @@ test("a then 5 s calls onDecide(allow)", async () => {
   expect(onDecide).toHaveBeenCalledExactlyOnceWith(item, true);
 });
 
-test("a row and its undo label write hidden characters as codes and draw line breaks", () => {
-  // A right-to-left override would reorder the rest of the line; a zero-width space paints nothing.
-  const item = toolItem({ action: "Bash​", resource: "rm -rf tmp‮\ncd /" });
+/** A tool request whose card and item say the same, as collectDecisions makes them. */
+function requestItem(tool: string, summary: string): NativeDecision {
+  const base = toolItem();
+  if (base.card.kind !== "permission") throw new Error("Expected a permission card");
+  return toolItem({
+    action: tool,
+    resource: summary,
+    card: { ...base.card, data: { ...base.card.data, tool, summary } },
+  });
+}
+
+function rowOf(item: NativeDecision): HTMLElement {
   render(
     <DecisionInbox
       items={[item]}
@@ -720,14 +729,73 @@ test("a row and its undo label write hidden characters as codes and draw line br
   );
   const row = document.querySelector<HTMLElement>("[data-approval-row]");
   if (!row) throw new Error("Missing the native row");
-  expect(row.querySelector(".decision-row-action")?.textContent).toBe("Bash<U+200B>");
-  expect(row.querySelector(".decision-row-resource")?.textContent).toBe(
-    "rm -rf tmp<U+202E> ↵ cd /",
+  return row;
+}
+
+const words = (row: HTMLElement) => row.querySelector(".decision-row-action")?.textContent;
+const second = (row: HTMLElement) => row.querySelector(".decision-row-resource");
+
+test("a tool with words of its own says what it asks on one line", () => {
+  const row = rowOf(requestItem("Bash", "git push origin docs/dictionary"));
+  expect(words(row)).toBe("Wants to run git push origin docs/dictionary");
+  expect(second(row)).toBeNull();
+});
+
+test("a tool without words keeps its summary on a second line", () => {
+  const row = rowOf(requestItem("mcp__github__create_issue", "title: Broken link"));
+  expect(words(row)).toBe("Wants to use github · create_issue");
+  expect(second(row)?.textContent).toBe("title: Broken link");
+});
+
+test("a command's folder, which its words leave out, stays on the second line", () => {
+  const item = requestItem("Codex command", "C:/repo");
+  if (item.card.kind !== "permission") throw new Error("Expected a permission card");
+  item.card.data.host_command = "git status";
+  const row = rowOf(item);
+  expect(words(row)).toBe("Wants to run git status");
+  expect(second(row)?.textContent).toBe("C:/repo");
+});
+
+test.each([
+  ["# Move the docs\n\nSteps", "Approve the plan: Move the docs"],
+  ["Steps only", "Waiting for plan approval"],
+])("a plan row reads %j as %j", (plan, expected) => {
+  const item = planItem();
+  if (item.card.kind !== "permission") throw new Error("Expected a permission card");
+  item.card.data.plan = plan;
+  expect(words(rowOf(item))).toBe(expected);
+});
+
+test("a question row is the question itself, uncut", () => {
+  const question = `Which of these ${"long ".repeat(60)}names?`;
+  const row = rowOf(
+    toolItem({
+      kind: "question",
+      inline: false,
+      action: "AskUserQuestion",
+      resource: question.slice(0, 200),
+      card: {
+        kind: "question",
+        data: {
+          tool_use_id: "tu3",
+          questions: [{ header: "Name", question, options: [], multi_select: false }],
+        },
+        nativeRequest: { runtime_id: "r1", request_id: "3", turn_id: "t1" },
+      },
+    }),
   );
+  expect(words(row)).toBe(question);
+  expect(second(row)).toBeNull();
+});
+
+test("a row and its undo label write hidden characters as codes and draw line breaks", () => {
+  // A right-to-left override would reorder the rest of the line; a zero-width space paints nothing.
+  const row = rowOf(requestItem("Bash", "echo tmp\u202e\ncd /\u200b"));
+  expect(words(row)).toBe("Wants to run echo tmp<U+202E> ↵ cd /<U+200B>");
   row.focus();
   fireEvent.keyDown(row, { key: "a" });
   expect(document.querySelector(".decision-undo-label")?.textContent).toBe(
-    "Allow once · rm -rf tmp<U+202E> ↵ cd / · sends in 5 seconds",
+    "Allow once · echo tmp<U+202E> ↵ cd /<U+200B> · sends in 5 seconds",
   );
 });
 

@@ -45,6 +45,7 @@ QUIET_ANSWERS: Mapping[str, Answer] = {
     "kind": ChoiceAnswer("inform", 1.0, {"inform": 1.0}),
     "work": ChoiceAnswer("none", 1.0, {"none": 1.0}),
     "importance": ScoreAnswer(0.0, 1.0, {0: 1.0}),
+    "covered_by": ChoiceAnswer("none", 1.0, {"none": 1.0}),
 }
 QUIET_NOUL = NoulAnswer(0.0)
 

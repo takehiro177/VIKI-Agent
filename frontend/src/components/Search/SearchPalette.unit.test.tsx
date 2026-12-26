@@ -7,7 +7,7 @@
 import { act, cleanup, fireEvent, render } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { SearchHit, SearchResult } from "../../protocol";
-import { SearchPalette } from "./SearchPalette";
+import { type PaletteChat, SearchPalette } from "./SearchPalette";
 
 const NOW = new Date(2026, 8, 12, 18, 0).getTime();
 
@@ -914,4 +914,148 @@ test("a terminal hit with an agent shows its icon before the program chip", () =
   expect(heading.querySelector('img[src="/logos/agents/codex.svg"]')).not.toBeNull();
   expect(heading.querySelector(".chip.dim")?.textContent).toBe("codex");
   expect(second?.querySelector("img, .mark-tile")).toBeNull();
+});
+
+const CHATS: PaletteChat[] = [
+  {
+    id: "c1",
+    title: "Deploy check",
+    group: "needs",
+    state: "needs",
+    line: "Wants to run tests",
+    since: new Date(NOW - 7_200_000).toISOString(),
+  },
+  { id: "c2", title: "Release notes", group: "done", state: "done", line: "Done" },
+  { id: "c3", title: "Flaky deploy", group: "working", state: "working", line: "Thinking" },
+];
+
+function mountWithChats() {
+  const { search, pending } = scriptedSearch();
+  const onOpen = vi.fn();
+  const onClose = vi.fn();
+  const onOpenTerminal = vi.fn();
+  const palette = (chats: PaletteChat[]) => (
+    <SearchPalette
+      open
+      search={search}
+      onOpen={onOpen}
+      onClose={onClose}
+      nowMs={NOW}
+      chats={chats}
+      terminals={TERMINALS}
+      onOpenTerminal={onOpenTerminal}
+    />
+  );
+  const utils = render(palette(CHATS));
+  const input = utils.container.querySelector("input") as HTMLInputElement;
+  const updateChats = (chats: PaletteChat[]) => utils.rerender(palette(chats));
+  return { ...utils, pending, onOpen, onClose, onOpenTerminal, input, updateChats };
+}
+
+const chatIds = (container: HTMLElement) =>
+  [...container.querySelectorAll(".hit-chat")].map((r) => r.getAttribute("data-session-id"));
+const activeId = (container: HTMLElement) => {
+  const row = container.querySelector<HTMLElement>(".hit-active");
+  return row?.dataset.sessionId ?? row?.dataset.terminalId;
+};
+
+async function answer(pending: Pending[], hits: SearchHit[]): Promise<void> {
+  act(() => void vi.advanceTimersByTime(150));
+  pending[0]?.resolve(hits);
+  await act(async () => {
+    await Promise.resolve();
+  });
+}
+
+test("with nothing typed the open chats are listed under their groups, the first highlighted", () => {
+  const { container } = mountWithChats();
+  const list = container.querySelector('[aria-label="Open chats"]') as HTMLElement;
+  expect([...list.querySelectorAll(".palette-group")].map((n) => n.textContent)).toEqual([
+    "Needs you",
+    "Finished",
+    "Working",
+  ]);
+  expect(chatIds(container)).toEqual(["c1", "c2", "c3"]);
+  const first = list.querySelector(".hit-chat") as HTMLElement;
+  expect(first.querySelector(".hit-title")?.textContent).toBe("Deploy check");
+  expect(first.querySelector(".hit-snippet")?.textContent).toBe("Wants to run tests");
+  expect(first.querySelector(".hit-at")?.textContent).toBe("2h");
+  expect(first.querySelector(".state-mark")).not.toBeNull();
+  expect(activeId(container)).toBe("c1");
+});
+
+test("Enter opens the first chat; arrows walk chats, terminals and sessions and wrap", async () => {
+  const { container, input, onOpen, onClose } = mountWithChats();
+  fireEvent.keyDown(input, { key: "Enter" });
+  expect(onOpen).toHaveBeenLastCalledWith("c1");
+  expect(onClose).toHaveBeenCalled();
+  fireEvent.keyDown(input, { key: "ArrowDown" });
+  expect(activeId(container)).toBe("c2");
+  fireEvent.keyDown(input, { key: "ArrowUp" });
+  fireEvent.keyDown(input, { key: "ArrowUp" });
+  expect(activeId(container)).toBe("c3");
+});
+
+test("typing filters chats by title and walks on into terminals and sessions", async () => {
+  const { container, input, pending, onOpen, onOpenTerminal } = mountWithChats();
+  type(input, "  DEPLOY ");
+  expect(chatIds(container)).toEqual(["c1", "c3"]);
+  type(input, "de");
+  await answer(pending, [hit("s9", "Older")]);
+  expect(chatIds(container)).toEqual(["c1", "c3"]);
+  const order = ["c3", "t1", "t3", "s9", "c1"];
+  for (const id of order) {
+    fireEvent.keyDown(input, { key: "ArrowDown" });
+    expect(activeId(container)).toBe(id);
+  }
+  fireEvent.keyDown(input, { key: "ArrowUp" });
+  expect(activeId(container)).toBe("s9");
+  fireEvent.keyDown(input, { key: "Enter" });
+  expect(onOpen).toHaveBeenLastCalledWith("s9");
+  expect(onOpenTerminal).not.toHaveBeenCalled();
+});
+
+test("a title hit for a listed chat is left out; its other hits stay", async () => {
+  const { container, input, pending } = mountWithChats();
+  type(input, "deploy");
+  await answer(pending, [
+    { session_id: "c1", title: "Deploy check", role: "title", snippet: "", at: "" },
+    { session_id: "c1", title: "Deploy check", role: "user", snippet: "deploy it", at: "" },
+    { session_id: "s9", title: "Deploy old", role: "title", snippet: "", at: "" },
+  ]);
+  const results = container.querySelector('[aria-label="Session search results"]') as HTMLElement;
+  expect(
+    [...results.querySelectorAll(".hit")].map((r) => r.getAttribute("data-session-id")),
+  ).toEqual(["c1", "s9"]);
+  expect(results.querySelector(".hit-snippet")?.textContent).toBe("deploy it");
+});
+
+test("no 'no matches' note above a matched chat", async () => {
+  const { container, input, pending } = mountWithChats();
+  type(input, "release");
+  await answer(pending, []);
+  expect(container.querySelector(".palette-note")).toBeNull();
+});
+
+test("a chosen chat that leaves the list makes Enter wait", () => {
+  const { container, input, onOpen, updateChats } = mountWithChats();
+  fireEvent.keyDown(input, { key: "ArrowDown" });
+  updateChats(CHATS.filter((chat) => chat.id !== "c2"));
+  expect(activeId(container)).toBeUndefined();
+  fireEvent.keyDown(input, { key: "Enter" });
+  expect(onOpen).not.toHaveBeenCalled();
+});
+
+test("a composing Enter never opens the highlighted chat", () => {
+  const { input, onOpen } = mountWithChats();
+  fireEvent.keyDown(input, { key: "Enter", keyCode: 229 });
+  fireEvent.keyDown(input, { key: "Enter", isComposing: true });
+  expect(onOpen).not.toHaveBeenCalled();
+});
+
+test("clicking a chat opens it and closes", () => {
+  const { container, onOpen, onClose } = mountWithChats();
+  fireEvent.click(container.querySelectorAll(".hit-chat")[2] as HTMLElement);
+  expect(onOpen).toHaveBeenCalledWith("c3");
+  expect(onClose).toHaveBeenCalled();
 });

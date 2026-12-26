@@ -1095,6 +1095,38 @@ async def test_calls_and_one_call_in_detail(rig: Rig) -> None:
     assert unknown.value.code == "unknown_item"
 
 
+@pytest.mark.parametrize(
+    ("choice", "state", "answer"),
+    [
+        ("second", '{"owner":{"decisions":{"second":"Releases go out on Thursdays"}}}', None),
+        ("second", '{"owner":{"decisions":{"first":"Another"}}}', "second, 0.92"),
+        ("second", '{"owner":{"decisions":["x"]}}', "second, 0.92"),
+        ("second", "[]", "second, 0.92"),
+        ("second", '{"owner":', "second, 0.92"),
+        ("none", '{"owner":', "None, 0.92"),
+    ],
+)
+async def test_the_answer_about_the_decisions_names_the_one_it_chose(
+    rig: Rig, choice: str, state: str, answer: str | None
+) -> None:
+    kept = kept_call(item_key("tasks_due", TASKS, SEEDLINGS), held_back=0, tokens=10)
+    answers = {
+        "covered_by": ChoiceAnswer(choice, 0.92, {choice: 1.0}),
+        "goes_against": NoulAnswer(0.04),
+        "work": ChoiceAnswer("none", 0.8, {"none": 1.0}),
+    }
+    body = replace(kept.body, state_text=state, answers_json=encode_answers(answers))
+    call_id = rig.agenda.record_call(SCOPE, replace(kept, body=body), WALL)
+    shown = [
+        (row["label"], row["answer"]) for row in (await rig.service.call(call_id))["questions"]
+    ]
+    assert shown == [
+        ("What work", "none, 0.80"),
+        ("Settled by a decision?", answer or "Releases go out on Thursdays, 0.92"),
+        ("Against a decision?", "No, 0.04"),
+    ]
+
+
 async def test_an_answer_its_question_cannot_word_is_left_out(rig: Rig) -> None:
     """A stored call whose answers read back but give a question an answer of the wrong shape
     (a body written wrong, never a cycle's own) shows its other answers: a score answer to a

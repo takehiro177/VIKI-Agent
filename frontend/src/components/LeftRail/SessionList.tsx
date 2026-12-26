@@ -19,9 +19,9 @@ import { AgentIcon } from "../AgentMark/AgentMark";
 import { Icon } from "../Icon/Icon";
 import { CHAT_DRAG_TYPE } from "../Panes/paneDrop";
 import { RootLabel } from "../RootLabel/RootLabel";
-import { OrganizedSessionMenu } from "./OrganizedSessionMenu";
 import { RowMenu } from "./RowMenu";
 import { type RowContext, type RowState, rowMetaParts, rowState } from "./rowState";
+import { SessionMenu } from "./SessionMenu";
 import "./rowState.css";
 import { StateMark } from "./StateMark";
 import type { TestWait } from "./useTestWaits";
@@ -234,7 +234,6 @@ export function SessionList({
     if (archive) classes.push("sess-archivable");
     const unread = organization?.unreadOf?.(id) ?? false;
     const color = organization?.colorOf?.(id) ?? null;
-    const newChatHere = organization?.newChatHere?.(id) ?? null;
     if (unread) classes.push("sess-unread");
     const archived = archive?.isArchived(id) ?? false;
     const started = startedByViki?.(id) ?? false;
@@ -309,41 +308,21 @@ export function SessionList({
             {unread ? <span className="sess-unread-label">Unread</span> : null}
             {folder ? <RootLabel text={folder} /> : null}
             {organization && archive ? (
-              <OrganizedSessionMenu
+              <SessionMenu
                 sessionId={id}
-                pinned={organization.isPinned(id)}
-                archived={archived}
-                pending={organization.pending.has(id)}
-                onRename={() => organization.onRename(id)}
+                organization={organization}
+                archive={archive}
                 onPin={() => {
                   pinFocus.current = id;
                   organization.onPin(id);
                 }}
                 onArchive={() => actArchive(id, archive.onToggle)}
-                unread={unread}
-                color={color}
-                newWindowPending={organization.newWindowPending?.has(id) ?? false}
-                newWindowError={organization.newWindowErrorOf?.(id) ?? null}
                 {...(testWait ? { testWait } : {})}
-                {...(organization.onUnread ? { onUnread: () => organization.onUnread?.(id) } : {})}
-                {...(organization.onColor
-                  ? { onColor: (value: SessionColor | null) => organization.onColor?.(id, value) }
-                  : {})}
-                {...(organization.onNewWindow
-                  ? { onNewWindow: () => organization.onNewWindow?.(id) }
-                  : {})}
-                {...(organization.onExport ? { onExport: () => organization.onExport?.(id) } : {})}
-                {...(organization.onOpenTerminal && organization.canOpenTerminal?.(id)
-                  ? { onOpenTerminal: () => organization.onOpenTerminal?.(id) }
-                  : {})}
-                {...(newChatHere ? { newChatHere } : {})}
                 {...(live && menu
                   ? {
-                      ...(!CHAT_CAPABILITIES[session.provider ?? "claude"].fork
-                        ? {}
-                        : {
-                            onFork: () => menu.onFork(id),
-                          }),
+                      ...(CHAT_CAPABILITIES[session.provider ?? "claude"].fork
+                        ? { onFork: () => menu.onFork(id) }
+                        : {}),
                       onClose: () => menu.onCloseSession(id),
                     }
                   : {})}

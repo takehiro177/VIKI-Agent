@@ -14,6 +14,7 @@ import { act, cleanup, fireEvent, render, screen, within } from "@testing-librar
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { ApprovalReceipt } from "../../clients/conversations/durableApi";
 import type { PermissionRequestedData, QuestionAskedData } from "../../protocol";
+import { createAnswerDrafts } from "../../state/answerDrafts";
 import type { ApprovalView } from "../../state/approvals";
 import { PermissionCard, QuestionCard, type QuestionCardProps } from "./Cards";
 import { ErrorCard, RateLimitCard } from "./ErrorCard";
@@ -1587,4 +1588,85 @@ test("targeting tolerates jsdom without scrollIntoView and still focuses the car
   });
   expect(() => render(targetCard("question", "toolu_no_scroll"))).not.toThrow();
   expect(document.activeElement).toBe(document.querySelector(".card"));
+});
+
+const draftAsk = (): QuestionAskedData => ({
+  tool_use_id: "toolu_draft",
+  questions: [
+    {
+      header: "Which",
+      question: "Which one?",
+      multi_select: false,
+      options: [
+        { label: "One", description: "" },
+        { label: "Two", description: "" },
+      ],
+    },
+  ],
+});
+
+const pickedTwo = () => screen.getByRole("button", { name: "Two" }).getAttribute("aria-pressed");
+
+function draftCard(props: Partial<QuestionCardProps> = {}) {
+  return <QuestionCard data={draftAsk()} onAnswer={vi.fn()} {...props} />;
+}
+
+test("picks and Other text come back after the card is unmounted and mounted again", () => {
+  const draft = createAnswerDrafts().of("r1");
+  const first = render(draftCard({ draft }));
+  fireEvent.click(screen.getByRole("button", { name: "Two" }));
+  first.unmount();
+  const second = render(draftCard({ draft }));
+  expect(pickedTwo()).toBe("true");
+
+  fireEvent.click(screen.getByRole("button", { name: "Other" }));
+  fireEvent.change(screen.getByRole("textbox"), { target: { value: "neither" } });
+  second.unmount();
+  render(draftCard({ draft }));
+  expect((screen.getByRole("textbox") as HTMLInputElement).value).toBe("neither");
+  // Coming back is not an ask for focus: the reader may be typing elsewhere.
+  expect(document.activeElement).not.toBe(screen.getByRole("textbox"));
+});
+
+test("the recovery key the card mounts with keeps a draft, and every later change clears it", () => {
+  const draft = createAnswerDrafts().of("r1");
+  const first = render(draftCard({ draft, recoveryKey: "a" }));
+  fireEvent.click(screen.getByRole("button", { name: "Two" }));
+  first.unmount();
+  const view = render(draftCard({ draft, recoveryKey: "a" }));
+  expect(pickedTwo()).toBe("true");
+
+  view.rerender(draftCard({ draft, recoveryKey: "b" }));
+  expect(pickedTwo()).toBe("false");
+  expect(draft.read()?.picked.size).toBe(0);
+
+  fireEvent.click(screen.getByRole("button", { name: "Two" }));
+  view.rerender(draftCard({ draft, recoveryKey: "a" }));
+  expect(pickedTwo()).toBe("false");
+});
+
+test("a refused answer clears the picks and the draft", async () => {
+  const draft = createAnswerDrafts().of("r1");
+  render(draftCard({ draft, onAnswer: vi.fn().mockResolvedValue("rejected") }));
+  fireEvent.click(screen.getByRole("button", { name: "Two" }));
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: "Submit" }));
+  });
+  expect(pickedTwo()).toBe("false");
+  expect(draft.read()?.picked.size).toBe(0);
+});
+
+test("a refusal that arrives after the card left still clears the draft", async () => {
+  const draft = createAnswerDrafts().of("r1");
+  let settle: (outcome: "rejected") => void = () => {};
+  const onAnswer = () =>
+    new Promise<"rejected">((resolve) => {
+      settle = resolve;
+    });
+  const view = render(draftCard({ draft, onAnswer }));
+  fireEvent.click(screen.getByRole("button", { name: "Two" }));
+  fireEvent.click(screen.getByRole("button", { name: "Submit" }));
+  view.unmount();
+  await act(async () => settle("rejected"));
+  expect(draft.read()?.picked.size).toBe(0);
 });

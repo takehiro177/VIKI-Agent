@@ -306,6 +306,42 @@ html[data-motion="reduce"] summary::before {
   gap: 8px;
 }
 
+/* A page's tabs: plain text on one hairline, the selected one over a line of its own. */
+.page-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 24px;
+  min-width: 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.page-tabs > [role="tab"] {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: -1px;
+  padding: 8px 0;
+  border: none;
+  background: none;
+  font: inherit;
+  font-size: 14px;
+  white-space: nowrap;
+  color: var(--t2);
+  cursor: pointer;
+}
+
+.page-tabs > [role="tab"][aria-selected="true"] {
+  padding-bottom: 6px;
+  border-bottom: 2px solid var(--or);
+  color: var(--t0);
+  font-weight: 500;
+}
+
+.page-tabs > [role="tab"]:focus-visible {
+  outline: 2px solid var(--or);
+  outline-offset: -2px;
+}
+
 .section-hint {
   margin: 0;
   font-size: 12px;

@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { expect, test, vi } from "vitest";
-import { armFork, disarm, type ForkState, prune, sent, showSource } from "./forkDrafts";
+import { armFork, cancel, disarm, type ForkState, prune, sent, showSource } from "./forkDrafts";
 
 const blank: ForkState = { editors: new Map(), armed: null };
 
@@ -36,4 +36,15 @@ test("a sent fork forgets just its own editor, even if another fork is now on sc
   expect(after.armed).toBe("b");
   expect([...after.editors]).toEqual([["b", "two"]]);
   expect(sent(after, "b")).toEqual(blank);
+});
+
+test("a cancelled fork stays off its source until Fork is chosen again", () => {
+  const first = armFork(blank, "a", () => "one");
+  const off = cancel(first.state, "a");
+  const reopened = showSource(off, "a", () => true);
+  expect(reopened.armed).toBeNull();
+  expect(reopened.editors.get("a")).toBe("one");
+  const again = armFork(reopened, "a", () => "two");
+  expect(again).toMatchObject({ editorId: "one", minted: false, state: { armed: "a" } });
+  expect(showSource(disarm(again.state), "a", () => true).armed).toBe("a");
 });

@@ -6,12 +6,10 @@ export const catalog = defineCatalog({
   en: {
     "decision_page.read_only": "Settings aren't ready to change right now.",
     "decision_page.group.notices": "What VIKI notices",
-    "decision_page.group.decides": "How VIKI decides",
+    "decision_page.group.decides": "What VIKI decides with",
     "decision_page.group.tells": "How VIKI tells you",
     "decision_page.group.history": "History and learning",
     "decision_page.sees.name": "What VIKI sees",
-    "decision_page.sees.description":
-      "What VIKI looked at on its last pass, from chats and terminals to pull requests and plan limits, and the ones that need you.",
     "decision_page.sees.status.off": "Off",
     "decision_page.sees.status.none": "Not looked yet",
     "decision_page.sees.status.empty": "Nothing counted",
@@ -110,8 +108,6 @@ export const catalog = defineCatalog({
     "decision_page.how.data":
       "Your data: decision history stays on this computer. With a key, titles and excerpts at your Send level go to the Decision model. Chats VIKI starts go to your model provider, as your own chats do.",
     "decision_page.how.data.jump": "See what leaves this computer",
-    "decision_page.watch.description":
-      "Choose where VIKI looks for things that may need you, and how often.",
     "decision_page.watch.cadence.change": "About every minute",
     "decision_page.watch.cadence_hint":
       "VIKI also checks when you switch chats or notes, open the launcher or come back to the window.",
@@ -127,7 +123,8 @@ export const catalog = defineCatalog({
     "decision_page.watch.dep.inbox": "Off also stops inbox suggestions.",
     "decision_page.watch.dep.vault_changes":
       "Off also stops Note links and Superseded notes proposals, which need the Decision model.",
-    "decision_page.reach.description": "How loud VIKI may be, and when it must stay quiet.",
+    "decision_page.watch.dep.decisions":
+      "With the Decision model, a due task or a card also names the accepted decision that settles it. For that, VIKI sends the titles of up to eight accepted decisions. Off stops this.",
     "decision_page.reach.nudges.none": "No nudges",
     "decision_page.reach.nudges.one": "1 nudge an hour",
     "decision_page.reach.nudges.many": "{n} nudges an hour",
@@ -170,7 +167,7 @@ export const catalog = defineCatalog({
     "decision_page.model.version.latest": "Follows TypeSafe's latest stable version.",
     "decision_page.model.version.preview": "Follows TypeSafe's preview version.",
     "decision_page.privacy.intro":
-      "The model receives titles, paths and facts. Chat messages stay out. An excerpt can include a whole short note.",
+      "The model receives titles, paths and facts. Chat messages stay out. An excerpt can include a whole short note. A due task or a card also carries the titles of up to eight accepted decisions while Decisions is on in What VIKI watches.",
     "decision_page.privacy.never_hint": "Exclude a folder like Private/ or a tag like #personal.",
     "decision_page.privacy.remove": "Remove {entry}",
     "decision_page.privacy.unusable":
@@ -179,7 +176,6 @@ export const catalog = defineCatalog({
     "decision_page.privacy.unsaved":
       "VIKI sends nothing to the Decision model until you save this list.",
     "decision_page.privacy.save": "Save the list",
-    "decision_page.do.description": "For each kind of work, choose whether VIKI may start it.",
     "decision_page.do.legend.off": "VIKI doesn't start it.",
     "decision_page.do.legend.ask": "VIKI offers it as an action on its item in the launcher.",
     "decision_page.do.legend.allowed": "VIKI starts it at its next check, within the daily limit.",

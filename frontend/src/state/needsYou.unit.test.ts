@@ -1,6 +1,6 @@
 // @vitest-environment node
 /**
- * needsYou.ts: the merge rules in the module's own header comment — attribution, proposal
+ * needsYou.ts: the merge rules in the module's own header comment — threads, proposal
  * filtering, order and keys.
  */
 import { expect, test } from "vitest";
@@ -11,66 +11,10 @@ import type {
   QuestionProposalItem,
   VaultProposalItem,
 } from "./decisionsApi";
-import { type NeedRow, needsYou, threadNeedsAnswer } from "./needsYou";
+import { needsYou, threadNeedsAnswer } from "./needsYou";
 import type { SkillProposalItem } from "./skillProposalsApi";
-import type { Card, RoutingBlock, SessionView, Turn } from "./view";
-import { emptyView } from "./view";
 
-const RUNTIME = "33333333-3333-4333-8333-333333333333";
-const TURN_ID = "55555555-5555-4555-8555-555555555555";
 const RETRO_HASH = "a".repeat(64);
-
-function permissionCard(requestId: string, agent: string): Card {
-  return {
-    kind: "permission",
-    data: {
-      tool_use_id: `tu-${requestId}`,
-      kind: "tool",
-      tool: "Write",
-      summary: "30-knowledge/x.md",
-      question: "",
-      reason: "",
-      agent,
-      plan: "",
-    },
-    nativeRequest: { runtime_id: RUNTIME, request_id: requestId, turn_id: TURN_ID },
-  };
-}
-
-function questionCard(requestId: string): Card {
-  return {
-    kind: "question",
-    data: {
-      tool_use_id: `tu-${requestId}`,
-      questions: [
-        { header: "", question: "Which one should I use?", options: [], multi_select: false },
-      ],
-    },
-    nativeRequest: { runtime_id: RUNTIME, request_id: requestId, turn_id: TURN_ID },
-  };
-}
-
-function routing(id: string, overrides: Partial<RoutingBlock> = {}): RoutingBlock {
-  return {
-    kind: "routing",
-    id,
-    agent: "researcher",
-    model: "sonnet",
-    description: "Find the daily note template",
-    reason: "",
-    status: "running",
-    tools: [],
-    ...overrides,
-  };
-}
-
-function turn(id: string, blocks: RoutingBlock[]): Turn {
-  return { id, user: null, blocks, status: "running", usage: null, durationMs: 0, history: false };
-}
-
-function view(sessionId: string, overrides: Partial<SessionView> = {}): SessionView {
-  return { ...emptyView(sessionId), generation: "gen-1", ...overrides };
-}
 
 function vaultProposal(overrides: Partial<VaultProposalItem> = {}): VaultProposalItem {
   return {
@@ -187,90 +131,11 @@ function baseInput(
   overrides: Partial<Parameters<typeof needsYou>[0]> = {},
 ): Parameters<typeof needsYou>[0] {
   return {
-    sessions: {},
     workspaceId: null,
     proposals: [],
     ...overrides,
   };
 }
-
-function natives(rows: readonly NeedRow[]): Extract<NeedRow, { kind: "native" }>[] {
-  return rows.filter((row): row is Extract<NeedRow, { kind: "native" }> => row.kind === "native");
-}
-
-// --- attribution -------------------------------------------------------------------------------
-
-test("a permission card naming one agent joins that session's one matching running row", () => {
-  const sessions = {
-    s1: view("s1", {
-      turns: [turn("t0", [routing("r1", { agent: "researcher" })])],
-      cards: [permissionCard("req-1", "researcher")],
-    }),
-  };
-  const result = needsYou(baseInput({ sessions }));
-  expect(result.rows[0]).toMatchObject({ kind: "native", agent: "researcher", blockId: "r1" });
-});
-
-test("two running rows naming the same agent leave the card unattributed: agent falls back, blockId stays null", () => {
-  const sessions = {
-    s1: view("s1", {
-      turns: [
-        turn("t0", [
-          routing("r1", { agent: "researcher" }),
-          routing("r2", { agent: "researcher" }),
-        ]),
-      ],
-      cards: [permissionCard("req-1", "researcher")],
-    }),
-  };
-  const result = needsYou(baseInput({ sessions }));
-  expect(result.rows[0]).toMatchObject({ kind: "native", agent: "researcher", blockId: null });
-});
-
-test("requests is passed on to groupRuns, so two same-named running rows are told apart by run id", () => {
-  const sessions = {
-    s1: view("s1", {
-      turns: [
-        turn("t0", [
-          routing("r1", { agent: "researcher" }),
-          routing("r2", { agent: "researcher" }),
-        ]),
-      ],
-      cards: [permissionCard("req-1", "researcher")],
-    }),
-  };
-  const requests = new Map([["s1", new Map([["tu-req-1", { run: "r2", raisedAt: 1000 }]])]]);
-  const result = needsYou(baseInput({ sessions, requests }));
-  expect(result.rows[0]).toMatchObject({ kind: "native", agent: "researcher", blockId: "r2" });
-});
-
-test("a permission card naming no agent gets a null agent and block", () => {
-  const sessions = { s1: view("s1", { cards: [permissionCard("req-1", "")] }) };
-  const result = needsYou(baseInput({ sessions }));
-  expect(result.rows[0]).toMatchObject({ kind: "native", agent: null, blockId: null });
-});
-
-test("a question card gets a null agent and block", () => {
-  const sessions = { s1: view("s1", { cards: [questionCard("req-1")] }) };
-  const result = needsYou(baseInput({ sessions }));
-  expect(result.rows[0]).toMatchObject({ kind: "native", agent: null, blockId: null });
-});
-
-test("the running-row match is scoped to the card's own session, even with a colliding tool_use_id", () => {
-  const sessions = {
-    s1: view("s1", { cards: [permissionCard("req-1", "researcher")] }),
-    s2: view("s2", {
-      turns: [turn("t0", [routing("r1", { agent: "researcher" })])],
-      cards: [permissionCard("req-1", "researcher")],
-    }),
-  };
-  const result = needsYou(baseInput({ sessions }));
-  const [s1Item, s2Item] = natives(result.rows);
-  expect(s1Item?.item.origin.session_id).toBe("s1");
-  expect(s1Item).toMatchObject({ agent: "researcher", blockId: null });
-  expect(s2Item?.item.origin.session_id).toBe("s2");
-  expect(s2Item).toMatchObject({ agent: "researcher", blockId: "r1" });
-});
 
 // --- threads: active vault, paused and noted ----------------------------------------------------
 
@@ -322,7 +187,7 @@ test("a paused thread noted waiting becomes a thread row naming the noteBot memb
       note: "bots.thread.waiting",
     },
   ]);
-  expect(result.count).toBe(1);
+  expect(result.rows.length).toBe(1);
 });
 
 test.each(["bots.thread.waiting", "bots.thread.noResult", "bots.thread.checkerFailed"] as const)(
@@ -345,7 +210,7 @@ test.each([
   const paused = thread({ note, noteBot: "m1" });
   const result = needsYou(baseInput({ workspaceId: "ws-1", threads: [paused] }));
   expect(result.rows).toEqual([]);
-  expect(result.count).toBe(0);
+  expect(result.rows.length).toBe(0);
 });
 
 test.each(["idle", "running", "done"] as const)(
@@ -364,7 +229,7 @@ test("a paused thread of another vault neither counts nor shows in Needs you; th
   expect(result.rows.map((row) => (row.kind === "thread" ? row.threadId : null))).toEqual([
     "th-active",
   ]);
-  expect(result.count).toBe(1);
+  expect(result.rows.length).toBe(1);
 });
 
 test("bot is the noteBot member's name, read from the thread's own members", () => {
@@ -412,7 +277,7 @@ test("a vault proposal of another vault neither counts nor shows in Needs you; t
   expect(result.rows.map((row) => (row.kind === "proposal" ? row.item.id : null))).toEqual([
     active.id,
   ]);
-  expect(result.count).toBe(1);
+  expect(result.rows.length).toBe(1);
 });
 
 test("a skill item with attention becomes a proposal row, its path carried on the item", () => {
@@ -421,7 +286,7 @@ test("a skill item with attention becomes a proposal row, its path carried on th
   expect(result.rows).toEqual([
     { kind: "proposal", key: `proposal:skill_proposal:${item.id}`, item },
   ]);
-  expect(result.count).toBe(1);
+  expect(result.rows.length).toBe(1);
 });
 
 test("a skill proposal of another vault neither counts nor shows in Needs you; the active vault's still does", () => {
@@ -434,7 +299,7 @@ test("a skill proposal of another vault neither counts nor shows in Needs you; t
   expect(result.rows.map((row) => (row.kind === "proposal" ? row.item.id : null))).toEqual([
     active.id,
   ]);
-  expect(result.count).toBe(1);
+  expect(result.rows.length).toBe(1);
 });
 
 test("a question proposal item with attention becomes a proposal row", () => {
@@ -443,7 +308,7 @@ test("a question proposal item with attention becomes a proposal row", () => {
   expect(result.rows).toEqual([
     { kind: "proposal", key: `proposal:question_proposal:${item.id}`, item },
   ]);
-  expect(result.count).toBe(1);
+  expect(result.rows.length).toBe(1);
 });
 
 test("a question proposal of another vault neither counts nor shows in Needs you; the active vault's still does", () => {
@@ -456,7 +321,7 @@ test("a question proposal of another vault neither counts nor shows in Needs you
   expect(result.rows.map((row) => (row.kind === "proposal" ? row.item.id : null))).toEqual([
     active.id,
   ]);
-  expect(result.count).toBe(1);
+  expect(result.rows.length).toBe(1);
 });
 
 test("a change proposal item with attention becomes a proposal row", () => {
@@ -465,7 +330,7 @@ test("a change proposal item with attention becomes a proposal row", () => {
   expect(result.rows).toEqual([
     { kind: "proposal", key: `proposal:change_proposal:${item.id}`, item },
   ]);
-  expect(result.count).toBe(1);
+  expect(result.rows.length).toBe(1);
 });
 
 function actionProposal(overrides: Partial<ActionProposalItem> = {}): ActionProposalItem {
@@ -511,13 +376,13 @@ test("an open action offer needs the owner like an open change proposal; a close
   expect(result.rows).toEqual([
     { kind: "proposal", key: `proposal:action_proposal:${shown.id}`, item: shown },
   ]);
-  expect(result.count).toBe(1);
+  expect(result.rows.length).toBe(1);
 });
 
 test("an action offer of another vault neither counts nor shows in Needs you", () => {
   const other = actionProposal({ origin: { workspace_id: "ws-2", session_id: null } });
   const result = needsYou(baseInput({ workspaceId: "ws-1", proposals: [other] }));
-  expect(result.count).toBe(0);
+  expect(result.rows.length).toBe(0);
 });
 
 test("a change proposal of another vault neither counts nor shows in Needs you; the active vault's still does", () => {
@@ -530,7 +395,7 @@ test("a change proposal of another vault neither counts nor shows in Needs you; 
   expect(result.rows.map((row) => (row.kind === "proposal" ? row.item.id : null))).toEqual([
     active.id,
   ]);
-  expect(result.count).toBe(1);
+  expect(result.rows.length).toBe(1);
 });
 
 test("an open change item counts in Needs you the same as other open proposals; a closed one does not", () => {
@@ -542,46 +407,18 @@ test("an open change item counts in Needs you the same as other open proposals; 
   expect(result.rows.map((row) => (row.kind === "proposal" ? row.item.id : null))).toEqual([
     shown.id,
   ]);
-  expect(result.count).toBe(1);
+  expect(result.rows.length).toBe(1);
 });
 
 // --- order, keys and count ----------------------------------------------------------------------
 
-test("rows are ordered natives, then proposals, with the spec's key formats", () => {
-  const sessions = { s1: view("s1", { cards: [permissionCard("req-1", "")] }) };
+test("rows are ordered threads, then proposals, both counted together", () => {
   const proposal = vaultProposal({ attention: true });
   const result = needsYou(
-    baseInput({
-      sessions,
-      workspaceId: proposal.origin.workspace_id,
-      proposals: [proposal],
-    }),
+    baseInput({ workspaceId: "ws-1", threads: [thread({ id: "th-1" })], proposals: [proposal] }),
   );
-  expect(result.rows.map((row) => row.kind)).toEqual(["native", "proposal"]);
   expect(result.rows.map((row) => row.key)).toEqual([
-    "native:s1:tu-req-1",
-    `proposal:vault_proposal:${proposal.id}`,
-  ]);
-  expect(result.count).toBe(2);
-});
-
-test("rows are ordered natives, then threads, then proposals, all three counted together", () => {
-  const sessions = { s1: view("s1", { cards: [permissionCard("req-1", "")] }) };
-  const paused = thread({ id: "th-1" });
-  const proposal = vaultProposal({ attention: true });
-  const result = needsYou(
-    baseInput({
-      sessions,
-      workspaceId: "ws-1",
-      threads: [paused],
-      proposals: [proposal],
-    }),
-  );
-  expect(result.rows.map((row) => row.kind)).toEqual(["native", "thread", "proposal"]);
-  expect(result.rows.map((row) => row.key)).toEqual([
-    "native:s1:tu-req-1",
     "thread:th-1",
     `proposal:vault_proposal:${proposal.id}`,
   ]);
-  expect(result.count).toBe(3);
 });

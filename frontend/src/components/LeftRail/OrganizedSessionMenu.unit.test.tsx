@@ -95,6 +95,27 @@ test("copy writes the exact session ID and announces success after the menu clos
   expect(screen.queryByRole("menu")).toBeNull();
 });
 
+test("the copied status clears after two seconds and a failure stays", async () => {
+  vi.useFakeTimers();
+  const writeText = vi.fn().mockResolvedValue(undefined);
+  Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+  render(<OrganizedSessionMenu {...props()} />);
+  const copy = async () => {
+    open();
+    await act(async () => fireEvent.click(screen.getByRole("menuitem", { name: "Copy ID" })));
+  };
+  await copy();
+  act(() => vi.advanceTimersByTime(1999));
+  expect(screen.getByRole("status").textContent).toBe("ID copied");
+  act(() => vi.advanceTimersByTime(1));
+  expect(screen.queryByRole("status")).toBeNull();
+
+  writeText.mockRejectedValue(Error("refused"));
+  await copy();
+  act(() => vi.advanceTimersByTime(60_000));
+  expect(screen.getByRole("status").textContent).toBe("Copy failed");
+});
+
 test.each([
   undefined,
   {

@@ -180,13 +180,18 @@ import { MarkdownParserContext } from "./components/Conversation/markdownParser"
 import { cutPromptNotice, RetryReview } from "./components/Conversation/RetryReview";
 import { SkillTurnActions } from "./components/Conversation/SkillTurnActions";
 import { EmptyState, HistoryNote } from "./components/Conversation/States";
-import { ArchivePreview, ArchiveTools } from "./components/ConversationTools/ConversationTools";
+import {
+  ArchivePreview,
+  ArchiveTools,
+  SelectionBar,
+} from "./components/ConversationTools/ConversationTools";
 import { RevisionSearch } from "./components/ConversationTools/RevisionSearch";
 // The component itself fixes the name `DataView`; it shadows the unrelated
 // global (a typed-array view constructor this file never uses), as its own module does.
 // biome-ignore lint/suspicious/noShadowRestrictedNames: see above
 import { DataView } from "./components/Data/DataView";
 import { DecisionLoopPage } from "./components/DecisionLoop/DecisionLoopPage";
+import { DecisionPage } from "./components/DecisionLoop/DecisionPage";
 import { useDecisionChat } from "./components/DecisionLoop/decisionChat";
 import { LAUNCHER_SIZE, Launcher } from "./components/DecisionLoop/Launcher";
 import { LauncherChat } from "./components/DecisionLoop/LauncherChat";
@@ -250,8 +255,9 @@ import { ArchiveBar } from "./components/LeftRail/ArchiveBar";
 import { BotsSection, type ThreadRow } from "./components/LeftRail/BotsSection";
 import { LeftRail, type RailDestination } from "./components/LeftRail/LeftRail";
 import { LiveNow } from "./components/LeftRail/LiveNow";
-import { elsewhereMap } from "./components/LeftRail/rowState";
+import { elsewhereMap, rowState } from "./components/LeftRail/rowState";
 import { SessionList } from "./components/LeftRail/SessionList";
+import { SessionMenu } from "./components/LeftRail/SessionMenu";
 import { StateMark } from "./components/LeftRail/StateMark";
 import { useRailBots } from "./components/LeftRail/useRailBots";
 import { useTestWaits } from "./components/LeftRail/useTestWaits";
@@ -308,12 +314,11 @@ import { heldWorktrees } from "./components/RightRail/explorerSources";
 import { FilesTab } from "./components/RightRail/FilesTab";
 import { HomeTab } from "./components/RightRail/HomeTab";
 import { NeedsMark } from "./components/RightRail/NeedsMark";
-import { NeedsYou } from "./components/RightRail/NeedsYou";
+import { NeedsYou, proposalLine } from "./components/RightRail/NeedsYou";
 import { useProposalAttention } from "./components/RightRail/proposalAttention";
 import { RailSection } from "./components/RightRail/RailSection";
 import { UpNextSection } from "./components/RightRail/RailSections";
 import { type RailTabId, RailTabs } from "./components/RightRail/RailTabs";
-import { RequestActions } from "./components/RightRail/RequestActions";
 import { RightRail } from "./components/RightRail/RightRail";
 import { useRunStops } from "./components/RightRail/RunStop";
 import { railSubject } from "./components/RightRail/railSubject";
@@ -342,7 +347,6 @@ import { SearchPalette } from "./components/Search/SearchPalette";
 import { MissingSessions } from "./components/Sessions/MissingSessions";
 import { SessionRenameDialog } from "./components/Sessions/SessionRenameDialog";
 import {
-  SessionOrganizer,
   SessionTabs,
   type SessionTabsProps,
   type TabMenuItem,
@@ -414,6 +418,7 @@ import { t, tf } from "./i18n/t";
 import { isMac, platformKind } from "./platform";
 import type { SessionHandoff } from "./sessionHandoff";
 import { claudeLimitedUntil, codexLimitedUntil } from "./state/agentLimit";
+import { createAnswerDrafts } from "./state/answerDrafts";
 import { type AnswerOutcome, createApprovalStore } from "./state/approvals";
 import { shellRows } from "./state/backgroundShells";
 import { startTaskThreads } from "./state/botTasks";
@@ -459,6 +464,7 @@ import { getBuffer, useCodeBuffers } from "./state/codeBuffers";
 import { useCodexProvider } from "./state/codexProvider";
 import { applyHistoryAnchorPage } from "./state/conversationSearch";
 import { useDecisionLauncher } from "./state/decisionLoop";
+import { type Covered, lastMessage, queueRows, requestId } from "./state/decisionQueue";
 import { canAnswerFromSummary, collectDecisions, type NativeDecision } from "./state/decisions";
 import {
   type DecisionsApi,
@@ -484,18 +490,20 @@ import {
 import * as forkDrafts from "./state/forkDrafts";
 import { observeGit } from "./state/git";
 import { createHandoversStore, handoverBlocks, useHandoverSync } from "./state/handovers";
+import { createLauncherItems, type LauncherItemsStore } from "./state/launcherItems";
 import { liveSessionIds, maxLiveFrom } from "./state/live";
 import {
+  chatRowKey,
   chatState,
   handoverWait,
   type LiveNowLookups,
+  type LiveNowPlaces,
   type LiveNowRow,
   type LiveNowState,
   type LiveNowWho,
-  liveNowAttention,
   liveNowOf,
-  orderLiveNow,
   type Pin,
+  placeLiveNow,
 } from "./state/liveNow";
 import { createModePicks } from "./state/modePicks";
 import {
@@ -505,7 +513,7 @@ import {
   peekBack,
   recordTransition,
 } from "./state/navigation";
-import { needsYou, threadNeedsAnswer } from "./state/needsYou";
+import { needsYou, type ProposalNeed, threadNeedsAnswer } from "./state/needsYou";
 import { outgoingOf, stillOutgoing, useOutgoing } from "./state/outgoing";
 import {
   clearActive,
@@ -559,7 +567,7 @@ import { useDocumentVisible, usePullRefresh } from "./state/pullRefresh";
 import { pullSummary } from "./state/pullSummary";
 import { createRestStore } from "./state/rest";
 import { browserNotifier, useRoutineNotifications } from "./state/routineNotifications";
-import { attentionCount, createRoutinesStore, type RoutinesSnapshot } from "./state/routines";
+import { createRoutinesStore, type RoutinesSnapshot } from "./state/routines";
 import {
   groupSessions,
   hereNowLabel,
@@ -571,7 +579,7 @@ import {
   timeLabel,
   titleIsPrompt,
 } from "./state/rows";
-import { groupRuns, runElapsed, runKey } from "./state/runGroups";
+import { groupRuns, runKey } from "./state/runGroups";
 import { useCardArrivals, useRunNotifications } from "./state/runNotifications";
 import { rememberSent } from "./state/sentExcerpts";
 import {
@@ -631,6 +639,7 @@ import {
   turnStartedAt,
 } from "./state/view";
 import { useSnapshot, type Viki } from "./state/viki";
+import { type CardNeed, waitingRows } from "./state/waitingRows";
 import { workWhy } from "./state/workWhy";
 import type { Attachment } from "./turnInput";
 import { DictationContext } from "./voice/dictationContext";
@@ -816,6 +825,11 @@ function focusOnMount(element: HTMLElement | null): void {
 function isTextEntryTarget(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement) || isTerminalTarget(target)) return false;
   return target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable;
+}
+
+/** A turn's export checkbox is an input, but Escape there leaves selection mode. */
+function isTurnSelectBox(target: EventTarget | null): boolean {
+  return target instanceof HTMLElement && target.classList.contains("turn-select-box");
 }
 
 /** True for xterm's hidden textarea: the keydown target while a terminal's screen has the keyboard. */
@@ -1448,10 +1462,12 @@ interface DecisionLauncherProps {
   /** Shows the action's chat and adds its text to that chat's draft; false when nothing was
    * added. */
   onDraftChat: (action: ItemAction) => Promise<boolean>;
-  /** Opens Decision at the given row; "proactive" by default (openDecisionFromLauncher). */
+  /** Opens Decision on what waits, or on the given row of its settings. */
   onOpenDecision: (row?: string) => void;
   /** The launcher view's `started`, space-joined ("" for none), for the session list. */
   onStarted: (sessionIds: string) => void;
+  /** Where the Decision page finds what this lists. */
+  items: LauncherItemsStore;
   onNotice: (text: string | null) => void;
   /** VIKI's chat, drawn at the open panel's foot. */
   renderChat: (view: LauncherView | null, checking: boolean, refresh: () => void) => ReactNode;
@@ -1484,6 +1500,7 @@ function DecisionLauncher({
   onDraftChat,
   onOpenDecision,
   onStarted,
+  items,
   onNotice,
   renderChat,
 }: DecisionLauncherProps): ReactElement | null {
@@ -1663,7 +1680,8 @@ function DecisionLauncher({
   function choose(choice: LauncherMenuChoice): void {
     if (choice === "open_decision") {
       onClose();
-      onOpenDecision();
+      // While VIKI is off there is one thing to do there: turn it on.
+      onOpenDecision(view?.state === "off" ? "proactive" : undefined);
       return;
     }
     if (!writable) {
@@ -1689,6 +1707,25 @@ function DecisionLauncher({
       .preference({ name: "review_seen" })
       .then(refresh, () => onNotice("Couldn't save that change."));
   }
+
+  // The Decision page lists the same items from the same reads (`launcherItems.ts`), and its
+  // buttons do what the panel's do, with this render's own handlers.
+  const own = useRef({ launcher, handleAction });
+  own.current = { launcher, handleAction };
+  const listed = view?.items ?? null;
+  const { error } = launcher;
+  useEffect(() => {
+    items.set({
+      items: listed,
+      error,
+      act: (action, item) => own.current.handleAction(action, item),
+      feedback: (item, value, reason) =>
+        own.current.launcher.feedback({ item_key: item.item_key }, value, reason, "page"),
+      shown: (keys) => own.current.launcher.observe("shown", keys),
+      retry: () => own.current.launcher.open(),
+    });
+  }, [items, listed, error]);
+  useEffect(() => () => items.set(null), [items]);
 
   // Alt+V opens or closes the panel from anywhere in the window; Alt+T, while a voice
   // handler is given, opens the panel first when it is closed, then starts or ends VIKI's voice
@@ -2005,7 +2042,16 @@ export function App({
   const [terminalStarting, setTerminalStarting] = useState<string | null>(null);
   const [terminalRefused, setTerminalRefused] = useState<string | null>(null);
   const [newMenuOpen, setNewMenuOpen] = useState(false);
-  const [exportSessionId, setExportSessionId] = useState<string | null>(null);
+  // Selection mode entered from the row menu; a ticked turn also turns it on.
+  const [selectMode, setSelectMode] = useState(false);
+  const selectionBar = useRef<HTMLElement | null>(null);
+  // Focus that can only land after the next commit mounts its target.
+  const [focusWanted, setFocusWanted] = useState<"composer" | "selection" | null>(null);
+  useEffect(() => {
+    if (!focusWanted) return;
+    (focusWanted === "composer" ? focusedMessageBox() : selectionBar.current)?.focus();
+    setFocusWanted(null);
+  }, [focusWanted]);
   const exportTools = useRef<HTMLElement | null>(null);
   const [toolsOpen, setToolsOpen] = useState(false);
   const toolsButton = useRef<HTMLButtonElement | null>(null);
@@ -2497,9 +2543,7 @@ export function App({
       counts.set(row.sessionId, (counts.get(row.sessionId) ?? 0) + 1);
     return counts;
   }, [runGroups]);
-  // One stop state for a run wherever it lists: AgentRuns and Needs you both read and
-  // drive this same `RunStops`, over the run groups' needs and working keys, so a Stop sent from
-  // either keeps its phase if the run moves to the other list before it ends.
+  // The stop state of every running run, held here so it outlives the panel that lists them.
   const runningRunKeys = useMemo(
     () => new Set([...runGroups.needs, ...runGroups.working].map((row) => row.key)),
     [runGroups],
@@ -2994,6 +3038,7 @@ export function App({
   const [agentsSection, setAgentsSection] = useState<AgentsSectionId>("profiles");
   const attemptedForks = useRef(new Set<string>());
   const sendingKeys = useRef(new Set<string>());
+  const [sendingFork, setSendingFork] = useState<string | null>(null);
   // A draft can become an open session before its first mode is confirmed.
   const firstModes = useRef(new Map<string, { generation: string | null; mode: string }>());
   const [modePending, setModePending] = useState<ReadonlySet<string>>(() => new Set());
@@ -3245,7 +3290,7 @@ export function App({
           event.altKey ||
           event.metaKey ||
           event.shiftKey ||
-          isTextEntryTarget(event.target) ||
+          (isTextEntryTarget(event.target) && !isTurnSelectBox(event.target)) ||
           event.target instanceof HTMLSelectElement
         )
           return;
@@ -3318,6 +3363,11 @@ export function App({
     );
   }
 
+  function clearSelection(): void {
+    setSelectedTurns(new Set());
+    setSelectMode(false);
+  }
+
   /** Every deliberate selection goes through here, so the window remembers one thing and one
    * thing only: what the user last chose to look at. */
   function select(sessionId: string | null, draftTab?: string): void {
@@ -3339,7 +3389,7 @@ export function App({
     if (selectionRef.current !== sessionId) {
       setCardTarget(null);
       selectCodeRequest(null);
-      setSelectedTurns(new Set());
+      clearSelection();
       setTurnJump(undefined);
       setHistoryGap(null);
       setRefusalNote(null);
@@ -3479,6 +3529,17 @@ export function App({
     request: number;
   } | null>(null);
   const cardTargetSerial = useRef(0);
+  // Half-made answers by request, kept while their card is not on screen.
+  const [answerDrafts] = useState(createAnswerDrafts);
+  useEffect(() => {
+    const open = Object.values(appSnapshot.sessions).flatMap((held) => held.cards.map(requestId));
+    answerDrafts.keep(new Set(open));
+  }, [answerDrafts, appSnapshot.sessions]);
+  // The Kanban card a row of what waits leads to, until the user leaves the board.
+  const [cardFocus, setCardFocus] = useState<{ ref: string; serial: number } | null>(null);
+  useEffect(() => {
+    if (nav.view !== "kanban") setCardFocus(null);
+  }, [nav.view]);
   useEffect(() => {
     if (
       cardTarget &&
@@ -3671,12 +3732,6 @@ export function App({
     metadata.sessions,
     metadata.update,
   ]);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: openTools reads only the stable exportTools ref and setToolsOpen; taking it as a dependency would re-run this effect on every render.
-  useEffect(() => {
-    if (!exportSessionId || exportSessionId !== selectedId) return;
-    openTools("panel");
-    setExportSessionId(null);
-  }, [exportSessionId, selectedId]);
   selectionRef.current = selectedId;
 
   // The token this window was launched with is dead and no reconnect will revive it. Everything
@@ -4253,6 +4308,15 @@ export function App({
    * has none, and "Shared thread" while the thread store holds no such thread in this vault. */
   const tabRow = (id: string) => {
     const row = { session_id: id, revision: 0, pinned: false, archived: false };
+    const stateMark = (state: LiveNowState | null, key: string, word?: string) => {
+      if (!state) return {};
+      const at = liveNow.places.get(key)?.at;
+      return {
+        mark: <StateMark state={state} size={14} {...(word ? { word } : {})} />,
+        state,
+        ...(at === undefined ? {} : { since: new Date(at).toISOString() }),
+      };
+    };
     const draftNumber = panes.layout.drafts?.[id];
     if (draftNumber) {
       const agent = agentDrafts.agent(id);
@@ -4271,7 +4335,7 @@ export function App({
         title: `# ${thread ? thread.title.replace(/^#\s*/u, "") || t("bots.thread.untitled") : "Shared thread"}`,
         pinnable: false as const,
         lead: <Icon name="threads" size={14} />,
-        ...(state ? { mark: <StateMark state={state} size={14} /> } : {}),
+        ...stateMark(state, `thread:${thread?.id}`),
       };
     }
     if (!isTerminalTab(id)) {
@@ -4281,7 +4345,7 @@ export function App({
       const node = botNodeOf(id);
       // A file tab shares this branch (it has no chat); it keeps the plain row it always had.
       if (fileOf(panes.layout.files, id)) {
-        return { ...row, title, ...(state ? { mark: <StateMark state={state} size={14} /> } : {}) };
+        return { ...row, title, ...stateMark(state, chatRowKey(id)) };
       }
       const chat = chatRunsOn(id);
       return {
@@ -4305,7 +4369,7 @@ export function App({
           />
         ),
         ...(chat.runsOn ? { hint: `${node?.name ?? "VIKI"} · ${chat.runsOn}` } : {}),
-        ...(state ? { mark: <StateMark state={state} size={14} /> } : {}),
+        ...stateMark(state, chatRowKey(id)),
       };
     }
     const terminal = terminalRowOf(id);
@@ -4325,7 +4389,9 @@ export function App({
           />
         </span>
       ),
-      ...(mark ? { mark: <StateMark state={mark.state} word={mark.word} /> } : {}),
+      ...(mark && terminal
+        ? stateMark(mark.state, `terminal:${terminal.terminal_id}`, mark.word)
+        : {}),
     };
   };
   /** Whether tab `id` is drawn: a terminal tab only once the first list has pruned the restored
@@ -4777,6 +4843,33 @@ export function App({
     for (const tab of closing) if (tab !== selected) closeChatTab(tab);
     if (selected !== null && closing.includes(selected)) closeChatTab(selected);
   }
+  /** The tabs among `ids` that "Close the N with nothing new" may close: chats with nothing unsent
+   * in their message box or their fork's. Never a draft's, a file's, a terminal's or a thread's
+   * tab. A box this window has not loaded is read first, since it can hold text from before a
+   * restart. */
+  async function closableTabs(ids: readonly string[]): Promise<string[]> {
+    const chats = ids.filter((id) => {
+      const fork = forks.editors.get(id);
+      return (
+        isChatTab(id) &&
+        !panes.layout.drafts?.[id] &&
+        !fileOf(panes.layout.files, id) &&
+        !excerptsByEditor[id]?.length &&
+        !(fork !== undefined && hasForkContent(fork))
+      );
+    });
+    const empty = await Promise.all(
+      chats.map(async (id) => {
+        const editor = editors.getSnapshot().editors[id];
+        if (editor && (editor.status !== "saved" || editor.pendingCommand)) return false;
+        const box = editor ?? (await durable.getDraft(id).catch(() => null));
+        return (
+          box?.text === "" && !box.attachments?.length && !("parts" in box && box.parts?.length)
+        );
+      }),
+    );
+    return chats.filter((_, index) => empty[index]);
+  }
   /** A tab's actions: split it right or down, move it to any other pane, close its pane, or open a chat in a new window; a terminal tab ends its terminal instead
    * (`endTerminal`, whose tab goes once the list drops it), and has no window of its own, nor
    * has a thread tab or a file tab. */
@@ -4832,6 +4925,8 @@ export function App({
       }
       return items;
     }
+    if (organization && !panes.layout.drafts?.[id] && !fileOf(panes.layout.files, id))
+      items.push({ label: "Rename…", onSelect: () => setRenameSessionId(id) });
     if (
       kindOf(own) === "chat" &&
       !panes.layout.drafts?.[id] &&
@@ -5351,8 +5446,8 @@ export function App({
   // The left rail's Bots section. Folds live in this window's memory only; a Bot's default
   // depends on the selected chat, so a toggle flips what the tree draws, not a fixed default.
   const [folds, setFolds] = useState<ReadonlyMap<string, boolean>>(() => new Map());
-  // The Kanban icon's count of cards waiting for the owner, reported by `kanbanCount` below.
-  const [kanbanNeeds, setKanbanNeeds] = useState(0);
+  // The Kanban cards waiting for the owner, reported by `kanbanCount` below.
+  const [cardNeeds, setCardNeeds] = useState<readonly CardNeed[]>([]);
   const [cardTitles, setCardTitles] = useState<CardTitles | null>(null);
   const [createRequest, setCreateRequest] = useState(0);
   const createSeq = useRef(0);
@@ -5607,26 +5702,44 @@ export function App({
       });
   }
   // Live now's pin: the chat on screen keeps the place it had in the render before it came on
-  // screen (a Live now row, or the list) until another chat comes on screen or none does. Both
+  // screen (a Live now row, or the list) until another chat comes on screen or none does. A chat
+  // opened from the list joins Live now when it needs the user, and then stays there too. The
   // refs are written during render, as `lastListingReady` is, so a repeated render reads the same
   // pin and no effect has to settle it (an effect would show one frame with the row moved).
   const livePin = useRef<Pin | null>(null);
+  const livePlaces = useRef<LiveNowPlaces>(new Map());
   const lastLiveNowIds = useRef<ReadonlySet<string>>(new Set());
   if (chatOnScreen === null) livePin.current = null;
-  else if (livePin.current?.sessionId !== chatOnScreen)
+  else if (livePin.current?.sessionId !== chatOnScreen || !livePin.current.live)
     livePin.current = { sessionId: chatOnScreen, live: lastLiveNowIds.current.has(chatOnScreen) };
+  const rowContext = { app: appSnapshot, elsewhere: elsewhereMap(appSnapshot) };
+  /** The test wait of a chat in Live now that has finished, by the dated list's rule for its rows. */
+  const liveTestWait = ({
+    sessionId,
+    kind,
+    state,
+  }: Pick<LiveNowRow, "sessionId" | "kind" | "state">) =>
+    sessionId !== undefined &&
+    kind === "chat" &&
+    (state === "done" || state === "ready") &&
+    !archivedIds.has(sessionId) &&
+    rowState({ session_id: sessionId }, rowContext) === "live"
+      ? testWaitOf(sessionId)
+      : undefined;
+  // A chat marked as waiting for tests stands in the dated list, which shows the mark.
   const liveNowSessions = liveNowOf(appSnapshot, lookups, livePin.current).filter(
-    (row) => !earlierRows.has(row.sessionId),
+    (row) => !earlierRows.has(row.sessionId) && !liveTestWait(row)?.marked,
   );
   const liveNowIds = new Set(liveNowSessions.map((session) => session.sessionId));
   lastLiveNowIds.current = liveNowIds;
   // What SessionList's own colour bar reads (`organization.colorOf`): none without organization.
   const colorOf = (sessionId: string) =>
     metadata.sessions.find((row) => row.session_id === sessionId)?.color ?? null;
-  // The chats' rows; the terminals' join them in `liveNowRows`, once the terminal list is read.
+  // The chats' rows; the terminals' and what else waits join them in `liveNow`.
   const chatLiveRows = liveNowSessions.map(
     (session): LiveNowRow => ({
-      key: `session:${session.sessionId}`,
+      key: chatRowKey(session.sessionId),
+      sessionId: session.sessionId,
       kind: session.kind,
       state: session.state,
       title: session.title,
@@ -6453,6 +6566,43 @@ export function App({
   // capabilities report `app.mode: recovery` has exactly one view.
   const recovery = shellSnapshot.recovery;
   const view: View = recovery ? "recovery" : nav.view;
+  const selecting = selectMode || selectedTurns.size > 0;
+  // The bar acts on the replies it ticks. A code preview over the chat, or a file, terminal or
+  // thread tab in front of it, hides them: the bar goes, the selection stays.
+  const codePreviewShown = Boolean(codeApi && codeRequest);
+  const messagesGroup = !drawnPanes
+    ? undefined
+    : visibleMultiPanes
+      ? paneGroups(panes.layout).find(
+          (group) => group.id === (panes.layout.focusedChat ?? panes.layout.focused),
+        )
+      : focusedGroup(panes.layout);
+  const front = messagesGroup?.active ?? null;
+  const sideTabInFront =
+    front !== null &&
+    !panes.layout.drafts?.[front] &&
+    (Boolean(fileOf(panes.layout.files, front)) || isTerminalTab(front) || isThreadTab(front));
+  const selectionShown =
+    selecting &&
+    !codePreviewShown &&
+    !sideTabInFront &&
+    Boolean(archives && assets && selectedView) &&
+    view === "chat" &&
+    !recovery &&
+    !archiveOpen &&
+    !staleWindow;
+  const selectionArchive =
+    selectedView && selectedTurns.size
+      ? selectedArchive(selectedView, selectedTurns, headerTitle)
+      : undefined;
+  function selectAllTurns(): void {
+    const finished = selectedView?.turns.filter((turn) => turn.status !== "running") ?? [];
+    setSelectedTurns(new Set(finished.map((turn) => turn.id)));
+  }
+  function exitSelection(): void {
+    clearSelection();
+    setFocusWanted("composer");
+  }
   useEffect(() => {
     if (view !== "bots") setSeatRequest(null);
     if (view !== "agents") setProfileFocus(null);
@@ -6618,7 +6768,6 @@ export function App({
         }),
       )
     : [];
-  const liveNowRows = orderLiveNow([...chatLiveRows, ...terminalRows]);
   // The labels the New menu's last agent list gave, so the starting line names the program.
   const agentLabels = useRef(new Map<string, string>());
   const menuTerminals = useMemo(
@@ -7510,6 +7659,10 @@ export function App({
   commandRef.current = onCommand;
 
   escapeRef.current = () => {
+    if (selectionShown) {
+      exitSelection();
+      return true;
+    }
     const active = document.activeElement;
     if (
       isTextEntryTarget(active) ||
@@ -7543,7 +7696,7 @@ export function App({
       view !== "chat" ||
       staleWindow ||
       archiveOpen ||
-      (codeApi && codeRequest) ||
+      codePreviewShown ||
       !archives ||
       !assets ||
       !conversationSearch ||
@@ -7551,7 +7704,7 @@ export function App({
       (target instanceof HTMLElement && target.closest(".code-preview, .code-editor"))
     )
       return false;
-    openTools("field");
+    openTools();
     return true;
   };
 
@@ -7635,6 +7788,16 @@ export function App({
     }
     openSession(sourceId);
     setForks(fork.state);
+    setFocusWanted("composer");
+  }
+
+  /** Disarms the fork. Its editor keeps what was typed for it, so choosing Fork again shows it.
+   * A fork whose send has begun cannot be cancelled. */
+  function cancelFork(sourceId: string, forkId: string): void {
+    // Enter and the click can land in one batch, before the button has rendered disabled.
+    if (sendingKeys.current.has(forkId)) return;
+    setForks((current) => forkDrafts.cancel(current, sourceId));
+    setFocusWanted("composer");
   }
 
   /** Opens `text` in a NEW editor, keeping the current one. False when this window has no editor
@@ -8022,26 +8185,28 @@ export function App({
   }
 
   /** Shows the chat's tools panel at once: its `hidden` DOM property flips synchronously, ahead
-   * of the `toolsOpen` render React otherwise defers, so focus can land the same tick — the
-   * search field for a Ctrl+F or "Select turns to export", or the panel itself when there is no
-   * search field to focus. */
-  function openTools(focus: "field" | "panel"): void {
+   * of the `toolsOpen` render React otherwise defers, so Ctrl+F lands in the search field the
+   * same tick, or on the panel itself when there is no search field. */
+  function openTools(): void {
     const panel = exportTools.current;
     if (!panel) return;
     panel.hidden = false;
     setToolsOpen(true);
-    const field =
-      focus === "field"
-        ? panel.querySelector<HTMLInputElement>(".conversation-search input")
-        : null;
-    (field ?? panel).focus();
+    (panel.querySelector<HTMLInputElement>(".conversation-search input") ?? panel).focus();
+  }
+
+  function closeTools(): void {
+    setToolsOpen(false);
+    toolsButton.current?.focus();
   }
 
   function revealSessionExport(sessionId: string): void {
     if (!archives || !assets || !navigate({ view: "chat" }, undefined, sidebarModalOrigin()))
       return;
     openSession(sessionId, true);
-    if (selectionRef.current === sessionId) setExportSessionId(sessionId);
+    if (selectionRef.current !== sessionId) return;
+    setSelectMode(true);
+    setFocusWanted("selection");
   }
 
   async function handleSend(text: string, key = editorKey, id = selectedId): Promise<boolean> {
@@ -8105,6 +8270,8 @@ export function App({
       return false;
     }
     sendingKeys.current.add(key);
+    // A ref renders nothing, and the fork note's Cancel has to show that the send has begun.
+    if (forkArmed) setSendingFork(key);
     if (excerptParts.length > 0) pendingExcerptEditors.current.add(key);
     const shown = outgoingOf(text, attachments.length, viki.store.getSnapshot().sessions[key]);
     outgoing.show(key, shown);
@@ -8279,6 +8446,7 @@ export function App({
     } finally {
       if (!sent) outgoing.drop(key);
       sendingKeys.current.delete(key);
+      setSendingFork((current) => (current === key ? null : current));
       pendingExcerptEditors.current.delete(key);
     }
   }
@@ -8299,9 +8467,15 @@ export function App({
     });
   }
 
-  /** One open card of session `sid`, answerable. The card column and the decision inbox both
-   * render through here, so a card has one answer path wherever it is shown. */
-  function renderCard(card: Card, sid: string, view: SessionView, inColumn = false): ReactNode {
+  /** One open card of session `sid`, answerable. The card column, the Decision page and Approvals
+   * all render through here, so a card has one answer path wherever it is shown. `onSend` is
+   * called as an answer is sent. */
+  function renderCard(
+    card: Card,
+    sid: string,
+    view: SessionView,
+    { inColumn = false, onSend }: { inColumn?: boolean; onSend?: () => void } = {},
+  ): ReactNode {
     // The ledger's own view of this request, when this page has one. The answer itself goes
     // through `approvals.decide`, which records it before the server delivers it.
     const approval = card.nativeRequest
@@ -8322,12 +8496,15 @@ export function App({
         recoveryKey={view.synced ? (view.requestId ?? "") : ""}
         {...(targeted ? { target: true, targetRequest: cardTarget.request } : {})}
         {...(approval ? { approval } : {})}
-        onRespond={(_toolUseId, allow) =>
-          approvals.decide(card, sid, generation, { kind: "permission", allow }).then((outcome) => {
-            if (targeted) setCardTarget(null);
-            return outcome;
-          })
-        }
+        onRespond={(_toolUseId, allow) => {
+          onSend?.();
+          return approvals
+            .decide(card, sid, generation, { kind: "permission", allow })
+            .then((outcome) => {
+              if (targeted) setCardTarget(null);
+              return outcome;
+            });
+        }}
         onOpenUrl={viki.actions.openUrl}
       />
     ) : (
@@ -8339,24 +8516,32 @@ export function App({
         recoveryKey={view.synced ? (view.requestId ?? "") : ""}
         {...(targeted ? { target: true, targetRequest: cardTarget.request } : {})}
         {...(approval ? { approval } : {})}
-        onAnswer={(_toolUseId, answers, response) =>
-          approvals
+        draft={answerDrafts.of(requestId(card))}
+        onAnswer={(_toolUseId, answers, response) => {
+          onSend?.();
+          return approvals
             .decide(card, sid, generation, { kind: "question", answers, response })
             .then((outcome) => {
               if (targeted) setCardTarget(null);
               return outcome;
-            })
-        }
+            });
+        }}
       />
     );
   }
 
-  // The row the Decision page opens on arrival (DecisionLoopPage's `openRow`). Cleared on leaving
-  // the view, so a later visit starts from the page's own defaults.
-  const [decisionRow, setDecisionRow] = useState<string | null>(null);
+  // Where a link into the Decision page leads: a row of its settings, or null for what waits.
+  // Back to null on leaving the view, so a later visit opens on what waits.
+  const [decisionTarget, setDecisionTarget] = useState<{ row: string | null; serial: number }>({
+    row: null,
+    serial: 0,
+  });
   useEffect(() => {
-    if (view !== "decision") setDecisionRow(null);
+    if (view !== "decision")
+      setDecisionTarget((target) => (target.row === null ? target : { ...target, row: null }));
   }, [view]);
+  // What the launcher lists, for the page's second group.
+  const [launcherItems] = useState(createLauncherItems);
 
   // Context & loadout opens on its Decision tab for each new request (the launcher's "See what
   // was sent", the Decision page's "See the last state sent"). Cleared on leaving the view, so a
@@ -8545,10 +8730,21 @@ export function App({
     }
   }
 
-  /** The launcher's Open Decision, Turn on in Decision and the weekly check's Check: the
-   * Decision page at the given row, "proactive" by default. */
-  function openDecisionFromLauncher(row: string = "proactive"): void {
-    if (navigate({ view: "decision" }, undefined, launcherPanelOrigin())) setDecisionRow(row);
+  /** The Decision page on what waits, or on the given row of its settings. */
+  function openDecision(row?: string, origin?: HTMLElement): void {
+    if (navigate({ view: "decision" }, undefined, origin))
+      setDecisionTarget(({ serial }) => ({ row: row ?? null, serial: serial + 1 }));
+  }
+  /** A chat at its open request, for a row of the Decision page. */
+  function openChatAtRequest(sessionId: string): void {
+    const card = appSnapshot.sessions[sessionId]?.cards[0];
+    setCardTarget(null);
+    if (!navigate({ view: "chat" }) || !jumpToRun(sessionId, null) || !card) return;
+    setCardTarget({
+      sessionId,
+      toolUseId: card.data.tool_use_id,
+      request: ++cardTargetSerial.current,
+    });
   }
 
   function openLauncherPanel(): void {
@@ -8586,7 +8782,7 @@ export function App({
           }}
           onOpenDecision={(row) => {
             closeLauncherPanel();
-            openDecisionFromLauncher(row);
+            openDecision(row, launcherPanelOrigin());
           }}
           {...(dictationApi
             ? { handsFree: launcherVoice, voiceShortcut: launcherShortcutHint("voice") }
@@ -8817,7 +9013,7 @@ export function App({
                         toolUseId === undefined
                           ? from?.cards[0]
                           : from?.cards.find((open) => open.data.tool_use_id === toolUseId);
-                      return from && card ? renderCard(card, id, from, true) : null;
+                      return from && card ? renderCard(card, id, from, { inColumn: true }) : null;
                     },
                     open: openHandover,
                     openUrl: viki.actions.openUrl,
@@ -8867,6 +9063,7 @@ export function App({
             {...(archives && main
               ? {
                   selectedTurns,
+                  selecting,
                   onSelectTurn: (id: string, selected: boolean) =>
                     setSelectedTurns((current) => {
                       const next = new Set(current);
@@ -8941,7 +9138,7 @@ export function App({
         <div className="card-column">
           {view.cards
             .filter((card) => !startCards.has(card.data.tool_use_id))
-            .map((card) => renderCard(card, sid, view, true))}
+            .map((card) => renderCard(card, sid, view, { inColumn: true }))}
         </div>
         {view.blocked ? (
           <BlockedCard
@@ -10373,6 +10570,7 @@ export function App({
               api={vaultApi}
               workspaceId={activeVault.workspace_id}
               onOpenNote={openVaultNote}
+              {...(cardFocus ? { focusCard: cardFocus } : {})}
               {...(botsApi ? { botsApi } : {})}
               readiness={teamReadiness}
               onOpenSeat={(seat) => {
@@ -10769,19 +10967,43 @@ export function App({
       return (
         <>
           {renderBack(goBack)}
-          <DecisionLoopPage
-            api={decisionApi}
-            values={shellSnapshot.settings?.effective ?? {}}
-            writable={decisionWritable}
-            patch={(changes) => shellStore.patch(changes)}
-            onOpenUrl={viki.actions.openUrl}
-            onOpenContext={() => openDecisionTab()}
-            onOpenChat={(sessionId) => {
-              if (navigate({ view: "chat" })) openSession(sessionId, true);
+          <DecisionPage
+            attention={liveNow.attention}
+            rows={queueRows(needing, appSnapshot.sessions).map((row) => {
+              const { asks } = row;
+              return asks ? { ...row, onOpen: () => openChatAtRequest(asks.sessionId) } : row;
+            })}
+            covered={covered}
+            launcher={launcherItems}
+            notice={launcherNotice}
+            cardsOf={(sessionId, onSend) => {
+              const session = appSnapshot.sessions[sessionId];
+              return session?.cards.map((card) => renderCard(card, sessionId, session, { onSend }));
             }}
-            {...(decisionRow ? { openRow: decisionRow } : {})}
-            chatTitle={(id) => sessionLabel(id, restSnapshot.sessions, metadata.sessions)}
-            onOpenAction={openFromLauncher}
+            messageOf={(sessionId) => {
+              const session = appSnapshot.sessions[sessionId];
+              return session ? lastMessage(session) : "";
+            }}
+            onOpenApprovals={() => showDecisions(true)}
+            onOpenUrl={viki.actions.openUrl}
+            nowMs={now}
+            target={decisionTarget}
+            settings={() => (
+              <DecisionLoopPage
+                api={decisionApi}
+                values={shellSnapshot.settings?.effective ?? {}}
+                writable={decisionWritable}
+                patch={(changes) => shellStore.patch(changes)}
+                onOpenUrl={viki.actions.openUrl}
+                onOpenContext={() => openDecisionTab()}
+                onOpenChat={(sessionId) => {
+                  if (navigate({ view: "chat" })) openSession(sessionId, true);
+                }}
+                {...(decisionTarget.row ? { openRow: decisionTarget.row } : {})}
+                chatTitle={(id) => sessionLabel(id, restSnapshot.sessions, metadata.sessions)}
+                onOpenAction={openFromLauncher}
+              />
+            )}
           />
         </>
       );
@@ -11167,15 +11389,66 @@ export function App({
 
   const decisionItems = collectDecisions(appSnapshot.sessions, activeWorkspaceId);
   const needs = needsYou({
-    sessions: appSnapshot.sessions,
     workspaceId: activeWorkspaceId,
     // Until the hook's effect drops them, a changed workspace still holds the old scope's items.
     proposals: attention.workspaceId === activeWorkspaceId ? attention.items : null,
     threads: botThreadSnapshot.threads,
-    // Lets a card be told apart from a same-named sibling run by id, same as AgentRuns' own run
-    // groups.
-    requests,
   });
+  function openNeededThread(threadId: string): void {
+    if (!commandFor("bots.open", shellSnapshot, view).enabled) return;
+    openThreadTab(threadId, sidebarModalOrigin());
+  }
+  function openNeededProposal(item: ProposalNeed): void {
+    showDecisions(true);
+    if (!isQuestionProposalItem(item) && !isChangeProposalItem(item) && !isActionProposalItem(item))
+      setInspecting(item);
+  }
+  // The chats under Needs you, placed by the same rule as the whole list below: a failed chat
+  // stays there while the user reads it.
+  const listedChats = new Set(
+    placeLiveNow(chatLiveRows, livePlaces.current, Date.now()).groups.flatMap(({ group, rows }) =>
+      group === "needs" ? rows.flatMap((row) => row.sessionId ?? []) : [],
+    ),
+  );
+  // Every live row in its group, and the one count of what needs the user. The places are kept
+  // for the next render as the pin above is, so a row stays where it is until its group changes.
+  const liveNow = placeLiveNow(
+    [
+      ...chatLiveRows,
+      ...terminalRows,
+      ...waitingRows({
+        needs: needs.rows,
+        cards: cardNeeds,
+        routines: routinesSnapshot.items,
+        sessions: appSnapshot.sessions,
+        listed: listedChats,
+        threadAt: (threadId) => {
+          const thread = threadInVault(threadId);
+          return thread ? threadActiveAt(thread) : null;
+        },
+        proposalLine,
+        open: {
+          thread: openNeededThread,
+          proposal: openNeededProposal,
+          card: (ref) => {
+            if (navigate({ view: "kanban" }, undefined, sidebarModalOrigin()))
+              setCardFocus((last) => ({ ref, serial: (last?.serial ?? 0) + 1 }));
+          },
+          routine: (routineId) => navigate({ view: "routines" }, routineId, sidebarModalOrigin()),
+        },
+      }),
+    ],
+    livePlaces.current,
+    Date.now(),
+  );
+  livePlaces.current = liveNow.places;
+  const needing = liveNow.groups.find((entry) => entry.group === "needs")?.rows ?? [];
+  // What the launcher's own items would only repeat on the Decision page.
+  const covered: Covered = {
+    chats: listedChats,
+    cards: new Set(cardNeeds.map((card) => card.ref)),
+    approvals: decisionItems.length > 0 || needs.rows.some((row) => row.kind === "proposal"),
+  };
 
   /** Opening the inbox re-reads the section; closing it drops whatever dialog or line belonged to
    * the last visit, so a reopen starts from the server's answer, and re-reads the proposals the
@@ -11194,9 +11467,14 @@ export function App({
 
   /** A hand-off's draft, after the server has recorded the hand-off. The text goes into a NEW
    * editor and nothing is sent; false means this window had no editor left, so no draft exists
-   * and the caller says so instead of announcing one. */
+   * and the caller says so instead of announcing one. The Decision page, where Approvals opens,
+   * gives way to the draft; one that Approvals' close sent finds the focus still in the page. */
   function openHandoffDraft(text: string, agent?: ChatAgent): boolean {
     if (!restoreText(text, [], agent)) return false;
+    if (currentNavigation.current.view === "decision") {
+      const inPage = document.activeElement?.closest(".dpage");
+      if (navigate({ view: "chat" }) && inPage) messageBoxWish.current = newestPanes.current;
+    }
     setInboxNote({ text: t("decisions.handoff.drafted"), kind: "status" });
     return true;
   }
@@ -11282,10 +11560,10 @@ export function App({
             ? {
                 ...(layout.leftDocked
                   ? {}
-                  : { left: { ...railToggle("left"), attention: liveNowAttention(liveNowRows) } }),
+                  : { left: { ...railToggle("left"), attention: liveNow.attention } }),
                 ...(view !== "chat" || layout.rightDocked
                   ? {}
-                  : { right: { ...railToggle("right"), attention: needs.count } }),
+                  : { right: { ...railToggle("right"), attention: liveNow.attention } }),
               }
             : {}
         }
@@ -11546,6 +11824,13 @@ export function App({
       onClose={() => setPaletteOpen(false)}
       nowMs={now}
       archived={(sessionId) => archivedIds.has(sessionId)}
+      chats={liveNow.groups.flatMap(({ group, rows }) =>
+        rows.flatMap((row) =>
+          row.sessionId === undefined || row.sessionId === chatOnScreen
+            ? []
+            : [{ ...row, id: row.sessionId, group }],
+        ),
+      )}
       {...(terminalEntries
         ? {
             terminals: terminalsSnapshot.rows.map((row) => ({
@@ -11613,6 +11898,7 @@ export function App({
           }
         }}
         onClose={() => showDecisions(false)}
+        restoreFocus={focusedMessageBox}
         onDecide={decideNative}
         line={approvalLine}
         // The queue's own failure line, for a decision that failed once this panel had closed.
@@ -11973,7 +12259,8 @@ export function App({
         onNavigate={openFromLauncher}
         onDraftSkill={draftSuggestedSkill}
         onDraftChat={draftInChat}
-        onOpenDecision={openDecisionFromLauncher}
+        onOpenDecision={(row) => openDecision(row, launcherPanelOrigin())}
+        items={launcherItems}
         onStarted={setVikiStarted}
         onNotice={setLauncherNotice}
         renderChat={renderLauncherChat}
@@ -12017,6 +12304,99 @@ export function App({
     if (id !== null) openThreadTab(id, modalOrigin);
   }
 
+  // What a chat's row can do, the same in the dated list and in Live now.
+  const sessionMenu = {
+    onFork: (sessionId: string) => {
+      if (view === "chat" || navigate({ view: "chat" }, undefined, sidebarModalOrigin()))
+        armFork(sessionId);
+    },
+    onCloseSession: requestClose,
+  };
+  const sessionActions = organization
+    ? {
+        archive: {
+          isArchived: (sessionId: string) => archivedIds.has(sessionId),
+          onToggle: (sessionId: string) =>
+            void updateSessionMetadata(sessionId, { archived: !archivedIds.has(sessionId) }),
+          pending: metadataPending,
+        },
+        organization: {
+          isPinned: (sessionId: string) =>
+            metadata.sessions.some((row) => row.session_id === sessionId && row.pinned),
+          unreadOf: (sessionId: string) =>
+            metadata.sessions.some((row) => row.session_id === sessionId && row.unread),
+          colorOf,
+          pending: metadataPending,
+          onUnread: (sessionId: string) => {
+            if (explicitVisit.current?.id === sessionId) explicitVisit.current = null;
+            void metadata.update(sessionId, {
+              unread: !metadata.sessions.some((row) => row.session_id === sessionId && row.unread),
+            });
+          },
+          onColor: (sessionId: string, color: SessionColor | null) =>
+            void metadata.update(sessionId, { color }),
+          ...(sessionWindowsApi && !recovery && !staleWindow
+            ? {
+                onNewWindow: (sessionId: string) => void openSessionWindow(sessionId),
+                newWindowPending: windowPending,
+                newWindowErrorOf: (sessionId: string) => windowErrors.get(sessionId) ?? null,
+              }
+            : {}),
+          ...(archives && assets && !recovery ? { onExport: revealSessionExport } : {}),
+          ...(terminalEntries && rootsApi
+            ? {
+                onOpenTerminal: (sessionId: string) => openSessionTerminal(sessionId),
+                canOpenTerminal: (sessionId: string) => terminalRoot(sessionId) !== null,
+              }
+            : {}),
+          ...(projectsOn && !recovery && !staleWindow
+            ? {
+                // A chat in a project starts another in the same root: its worktree, or
+                // the main checkout. An Also in chat's root is its first project's tree.
+                newChatHere: (sessionId: string) => {
+                  const root = roots.roots.get(sessionId);
+                  if (!root || !codeFolders.some((row) => row.workspace_id === root.workspace_id))
+                    return null;
+                  // A removed, missing or not yet ready tree offers nothing: the server
+                  // refuses a start there.
+                  if (
+                    root.worktree_id !== null &&
+                    roots.worktrees.find((row) => row.worktree_id === root.worktree_id)?.state !==
+                      "ready"
+                  )
+                    return null;
+                  const place = {
+                    workspace_id: root.workspace_id,
+                    worktree_id: root.worktree_id,
+                  };
+                  return {
+                    label: t(
+                      place.worktree_id === null
+                        ? "shell.new_chat_here.main"
+                        : "shell.new_chat_here.worktree",
+                    ),
+                    onSelect: () => {
+                      setDrawer(null);
+                      setSessionActionNote("");
+                      void startSessionInRef.current(place).then((code) => {
+                        if (code !== null) setSessionActionNote(refusalText(code));
+                      });
+                    },
+                  };
+                },
+              }
+            : {}),
+          onRename: (sessionId: string) => {
+            setDrawer(null);
+            setRenameSessionId(sessionId);
+          },
+          onPin: (sessionId: string) =>
+            void metadata.update(sessionId, {
+              pinned: !metadata.sessions.some((row) => row.session_id === sessionId && row.pinned),
+            }),
+        },
+      }
+    : null;
   const leftRail = (
     <LeftRail
       utilities={standalone ? null : utilityMenu}
@@ -12051,9 +12431,29 @@ export function App({
               disabled: newChatBlocked,
               ...(newChatBlocked && view === "chat" ? { describedBy: "readiness-reason" } : {}),
             },
-            routinesAttention: attentionCount(routinesSnapshot.items, appSnapshot.sessions),
-            kanbanNeeds,
-            live: <LiveNow rows={liveNowRows} nowMs={now} />,
+            live: (
+              <LiveNow
+                groups={liveNow.groups}
+                nowMs={now}
+                chatMenu={(row) => {
+                  const { sessionId, kind, onStop, onClose } = row;
+                  if (sessionId === undefined || !sessionActions) return null;
+                  const testWait = liveTestWait(row);
+                  return (
+                    <SessionMenu
+                      sessionId={sessionId}
+                      {...sessionActions}
+                      {...(testWait ? { testWait } : {})}
+                      {...(onStop ? { onStop } : {})}
+                      {...(onClose ? { onClose } : {})}
+                      {...(kind === "chat" && CHAT_CAPABILITIES[chatRunsOn(sessionId).provider].fork
+                        ? { onFork: () => sessionMenu.onFork(sessionId) }
+                        : {})}
+                    />
+                  );
+                }}
+              />
+            ),
             ...(railBotsOn
               ? {
                   bots: (
@@ -12139,19 +12539,6 @@ export function App({
               </button>
             </p>
           ) : null}
-          {sessionMetadata ? (
-            <details>
-              <summary>Organize this session</summary>
-              <SessionOrganizer
-                key={sessionMetadata.session_id}
-                session={sessionMetadata}
-                onPatch={(patch) => updateSessionMetadata(sessionMetadata.session_id, patch)}
-                onReload={() => void metadata.reload()}
-                pending={metadataPending.has(sessionMetadata.session_id)}
-                errorCode={metadata.error}
-              />
-            </details>
-          ) : null}
           <MissingSessions
             records={missingListed}
             onUnpin={handleMissingUnpin}
@@ -12173,107 +12560,10 @@ export function App({
         startedByViki={(sessionId) => vikiStartedIds.has(sessionId)}
         onOpen={openSidebarSession}
         dragRows={Boolean(organization)}
-        rowContext={{ app: appSnapshot, elsewhere: elsewhereMap(appSnapshot) }}
+        rowContext={rowContext}
         testWaitOf={testWaitOf}
-        menu={{
-          onFork: (sessionId) => {
-            if (view === "chat" || navigate({ view: "chat" }, undefined, sidebarModalOrigin()))
-              armFork(sessionId);
-          },
-          onCloseSession: requestClose,
-        }}
-        {...(organization
-          ? {
-              archive: {
-                isArchived: (sessionId: string) => archivedIds.has(sessionId),
-                onToggle: (sessionId: string) =>
-                  void updateSessionMetadata(sessionId, { archived: !archivedIds.has(sessionId) }),
-                pending: metadataPending,
-              },
-              organization: {
-                isPinned: (sessionId: string) =>
-                  metadata.sessions.some((row) => row.session_id === sessionId && row.pinned),
-                unreadOf: (sessionId: string) =>
-                  metadata.sessions.some((row) => row.session_id === sessionId && row.unread),
-                colorOf,
-                pending: metadataPending,
-                onUnread: (sessionId: string) => {
-                  if (explicitVisit.current?.id === sessionId) explicitVisit.current = null;
-                  void metadata.update(sessionId, {
-                    unread: !metadata.sessions.some(
-                      (row) => row.session_id === sessionId && row.unread,
-                    ),
-                  });
-                },
-                onColor: (sessionId: string, color: SessionColor | null) =>
-                  void metadata.update(sessionId, { color }),
-                ...(sessionWindowsApi && !recovery && !staleWindow
-                  ? {
-                      onNewWindow: (sessionId: string) => void openSessionWindow(sessionId),
-                      newWindowPending: windowPending,
-                      newWindowErrorOf: (sessionId: string) => windowErrors.get(sessionId) ?? null,
-                    }
-                  : {}),
-                ...(archives && assets && !recovery ? { onExport: revealSessionExport } : {}),
-                ...(terminalEntries && rootsApi
-                  ? {
-                      onOpenTerminal: (sessionId: string) => openSessionTerminal(sessionId),
-                      canOpenTerminal: (sessionId: string) => terminalRoot(sessionId) !== null,
-                    }
-                  : {}),
-                ...(projectsOn && !recovery && !staleWindow
-                  ? {
-                      // A chat in a project starts another in the same root: its worktree, or
-                      // the main checkout. An Also in chat's root is its first project's tree.
-                      newChatHere: (sessionId: string) => {
-                        const root = roots.roots.get(sessionId);
-                        if (
-                          !root ||
-                          !codeFolders.some((row) => row.workspace_id === root.workspace_id)
-                        )
-                          return null;
-                        // A removed, missing or not yet ready tree offers nothing: the server
-                        // refuses a start there.
-                        if (
-                          root.worktree_id !== null &&
-                          roots.worktrees.find((row) => row.worktree_id === root.worktree_id)
-                            ?.state !== "ready"
-                        )
-                          return null;
-                        const place = {
-                          workspace_id: root.workspace_id,
-                          worktree_id: root.worktree_id,
-                        };
-                        return {
-                          label: t(
-                            place.worktree_id === null
-                              ? "shell.new_chat_here.main"
-                              : "shell.new_chat_here.worktree",
-                          ),
-                          onSelect: () => {
-                            setDrawer(null);
-                            setSessionActionNote("");
-                            void startSessionInRef.current(place).then((code) => {
-                              if (code !== null) setSessionActionNote(refusalText(code));
-                            });
-                          },
-                        };
-                      },
-                    }
-                  : {}),
-                onRename: (sessionId: string) => {
-                  setDrawer(null);
-                  setRenameSessionId(sessionId);
-                },
-                onPin: (sessionId: string) =>
-                  void metadata.update(sessionId, {
-                    pinned: !metadata.sessions.some(
-                      (row) => row.session_id === sessionId && row.pinned,
-                    ),
-                  }),
-              },
-            }
-          : {})}
+        menu={sessionMenu}
+        {...(sessionActions ?? {})}
       />
       {sessionActionNote ? (
         <p className="rail-status-note" role="status">
@@ -12607,19 +12897,10 @@ export function App({
         changes={appSnapshot.kanban?.[homeVault.workspace_id] ?? 0}
         online={online}
         heal={healFor(homeVault.workspace_id)}
-        onCount={(n) => setKanbanNeeds(n ?? 0)}
+        onNeeds={(cards) => setCardNeeds(cards ?? [])}
         onTitles={setCardTitles}
       />
     ) : null;
-  const visiblePaneChats = new Set(
-    visibleMultiPanes && view === "chat"
-      ? paneGroups(panes.layout).flatMap((group) =>
-          group.active && isChatTab(group.active) && !fileOf(panes.layout.files, group.active)
-            ? [group.active]
-            : [],
-        )
-      : [],
-  );
   async function requestDesktopNotices(): Promise<void> {
     if (noticeInFlight.current) return;
     noticeInFlight.current = true;
@@ -12649,67 +12930,11 @@ export function App({
   }
   const pinnedNeeds = (
     <NeedsYou
-      needs={needs}
-      selectedId={selectedId}
-      labelOf={(id) => sessionLabel(id, restSnapshot.sessions, metadata.sessions)}
-      {...(recovery
-        ? {}
-        : {
-            onOpenApprovals: () => {
-              if (!shellStore.getSnapshot().recovery) showDecisions(true);
-            },
-          })}
-      onOpenNative={(row) => {
-        setCardTarget(null);
-        if (view !== "chat" && !navigate({ view: "chat" })) return;
-        const sessionId = row.item.origin.session_id;
-        if (!jumpToRun(sessionId, null)) return;
-        setCardTarget({
-          sessionId,
-          toolUseId: row.item.card.data.tool_use_id,
-          request: ++cardTargetSerial.current,
-        });
-      }}
-      onOpenProposal={(item) => {
-        showDecisions(true);
-        if (
-          !isQuestionProposalItem(item) &&
-          !isChangeProposalItem(item) &&
-          !isActionProposalItem(item)
-        )
-          setInspecting(item);
-      }}
-      onOpenThread={(threadId) => {
-        if (!commandFor("bots.open", shellSnapshot, view).enabled) return;
-        openThreadTab(threadId);
-      }}
-      actions={(row, now) => {
-        const { card } = row.item;
-        if (card.kind !== "permission" || !row.item.inline) return undefined;
-        const sessionId = row.item.origin.session_id;
-        if (sessionId === selectedId || visiblePaneChats.has(sessionId)) return undefined;
-        const toolUseId = card.data.tool_use_id;
-        // The row's own title is one clipped line cut to 200 code points, so RequestActions
-        // shows the whole command beside Allow once, not its opening words.
-        return (
-          <RequestActions
-            request={card.data}
-            waitingSince={null}
-            nowMs={now}
-            onDecide={(allow) => decideRequest(sessionId, toolUseId, allow)}
-          />
-        );
-      }}
-      waiting={(row, now) => {
-        const since = requests
-          .get(row.item.origin.session_id)
-          ?.get(row.item.card.data.tool_use_id)?.raisedAt;
-        return since === undefined ? null : `waiting ${runElapsed(Math.max(0, now - since))}`;
-      }}
-      {...(runsApi ? { stops } : {})}
-      nowMs={now}
+      total={liveNow.attention}
+      urgent={needing.some((row) => row.kind !== "thread" && row.kind !== "proposal")}
+      {...(decisionApi && !recovery ? { onDecide: () => openDecision() } : {})}
       footer={
-        needs.count > 0 && !routineControls.notificationsEnabled && !noticeDismissed ? (
+        liveNow.attention > 0 && !routineControls.notificationsEnabled && !noticeDismissed ? (
           <>
             <p>{tf("shell.needs_you.notice_footer", {})}</p>
             <button
@@ -13312,7 +13537,6 @@ export function App({
                     onJump={jumpToRun}
                     {...(plainHome ? { shells: shellRows(appSnapshot.sessions) } : {})}
                     api={subagentsApi}
-                    hideNeeds
                     runs={runsApi}
                     stops={stops}
                     requests={requests}
@@ -13996,6 +14220,8 @@ export function App({
       onPin={(id, pinned) => updatePanes((l) => pinTab(l, id, pinned))}
       onMove={moveChatTab}
       menuFor={tabMenu}
+      closable={closableTabs}
+      nowMs={now}
       folderOf={tabFolderOf}
       {...(stripInHeader ? { asTitle: true } : {})}
     />
@@ -14245,6 +14471,8 @@ export function App({
           onPin={(id, pinned) => updatePanes((l) => pinTab(l, id, pinned))}
           onMove={(id, before) => placeTab(group.id, id, "center", before ?? undefined)}
           menuFor={tabMenu}
+          closable={closableTabs}
+          nowMs={now}
           paneLabel={label}
           activeId={tab}
         />
@@ -14278,6 +14506,8 @@ export function App({
             onPin={(id, pinned) => updatePanes((l) => pinTab(l, id, pinned))}
             onMove={(id, before) => placeTab(group.id, id, "center", before ?? undefined)}
             menuFor={tabMenu}
+            closable={closableTabs}
+            nowMs={now}
             folderOf={tabFolderOf}
             asTitle
             paneLabel={label}
@@ -14320,6 +14550,8 @@ export function App({
             onPin={(id, pinned) => updatePanes((l) => pinTab(l, id, pinned))}
             onMove={(id, before) => placeTab(group.id, id, "center", before ?? undefined)}
             menuFor={tabMenu}
+            closable={closableTabs}
+            nowMs={now}
             folderOf={tabFolderOf}
             asTitle
             paneLabel={label}
@@ -14375,6 +14607,8 @@ export function App({
             onPin={(id, pinned) => updatePanes((l) => pinTab(l, id, pinned))}
             onMove={(id, before) => placeTab(group.id, id, "center", before ?? undefined)}
             menuFor={tabMenu}
+            closable={closableTabs}
+            nowMs={now}
             folderOf={tabFolderOf}
             asTitle
             paneLabel={label}
@@ -14629,7 +14863,17 @@ export function App({
           />
         ) : null}
         {forkArmed ? (
-          <div className="fork-note jp">Your next message starts a fork of "{headerTitle}".</div>
+          <div className="fork-note jp">
+            Your next message starts a fork of "{headerTitle}".{" "}
+            <button
+              type="button"
+              className="btn txt sm"
+              disabled={sendingFork === key}
+              onClick={() => id && cancelFork(id, key)}
+            >
+              Cancel
+            </button>
+          </div>
         ) : null}
         {focused && selectedIdState && !selectedId && !forkArmedFrom ? (
           <div className="closed-editor jp">
@@ -14884,6 +15128,7 @@ export function App({
           onStop={() => {
             if (selectedId) viki.actions.interrupt(selectedId);
           }}
+          {...(focused && selectionShown ? { onExitSelection: exitSelection } : {})}
           lastPrompt={lastPrompt}
           commands={commands}
           skillSource={skillSource}
@@ -15111,6 +15356,8 @@ export function App({
                 onPin={(tab, pinned) => updatePanes((l) => pinTab(l, tab, pinned))}
                 onMove={(tab, before) => placeTab(groupId, tab, "center", before ?? undefined)}
                 menuFor={tabMenu}
+                closable={closableTabs}
+                nowMs={now}
                 folderOf={tabFolderOf}
                 asTitle
                 paneLabel={label}
@@ -15212,10 +15459,15 @@ export function App({
                   )
                     return;
                   event.preventDefault();
-                  setToolsOpen(false);
-                  toolsButton.current?.focus();
+                  closeTools();
                 }}
               >
+                <div className="conversation-tools-head">
+                  <h2>{archives && assets ? "Find, select and export" : "Send history"}</h2>
+                  <button type="button" aria-label="Close" title="Close" onClick={closeTools}>
+                    ×
+                  </button>
+                </div>
                 {!archiveOpen ? (
                   <DraftRecovery
                     key="draft-recovery"
@@ -15250,7 +15502,7 @@ export function App({
                             return result.view;
                           });
                           if (!target) return false;
-                          setSelectedTurns(new Set());
+                          clearSelection();
                           setHistoryGap(
                             page.newer_after_uuid
                               ? { session: selectedView.sessionId, generation }
@@ -15276,7 +15528,7 @@ export function App({
                               historyRequestId: null,
                             }));
                             setHistoryGap(null);
-                            setSelectedTurns(new Set());
+                            clearSelection();
                             setTurnJump(undefined);
                             viki.actions.reloadHistory(selectedView.sessionId);
                           }}
@@ -15291,16 +15543,24 @@ export function App({
                   <ArchiveTools
                     api={archives}
                     assets={assets}
-                    archive={
-                      selectedView && selectedTurns.size
-                        ? selectedArchive(selectedView, selectedTurns, headerTitle)
-                        : undefined
-                    }
+                    archive={selectionArchive}
                     onImport={setArchiveOpen}
                     recordMissing={selectedView?.historyError === "transcript_missing"}
                   />
                 )}
               </section>
+            ) : null}
+            {selectionShown && assets ? (
+              <SelectionBar
+                key={selectedView?.sessionId}
+                barRef={selectionBar}
+                count={selectedTurns.size}
+                archive={selectionArchive}
+                assets={assets}
+                recordMissing={selectedView?.historyError === "transcript_missing"}
+                onSelectAll={selectAllTurns}
+                onClose={exitSelection}
+              />
             ) : null}
             {appReadiness}
             {railSaveNotice}

@@ -14,6 +14,7 @@ import {
 } from "react";
 import type { ApprovalChoice, ApprovalReceipt } from "../../clients/conversations/durableApi";
 import type { PermissionRequestedData, QuestionAskedData } from "../../protocol";
+import type { AnswerDraft } from "../../state/answerDrafts";
 import type { ApprovalView } from "../../state/approvals";
 import { agentLabel, type ChatAgent } from "../../state/chatAgents";
 import { Markdown } from "../Conversation/Markdown";
@@ -391,6 +392,8 @@ export interface QuestionCardProps {
   approval?: ApprovalView;
   target?: boolean;
   targetRequest?: number;
+  /** Where the picks and Other text are kept while this card is off screen. */
+  draft?: AnswerDraft;
 }
 
 /** A controlled question: the card owns every pick and hands this group only its own selection
@@ -474,6 +477,7 @@ export function QuestionCard({
   approval,
   target = false,
   targetRequest,
+  draft,
 }: QuestionCardProps): ReactElement {
   const cardId = useId();
   const cardRef = useRef<HTMLDivElement>(null);
@@ -483,25 +487,38 @@ export function QuestionCard({
   const [answerState, setAnswerState] = useState<"idle" | "pending" | "unknown">("idle");
   const answerLatch = useRef(false);
   const answerEpoch = useRef(0);
-  const [picked, setPicked] = useState<ReadonlyMap<string, ReadonlySet<number>>>(new Map());
-  const [showOther, setShowOther] = useState(false);
-  const [otherText, setOtherText] = useState("");
+  const [kept] = useState(() => draft?.read());
+  const [picked, setPicked] = useState<ReadonlyMap<string, ReadonlySet<number>>>(
+    () => kept?.picked ?? new Map(),
+  );
+  const [showOther, setShowOther] = useState(kept?.showOther ?? false);
+  const [otherText, setOtherText] = useState(kept?.otherText ?? "");
+  useEffect(() => {
+    draft?.write({ picked, showOther, otherText });
+  }, [draft, picked, showOther, otherText]);
   const otherTrigger = useRef<HTMLButtonElement>(null);
   const otherInput = useRef<HTMLInputElement>(null);
   const restoreOtherFocus = useRef(false);
+  // Only opening Other takes focus: a card that comes back with it open leaves focus alone.
+  const otherWasOpen = useRef(showOther);
   useEffect(() => {
+    if (otherWasOpen.current === showOther) return;
+    otherWasOpen.current = showOther;
     if (showOther) otherInput.current?.focus();
     else if (restoreOtherFocus.current) {
       restoreOtherFocus.current = false;
       otherTrigger.current?.focus({ preventScroll: true });
     }
   }, [showOther]);
+  // The key the card mounts with says nothing new, so it must not wipe a kept draft.
+  const mountKey = useRef(recoveryKey);
   useEffect(() => {
+    if (recoveryKey !== mountKey.current) mountKey.current = undefined;
     if (!recoveryKey) return;
     answerEpoch.current += 1;
     answerLatch.current = false;
     setAnswerState("idle");
-    setPicked(new Map());
+    if (recoveryKey !== mountKey.current) setPicked(new Map());
   }, [recoveryKey]);
   const recorded = approval?.phase === "recorded";
   // Same rule as the permission card: a save failure and an unheard result leave the options
@@ -555,6 +572,8 @@ export function QuestionCard({
     if (answerable) {
       answerLatch.current = false;
       setPicked(new Map());
+      // Also written here: a card that has left the screen runs no effect for that change.
+      draft?.write({ picked: new Map(), showOther, otherText });
     }
     setAnswerState(answerable ? "idle" : outcome === "unknown" ? "unknown" : "pending");
   }

@@ -586,10 +586,12 @@ test("a file tab's menu splits off a second view of its file; any tab moves to a
     return screen.getAllByRole("menuitem").map((item) => item.textContent);
   };
   expect(await menuOf("Chat")).toEqual([
+    "Pin",
     "Split right",
     "Split down",
     "Move to pane 2",
     "Close pane",
+    "Rename…",
     "New window",
   ]);
   fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
@@ -600,6 +602,7 @@ test("a file tab's menu splits off a second view of its file; any tab moves to a
     ({ left: 0, top: 0, right: 600, bottom: 800, width: 600, height: 800, x: 0, y: 0 }) as DOMRect;
 
   expect(await menuOf("a.ts")).toEqual([
+    "Pin",
     "Split right",
     "Split down",
     "Move to pane 1",

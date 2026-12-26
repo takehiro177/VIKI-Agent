@@ -9,6 +9,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, expect, test, vi } from "vitest";
 import { App } from "../../App";
 import { fakeRest, fakeViki, GENERATION, sessionRow } from "../../accept/m3b/fakes";
+import { createFakeDecisionLoopApi } from "../../clients/decisionLoop/fake";
 import type { SessionRow } from "../../protocol";
 import type { DecisionsApi } from "../../state/decisionsApi";
 import type {
@@ -23,6 +24,7 @@ import {
   listingFixture,
   settingsFixture,
 } from "../../testShell";
+import { openApprovals } from "../openApprovals";
 
 afterEach(() => {
   cleanup();
@@ -177,6 +179,10 @@ function fakeSkillProposals(
 
 const box = () => screen.getByLabelText<HTMLTextAreaElement>("Message");
 
+async function closeApprovals(): Promise<void> {
+  await act(async () => void fireEvent.click(screen.getByRole("button", { name: "Close" })));
+}
+
 /** A vault workspace, this window's one session selected, and that session's last turn a
  * finished, successful reply holding one SKILL.md block. `skillProposals` is the one prop this
  * test varies; `decisions` stays present throughout so an absent `skillProposals` is what a
@@ -187,6 +193,8 @@ async function mount(
     sessions?: SessionRow[];
     shell?: ReturnType<typeof fakeShellApi>;
     decisions?: DecisionsApi;
+    /** Gives the window its Decision page, the way to Approvals. */
+    decisionPage?: boolean;
   } = {},
 ) {
   const rest = fakeRest({ sessions: props.sessions ?? [S1] });
@@ -206,6 +214,7 @@ async function mount(
       shell={props.shell ?? vaultShell()}
       decisions={props.decisions ?? fakeDecisions()}
       {...(props.skillProposals ? { skillProposals: props.skillProposals } : {})}
+      {...(props.decisionPage ? { decisionApi: createFakeDecisionLoopApi() } : {})}
     />,
   );
   await act(async () => {
@@ -339,10 +348,9 @@ test("Approve on a skill row in Approvals, after the 5 s undo, calls act approve
   const { durable } = await mount({
     skillProposals: skillProposals.api,
     decisions: fakeDecisions([skillItem()]),
+    decisionPage: true,
   });
-  await act(async () => {
-    fireEvent.click(screen.getByRole("button", { name: "Open Approvals" }));
-  });
+  await openApprovals();
   const section = await screen.findByRole("region", { name: "Proposals" });
   const approve = await within(section).findByRole("button", { name: "Approve" });
   vi.useFakeTimers();
@@ -361,7 +369,27 @@ test("Approve on a skill row in Approvals, after the 5 s undo, calls act approve
   expect(box().value).toContain(SKILL_BLOCK.trim());
   vi.useRealTimers();
   await screen.findByRole("button", { name: "Agent: Claude Code" });
+  // The Decision page that Approvals was opened from gave way to the draft.
+  await closeApprovals();
+  expect(document.activeElement).toBe(box());
   expect(durable.submissions).toEqual([]);
+});
+
+test("a draft that Approvals' close sent comes into view with the focus in it", async () => {
+  const skillProposals = fakeSkillProposals(skillItem());
+  await mount({
+    skillProposals: skillProposals.api,
+    decisions: fakeDecisions([skillItem()]),
+    decisionPage: true,
+  });
+  await openApprovals();
+  const section = await screen.findByRole("region", { name: "Proposals" });
+  const approve = await within(section).findByRole("button", { name: "Approve" });
+  await act(async () => void fireEvent.click(approve));
+  expect(skillProposals.act).not.toHaveBeenCalled();
+  await closeApprovals();
+  await waitFor(() => expect(box().value).toContain("Create .claude/skills/my-test-skill"));
+  expect(document.activeElement).toBe(box());
 });
 
 test("Open chat reselects that proposal's own chat and closes Approvals", async () => {

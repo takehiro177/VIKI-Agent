@@ -1,0 +1,45 @@
+/* The Decision page's frame (DecisionPage.tsx): its head, its tabs and the two panels. */
+
+/* Back starts at the same inset as the page's title. */
+.page-back:has(+ .dpage) {
+  padding-inline: clamp(16px, 3vw, 40px);
+}
+
+/* The page is at least as tall as the view, so what waits can fill it. */
+.app-view:has(> .dpage) {
+  display: flex;
+  flex-direction: column;
+  padding-bottom: 0;
+}
+
+.dpage,
+.dpage > [role="tabpanel"]:not([hidden]) {
+  flex: 1 0 auto;
+  display: flex;
+  flex-direction: column;
+}
+
+.dpage {
+  container: dpage / inline-size;
+  min-width: 0;
+  padding: clamp(16px, 3vw, 40px) clamp(16px, 3vw, 40px) 0;
+  color: var(--t1);
+  font-size: 13px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+
+.dpage-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 8px;
+  margin-bottom: 24px;
+  border-bottom: 1px solid var(--line);
+}
+
+/* The bar's own line runs under Open Approvals too. */
+.dpage-bar > .page-tabs {
+  flex: 1 1 auto;
+  border-bottom: none;
+}

@@ -113,10 +113,9 @@ test("a permission card naming one agent joins the one running row of that agent
   const groups = groupRuns(sessions, NO_REVIEWED);
   expect(groups.needs).toHaveLength(1);
   expect(groups.needs[0]?.requests.map((r) => r.tool_use_id)).toEqual(["tu-req-1"]);
-  expect(groups.unattributed).toEqual([]);
 });
 
-test("a permission card naming an agent running twice in the same chat joins the chat level instead", () => {
+test("a permission card naming an agent running twice in the same chat joins neither run", () => {
   const sessions = {
     s1: view("s1", {
       turns: [
@@ -132,9 +131,6 @@ test("a permission card naming an agent running twice in the same chat joins the
   // Neither run claims the card: both stay in `working`, with no requests of their own.
   expect(groups.working.map((r) => r.key)).toEqual(["s1:r1", "s1:r2"]);
   expect(groups.needs).toEqual([]);
-  expect(groups.unattributed).toEqual([
-    { sessionId: "s1", requests: [permissionCard("req-1", "researcher").data], waitingSince: null },
-  ]);
 });
 
 test("a permission card naming an agent running twice joins the run that requests names by id", () => {
@@ -154,7 +150,6 @@ test("a permission card naming an agent running twice joins the run that request
   expect(groups.working.map((r) => r.key)).toEqual(["s1:r1"]);
   expect(groups.needs.map((r) => r.key)).toEqual(["s1:r2"]);
   expect(groups.needs[0]?.requests.map((r) => r.tool_use_id)).toEqual(["tu-req-1"]);
-  expect(groups.unattributed).toEqual([]);
 });
 
 test("a card whose requests-named run is not a running row of the session falls back to the type rule", () => {
@@ -175,53 +170,22 @@ test("a card whose requests-named run is not a running row of the session falls 
   const groups = groupRuns(sessions, NO_REVIEWED, requests);
   expect(groups.working.map((r) => r.key)).toEqual(["s1:r1", "s1:r2"]);
   expect(groups.needs).toEqual([]);
-  expect(groups.unattributed).toEqual([
-    {
-      sessionId: "s1",
-      requests: [permissionCard("req-1", "researcher").data],
-      waitingSince: 1_000,
-    },
-  ]);
 });
 
-test("the generic subagent fallback with no same-named run joins the chat level", () => {
-  const sessions = {
-    s1: view("s1", {
-      turns: [turn("t0", [routing("r1", { agent: "researcher" })])],
-      cards: [permissionCard("req-1", "subagent")],
-    }),
-  };
-  const groups = groupRuns(sessions, NO_REVIEWED);
-  expect(groups.needs).toEqual([]);
-  expect(groups.working[0]?.requests).toEqual([]);
-  expect(groups.unattributed).toHaveLength(1);
-  expect(groups.unattributed[0]?.sessionId).toBe("s1");
-});
-
-test("a permission card whose agent matches no running row joins the chat level", () => {
-  const sessions = {
-    s1: view("s1", {
-      turns: [turn("t0", [routing("r1", { agent: "researcher" })])],
-      cards: [permissionCard("req-1", "connector")],
-    }),
-  };
-  const groups = groupRuns(sessions, NO_REVIEWED);
-  expect(groups.unattributed).toHaveLength(1);
-  expect(groups.unattributed[0]?.requests.map((r) => r.tool_use_id)).toEqual(["tu-req-1"]);
-});
-
-test("a permission card with no agent is never attributed, not even at the chat level", () => {
-  const sessions = {
-    s1: view("s1", {
-      turns: [turn("t0", [routing("r1", { agent: "researcher" })])],
-      cards: [permissionCard("req-1", "")],
-    }),
-  };
-  const groups = groupRuns(sessions, NO_REVIEWED);
-  expect(groups.working[0]?.requests).toEqual([]);
-  expect(groups.needs).toEqual([]);
-  expect(groups.unattributed).toEqual([]);
-});
+test.each(["subagent", "connector", ""])(
+  "a permission card naming %o, which matches no running row, joins none",
+  (agent) => {
+    const sessions = {
+      s1: view("s1", {
+        turns: [turn("t0", [routing("r1", { agent: "researcher" })])],
+        cards: [permissionCard("req-1", agent)],
+      }),
+    };
+    const groups = groupRuns(sessions, NO_REVIEWED);
+    expect(groups.needs).toEqual([]);
+    expect(groups.working[0]?.requests).toEqual([]);
+  },
+);
 
 test("a question card is ignored for attribution", () => {
   const sessions = {
@@ -232,7 +196,6 @@ test("a question card is ignored for attribution", () => {
   };
   const groups = groupRuns(sessions, NO_REVIEWED);
   expect(groups.working[0]?.requests).toEqual([]);
-  expect(groups.unattributed).toEqual([]);
 });
 
 // --- waitingSince ------------------------------------------------------------------------------
@@ -259,23 +222,6 @@ test("a row's waitingSince is the smallest known raisedAt among its requests, el
   const groups = groupRuns(sessions, NO_REVIEWED, requests);
   expect(groups.needs.find((r) => r.key === "s1:r1")?.waitingSince).toBe(1_000);
   expect(groups.needs.find((r) => r.key === "s1:r2")?.waitingSince).toBeNull();
-});
-
-test("a session need's waitingSince is the smallest known raisedAt among its requests, else null", () => {
-  const ambiguous = {
-    s1: view("s1", {
-      turns: [
-        turn("t0", [
-          routing("r1", { agent: "researcher" }),
-          routing("r2", { agent: "researcher" }),
-        ]),
-      ],
-      cards: [permissionCard("req-1", "researcher")],
-    }),
-  };
-  expect(groupRuns(ambiguous, NO_REVIEWED).unattributed[0]?.waitingSince).toBeNull();
-  const requests = requestsMap("s1", { "tu-req-1": { run: null, raisedAt: 3_000 } });
-  expect(groupRuns(ambiguous, NO_REVIEWED, requests).unattributed[0]?.waitingSince).toBe(3_000);
 });
 
 // --- grouping and order -------------------------------------------------------------------------
@@ -621,7 +567,7 @@ test("runLine on a row with one pending request names its tool and summary, with
   const withRequest = row(block, {
     requests: [permissionCard("req-1", "researcher", { tool: "Write", summary: "a.md" }).data],
   });
-  expect(runLine(withRequest)).toBe("Waiting for approval · Write a.md");
+  expect(runLine(withRequest)).toBe("Wants to write a.md");
 });
 
 test("runLine on a row with several pending requests adds how many more are waiting", () => {
@@ -631,7 +577,7 @@ test("runLine on a row with several pending requests adds how many more are wait
     permissionCard("req-2", "researcher", { tool: "Edit", summary: "b.md" }).data,
     permissionCard("req-3", "researcher", { tool: "Bash", summary: "ls" }).data,
   ];
-  expect(runLine(row(block, { requests }))).toBe("Waiting for approval · Write a.md (+2 more)");
+  expect(runLine(row(block, { requests }))).toBe("Wants to write a.md (+2 more)");
 });
 
 test("runLine on a running row with no requests shows its newest nested tool row, trailing an ellipsis while it is not done", () => {
