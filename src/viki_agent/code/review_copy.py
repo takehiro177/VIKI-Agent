@@ -85,11 +85,16 @@ _LEFT_OUT = PROVIDER_HOMES | {
 }
 _ORDERS = frozenset({"agents.md", "claude.md"})
 # Claude Code loads the file that `@docs/rules.md` names in its orders; `\ ` is a space in a path.
-_IMPORT = re.compile(r"@(?=((?:\\ |\S){1,300}))")
+# Of a longer one these first characters are read, and every path they begin counts.
+_IMPORT_CHARS = 300
+_IMPORT = re.compile(rf"@(?=((?:\\ |\S){{1,{_IMPORT_CHARS}}}))")
 # How the repository stores a file: the only settings of its own `_through` applies.
 _STORED_AS = frozenset({"core.autocrlf", "core.eol", "core.filemode", "core.symlinks"})
 _MOVED = "moved"  # in place of a digest: no longer the file that was looked at
 _WORK = ".work"  # after `dest`'s name: where `make` builds, on the same volume
+# The copy holds another entry at a file's name or on its way: `CHANGES.diff`, the other of two
+# names that this disk takes for one, or what the folder has there now. The file is passed over.
+_NO_ROOM = (FileExistsError, FileNotFoundError, NotADirectoryError)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -541,21 +546,27 @@ def _orders(look: _Look, base: str, changed: Collection[str]) -> dict[str, bytes
             entry = entries.get(path)
             text = _of_base(look, path, entry.oid) if entry and entry.type == "blob" else None
             held[path] = text
-            names |= known.keys() & _imports((text or b"").decode(errors="replace"), path)
+            exact, begun = _imports((text or b"").decode(errors="replace"), path)
+            names |= known.keys() & exact
+            if begun:
+                names.update(name for name in known if name.startswith(begun))
     return held
 
 
-def _imports(text: str, path: str) -> set[str]:
+def _imports(text: str, path: str) -> tuple[set[str], tuple[str, ...]]:
     """The `_name`s of the paths an `@` in the file at `path` can mean, too many rather than too
-    few: any `@` counts, and what follows it up to any sign that is no letter or digit."""
-    folder, found = path.rpartition("/")[0], set[str]()
+    few: any `@` counts, and what follows it up to any sign that is no letter or digit. Then how
+    the ones too long to read whole begin."""
+    folder, found, begun = path.rpartition("/")[0], set[str](), set[str]()
     for token in set(_IMPORT.findall(text)):
         spelled = token.replace("\\ ", " ").replace("\\", "/")
+        if len(token) >= _IMPORT_CHARS:
+            begun.add(_name(posixpath.normpath(posixpath.join(folder, spelled))))
         for end in range(1, len(spelled) + 1):
             if not spelled[end : end + 1].isalnum():
                 joined = posixpath.join(folder, spelled[:end])
                 found.add(_name(posixpath.normpath(joined)))
-    return found
+    return found, tuple(begun)
 
 
 def _of_base(look: _Look, path: str, oid: str) -> bytes:
@@ -613,21 +624,21 @@ def _build(look: _Look, base: str | None, work: Path) -> ReviewCopy:
 
     def copy(path: str) -> int:
         data = _read(look, path)
-        with suppress(FileExistsError):
+        with suppress(*_NO_ROOM):
             with osfs.open_new_private(_at(new, path)) as target:
                 target.write(data)
             return 1
-        return 0  # the folder's own `CHANGES.diff`, or two names this disk holds as one file
+        return 0
 
     taken = [path for path in look.files if path not in orders and not _left_out(path)]
     for folder in {path.rpartition("/")[0] for path in taken}:
-        os.makedirs(_at(new, folder), exist_ok=True)
+        with suppress(*_NO_ROOM):
+            os.makedirs(_at(new, folder), exist_ok=True)
     with ThreadPoolExecutor(COPY_WORKERS) as pool:
         files = sum(pool.map(copy, taken))
     for path, text in orders.items():
         where = _at(new, path)
-        # Passed over where the folder now holds another kind of entry at a name on its way.
-        with suppress(FileExistsError, FileNotFoundError, NotADirectoryError):
+        with suppress(*_NO_ROOM):
             os.makedirs(os.path.dirname(where), exist_ok=True)
             # Opening a folder as a file is a `PermissionError` on Windows.
             if text is not None and not os.path.isdir(where):
