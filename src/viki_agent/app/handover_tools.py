@@ -196,7 +196,7 @@ class ChatTools:
                     return await self._start(call, ask)
                 return await self._follow_up(call, follow)
             case "handover_result":
-                return await self._result(call.arguments.get("handovers"), call.unread)
+                return await self._result(call.arguments.get("handovers"), call.unread())
             case "stop_handover":
                 return await self._stop(call.arguments.get("handover"))
             case _:

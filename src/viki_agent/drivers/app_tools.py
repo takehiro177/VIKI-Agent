@@ -10,7 +10,7 @@ permission card for these tools only through `ask`.
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Protocol
 
 # Before a tool's name in the events of every provider, as Claude Code itself names these tools.
@@ -39,8 +39,9 @@ class AppToolCall:
     call_id: str  # the tool call's id in the agent's own transcript
     name: str
     arguments: Mapping[str, Any]
-    # The user wrote into this reply, and the agent reads it only once this call is answered.
-    unread: bool = False
+    # Whether the user wrote something into this reply that the agent reads only once a call is
+    # answered. True once for each such message.
+    unread: Callable[[], bool] = field(default=lambda: False, compare=False)
 
 
 @dataclass(frozen=True)

@@ -165,25 +165,32 @@ def test_claude_code_works_asks_and_its_result_is_in_the_same_reply(
 
 
 @pytest.mark.usefixtures("waits")
-@pytest.mark.parametrize("before", [False, True], ids=["while it waits", "before it waits"])
-def test_a_message_the_owner_adds_ends_the_wait(stage: Stage, before: bool) -> None:
+@pytest.mark.parametrize(
+    "script",
+    [(START, READ), (START, "HOLD", READ), ("HOLD", START, READ)],
+    ids=["while it waits", "before it waits", "before it hands over"],
+)
+def test_a_message_the_owner_adds_ends_the_wait(stage: Stage, script: tuple[str, ...]) -> None:
     async def accept() -> TurnInput:
         return TurnInput("Also the docs")
 
     async def intent() -> None: ...
 
     with stage.launch() as app, codex_chat(app) as chat:
-        chat.write(START, *["HOLD"] * before, READ)
-        app.allow_start()
-        app.until("needs_user")
-        if before:
-            app.event("thinking.delta")
         asking = app.actor(ASKING)
+        chat.write(*script)
+        if script[0] == START:
+            app.allow_start()
+            app.until("needs_user")
+        if "HOLD" in script:
+            app.event("thinking.delta")
         app.on_loop(
             lambda: asking.send_command(
                 expected_generation=asking.generation, accept=accept, dispatch_intent=intent
             )
         )
+        if script[0] != START:
+            app.allow_start()
         body = json.loads(chat.reply())
         assert body["why"] == "The user wrote in this chat. Read that first."
         assert body["handovers"][0]["state"] == "needs_user"

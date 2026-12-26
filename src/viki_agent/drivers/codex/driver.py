@@ -523,6 +523,13 @@ class _CommandApproval:
     displayed: bool = False
 
 
+def _take_unread(turn: _Turn | None) -> bool:
+    if turn is None or not turn.unread:
+        return False
+    turn.unread.clear()
+    return True
+
+
 class WorkerSendStopped(Exception):
     """Stop cancelled a worker turn before dispatch. Its terminal event was already emitted."""
 
@@ -1189,10 +1196,8 @@ class CodexDriver:
                 call_id=_identifier(params.get("callId")),
                 name=_text(params.get("tool")),
                 arguments=_object(params.get("arguments")),
-                unread=own and turn is not None and bool(turn.unread),
+                unread=lambda: _take_unread(turn),
             )
-            if call.unread and turn is not None:
-                turn.unread.clear()  # its agent gets them with this answer
             return self._app_calls.request(call, own=own)
         return None
 

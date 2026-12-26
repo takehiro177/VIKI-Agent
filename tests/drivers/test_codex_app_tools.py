@@ -583,7 +583,7 @@ async def test_a_steer_leaves_a_waiting_call_waiting(
 
 
 @pytest.mark.parametrize("given", ["not yet", "after the answer", "before the answer"])
-async def test_one_call_says_that_its_agent_has_a_message_to_read(
+async def test_the_app_is_told_once_that_the_agent_has_a_message_to_read(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, given: str
 ) -> None:
     tools = Tools()
@@ -592,10 +592,12 @@ async def test_one_call_says_that_its_agent_has_a_message_to_read(
         await chat.steers("Also the docs", read_first=given == "before the answer")
         if given == "after the answer":
             chat.reads("Also the docs")
-        for number in (1, 2):  # the first answer brings the message with it
+        chat.calls(1, threadId=SUBAGENT)  # refused: it tells the app nothing
+        for number in (2, 3):
             chat.calls(number)
             await chat.answer(number)
-        assert [call.unread for call in tools.calls] == [given == "not yet", False]
+        first, second = tools.calls  # the first one did not ask: the message still waits
+        assert (second.unread(), first.unread()) == (given == "not yet", False)
 
 
 async def test_a_refused_message_leaves_nothing_to_read(
@@ -608,7 +610,7 @@ async def test_a_refused_message_leaves_nothing_to_read(
             await chat.steers("Also the docs", refused=True)
         chat.calls()
         await chat.answer()
-        assert not tools.calls[0].unread
+        assert not tools.calls[0].unread()
 
 
 @pytest.mark.parametrize(
