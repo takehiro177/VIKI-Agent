@@ -146,6 +146,14 @@ class MergeNotSubmitted(CodeError):
     (`merge_refused`)."""
 
 
+class MergedElsewhere(CodeError):
+    """The pull request merged at another commit or into another base (`merged_other`)."""
+
+    def __init__(self, merged_at: str | None) -> None:
+        super().__init__("merged_other")
+        self.merged_at = merged_at
+
+
 @dataclass(frozen=True)
 class LandingGate:
     """A server-owned PR and a local admission to repeat just before each write."""
@@ -496,7 +504,8 @@ class PullActions:
                     str(number),
                     f"--repo={'/'.join(target.repo)}",
                     "--json",
-                    "state,baseRefName,headRefName,headRefOid,isCrossRepository,mergeCommit",
+                    "state,baseRefName,headRefName,headRefOid,isCrossRepository,mergeCommit,"
+                    "mergedAt",
                 ],
                 MAX_OUTPUT_CHARS,
                 git_dir=target.git_dir,
@@ -513,7 +522,10 @@ class PullActions:
         ):
             raise CodeError("pr_changed")
         if item["headRefOid"] != head or item["baseRefName"] != base:
-            raise CodeError("merged_other" if item["state"] == "MERGED" else "pr_moved")
+            if item["state"] == "MERGED":
+                at = item.get("mergedAt")
+                raise MergedElsewhere(at if isinstance(at, str) else None)
+            raise CodeError("pr_moved")
         merge = item.get("mergeCommit")
         oid = merge.get("oid") if isinstance(merge, dict) else None
         if item["state"] == "MERGED":

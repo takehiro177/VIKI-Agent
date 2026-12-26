@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import sys
 import threading
 import time
@@ -28,8 +29,9 @@ from tests.workspace_code.test_issues import Done
 from tests.workspace_code.test_pulls import _out, _pr
 from tests.workspace_code.test_roots_api import _empty_git_environment  # noqa: F401
 from viki_agent.automation.card_runner import CardRunner
-from viki_agent.automation.routines import stamp
+from viki_agent.automation.routines import parse_stamp, stamp
 from viki_agent.code import card_landing, card_revert, issues, proof_command
+from viki_agent.code.card_landing import CardLanding, Target
 from viki_agent.code.card_publish import CardPublish
 from viki_agent.code.code_files import CodeError
 from viki_agent.code.proof_command import LandingPolicy, holds
@@ -1391,6 +1393,7 @@ class Forge:
                     "headRefOid": pull["head"],
                     "isCrossRepository": False,
                     "mergeCommit": {"oid": pull["head"]} if merged else None,
+                    "mergedAt": pull.get("merged_at"),
                 }
             )
         return Done()
@@ -1771,10 +1774,15 @@ async def test_an_undone_merge_goes_back_for_repair_after_its_verifier_was_remov
     assert _row(project, "verdict,reasons,landing") == ("NOT PROVEN", "trunk_red", "reverted")
 
 
-def _with_workflows(project: Rig) -> tuple[CardPublish, str, Forge, list[datetime]]:
+DEPLOY = "on:\n  push:\n    branches: [main]\n"
+JOBS = "jobs:\n  a:\n    runs-on: x\n"
+
+
+def _with_workflows(
+    project: Rig, on: str = DEPLOY
+) -> tuple[CardPublish, str, Forge, list[datetime]]:
     """A project whose workflow runs on its main branch only, so its pull requests get no check."""
-    deploy = "on:\n  push:\n    branches: [main]\njobs:\n  a:\n    runs-on: x\n"
-    project.on_base({".github/workflows/deploy.yml": deploy})
+    project.on_base({".github/workflows/deploy.yml": on + JOBS})
     project.head = _git(project.path, "rev-parse", "HEAD").strip()
     _, run_id, forge = _opened(project)
     clock = [datetime(2026, 12, 5, 12, tzinfo=UTC)]
@@ -1866,3 +1874,144 @@ async def test_a_merge_already_in_progress_is_not_a_refusal(project: Rig) -> Non
     assert await publisher.land(run_id) == "merging"
     forge.merge(41)
     assert await publisher.land(run_id) == "merged" and len(forge.merges()) == 1
+
+
+PULL_CI = "on:\n  pull_request:\n"
+
+
+@pytest.mark.parametrize(
+    "on",
+    [
+        PULL_CI,
+        "on:\n  push:\n    branches: ['**']\n",
+        f"on:\n  push:\n    branches: [main, {BRANCH.upper()}]\n",
+        "on: [push\n",
+    ],
+    ids=["pull_request", "glob", "own-branch", "unreadable"],
+)
+async def test_missing_checks_wait_for_the_owner_unless_none_can_start(
+    project: Rig, on: str
+) -> None:
+    publisher, run_id, forge, clock = _with_workflows(project, on)
+    assert await publisher.land(run_id) == "waiting"
+    clock[0] += timedelta(minutes=11)
+    for _ in range(2):
+        assert await publisher.land(run_id) == "no_checks"
+    assert not forge.merges()
+    assert publisher._landing._in_flight(run_id) is None  # other cards of the project go on
+    assert _landing(project) == "no_checks" and publisher.pending(VAULT) == [run_id]
+
+
+async def test_a_skipped_ci_commit_lands_only_on_the_owners_release(project: Rig) -> None:
+    project.on_base({".github/workflows/ci.yml": PULL_CI + JOBS})
+    _git(project.path, "commit", "-q", "--amend", "-m", "Fix login [skip ci]")
+    project.head = _git(project.path, "rev-parse", "HEAD").strip()
+    _, run_id, forge = _opened(project)
+    clock = [datetime(2026, 12, 5, 12, tzinfo=UTC)]
+    publisher = _clocked(project, clock)
+    assert await publisher.land(run_id) == "waiting"
+    clock[0] += timedelta(minutes=11)
+    assert await publisher.land(run_id) == "no_checks"
+    with pytest.raises(CodeError, match="card_changed"):
+        publisher.release_hold(VAULT, run_id, "d" * 40, "no_checks")
+    publisher.release_hold(VAULT, run_id, project.head, "no_checks")
+    # A check that does appear counts, released or not.
+    forge.pulls[41]["shown"] = {"statusCheckRollup": [RUNNING]}
+    assert await publisher.land(run_id) == "waiting"
+    forge.pulls[41]["shown"] = {"mergeStateStatus": "BLOCKED"}
+    assert await publisher.land(run_id) == "waiting" and not forge.merges()
+    forge.pulls[41]["shown"] = {}
+    assert await publisher.land(run_id) == "waiting"  # and the wait starts again
+    clock[0] += timedelta(minutes=11)
+    assert await publisher.land(run_id) == "merged"
+    [merge] = forge.merges()
+    assert f"--match-head-commit={project.head}" in merge
+
+
+async def test_a_check_after_the_hold_is_waited_for_and_can_fail(project: Rig) -> None:
+    publisher, run_id, forge, clock = _with_workflows(project, PULL_CI)
+    assert await publisher.land(run_id) == "waiting"
+    clock[0] += timedelta(minutes=11)
+    assert await publisher.land(run_id) == "no_checks"
+    forge.pulls[41]["shown"] = {"statusCheckRollup": [RUNNING]}
+    assert await publisher.land(run_id) == "waiting"
+    failed = {**CHECK_RUN, "status": "COMPLETED", "conclusion": "FAILURE"}
+    forge.pulls[41]["shown"] = {"statusCheckRollup": [failed]}
+    assert await publisher.land(run_id) == "sent_back" and not forge.merges()
+
+
+async def test_a_release_ends_with_its_commit(project: Rig) -> None:
+    publisher, run_id, forge, clock = _with_workflows(project, PULL_CI)
+    assert await publisher.land(run_id) == "waiting"
+    clock[0] += timedelta(minutes=11)
+    assert await publisher.land(run_id) == "no_checks"
+    publisher.release_hold(VAULT, run_id, project.head, "no_checks")
+    with project.code.store._connection(write=True) as db:
+        db.execute("UPDATE card_runs SET verdict='NOT PROVEN' WHERE run_id=?", (run_id,))
+    project.head = project.commit("follow-up", "fix.txt")
+    _git(project.path, "push", "origin", BRANCH)
+    forge.pulls[41]["head"] = project.head
+    second = project.check(session_id=NEXT)
+    with project.code.store._connection(write=True) as db:
+        db.execute(
+            "UPDATE card_runs SET landing='waiting',landing_pr=41,landing_project=? WHERE run_id=?",
+            (project.code.workspace_id, second),
+        )
+    assert await publisher.land(second) == "waiting"
+    clock[0] += timedelta(minutes=11)
+    assert await publisher.land(second) == "no_checks" and not forge.merges()
+
+
+async def test_the_missing_check_rule_is_asked_again_right_before_the_merge(
+    project: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    publisher, run_id, forge, clock = _with_workflows(project, PULL_CI)
+    assert await publisher.land(run_id) == "waiting"
+    clock[0] += timedelta(minutes=11)
+    ready = CardLanding._ready
+
+    def once(self: CardLanding, target: Target, pull: Any) -> None:
+        with contextlib.suppress(CodeError):
+            ready(self, target, pull)
+
+    monkeypatch.setattr(CardLanding, "_ready", once)
+    assert await publisher.land(run_id) == "no_checks" and not forge.merges()
+
+
+@pytest.mark.parametrize("merged", ["before", "after", "unknown"])
+async def test_an_older_merge_on_the_branch_says_nothing_about_new_work(
+    project: Rig, merged: str
+) -> None:
+    publisher, first, forge = _opened(project)
+    old = project.head
+    with project.code.store._connection(write=True) as db:
+        db.execute("UPDATE card_runs SET landing='merged' WHERE run_id=?", (first,))
+    # The card is worked again in its kept copy.
+    project.head = project.commit("more work", "more.txt")
+    second = project.check(session_id=NEXT)
+    with project.code.store._connection() as db:
+        ended = db.execute("SELECT ended_at FROM card_runs WHERE run_id=?", (second,)).fetchone()[0]
+    shift = {"before": -1, "after": 1}.get(merged)
+    at = parse_stamp(ended) + timedelta(minutes=shift or 0)
+    forge.pulls[41] |= {
+        "state": "MERGED",
+        "head": old,
+        "merged_at": at.strftime("%Y-%m-%dT%H:%M:%SZ") if shift else None,
+    }
+    result = await publisher.land(second)
+    assert not project.pushes and not forge.merges() and 42 not in forge.pulls
+    with project.code.store._connection() as db:
+        row = db.execute(
+            "SELECT landing,verdict,reasons,landing_detail,restored_oid FROM card_runs "
+            "WHERE run_id=?",
+            (second,),
+        ).fetchone()
+        copy = db.execute("SELECT state FROM bot_code_copies").fetchone()[0]
+    if merged == "after":
+        assert result == "merged_other" and row[:2] == ("merged_other", "PROVEN")
+        return
+    # The new work goes to a new copy and branch. Approve cannot close the card without it.
+    base = _git(project.bare, "rev-parse", "refs/heads/main").strip()
+    assert result == "reverted"
+    assert row == ("reverted", "NOT PROVEN", "base_changed", "branch_merged", base)
+    assert copy == "former" and project.path.is_dir()

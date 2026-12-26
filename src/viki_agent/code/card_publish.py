@@ -69,7 +69,7 @@ from viki_agent.code.code_integration import CodeIntegration
 from viki_agent.code.code_remote import remote_oid, select_remote
 from viki_agent.code.pr_actions import PullActions, exact_title
 from viki_agent.code.proof_command import LandingPolicy as LandingPolicy
-from viki_agent.code.workflow_triggers import safe_triggers
+from viki_agent.code.workflow_triggers import safe_triggers, starts_elsewhere
 from viki_agent.code.worktrees import valid_branch
 from viki_agent.storage import SessionStore, StateError, WorktreeRow
 from viki_agent.vaults.vault import VaultError, VaultService
@@ -508,9 +508,10 @@ class CardPublish:
         if found != oid:
             raise CodeError("auto_ci")
 
-    def _workflows_safe(self, folder: Path, commit: str) -> bool:
+    def _workflows_safe(self, folder: Path, commit: str, branch: str | None = None) -> bool:
         """Whether every `.github/workflows/*.yml|*.yaml` entry of `commit`'s tree, any letter
-        case, is a blob whose text can't fire on a branch push or a pull request."""
+        case, is a blob whose text can't fire on a branch push or a pull request. With `branch`,
+        a push to other branches may (`starts_elsewhere`)."""
         trees = [commit]
         for name in _WORKFLOW_DIRS:
             found: list[str] = []
@@ -526,7 +527,7 @@ class CardPublish:
                     return False
                 text = self._asked(folder, "auto_ci", "cat-file", "blob", oid)
                 try:
-                    safe = safe_triggers(text)
+                    safe = safe_triggers(text) if branch is None else starts_elsewhere(text, branch)
                 except Exception as exc:
                     _LOGGER.warning("workflow triggers unread: %s", type(exc).__name__)
                     safe = False

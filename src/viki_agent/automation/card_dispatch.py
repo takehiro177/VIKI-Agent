@@ -17,7 +17,7 @@ from viki_agent.automation.card_body import (
 from viki_agent.automation.kanban import Card
 from viki_agent.code.card_line import MAX_CARD_STARTS, keyed_session
 from viki_agent.messaging.card_prompts import WORK_OPENING
-from viki_agent.messaging.card_runs import MAX_FIXES, REMOVED_PROOF, REPLACED
+from viki_agent.messaging.card_runs import BRANCH_MERGED, MAX_FIXES, REMOVED_PROOF, REPLACED
 
 type Bot = dict[str, Any]
 
@@ -169,11 +169,11 @@ def choose(
                 return deliver("author_unavailable", "ops")
             issue = check["reasons"] or "other"
             if check.get("landing") == "reverted":
-                what = (
-                    "Other work replaced part of the merged change on the base branch"
-                    if check.get("landing_detail") == REPLACED
-                    else "The merged change was rolled back"
-                )
+                what = {
+                    REPLACED: "Other work replaced part of the merged change on the base branch",
+                    BRANCH_MERGED: "The pull request of this branch merged before this commit, so "
+                    "the commit needs a new branch",
+                }.get(check.get("landing_detail") or "", "The merged change was rolled back")
                 issue += (
                     f". {what}. Inspect commit {check['head_oid']} "
                     "and rebuild from the present base tip on the new branch. "

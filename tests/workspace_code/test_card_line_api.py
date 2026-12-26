@@ -665,7 +665,9 @@ def test_let_it_land_takes_every_hold_the_owner_may_release_and_no_other(
         released = [post(reason) for reason in OWNER_RELEASES]
         others = [*(set(LANDING_STATES) - set(OWNER_RELEASES)), "", "GitHub", None, ["github"]]
         refused = [post(reason) for reason in others]
-    assert {"github", "dependency", "private_text", "merge_refused"} == set(OWNER_RELEASES)
+    assert {"github", "dependency", "private_text", "merge_refused", "no_checks"} == set(
+        OWNER_RELEASES
+    )
     for reply in released:
         assert (reply.status_code, reply.json()) == (200, {"released": True})
     for reply in refused:

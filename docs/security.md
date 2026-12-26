@@ -635,6 +635,11 @@ gh pr merge <number> --repo=<owner>/<name> --squash --match-head-commit=<40-hex 
   refused merge, for the recorded commit. Workflow triggers require separate project permission. Landing is held while
   any Codex chat of the vault's Bots uses **Approve for me**, or when that setting cannot be read.
   A ruleset requiring review is respected.
+- **No GitHub checks:** when a repository has workflows but its pull request shows no check, a commit
+  message may have told GitHub to skip them. After 10 minutes the change goes on by itself only if
+  every workflow in the base and in the proven commit provably cannot start for that branch or pull
+  request. Otherwise it waits for **Let it land**, for that commit only. Only those two versions of
+  the workflows are read, not one that exists only on another default branch.
 - **Pauses:** **Stop all** also pauses landing for one check interval. The Claude plan usage pause
   holds new model runs, not landing.
 - **Merge** pins the checked commit and uses the repository's normal rules. A failed command or

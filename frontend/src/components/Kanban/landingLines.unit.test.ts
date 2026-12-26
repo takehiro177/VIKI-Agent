@@ -69,7 +69,7 @@ describe("landing lines", () => {
       if (line?.by === "app") expect(line.next).toMatch(/^VIKI Agent .+ by itself/);
       else
         expect(line?.next).toMatch(
-          /^(Add|Allow|Check|Choose|Connect|Fix|Merge|Open|Point|Review|Turn) /,
+          /^(Add|Allow|Check|Choose|Connect|Fix|Look|Merge|Open|Point|Review|Turn) /,
         );
     }
   });
@@ -77,6 +77,12 @@ describe("landing lines", () => {
   it.each([
     ["merged", "base_unproven", "Merged, but the main branch wasn't checked after it", "owner"],
     ["reverted", "replaced", "Someone changed the main branch after the merge", "app"],
+    [
+      "reverted",
+      "branch_merged",
+      "This branch was merged before, so the work needs a new one",
+      "app",
+    ],
     ["reverted", undefined, "The merge was undone", "app"],
     [
       "queued",

@@ -11,6 +11,9 @@ text must be one document whose top-level mapping starts at column 0, with no ta
 indentation, no top-level key a YAML 1.1 reader could take for `on` (`On`, `true`, `yes`, ...),
 and no anchor, alias or merge key at a node start anywhere outside block-scalar content. The size
 cap is checked before any other work.
+
+`starts_elsewhere` reads the same way and also takes a `push` that names its `branches`, for a
+pull request that shows no check: is one still missing, or can no workflow start on it at all?
 """
 
 from __future__ import annotations
@@ -21,6 +24,11 @@ MAX_BYTES = 262_144
 
 _ON_EVENTS = frozenset({"workflow_dispatch", "schedule", "release", "push"})
 _PUSH_KEYS = frozenset({"tags", "tags-ignore"})
+# These only narrow a push that names its branches or tags.
+_PATHS = frozenset({"paths", "paths-ignore"})
+# A `branches` item that means itself: no pattern character, no `!`, one spelling per quote.
+_LITERAL = r"[A-Za-z0-9_][A-Za-z0-9_./-]*"
+_BRANCH = re.compile(rf"""(?:({_LITERAL})|"({_LITERAL})"|'({_LITERAL})')(?:[ \t]+#.*)?[ \t]*\Z""")
 # Keys a YAML 1.1 reader turns into the boolean that `on` also means.
 _BOOLISH = frozenset({"on", "true", "yes", "y"})
 _NAME = r"[A-Za-z0-9_][A-Za-z0-9_.-]*"
@@ -81,6 +89,24 @@ def _pattern(value: str) -> bool:
     return _scalar(value)
 
 
+def _other_branches(value: str, branch: str, *, item: bool = False) -> bool:
+    """Whether a `branches` value (a one-line flow sequence), or with `item` one item of its block
+    list, names literal branches only, none of them `branch` in any letter case."""
+    value = value.strip(" \t")
+    items = [value]
+    if not item:
+        flow = _FLOW_SEQUENCE.match(value)
+        if flow is None:
+            return False
+        items = [part.strip(" \t") for part in flow.group(1).split(",")]
+    for name in items:
+        found = _BRANCH.match(name)
+        literal = found and (found.group(1) or found.group(2) or found.group(3))
+        if not literal or literal in _NULLS or literal.casefold() == branch.casefold():
+            return False
+    return True
+
+
 def _is_item(line: str) -> bool:
     return line.startswith("-") and line[1:2] in ("", " ")
 
@@ -107,6 +133,24 @@ def _node_check(line: str, indent: int) -> tuple[bool, int | None]:
 
 
 def safe_triggers(text: str) -> bool:
+    return _reads(text, None)
+
+
+def starts_elsewhere(text: str, branch: str) -> bool:
+    """Whether the workflow provably can't start on a pull request, nor on a push to `branch`:
+    what `safe_triggers` takes, and a `push` whose `branches` are literal names other than
+    `branch`. As there, False means "not proven"."""
+    return _reads(text, branch)
+
+
+def _reads(text: str, branch: str | None) -> bool:
+    keys = _PUSH_KEYS if branch is None else _PUSH_KEYS | _PATHS | {"branches"}
+
+    def named(key: str, value: str, *, item: bool = False) -> bool:
+        if key == "branches":
+            return branch is not None and _other_branches(value, branch, item=item)
+        return _pattern(value)
+
     if len(text) > MAX_BYTES:
         return False
     try:
@@ -123,6 +167,7 @@ def safe_triggers(text: str) -> bool:
     doc_start = False
     scalar_parent: int | None = None
     level1 = level2 = None
+    push_key = ""
     in_push = push_filled = level1_list = level2_list = False
     tags_open = False  # the push's last key has no value on its line and no item yet
     for raw in text.split("\n"):
@@ -185,14 +230,19 @@ def safe_triggers(text: str) -> bool:
                     return False
                 if indent == level2 and not _is_item(stripped):
                     key = _key(stripped)
-                    if key is None or key[0] not in _PUSH_KEYS or tags_open:
+                    if key is None or key[0] not in keys or tags_open:
                         return False
-                    if not key[1] and not _pattern(_value(stripped)):
+                    push_key = key[0]
+                    if not key[1] and not named(push_key, _value(stripped)):
                         return False
                     level2_list = tags_open = key[1]
-                    push_filled = True
+                    push_filled = push_filled or push_key not in _PATHS
                 # Past the keys' column, or a `-` at it: only an item of a key's block list.
-                elif not level2_list or not _is_item(stripped) or not _pattern(stripped[1:]):
+                elif (
+                    not level2_list
+                    or not _is_item(stripped)
+                    or not named(push_key, stripped[1:], item=True)
+                ):
                     return False
                 else:
                     tags_open = False

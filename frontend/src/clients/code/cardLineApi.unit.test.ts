@@ -537,9 +537,10 @@ test("releases only a named hold for the displayed run and commit", async () => 
   const [url, init] = call(fetchImpl);
   expect(url).toBe(`/api/v2/kanban/${V}/let-it-land`);
   expect(JSON.parse(String(init.body))).toEqual(hold);
-  await expect(api.letItLand(V, { ...hold, reason: "merge_refused" })).resolves.toBeUndefined();
+  for (const reason of ["merge_refused", "no_checks"] as const)
+    await expect(api.letItLand(V, { ...hold, reason })).resolves.toBeUndefined();
   await expect(api.letItLand(V, { ...hold, head_oid: "main" })).rejects.toBeInstanceOf(
     CardLineApiError,
   );
-  expect(fetchImpl).toHaveBeenCalledTimes(2);
+  expect(fetchImpl).toHaveBeenCalledTimes(3);
 });

@@ -53,6 +53,7 @@ const RELEASABLE: ReadonlySet<string> = new Set([
   "dependency",
   "private_text",
   "merge_refused",
+  "no_checks",
 ]);
 /** Holds that last until the owner changes a setting. */
 const SWITCHED_OFF: ReadonlySet<string> = new Set(["auto_off", "no_proof_command"]);

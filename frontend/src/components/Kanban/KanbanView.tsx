@@ -1498,7 +1498,8 @@ function LandingStatus({
     (landing === "github" ||
       landing === "dependency" ||
       landing === "private_text" ||
-      landing === "merge_refused")
+      landing === "merge_refused" ||
+      landing === "no_checks")
       ? { run_id, head_oid, reason: landing }
       : null;
   return (

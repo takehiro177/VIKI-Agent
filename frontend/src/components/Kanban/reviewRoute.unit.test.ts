@@ -92,7 +92,13 @@ const pulls = {
 } as const;
 type Pull = keyof typeof pulls;
 const states = [
-  ...new Set([undefined, "a_later_state", "merged_other", ...Object.keys(LANDING_LINES)]),
+  ...new Set([
+    undefined,
+    "a_later_state",
+    "merged_other",
+    "no_checks",
+    ...Object.keys(LANDING_LINES),
+  ]),
 ];
 const table = states.flatMap((landing) =>
   (Object.keys(pulls) as Pull[]).flatMap((pull) =>
@@ -197,6 +203,18 @@ describe("reviewRoute", () => {
             },
           });
         }
+  });
+
+  it("asks before a merge that GitHub ran no check on, while the server lands the project", () => {
+    expect(routed("no_checks", { ...pulls.open, lands: true })).toMatchObject({
+      action: "release",
+      closes: null,
+      line: {
+        text: "GitHub ran no checks on this pull request",
+        next: "Look at the pull request, then choose Let it land to merge without them.",
+        by: "owner",
+      },
+    });
   });
 
   it("places cards for Needs you: the owner's to close, and for a day what the server lands", () => {

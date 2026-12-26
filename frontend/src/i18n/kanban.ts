@@ -65,11 +65,13 @@ export const catalog = defineCatalog({
     "kanban.landing.merged_other": "Merged on GitHub with changes Verifier hasn't checked",
     "kanban.landing.reverted": "The merge was undone",
     "kanban.landing.replaced": "Someone changed the main branch after the merge",
+    "kanban.landing.branch_merged": "This branch was merged before, so the work needs a new one",
     "kanban.landing.sent_back": "Sent back",
     "kanban.landing.published": "Draft pull request opened",
     "kanban.landing.open_pull": "The pull request is open on GitHub",
     "kanban.landing.nothing_to_publish": "This card has no code change to merge",
     "kanban.landing.merge_refused": "GitHub refused the merge",
+    "kanban.landing.no_checks": "GitHub ran no checks on this pull request",
     "kanban.landing.github": "Held for changes under .github/",
     "kanban.landing.dependency": "Held for dependency changes",
     "kanban.landing.private_text":
@@ -98,6 +100,8 @@ export const catalog = defineCatalog({
     "kanban.landing.next.nothing_to_publish": "Choose Approve to close it.",
     "kanban.landing.next.merge_refused":
       "Fix the reason on GitHub or in the project, then choose Let it land. You can also merge it on GitHub.",
+    "kanban.landing.next.no_checks":
+      "Look at the pull request, then choose Let it land to merge without them.",
     "kanban.landing.next.release": "Review the change, then choose Let it land.",
     "kanban.landing.next.workflows": "Allow them in Project settings.",
     "kanban.landing.next.auto_off": "Turn on Bots work on their own in Project settings.",

@@ -67,6 +67,9 @@ BASE_UNPROVEN = "base_unproven"
 # `landing_detail` of a `reverted` check whose change other work replaced on the base. Nothing was
 # rolled back, but the card is not credited with a base that no longer holds its change.
 REPLACED = "replaced"
+# The same for a check whose branch's pull request had merged before its commit was proven. That
+# branch can open no other, so the work moves to a new copy.
+BRANCH_MERGED = "branch_merged"
 # Every `landing` a run can show. The window has a text for each. Any other code a landing ends with
 # is stored as `failed`.
 LANDING_STATES = (
@@ -88,6 +91,7 @@ LANDING_STATES = (
     # Held, and tried again on every pass. Most need the owner first.
     "trunk_red",
     "merge_refused",
+    "no_checks",
     "forge",
     "github",
     "dependency",
@@ -109,6 +113,7 @@ LANDING_STATES = (
 LANDING_REASONS = (
     BASE_UNPROVEN,
     REPLACED,
+    BRANCH_MERGED,
     "remote_changed",
     "no_base",
     "base_moved",

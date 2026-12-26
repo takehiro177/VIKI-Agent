@@ -8,6 +8,7 @@ import json
 import logging
 from collections.abc import Callable
 from dataclasses import dataclass, replace
+from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -24,11 +25,18 @@ from viki_agent.code.code_checkout import admit
 from viki_agent.code.code_files import CodeError
 from viki_agent.code.code_health import sync_base
 from viki_agent.code.code_remote import github_repo, remote_oid, select_remote
-from viki_agent.code.pr_actions import KnownMerge, LandingGate, MergeNotSubmitted, exact_title
+from viki_agent.code.pr_actions import (
+    KnownMerge,
+    LandingGate,
+    MergedElsewhere,
+    MergeNotSubmitted,
+    exact_title,
+)
 from viki_agent.code.proof_command import LandingPolicy, fetch_base, holds, merged_tree, prove
 from viki_agent.code.pulls import FAILED_CONCLUSIONS, Pull
 from viki_agent.messaging.card_runs import (
     BASE_UNPROVEN,
+    BRANCH_MERGED,
     CLOSING_ENDED,
     LANDING_HOLDS_SQL,
     LANDING_REASONS,
@@ -46,7 +54,7 @@ if TYPE_CHECKING:
 _LOGGER = logging.getLogger(__name__)
 _RELEASABLE = ("github", "dependency", "private_text")
 # Every held landing the owner may release with Let it land.
-OWNER_RELEASES = (*_RELEASABLE, "merge_refused")
+OWNER_RELEASES = (*_RELEASABLE, "merge_refused", "no_checks")
 # More words of `landing_releases`, one per event. Each merge GitHub did not run counts a try, and
 # the owner's release of `merge_refused` starts the count again.
 _MERGE_TRY = "merge_try"
@@ -55,8 +63,9 @@ _OWNER_MERGED = "owner_merged"  # somebody merged the pull request on GitHub: ne
 MAX_MERGE_TRIES = 3
 # `gh` ends within its own time limit, so a merge it started has run or never will by now.
 SETTLE_S = 120
-# A project's workflows may never run on its pull requests. This long after GitHub first showed one
-# clean without a check, none is expected any more.
+# How long GitHub must show a pull request clean without a check before that means anything. Then
+# the change goes on when no workflow can start on it, and else the owner decides (`no_checks`): a
+# `[skip ci]` commit or a stuck GitHub Actions looks the same.
 NO_CHECKS_S = 600
 _CLEAN_SINCE = "clean:"  # with that time, a word of `landing_releases`: it outlives a restart
 _SWITCHED_OFF = ("auto_off", "no_proof_command")
@@ -64,7 +73,7 @@ _ENDED = "('closing_ended','base_unproven')"
 _FIELDS = (
     "run_id,workspace_id,card_key,ref,check_worktree_id,head_oid,proof_key,"
     "landing,coalesce(landing_releases,''),landing_pr,landing_project,base_oid,landing_context,check_context,"
-    "started_at,landing_at"
+    "started_at,landing_at,ended_at"
 )
 # Landing has begun to publish this check, or its merge is being settled. A crash leaves the
 # state behind, and the next landing pass resolves it.
@@ -110,6 +119,7 @@ class ProvenCheck:
     review: str | None
     started_at: str
     since: str | None
+    ended_at: str | None
 
     def tries(self, word: str) -> int:
         words = self.releases.split(",")
@@ -855,6 +865,15 @@ class CardLanding:
             self._publish._publishing.discard(card)
             self.cards.discard(card)
 
+    @staticmethod
+    def _merged_since(check: ProvenCheck, merged_at: str | None) -> bool:
+        """Whether a merge came after this check proved its commit. An unreadable time did not."""
+        try:
+            merged = datetime.fromisoformat(merged_at or "")
+            return bool(check.ended_at) and merged > parse_stamp(check.ended_at or "")
+        except TypeError, ValueError:
+            return False
+
     def _previous_pull(self, target: Target) -> tuple[int, str] | None:
         """Only the server's own earlier PR for this exact card and copy can move."""
         check = target.check
@@ -904,7 +923,7 @@ class CardLanding:
             target.base,
             f"Bots built and verified this change. No person reviewed it.\n\n"
             f"Commit {head}\nProven items: {target.items}\nProject proof exit code: 0",
-            lambda pull: self._settled(check.run_id, pull, target.checks),
+            lambda pull: self._settled(target, pull),
             lambda: self._guard(target, pushed=True),
             lambda number: self._reserve(target, number),
             lambda: self._creating(target),
@@ -920,7 +939,17 @@ class CardLanding:
         except CodeError as exc:
             if exc.code == "forge" and number is not None:
                 # The branch lists no pull request of this commit. Ask what became of its own one.
-                await asyncio.to_thread(actions.recover_landing, project, target.base, number, head)
+                try:
+                    await asyncio.to_thread(
+                        actions.recover_landing, project, target.base, number, head
+                    )
+                except MergedElsewhere as merged:
+                    if check.number is None and not self._merged_since(check, merged.merged_at):
+                        # An earlier landing's. It says nothing about this commit.
+                        return await asyncio.to_thread(
+                            self._reverted, check.run_id, target.base_oid, BRANCH_MERGED
+                        )
+                    raise
             raise
         old = None
         if (
@@ -959,7 +988,7 @@ class CardLanding:
                     raise CodeError("forge")
                 old = pull.head_ref_oid
             elif not pull.is_draft:
-                await asyncio.to_thread(self._ready, check.run_id, pull, target.checks)
+                await asyncio.to_thread(self._ready, target, pull)
         elif number is not None:
             raise CodeError("forge")
 
@@ -1020,7 +1049,7 @@ class CardLanding:
             or pull.state != "OPEN"
         ):
             raise CodeError("forge")
-        await asyncio.to_thread(self._ready, check.run_id, pull, target.checks)
+        await asyncio.to_thread(self._ready, target, pull)
         try:
             merged = await actions.merge(*local, number, head, target.base, landing=gate)
         except MergeNotSubmitted as refused:
@@ -1033,18 +1062,20 @@ class CardLanding:
             return "merging"  # the next pass asks GitHub whether it is queued
         return await self._after_merge(target, pull.number)
 
-    def _settled(self, run_id: str, pull: Pull, expected: bool) -> bool:
+    def _settled(self, target: Target, pull: Pull) -> bool:
         """Whether every check of the pull request passed. Where the project has workflows, none
         at all counts only once GitHub has shown the pull request clean without any for
         `NO_CHECKS_S`. The time of the first such answer is stored, and a check that appears or
-        a pull request that is not clean ends it."""
+        a pull request that is not clean ends it. Then no workflow may be able to start here, or
+        the owner released this commit, else `no_checks`."""
+        run_id = target.check.run_id
         if pull.checks:
             passed = all(
                 c.conclusion in {"SUCCESS", "SKIPPED", "NEUTRAL"}
                 and c.status in (None, "COMPLETED")
                 for c in pull.checks
             )
-        elif not expected:
+        elif not target.checks:
             return True
         else:
             passed = False
@@ -1072,9 +1103,25 @@ class CardLanding:
         if passed or not clean or since is None:
             return passed
         waited = parse_stamp(now) - parse_stamp(since.removeprefix(_CLEAN_SINCE))
-        return waited.total_seconds() >= NO_CHECKS_S
+        if waited.total_seconds() < NO_CHECKS_S:
+            return False
+        if "no_checks" not in words and not self._none_can_start(target):
+            raise CodeError("no_checks")
+        return True
 
-    def _ready(self, run_id: str, pull: Pull, expected: bool) -> None:
+    def _none_can_start(self, target: Target) -> bool:
+        """Whether every workflow of the base and of the proven commit provably starts neither on
+        this pull request nor on a push to its branch."""
+        try:
+            with self._git.scope():
+                return all(
+                    self._publish._workflows_safe(target.folder, oid, target.branch)
+                    for oid in (target.base_oid, target.check.head)
+                )
+        except CodeError:
+            return False
+
+    def _ready(self, target: Target, pull: Pull) -> None:
         # A failed required check commonly makes GitHub report BLOCKED as well.
         for check in pull.checks:
             if check.conclusion in FAILED_CONCLUSIONS:
@@ -1084,7 +1131,7 @@ class CardLanding:
         if pull.review_decision in {"REVIEW_REQUIRED", "CHANGES_REQUESTED"}:
             raise CodeError("forge")
         # GitHub also reports BLOCKED while a required check has yet to end.
-        pending = not self._settled(run_id, pull, expected)
+        pending = not self._settled(target, pull)
         if not pending and pull.merge_state in {"BLOCKED", "HAS_HOOKS"}:
             raise CodeError("forge")
         if pending or pull.is_draft or pull.mergeable != "MERGEABLE" or pull.merge_state != "CLEAN":
@@ -1259,7 +1306,7 @@ class CardLanding:
         from viki_agent.messaging.card_proof import send_back
 
         with self._store._connection(write=True) as db:
-            reason = "base_changed" if standing == REPLACED else "trunk_red"
+            reason = "trunk_red" if standing == "restored" else "base_changed"
             # The server saw this itself, so it counts without the Verifier, removed or not.
             db.execute(
                 "UPDATE card_runs SET verdict='PROVEN' "
@@ -1275,7 +1322,7 @@ class CardLanding:
             db.execute(
                 "UPDATE card_runs SET landing='reverted',landing_at=?,restored_oid=?,"
                 "landing_detail=? WHERE run_id=?",
-                (self._now(), restored, REPLACED if standing == REPLACED else None, run_id),
+                (self._now(), restored, None if standing == "restored" else standing, run_id),
             )
             if sent_back:
                 self._store.retire_reverted_copy(db, run_id, live=self._publish._live)

@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from viki_agent.code.workflow_triggers import MAX_BYTES, safe_triggers
+from viki_agent.code.workflow_triggers import MAX_BYTES, safe_triggers, starts_elsewhere
 
 REPO = Path(__file__).resolve().parents[2]
 
@@ -221,3 +221,81 @@ def test_a_long_run_of_spaces_in_a_tag_value_is_read_fast() -> None:
 )
 def test_a_trailing_comment_is_cut_at_the_first_space_hash(value: str, safe: bool) -> None:
     assert safe_triggers(f"on:\n  push:\n    tags: {value}\n") is safe
+
+
+BOT = "viki/bot-20261205-a1b2c3"
+
+
+@pytest.mark.parametrize(
+    ("text", "proven"), [(t, s) for _, t, s in CASES], ids=[n for n, _, _ in CASES]
+)
+def test_starts_elsewhere_takes_what_safe_triggers_takes(text: str, proven: bool) -> None:
+    if proven:
+        assert starts_elsewhere(text, BOT)
+
+
+@pytest.mark.parametrize(
+    ("on", "proven"),
+    [
+        ("  push:\n    branches: [main]\n", True),
+        ("  push:\n    branches: [main, 'release/1.0', \"v2\"]  # ships\n", True),
+        ("  push:\n    branches:\n      - main  # ships\n      - 'next'\n", True),
+        ("  push:\n    branches:\n    - main\n  workflow_dispatch:\n", True),
+        ("  push:\n    branches: [main]\n    tags: ['v*']\n", True),
+        ("  push:\n    paths:\n      - 'src/**'\n    branches: [main]\n", True),
+        # Patterns, exclusions and anything that is not one literal name.
+        *(
+            (f"  push:\n    branches: ['{name}']\n", False)
+            for name in ("*", "**", "viki/**", "!main", "mai?", "main+", "[m]ain", "", "a b", "~")
+        ),
+        ("  push:\n    branches: [main, 'viki/*']\n", False),
+        ("  push:\n    branches:\n      - main\n      - viki/**\n", False),
+        ("  push:\n    branches:\n      - main\n      - '!main'\n", False),
+        ("  push:\n    branches: []\n", False),
+        ("  push:\n    branches: [main, ]\n", False),
+        ("  push:\n    branches: main\n", False),
+        ("  push:\n    branches: ~\n", False),
+        ("  push:\n    branches: [null]\n", False),
+        ("  push:\n    branches:\n", False),
+        ("  push:\n    branches:\n      - main\n        more\n", False),
+        ("  push:\n    branches:\n      - - main\n", False),
+        ("  push:\n    branches: &b [main]\n", False),
+        ('  push:\n    branches: ["m\\x61in"]\n', False),
+        # The Bot's own branch, in any letter case.
+        (f"  push:\n    branches: [main, {BOT}]\n", False),
+        (f"  push:\n    branches:\n      - '{BOT.upper()}'\n", False),
+        # Other filters alone say nothing about the branch.
+        ("  push:\n    branches-ignore: [main]\n", False),
+        ("  push:\n    branches: [main]\n    branches-ignore: [x]\n", False),
+        ("  push:\n    paths: ['src/**']\n", False),
+        ("  push:\n    paths-ignore:\n      - docs\n", False),
+        ("  push:\n", False),
+        # Another event beside it.
+        *(
+            (f"  push:\n    branches: [main]\n  {event}:\n", False)
+            for event in (
+                "pull_request",
+                "pull_request_target",
+                "merge_group",
+                "workflow_run",
+                "create",
+                "check_run",
+                "tomorrows_event",
+            )
+        ),
+        ("  pull_request:\n    branches: [main]\n", False),
+    ],
+)
+def test_starts_elsewhere(on: str, proven: bool) -> None:
+    for text in ("on:\n" + on, "name: x\non:\n" + on + JOBS):
+        assert starts_elsewhere(text, BOT) is proven
+        if "branches" in on:
+            assert not safe_triggers(text)  # still needs the owner's switch before a push
+
+
+def test_a_branches_list_at_the_cap_is_read_fast() -> None:
+    head = "on:\n  push:\n    branches: ["
+    text = head + "a," * ((MAX_BYTES - len(head) - 4) // 2) + "a]\n"
+    started = time.perf_counter()
+    assert starts_elsewhere(text, BOT)
+    assert time.perf_counter() - started < 0.5

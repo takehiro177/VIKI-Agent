@@ -54,6 +54,7 @@ export const LANDING_LINES: Readonly<Record<string, Line>> = {
     "kanban.landing.next.nothing_to_publish",
   ),
   merge_refused: owner("kanban.landing.merge_refused", "kanban.landing.next.merge_refused"),
+  no_checks: owner("kanban.landing.no_checks", "kanban.landing.next.no_checks"),
   github: owner("kanban.landing.github", "kanban.landing.next.release"),
   dependency: owner("kanban.landing.dependency", "kanban.landing.next.release"),
   private_text: owner("kanban.landing.private_text", "kanban.landing.next.release"),
@@ -118,6 +119,8 @@ export function landingLine(run: BotCardRun, holder?: string): LandingLine | nul
     return words(owner("kanban.landing.merged", "kanban.landing.next.approve"));
   if (landing === "reverted" && reason === "replaced")
     return words(app("kanban.landing.replaced", "kanban.landing.next.bot"));
+  if (landing === "reverted" && reason === "branch_merged")
+    return words(app("kanban.landing.branch_merged", "kanban.landing.next.bot"));
   if (landing === "project_held" && holder !== undefined)
     return {
       ...words(lineOf(landing)),

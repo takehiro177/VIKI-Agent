@@ -2761,6 +2761,19 @@ describe("KanbanView card line: Start, Publish and release (C3)", () => {
       },
     );
 
+    it("lets the shown commit land when GitHub ran no checks, and says that none ran", async () => {
+      const { api, botsApi } = await provenCard({ landing: "no_checks", landing_pr: 7 });
+      const onLetItLand = vi.fn(async () => {});
+      const cardCopy = () => ({ openPr: true, merged: false, lands: true });
+      setup(api, { botsApi, ...handlers().props, cardCopy, onLetItLand });
+      const release = { name: t("kanban.landing.release") };
+      fireEvent.click(await waitFor(() => tileOf().getByRole("button", release)));
+      expect(onLetItLand).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ head_oid: HEAD_OID, reason: "no_checks" }),
+      );
+      expect(tileOf().getByText("Proven · GitHub ran no checks on this pull request")).toBeTruthy();
+    });
+
     it("offers Approve at once and never says Proven for a merge of unchecked changes", async () => {
       const { api, botsApi } = await provenCard({
         landing: "merged_other",
