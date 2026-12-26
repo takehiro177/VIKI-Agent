@@ -315,8 +315,10 @@ def terminal_signal(monkeypatch: pytest.MonkeyPatch, command_id: str) -> Iterato
     done = threading.Event()
     original = CommandService.finish
 
-    def patched(self: CommandService, cid: str, state: TerminalState, reason: str) -> Any:
-        result = original(self, cid, state, reason)
+    def patched(
+        self: CommandService, cid: str, state: TerminalState, reason: str, *change: Any
+    ) -> Any:
+        result = original(self, cid, state, reason, *change)
         if cid == command_id:
             done.set()
         return result

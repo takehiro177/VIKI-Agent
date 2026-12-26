@@ -107,7 +107,8 @@ def made(monkeypatch: pytest.MonkeyPatch) -> list[Handovers]:
 def stage(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, made: list[Handovers]) -> Stage:
     monkeypatch.setattr("tests.test_handovers_server.CHILD_TURN", CHECKS)
     monkeypatch.setattr("tests.test_handovers_server.HANG_GUARD_S", HANG_GUARD_S)
-    stage = Stage(tmp_path, monkeypatch, "manual")
+    # Short: the path of a check's transcript holds the path of its copy twice.
+    stage = Stage(tmp_path.parent / "s", monkeypatch, "manual")
     stage.git = True
     return stage
 
