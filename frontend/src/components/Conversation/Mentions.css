@@ -1,0 +1,11 @@
+.mention {
+  white-space: nowrap;
+}
+
+/* The logo sits on the text's own line, without making it taller. */
+.mention > .agent-icon,
+.mention > .agent-icon-pair {
+  display: inline-block;
+  vertical-align: -2px;
+  margin-right: 3px;
+}

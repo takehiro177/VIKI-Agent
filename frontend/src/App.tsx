@@ -160,6 +160,12 @@ import { commandState, DraftRecovery, excerptRefusal } from "./components/Compos
 import { withExcerpt } from "./components/Composer/ExcerptChips";
 import { McpServersButton } from "./components/Composer/McpServers";
 import { MediaComposer, type MediaComposerProps } from "./components/Composer/MediaComposer";
+import {
+  claudeBlockedReason,
+  codexBlockedReason,
+  handOverAgents,
+  offersHandOver,
+} from "./components/Composer/mention";
 import { useModelChoice } from "./components/Composer/modelChoice";
 import { NewChatAccount } from "./components/Composer/NewChatAccount";
 import { type Held, type PrestartChip, usePrestartChip } from "./components/Composer/prestartChip";
@@ -1869,6 +1875,10 @@ function SessionMediaComposer({
           }
         : {})}
       destinationLabel={destinationLabel(connections.labels)}
+      // A chat on a saved model connection sends its work nowhere else.
+      {...(isConnectionModel(info?.model ?? prestart.chip?.model ?? "")
+        ? { handOver: undefined }
+        : {})}
       {...(codex && profile
         ? {}
         : codex
@@ -3400,6 +3410,8 @@ export function App({
             block.kind === "notice" && block.tone === "error" && block.subject === "not_logged_in",
         ) ?? (selectedView?.error?.code === "not_logged_in" ? selectedView.error : undefined))
     : undefined;
+  // The `@` menu says whether Codex is signed in, so the account is read while it is up.
+  const [mentioning, setMentioning] = useState(false);
   const codexAccount = useCodexProvider(
     codexEnabled ? codexProviderApi : undefined,
     (nav.view === "settings" && (nav.page === "providers" || nav.page === "chat")) ||
@@ -3407,6 +3419,7 @@ export function App({
         (nav.view === "bots" && botsSection === "profiles")) &&
         shellSnapshot.settings?.effective["bots.codex"] !== "[]" &&
         !!shellSnapshot.settings?.keys["bots.codex"]) ||
+      (nav.view === "chat" && mentioning) ||
       (nav.view === "chat" &&
         (selectedCodex ||
           (selectedId !== null && nextAgents.get(selectedId)?.agent === "codex") ||
@@ -14522,6 +14535,29 @@ export function App({
       (binding === "unbound" || (id !== null && chatUsesCodex(id))) &&
       !forkArmed &&
       (draftAgentChoice || (id !== null && selectedView?.synced && !selectedView.closed));
+    const handOver = offersHandOver({
+      settings: shellSnapshot.settings,
+      fork: forkArmed,
+      switching: Boolean(switchingTo),
+      ordinary: codex ? !codexBot : binding === "unbound",
+      taken: Boolean(
+        id &&
+          (botChatIds.has(id) ||
+            routineOfSession.has(id) ||
+            handovers?.askedBy(id) ||
+            selectedView?.codexWorker ||
+            selectedView?.turns.some((turn) => turn.user?.fromAgent)),
+      ),
+    })
+      ? {
+          own: agent,
+          agents: handOverAgents(agent, {
+            claude: claudeBlockedReason(shellSnapshot.capabilities?.provider.claude),
+            ...(codexEnabled ? { codex: codexBlockedReason(codexAccount.status?.state) } : {}),
+          }),
+          onMenu: setMentioning,
+        }
+      : undefined;
     const paneRefusal = sendRefusals[key] ?? null;
     const owner = `${region}:${key}`;
     // Shell can mount its new slot before its measured-mode report reaches App.
@@ -14851,6 +14887,7 @@ export function App({
           lastPrompt={lastPrompt}
           commands={commands}
           skillSource={skillSource}
+          handOver={handOver}
           {...(excerpts && activeWorkspaceId
             ? {
                 excerpts: excerptParts,

@@ -26,7 +26,7 @@ Hand a part of this work to another coding agent and get its result back in this
 sees it here as a card.
 
 Use it when:
-- the user asks for an agent or its model by name, for example "have Codex write the tests";
+- the user names an agent or its model, as in "have Codex write the tests" or "@Codex write them";
 - a longer part has its own files, and you have other work to do meanwhile;
 - the user wants a change checked by an agent that did not write it.
 Do small changes and answer questions yourself. For help from the models you run on, use your own \

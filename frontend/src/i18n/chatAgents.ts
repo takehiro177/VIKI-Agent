@@ -32,5 +32,11 @@ export const catalog = defineCatalog({
     "chat.agent.next": "Your next message and recent conversation text will go to {agent}.",
     "chat.agent.full_history": "Open the full earlier chat",
     "chat.agent.earlier": "Earlier messages from {agent}",
+    "chat.agent.mention.label": "Agents to hand work to",
+    "chat.agent.mention.hand": "Hand a part to {agent}",
+    "chat.agent.mention.hand_same": "Hand a part to another {agent}",
+    "chat.agent.mention.missing": "Not installed",
+    "chat.agent.mention.signed_out": "Not signed in",
+    "chat.agent.mention.not_ready": "Not ready. Check Providers in Settings.",
   },
 });
