@@ -924,20 +924,16 @@ def test_a_store_check_reads_its_shape_in_one_statement(tmp_path: Path) -> None:
     fetched a row per schema object took a second whenever another thread was busy."""
     path = tmp_path / "app.sqlite3"
     store = SessionStore(path, dict)
+    connection = sqlite3.connect(path, isolation_level=None)
     ran: list[str] = []
-
-    class Counting(sqlite3.Connection):
-        def execute(self, sql: str, *args: Any) -> sqlite3.Cursor:
-            ran.append(sql)
-            return super().execute(sql, *args)
-
-    connection = sqlite3.connect(path, isolation_level=None, factory=Counting)
+    connection.set_trace_callback(ran.append)
     try:
         store._validate(connection)  # noqa: SLF001 - own module, own test
     finally:
         connection.close()
 
-    assert ran == [storage._STORE_SHAPE]  # noqa: SLF001
+    # SQLite reports a statement's own inner steps, its pragma functions, as `--` comments.
+    assert [sql for sql in ran if not sql.startswith("--")] == [storage._STORE_SHAPE]  # noqa: SLF001
 
 
 @pytest.mark.parametrize("origin", ["fresh", 1, 2, 3, 4])
