@@ -27,6 +27,21 @@ test("a chat that was closed when Send was pressed keeps the row while it reopen
 
 test.each([
   ["an old error clears", { error: { code: "x" } }, { error: null }],
+  [
+    "a reconnect sends the same error again",
+    { error: { code: "x", message: "m" } },
+    { error: { code: "x", message: "m" } },
+  ],
+  [
+    "one of two waiting steers is dropped",
+    {
+      steers: [
+        { steer_id: "s", text: "first" },
+        { steer_id: "r", text: "second" },
+      ],
+    },
+    { steers: [{ steer_id: "s", text: "first" }] },
+  ],
   ["saved history loads", {}, { turns: [{ ...turn("a", "old"), history: true }] }],
   [
     "an earlier steer becomes a message",
@@ -38,6 +53,12 @@ test.each([
   const now = after as unknown as Partial<Seen>;
   expect(stillOutgoing(item, seen(now))).toBe(true);
   expect(stillOutgoing(item, seen({ ...now, turns: [turn("z", "hi")] }))).toBe(false);
+});
+
+test.each(["", "h"])("a waiting steer %j never hides the message's own turn", (waiting) => {
+  const steers = [{ steer_id: "s", text: waiting }];
+  const item = outgoingOf("hi", 0, seen({ steers } as unknown as Partial<Seen>));
+  expect(stillOutgoing(item, seen({ turns: [turn("b", "hi")] }))).toBe(false);
 });
 
 test("the row waits while the chat shows nothing new", () => {

@@ -26,8 +26,8 @@ export interface Outgoing {
 
 interface Shown {
   user: string | null;
-  steer: string | null;
-  error: Seen["error"];
+  steers: readonly string[];
+  error: string | null;
 }
 
 function lastLiveUser(view: Seen | undefined) {
@@ -35,12 +35,12 @@ function lastLiveUser(view: Seen | undefined) {
 }
 
 function shownBy(view: Seen | undefined): Shown {
-  // By value: reopening or reconnecting rebuilds the same message as a new object.
+  // By value: reopening or reconnecting rebuilds the same message or error as a new object.
   const user = lastLiveUser(view);
   return {
     user: user ? `${user.at}\n${user.command ?? ""}\n${user.text}` : null,
-    steer: view?.steers?.at(-1)?.steer_id ?? null,
-    error: view?.error ?? null,
+    steers: (view?.steers ?? []).map((steer) => steer.steer_id),
+    error: view?.error ? `${view.error.code}\n${view.error.message}` : null,
   };
 }
 
@@ -60,11 +60,12 @@ export function outgoingOf(text: string, images: number, view: Seen | undefined)
 export function stillOutgoing(item: Outgoing, view: Seen | undefined): boolean {
   if (view?.closed && !item.wasClosed) return false;
   const now = shownBy(view);
-  if (now.steer !== null && now.steer !== item.seen.steer) return false;
+  if (now.steers.some((id) => !item.seen.steers.includes(id))) return false;
   if (now.error !== null && now.error !== item.seen.error) return false;
   if (now.user === null || now.user === item.seen.user) return true;
   const text = lastLiveUser(view)?.text ?? "";
-  return item.waiting.some((steer) => text.startsWith(steer));
+  // A steer's text is cut at a limit, so the message it becomes only starts with it.
+  return text !== item.text && item.waiting.some((steer) => text.startsWith(steer));
 }
 
 export interface OutgoingMessages {
