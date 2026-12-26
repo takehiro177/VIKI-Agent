@@ -97,7 +97,7 @@ export function chatHandoff(source: SessionView, provider: ChatAgent): ChatConti
       const assistant = note
         ? [excerpt(reply, MAX_MESSAGE - note.length - 1), note].filter(Boolean).join("\n")
         : excerpt(reply);
-      if (user || (!note && assistant)) messages.unshift({ user, assistant });
+      if (user || ((!note || turn.returned) && reply.trim())) messages.unshift({ user, assistant });
     }
     if (turn.earlier && messages.length < MAX_TURNS) {
       const earlier = turn.earlier.messages.slice(messages.length - MAX_TURNS);

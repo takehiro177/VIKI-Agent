@@ -1,4 +1,5 @@
 import { type ChangeEvent, useContext, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { type AssetsApi, AssetsApiError } from "../../clients/media/assetsApi";
 import { MediaContext } from "../../context/mediaContext";
 import { ACCEPTED_MEDIA_TYPES, type Attachment, type UnavailableAttachment } from "../../turnInput";
@@ -106,26 +107,32 @@ function Preview({
           Retry preview
         </button>
       ) : null}
-      {open && url ? (
-        <div className="message-image-overlay">
-          <div
-            ref={dialogRef}
-            className="message-image-dialog"
-            role="dialog"
-            aria-modal="true"
-            aria-label={asset.name}
-            tabIndex={-1}
-          >
-            <button ref={closeRef} type="button" onClick={close}>
-              Close preview
-            </button>
-            <img src={url} alt={asset.name} />
-            <p>
-              {asset.name} · {asset.width} × {asset.height} · {asset.byte_size.toLocaleString()} B
-            </p>
-          </div>
-        </div>
-      ) : null}
+      {/* Out of the turn: `.turn` contains its own layout and paint (Conversation.css), which would
+          hold this window-wide layer inside the message's box. */}
+      {open && url
+        ? createPortal(
+            <div className="message-image-overlay">
+              <div
+                ref={dialogRef}
+                className="message-image-dialog"
+                role="dialog"
+                aria-modal="true"
+                aria-label={asset.name}
+                tabIndex={-1}
+              >
+                <button ref={closeRef} type="button" onClick={close}>
+                  Close preview
+                </button>
+                <img src={url} alt={asset.name} />
+                <p>
+                  {asset.name} · {asset.width} × {asset.height} · {asset.byte_size.toLocaleString()}{" "}
+                  B
+                </p>
+              </div>
+            </div>,
+            document.body,
+          )
+        : null}
     </>
   );
 }

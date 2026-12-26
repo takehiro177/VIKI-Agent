@@ -6,8 +6,9 @@ app waits `JOIN_S`, so that several ends share a message, then asks its gate and
 message that names them: a turn the user did not type. Every line of the gate that needs no wait is
 asked again inside `SessionActor.send`, right before the write.
 
-An ask starts at most one such turn by itself, and one that an earlier launch made starts none: the
-store does not say whether a message already named it. What stays unread waits for the user's
+An ask starts at most one such turn by itself. One made before a Stop or before the chat was closed
+starts none, nor does one that an earlier launch made: the store does not say whether a message
+already named it. What stays unread waits for the user's
 **Give to this chat** (`give`), which asks only whether the chat is open and idle. Stop all ends a
 turn this service started by itself (`stop_all`), as it ends every start of the app's own.
 
@@ -58,7 +59,7 @@ class AskingChat:
 
 class Ask(Protocol):
     given_at: str | None
-    stops: int | None  # the count of Stop alls when it was made; None from an earlier launch
+    stops: tuple[int, int] | None  # `count` when it was made; None: only the button brings it
     named: bool  # a return message named it
 
 
@@ -70,7 +71,6 @@ class Due(NamedTuple):
 @dataclass(eq=False)
 class _Chat:
     succeeded: bool = False  # its last turn
-    interrupts: int | None = None  # when its last turn began
     returns: int = 0
     by_itself: bool = False  # its turn, or the one being sent, is this service's own start
     sending: bool = False
@@ -108,15 +108,10 @@ class HandoverReturns:
         self._due = due
         self._reading = reading
 
-    def asked(self, session_id: str) -> int:
-        """A chat makes an ask, in a turn that may have begun before this service knew the chat;
-        the ask's `stops`."""
+    def count(self, session_id: str) -> tuple[int, int]:
+        """The Stop alls of this launch and the Stops in this chat, for a new ask's `stops`."""
         asking = self._chat(session_id)
-        if asking is not None:
-            chat = self._chats.setdefault(session_id, _Chat())
-            if chat.interrupts is None:
-                chat.interrupts = asking.interrupts
-        return self._stops()
+        return self._stops(), 0 if asking is None else asking.interrupts
 
     def ended(self, session_id: str) -> None:
         """An ask of this chat ended, or its turn did."""
@@ -136,7 +131,7 @@ class HandoverReturns:
             if chat is not None and chat.task is not None and not chat.sending:
                 chat.task.cancel()
             return
-        if kind not in ("turn.started", "turn.done", "user.message"):
+        if kind not in ("turn.done", "user.message"):
             return
         asking = self._chat(session_id)
         if asking is None:
@@ -144,8 +139,6 @@ class HandoverReturns:
         chat = self._chats.setdefault(session_id, _Chat())
         if kind == "user.message":
             chat.returns = 0
-        elif kind == "turn.started":
-            chat.interrupts = asking.interrupts
         else:
             chat.by_itself = False
             chat.succeeded = data.get("status") == "success"
@@ -161,8 +154,8 @@ class HandoverReturns:
         chat = self._chats.get(session_id)
         if chat is None:
             return False
-        on_its_way = chat.task is not None and self._by_itself(ask) and self._open(session_id, chat)
-        return chat.sending or on_its_way
+        by_itself = chat.task is not None and self._by_itself(session_id, ask)
+        return chat.sending or (by_itself and self._open(session_id, chat))
 
     async def give(self, session_id: str) -> Refusal | None:
         """The user's own act: send the chat its due asks now. None once they are sent."""
@@ -242,8 +235,9 @@ class HandoverReturns:
             # before `send` began is not started again.
             nonlocal entered
             first, entered = not entered, True
+            count = self.count(session_id)
             return self._open(session_id, chat, live=first) and all(
-                ask.given_at is None and ask.stops == self._stops() for ask, _ended in due
+                ask.given_at is None and ask.stops == count for ask, _ended in due
             )
 
         chat.by_itself = True  # until `turn.done`, which may come before `send` returns
@@ -294,7 +288,6 @@ class HandoverReturns:
             and self._idle(session_id)
             and self._attended()
             and chat.succeeded
-            and chat.interrupts == now.interrupts
             and chat.returns < MAX_RETURNS
             and provider(now.agent).modes.get(now.mode, "full") != "full"
         )
@@ -309,10 +302,10 @@ class HandoverReturns:
         )
 
     def _own(self, session_id: str) -> list[Due]:
-        return [due for due in self._due(session_id) if self._by_itself(due.ask)]
+        return [due for due in self._due(session_id) if self._by_itself(session_id, due.ask)]
 
-    def _by_itself(self, ask: Ask) -> bool:
-        return not ask.named and ask.stops is not None and ask.stops == self._stops()
+    def _by_itself(self, session_id: str, ask: Ask) -> bool:
+        return not ask.named and ask.stops == self.count(session_id)
 
     @staticmethod
     def _unread(due: Sequence[Due]) -> bool:

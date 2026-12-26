@@ -56,6 +56,11 @@ test("a reply to handed-over work that came back goes along, without a message o
   ]);
   const body = { provider: "claude", messages };
   expect(splitContinuation(`Next${marker}${JSON.stringify(body)}`).earlier).toEqual(body);
+  const stopped = chatHandoff(chat(turn("Ready?"), { ...back, status: "cancelled" }), "codex");
+  expect(stopped?.messages.at(-1)).toEqual({
+    user: "",
+    assistant: "Final answer\n[This reply was stopped.]",
+  });
 });
 
 test("the context is bounded, Unicode-safe and never sent while a turn is active", () => {

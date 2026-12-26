@@ -120,7 +120,7 @@ export function contextApi(percent: number): ContextApi {
   };
 }
 
-/** A limits client with a five-hour reading at 37 % that resets in an hour. */
+/** A limits client with a weekly reading at 37 % that resets in an hour. */
 export function limitsApi(): LimitsApi {
   return {
     get: async () => {
@@ -128,10 +128,10 @@ export function limitsApi(): LimitsApi {
       return {
         observed_at: new Date().toISOString(),
         status: "allowed",
-        limiting: "five_hour",
+        limiting: "seven_day",
         utilization: 0.37,
         resets_at,
-        windows: { five_hour: { utilization: 0.37, resets_at }, seven_day: null },
+        windows: { five_hour: null, seven_day: { utilization: 0.37, resets_at } },
       };
     },
   };

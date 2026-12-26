@@ -661,6 +661,89 @@ async def test_only_mcp_calls_the_gate_passes_mark_the_session(
     assert episode.tools == 1 and episode.tainted is not off
 
 
+def _bound_learning(service: BotService, tasks: set[asyncio.Task[Any]]) -> BotLearning:
+    return BotLearning(
+        service.store,
+        service.workspaces,
+        service,
+        cast(Any, None),  # Resolving the fence needs no memory records.
+        vault_module.VaultService(service.workspaces),
+        service.store.path.parent,
+        tasks=tasks,
+        now=lambda: NOW,
+    )
+
+
+@pytest.mark.parametrize("runtime", ["claude", "codex"])
+async def test_a_bot_fence_observes_codex_marks_without_recording_turns(
+    service: BotService, runtime: str
+) -> None:
+    bot = _bot(service)
+    sid = _owned_chat(service, bot)
+    with service.store._connection(write=True) as db:
+        db.execute(
+            "UPDATE session_profile_bindings SET runtime=? WHERE session_id=?", (runtime, sid)
+        )
+    tasks: set[asyncio.Task[Any]] = set()
+    learning = _bound_learning(service, tasks)
+    own_calls: list[str] = []
+
+    def names(session_id: str) -> frozenset[str]:
+        own_calls.append(session_id)
+        return frozenset({"viki_a"})
+
+    fence = learning.fence(sid, mcp_off=lambda _: McpOff(all=False, names=frozenset()), own=names)
+    assert fence is not None
+    root = Path(service.workspaces.get(bot["workspace_id"]).root.display)
+    assert fence.roots.vault == fence.roots.cwd == root
+    assert own_calls == ([sid] if runtime == "claude" else [])
+    assert (learning.recorder.watching(sid) is None) == (runtime == "codex")
+    target = str(root / "CLAUDE.md")
+    assert await fence.check_write([target], sid) is None
+    learning.observe(sid, _envelope("turn.started"))
+    learning.observe(sid, _envelope("tool.started", tool="WebSearch"))
+    learning.observe(sid, _envelope("turn.done", status="success"))
+    learning.observe(sid, _envelope("session.closed", reason="requested"))
+    await asyncio.gather(*tasks)
+    assert learning.episodes.tainted(sid)
+    assert await fence.check_write([target], sid) == MSG_TAINTED
+    episodes = learning.episodes.episodes(bot["bot_id"], limit=10, include_tainted=True)
+    assert len(episodes) == (1 if runtime == "claude" else 0)
+
+
+def test_a_bot_fence_refuses_an_unrecognized_binding(service: BotService) -> None:
+    bot = _bot(service)
+    sid = _owned_chat(service, bot)
+    with service.store._connection(write=True) as db:
+        db.execute(
+            "UPDATE session_profile_bindings SET runtime='unreadable' WHERE session_id=?", (sid,)
+        )
+    learning = _bound_learning(service, set())
+    with pytest.raises(LearningError, match="binding_unavailable"):
+        learning.fence(
+            sid, mcp_off=lambda _: McpOff(all=False, names=frozenset()), own=lambda _: frozenset()
+        )
+    assert learning.recorder.watching(sid) is None
+
+
+def test_a_bot_fence_refuses_a_failed_binding_read(
+    service: BotService, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    learning = _bound_learning(service, set())
+
+    def unavailable(_: str) -> None:
+        raise OSError("unavailable")
+
+    monkeypatch.setattr(learning.episodes, "session", unavailable)
+    with pytest.raises(LearningError, match="binding_unavailable"):
+        learning.fence(
+            SESSION,
+            mcp_off=lambda _: McpOff(all=False, names=frozenset()),
+            own=lambda _: frozenset(),
+        )
+    assert learning.recorder.watching(SESSION) is None
+
+
 async def test_a_new_fence_reads_a_mark_from_an_earlier_process(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

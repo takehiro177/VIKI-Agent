@@ -18,4 +18,5 @@ CLAUDE = Provider(
     },
     app_tools=True,
     plan_pause=True,
+    watches_bot_chats=True,
 )

@@ -103,7 +103,7 @@ class _Ask:
     outcome: Outcome | None = None
     resets_at: int | None = None
     given_at: str | None = None
-    stops: int | None = None  # with `named`, what `handover_returns.Ask` says
+    stops: tuple[int, int] | None = None  # with `named`, what `handover_returns.Ask` says
     named: bool = False
     # What this process saw of it; an ask read from the store was not `seen`.
     seen: bool = False
@@ -205,7 +205,7 @@ class Handovers:
         return self._view(child)
 
     def _new_ask(self, caller: str, call_id: str) -> _Ask:
-        stops = self._returns.asked(caller)
+        stops = self._returns.count(caller)
         return _Ask(call_id=call_id, asked_at=self._now(), seen=True, stops=stops)
 
     async def _start(
@@ -247,6 +247,8 @@ class Handovers:
             await self._insert(child)
             await self._workers.send(child.parent, child.session_id, task)
         except Exception as exc:
+            if child.ask.stops is None:  # the asking chat was closed meanwhile
+                before.stops = None
             child.ask = before
             self._wake(self._chats[child.parent])
             await self._write(self._delete, child.parent, call_id)
@@ -338,6 +340,9 @@ class Handovers:
                 self._wake(chat)
             elif kind == "session.closed":
                 chat.steers.clear()
+                for own in self._children.values():
+                    if own.parent == session_id:
+                        own.ask.stops = None  # opened again, the chat counts its Stops from 0
             elif kind == "turn.done" and data.get("status") == "cancelled" and not closing:
                 self._stop_all(session_id)
             self._returns.observe(session_id, kind, data)

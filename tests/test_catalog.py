@@ -405,12 +405,24 @@ def _append(folder: Path, session_id: str, lines: list[dict[str, Any]]) -> None:
             fh.write(json.dumps(line, ensure_ascii=False).encode("utf-8") + b"\n")
 
 
-def test_an_appended_turn_rebuilds_the_cached_row_with_one_bounded_scan(
+def _count_parsed_lines(monkeypatch: pytest.MonkeyPatch) -> list[bytes]:
+    parsed: list[bytes] = []
+    original = catalog_module._fold_row_lines  # noqa: SLF001 - own module, own test
+
+    def counting(state: Any, lines: Any, vault: Path) -> Any:
+        kept = list(lines)
+        parsed.extend(kept)
+        return original(state, iter(kept), vault)
+
+    monkeypatch.setattr(catalog_module, "_fold_row_lines", counting)
+    return parsed
+
+
+def test_an_appended_turn_parses_only_the_new_lines(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The session the user is working in grows every turn, so its row cache key never matches
-    and a newline at the old boundary cannot prove that its prefix is unchanged. One bounded
-    scan rebuilds its row, which is the one a reader with no cache computes."""
+    """The session the user is working in grows every turn, so its row cache key never matches.
+    Parsing tens of MB again for each refresh held the interpreter lock and stalled sends."""
     home = tmp_path / "home"
     folder = project_dir(home, VAULT)
     u1, a1 = _user("u1", None, "one", 1), _assistant("a1", "u1", "ans1", 2, version="2.1.1")
@@ -418,28 +430,60 @@ def test_an_appended_turn_rebuilds_the_cached_row_with_one_bounded_scan(
     catalog = Catalog(home, VAULT)
     [before] = catalog.sessions()
 
-    scans: list[Path] = []
-    original = catalog_module._row_lines  # noqa: SLF001 - own module, own test
+    parsed = _count_parsed_lines(monkeypatch)
+    for turn, title in enumerate(("Renamed", "Renamed again"), start=2):
+        parsed.clear()
+        added = [
+            _user(f"u{turn}", "a1", "more", 30 + turn, version=f"2.1.{turn}"),
+            {"type": "custom-title", "customTitle": title, "sessionId": SID},
+        ]
+        _append(folder, SID, added)
+        [after] = catalog.sessions()
 
-    def counting(path: Path, size: int) -> Any:
-        scans.append(path)
-        return original(path, size)
+        assert [json.loads(line) for line in parsed] == added
+        assert (before.title, after.title) == ("one", title)
+        assert after.first_prompt == "one"  # fixed by the first entry, not by the newest one
+        assert after == Catalog(home, VAULT).sessions()[0]  # identical to a full rescan
 
-    monkeypatch.setattr(catalog_module, "_row_lines", counting)
-    _append(
-        folder,
-        SID,
-        [
-            _user("u2", "a1", "two", 30, version="2.1.2"),
-            {"type": "custom-title", "customTitle": "Renamed", "sessionId": SID},
-        ],
-    )
+
+def test_a_torn_last_line_after_a_resumed_scan_is_read_once_it_is_whole(tmp_path: Path) -> None:
+    home = tmp_path / "home"
+    folder = project_dir(home, VAULT)
+    path = folder / f"{SID}.jsonl"
+    _write(folder, SID, [_user("u1", None, "one", 1)])
+    catalog = Catalog(home, VAULT)
+    catalog.sessions()
+    title = json.dumps({"type": "custom-title", "customTitle": "Renamed"}).encode("utf-8")
+
+    _append(folder, SID, [_assistant("a1", "u1", "ans1", 2)])
+    with path.open("ab") as fh:
+        fh.write(title[:20])
+    [torn] = catalog.sessions()
+    with path.open("ab") as fh:
+        fh.write(title[20:] + b"\n")
+    [whole] = catalog.sessions()
+
+    assert (torn.title, whole.title) == ("one", "Renamed")
+    assert whole == Catalog(home, VAULT).sessions()[0]
+
+
+def test_a_grown_file_whose_old_part_changed_is_parsed_whole(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Same length and the same newline at the old end prove nothing: one changed byte does."""
+    home = tmp_path / "home"
+    folder = project_dir(home, VAULT)
+    _write(folder, SID, [_user("u1", None, "one", 1), _assistant("a1", "u1", "ans1", 2)])
+    catalog = Catalog(home, VAULT)
+    catalog.sessions()
+
+    parsed = _count_parsed_lines(monkeypatch)
+    _write(folder, SID, [_user("u1", None, "two", 1), _assistant("a1", "u1", "ans1", 2)])
+    _append(folder, SID, [_user("u2", "a1", "more", 3)])
     [after] = catalog.sessions()
 
-    assert scans == [folder / f"{SID}.jsonl"]
-    assert (before.title, after.title) == ("one", "Renamed")
-    assert after.first_prompt == "one"  # fixed by the first entry, not by the newest one
-    assert after == Catalog(home, VAULT).sessions()[0]  # identical to a full rescan
+    assert len(parsed) == 3
+    assert after.first_prompt == "two"
 
 
 def test_a_rewritten_transcript_is_scanned_whole_and_never_folded(tmp_path: Path) -> None:

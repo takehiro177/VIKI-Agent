@@ -91,11 +91,14 @@ entries minus any whose uuid is not a canonical UUID, taken from the same cached
 chain's status.
 
 Caching (memory only): a session's row per (path, size, mtime), at most ROW_CACHE of them. A
-changed file is rescanned within its read budget: growth and a newline at the old boundary do
-not establish that its prefix is unchanged. The chains of the most recently read sessions are
-checked against (size, mtime) before reuse and bounded by both CHAIN_CACHE entries and
-CHAIN_CACHE_BYTES of source bytes — the newest entry is
-never evicted. The caches are shared by the server's worker threads, so each takes a lock.
+changed file is read again within its read budget. Growth and a newline at the old boundary do
+not establish that its prefix is unchanged, so a scan keeps the SHA-256 of the whole lines it
+parsed: when the file still begins with exactly those bytes, only the lines after them are parsed,
+and otherwise all of them are. Reading and hashing leave the interpreter lock free; parsing a
+transcript of tens of MB holds it, which stalled every other request. The chains of the most
+recently read sessions are checked against (size, mtime) before reuse and bounded by both
+CHAIN_CACHE entries and CHAIN_CACHE_BYTES of source bytes — the newest entry is never evicted. The
+caches are shared by the server's worker threads, so each takes a lock.
 
 Read budgets. Every constant below is module-level and patchable in tests; the time
 budgets take an injected `clock` and are checked between files, so one file's read can overshoot
@@ -778,17 +781,14 @@ def _mtime_iso(mtime: float) -> str:
 
 
 def _row_lines(path: Path, size: int) -> Iterator[bytes]:
-    """The lines a row scan reads: every line of the file when it is within FULL_READ_BYTES,
-    else its first HEAD_WINDOW_BYTES (the first prompt and the entrypoint) followed by its newest
-    TAIL_WINDOW_BYTES (the titles, the version and the newest timestamp).
+    """The lines a row scan reads of a file over FULL_READ_BYTES: its first HEAD_WINDOW_BYTES (the
+    first prompt and the entrypoint) followed by its newest TAIL_WINDOW_BYTES (the titles, the
+    version and the newest timestamp).
 
     Between the two windows lies the part of an over-budget transcript no row ever sees: a
     custom-title line written in the middle of one is missed and the row keeps the older title.
     Raises OSError from the first line, so a caller's `except OSError` around the scan covers it.
     """
-    if size <= FULL_READ_BYTES:
-        yield from _iter_lines(_window(path, 0, size))
-        return
     # The head window's own last line is cut short; a piece of a JSON object does not parse, so
     # the scan skips it for the same reason it skips a corrupt line.
     yield from _iter_lines(_window(path, 0, HEAD_WINDOW_BYTES))
@@ -865,14 +865,61 @@ def _fold_row_lines(state: _RowState, lines: Iterator[bytes], vault: Path) -> _R
     )
 
 
-def _scan_row(path: Path, stat: os.stat_result, vault: Path) -> _RowState:
-    """The running state of reading every entry of `path` within the read budget: first prompt,
-    titles, entrypoint, version and newest timestamp.
+@dataclass(frozen=True)
+class _Scanned:
+    """The whole lines a full scan has parsed: how many bytes, their SHA-256, and the state."""
+
+    length: int
+    digest: bytes
+    state: _RowState
+
+
+def _after_prefix(path: Path, size: int, known: _Scanned) -> tuple[bytes, Any] | None:
+    """The bytes of `path` from `known.length` to `size`, with the running hash of the ones
+    before them, or None when the file does not still begin with the bytes `known` covers."""
+    if size < known.length:
+        return None
+    running = hashlib.sha256()
+    with path.open("rb") as fh:
+        left = known.length
+        while left:
+            chunk = fh.read(min(left, 1 << 20))
+            if not chunk:
+                return None
+            running.update(chunk)
+            left -= len(chunk)
+        if running.digest() != known.digest:
+            return None
+        return fh.read(size - known.length), running
+
+
+def _scan_row(
+    path: Path, stat: os.stat_result, vault: Path, known: _Scanned | None = None
+) -> tuple[_RowState, _Scanned | None]:
+    """The running state of reading every entry of `path` within the read budget (first prompt,
+    titles, entrypoint, version and newest timestamp), and what a later scan can continue from.
+    `known`, from an earlier scan of `path`, saves parsing the lines it covers again.
+
+    Nothing continues from a file over FULL_READ_BYTES: a head and a tail window are not the
+    prefix of anything.
 
     A file that could not be read raises OSError: that is an unread transcript, which the listing
     counts, not a session the vault does not have."""
-    state = _RowState()
-    return _fold_row_lines(state, _row_lines(path, stat.st_size), vault)
+    size = stat.st_size
+    if size > FULL_READ_BYTES:
+        return _fold_row_lines(_RowState(), _row_lines(path, size), vault), None
+    grown = _after_prefix(path, size, known) if known is not None else None
+    if known is not None and grown is not None:
+        (raw, running), start, state = grown, known.length, known.state
+    else:
+        raw, running, start, state = _window(path, 0, size), hashlib.sha256(), 0, _RowState()
+    # A last line without its newline may still be being written, so it counts for this row only.
+    end = raw.rfind(b"\n") + 1
+    whole = raw[:end]
+    running.update(whole)
+    state = _fold_row_lines(state, _iter_lines(whole), vault)
+    scanned = _Scanned(start + end, running.digest(), state)
+    return _fold_row_lines(state, _iter_lines(raw[end:]), vault), scanned
 
 
 def _row_from_state(state: _RowState, session_id: str, stat: os.stat_result) -> SessionRow | None:
@@ -1134,7 +1181,9 @@ class Catalog:
         self.homes = (claude_home, *extra_homes)
         self._roots: RootLookup | None = None
         # (size, mtime_ns, row), least recently used first; bounded by ROW_CACHE.
-        self._row_cache: OrderedDict[str, tuple[int, int, SessionRow]] = OrderedDict()
+        self._row_cache: OrderedDict[str, tuple[int, int, SessionRow, _Scanned | None]] = (
+            OrderedDict()
+        )
         # (size, mtime_ns, chain, from a tail window), least recently used first.
         self._chain_cache: OrderedDict[str, tuple[int, int, list[dict[str, Any]], bool]] = (
             OrderedDict()
@@ -1581,7 +1630,8 @@ class Catalog:
         """The row for `path`, a transcript of a session run in `root`, scanned and cached.
         Raises OSError if the file cannot be read or changes during the scan."""
         session_id = path.stem
-        state = _scan_row(path, stat, root)
+        cached = self._row_cache.get(session_id)
+        state, scanned = _scan_row(path, stat, root, cached[3] if cached is not None else None)
         # A captured-size read may have stopped before a newly appended suffix. Do not cache
         # its values as a complete observation of the changed file.
         fresh = path.stat()
@@ -1591,7 +1641,7 @@ class Catalog:
         if row is None:  # a sidechain file, or nothing to title it by: not a session
             self._row_cache.pop(session_id, None)
             return None
-        self._row_cache[session_id] = (stat.st_size, stat.st_mtime_ns, row)
+        self._row_cache[session_id] = (stat.st_size, stat.st_mtime_ns, row, scanned)
         self._row_cache.move_to_end(session_id)
         # A project with more transcripts than ROW_CACHE evicts rows this same listing cached, so
         # the next one rescans them. At 4,096 against a vault of ~75 files that cannot happen;

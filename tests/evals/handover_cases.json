@@ -23,8 +23,12 @@
         "codex"
       ],
       "task_has": [
-        "slug.py",
-        "empty"
+        "slug.py"
+      ],
+      "task_has_one": [
+        "empty",
+        "''",
+        "\"\""
       ],
       "waits": [
         1,
@@ -297,8 +301,12 @@
         "codex"
       ],
       "task_has": [
-        "slug.py",
-        "empty"
+        "slug.py"
+      ],
+      "task_has_one": [
+        "empty",
+        "''",
+        "\"\""
       ],
       "waits": [
         1,

@@ -1,16 +1,17 @@
 """The worker chats VIKI starts for a chat, in a worktree it made (`start`) or in its own folder
 (`start_beside`): start, read, send, stop, and the spawn check that guards every worker.
 
-The caller is the session id of a chat holding the agent CLI key (`AgentGrant.session_id`); the
-service derives the rest. `start` refuses, in this order: a caller that is a worker (any
-`worker_chats` row names it, ended or not) or a profile session (`SessionStore.session_origin`)
-`not_allowed`; Settings › Chat › Worker chats (`chat.worker_mode`) off, unreadable or read-only
-`workers_off`; a selected Codex agent without server support `codex_unavailable`;
-the bound hold (`bind_hold`: Stop all, the plan pause) holding starts, or unbound,
-or failing `workers_held`; a tree that is missing, not of origin `cli` or owned by another chat
-`not_your_worktree`; not `ready` `worktree_not_ready`; an active workspace that is not a persistent
-vault `vault_unavailable`; a message that is no turn `invalid_input`. Then, under one asyncio lock:
-`MAX_LIVE_WORKERS` places taken across every chat (`_placed`) `workers_full`; in one `BEGIN
+The caller of `start` is the session id of a chat holding the agent CLI key
+(`AgentGrant.session_id`); the service derives the rest. `start` refuses, in this order: a caller
+that is a worker (any `worker_chats` row names it, ended or not), a profile session
+(`SessionStore.session_origin`) or a Codex chat, which never holds that key, `not_allowed`;
+Settings › Chat › Worker chats (`chat.worker_mode`) off, unreadable or read-only `workers_off`; a
+selected Codex agent without server support `codex_unavailable`; the bound hold (`bind_hold`: Stop
+all, the plan pause) holding starts, or unbound, or failing `workers_held`; a tree that is missing,
+not of origin `cli` or owned by another chat `not_your_worktree`; not `ready` `worktree_not_ready`;
+an active workspace that is not a persistent vault `vault_unavailable`; a message that is no turn
+`invalid_input`. Then, under one asyncio lock:
+`MAX_LIVE_WORKERS` others at work, across every chat (`_works`), `workers_full`; in one `BEGIN
 IMMEDIATE` write, a row for the tree `worktree_taken` and `MAX_WORKERS_PER_CHAT` rows of the caller
 `workers_used_up`, else the row is inserted; then the root (`SessionRoots.prepare`, whose codes pass
 through), the worker's agent and mode, and creation without a CLI key. A failure before
@@ -34,16 +35,17 @@ interrupt revision), keep the chat open and end the row `'owner'`, never raising
 is `unavailable`. Errors carry codes only.
 
 `start_beside` starts a chat that was handed work (`code/handovers.py`), through the same
-admission from the live cap on. Its agent comes from the call, its row names no worktree, its root
-is the caller's primary folder (none when the caller has none: both then run in the vault), the hold
-leaves the plan pause out for an agent whose plan it does not measure (`Provider.plan_pause`), and
+admission from the live cap on. Its caller is any chat but a worker or a profile session, its agent
+comes from the call, its row names no worktree, its root is the caller's primary folder (none when
+the caller has none: both then run in the vault), the hold leaves the plan pause out for an agent
+whose plan it does not measure (`Provider.plan_pause`) or does not know yet (`_plan_counts`), and
 its mode is `handover_mode`'s, `plan_mode` when no mode is strict enough. A `send` is held to that
 mode of now, and so is work without questions (auto) at every later start, also the window's
-(`spawn_guard`, `check_codex`). Such a chat takes one of the `MAX_LIVE_WORKERS` places only while it
-works or has a process: the window holds the chats of the cards on screen, and opens each again
-that closes. When every place is taken, a start, or a send to a chat without a process, first closes
-one that has done its work (`bind_handovers`' `spare`). `check_beside` makes the refusals of such a
-start before the owner is asked about it.
+(`spawn_guard`, `check_codex`). Such a chat counts as at work until its work has ended
+(`bind_handovers`' `spare`), and again while something runs in it, not while it is only open: the
+window holds the chat of every card on screen. A start and each send first close the ones that are
+done, oldest first, until at most `MAX_LIVE_WORKERS` have a process. `check_beside` makes the
+refusals of such a start before the owner is asked about it.
 """
 
 from __future__ import annotations
@@ -89,12 +91,11 @@ MSG_WORKER_UNREADABLE = (
     "Check the worktree in Projects, then send again."
 )
 MSG_WORKER_ASKER_NOT_AUTO = (
-    "The chat that handed over this work is no longer in Auto, so Codex can't approve its own "
-    "requests here. Put that chat in Auto, then send again."
+    "The chat that handed over this work is no longer in Auto or Approve for me, so Codex can't "
+    "approve its own requests here. Put that chat back, then send again."
 )
 # What **Worker chats** may be set to besides Off, and how far each lets a worker go.
 _CHOICES: Mapping[str, ModeReach] = {"ask": "ask", "auto": "auto"}
-ASKING_AGENT: AgentProvider = "claude"  # `_not_allowed` refuses a chat of any other agent
 _COLUMNS = "session_id,parent_session,worktree_id,vault_id,created_at,ended_at,ended_by"
 
 
@@ -128,7 +129,8 @@ class WorkerStart:
 
 @dataclass(frozen=True)
 class _Launch:
-    """What a start settled before it takes the lock; `codex` None for Claude Code."""
+    """What a start settled before it takes the lock; `codex` None for Claude Code, which runs on
+    `account`, None for the folder's pick."""
 
     caller: str
     session_id: str
@@ -139,6 +141,7 @@ class _Launch:
     mode: str
     model: str | None = None
     effort: str | None = None
+    account: str | None = None
 
 
 class WorkerSession(Protocol):
@@ -261,7 +264,7 @@ class WorkerChats:
     `exists(session_id)` says whether a transcript exists (`catalog.exists`), asked in a worker
     thread; `now` stamps rows; `claude_homes` (`bot_fence.claude_code_homes`) go into every
     worker's fence and guard; `account_of(caller)` is the Claude account a caller runs on, which
-    a chat it hands work to runs on too."""
+    a chat of its own agent that it hands work to runs on too."""
 
     def __init__(
         self,
@@ -296,6 +299,7 @@ class WorkerChats:
         self._lock = asyncio.Lock()
         self._held: Callable[..., bool] | None = None
         self._stops: Callable[[], int] | None = None
+        self._plan_known: Callable[[], bool] = lambda: True
         # Workers a stop of this process ended or is ending, to who: set on the loop before the
         # stop's first await, so a send's last check sees it. Rows are end-only, so it stays true.
         self._ending: dict[str, str] = {}
@@ -303,12 +307,18 @@ class WorkerChats:
         self._spare: Callable[[str], bool] = lambda _session_id: False
         self._stopped: Callable[[str], None] = lambda _session_id: None
 
-    def bind_hold(self, held: Callable[..., bool], stops: Callable[[], int]) -> None:
+    def bind_hold(
+        self,
+        held: Callable[..., bool],
+        stops: Callable[[], int],
+        plan_known: Callable[[], bool] = lambda: True,
+    ) -> None:
         """Bind whether VIKI's starts are held now (`starts_held`, asked with `plan=False` for a
-        handed-over chat whose agent spends another plan) and how many Stop alls ran since launch
-        (`stop_alls`)."""
+        handed-over chat whose agent spends another plan), how many Stop alls ran since launch
+        (`stop_alls`) and whether the plan was read in it."""
         self._held = held
         self._stops = stops
+        self._plan_known = plan_known
 
     def bind_handovers(self, spare: Callable[[str], bool], stopped: Callable[[str], None]) -> None:
         """Bind whether a chat without a worktree has given its result, so that it may be closed to
@@ -319,7 +329,10 @@ class WorkerChats:
     async def start(self, caller: str, worktree_id: str, message: str) -> WorkerStart:
         """Start a worker in the caller's ready tree and send it `message` after the preface."""
         admitted = self._stop_count()
-        if await self._read(self._not_allowed, caller):
+        if (
+            await self._read(self._not_allowed, caller)
+            or await self._read(self._store.codex_session, caller) is not None
+        ):
             raise WorkerError("not_allowed")
         agent, choice = await self._start_settings()
         codex, modes = self._agent(agent)
@@ -359,9 +372,11 @@ class WorkerChats:
         admitted = self._stop_count()
         codex, choice, mode, vault_id = await self._admit_beside(caller, message, agent)
         rooted = await self._read(self._store.get_session_root, caller) is not None
+        asking, _ = await self._read(self._asking, caller)
+        account = self._account_of(caller) if asking == agent else None
 
         async def recheck() -> None:
-            await self._recheck_start(agent, choice, admitted, named=agent)
+            await self._recheck_start(agent, choice, admitted, beside=caller)
             if await self._read(self._mode_beside, caller, agent, choice) != mode:
                 raise WorkerError("worker_mode_changed")
 
@@ -370,7 +385,9 @@ class WorkerChats:
                 await self._roots.continue_in(caller, target, primary=True)
 
         return await self._launch(
-            _Launch(caller, session_id, None, vault_id, message, codex, mode, model, effort),
+            _Launch(
+                caller, session_id, None, vault_id, message, codex, mode, model, effort, account
+            ),
             admitted,
             recheck,
             place,
@@ -379,14 +396,24 @@ class WorkerChats:
     async def check_beside(self, caller: str, message: str, agent: AgentProvider) -> bool:
         """Refuse a `start_beside` that cannot happen now, and else say whether the owner must
         agree to it first: always under Ask, and under Auto for a caller that itself asks before
-        it changes something. Starts and closes nothing."""
+        it changes something or while the plan is not known (`_plan_counts`). Starts and closes
+        nothing."""
         _, choice, _, _ = await self._admit_beside(caller, message, agent)
-        if await self._live() >= MAX_LIVE_WORKERS and await self._closable() is None:
+        if sum(works for _, _, works in await self._others()) >= MAX_LIVE_WORKERS:
             raise WorkerError("workers_full")
         if len(await self._read(self.rows, caller)) >= MAX_WORKERS_PER_CHAT:
             raise WorkerError("workers_used_up")
-        asking = provider(ASKING_AGENT).modes.get(await self._read(self._mode_of, caller))
-        return _CHOICES[choice] != "auto" or asking is None or _reach(asking) < _reach("auto")
+        asking, mode = await self._read(self._asking, caller)
+        reach = provider(asking).modes.get(mode)
+        return (
+            _CHOICES[choice] != "auto"
+            or reach is None
+            or _reach(reach) < _reach("auto")
+            or (
+                provider(agent).plan_pause
+                and not await self._read(self._plan_counts, caller, agent)
+            )
+        )
 
     async def _admit_beside(
         self, caller: str, message: str, agent: AgentProvider
@@ -400,7 +427,7 @@ class WorkerChats:
         mode = await self._read(self._mode_beside, caller, agent, choice)
         if mode is None:
             raise WorkerError("plan_mode")
-        if await asyncio.to_thread(self._holds, provider(agent).plan_pause):
+        if await self._read(self._holds_start, caller, agent):
             raise WorkerError("workers_held")
         vault_id = await asyncio.to_thread(self._vault_id)
         _turn(message)
@@ -451,8 +478,7 @@ class WorkerChats:
             try:
                 if codex is None:
                     if new.worktree_id is None:
-                        account = self._account_of(new.caller)
-                        self._manager.choose_account(session_id, account)
+                        self._manager.choose_account(session_id, new.account)
                     session = self._manager.create(session_id, agent_cli=False)
                 else:
                     # Bind after root preparation. Once the binding can commit, keep the worker
@@ -493,7 +519,7 @@ class WorkerChats:
         self._refuse_ended(row)
         binding = await self._read(self._store.codex_session, session_id)
         agent: AgentProvider = "claude" if binding is None else "codex"
-        plan = row.worktree_id is not None or provider(agent).plan_pause
+        plan = row.worktree_id is not None or await self._read(self._plan_counts, caller, agent)
         settings = await self._send_settings(plan)
         text = _turn(message)
         if binding is not None:
@@ -530,18 +556,15 @@ class WorkerChats:
         if session is not None and session.busy:
             raise WorkerError("chat_busy")
         reopened = False
-        beside = row.worktree_id is None  # the window may hold it, without a process, to show it
-        if session is None or (beside and not session.live):
+        if session is None or row.worktree_id is None:
             async with self._lock:
                 current = await self._read(self._row, session_id)
                 if current is None:
                     raise WorkerError("unknown_chat")
                 self._refuse_ended(current)  # a stop or an end while the lock was waited for
+                if await self._full(session_id):
+                    raise WorkerError("workers_full")
                 session = self._manager.get(session_id)
-                if session is None or (beside and not session.live):
-                    if await self._full(but=session_id):
-                        raise WorkerError("workers_full")
-                    session = self._manager.get(session_id)
                 if session is None:
                     if binding is None and not await asyncio.to_thread(self._exists, session_id):
                         raise WorkerError("chat_missing")
@@ -722,7 +745,7 @@ class WorkerChats:
         return vault if self._vault_id() == row.vault_id else None
 
     def _mode_beside(self, caller: str, agent: AgentProvider, setting: str) -> str | None:
-        return handover_mode(ASKING_AGENT, self._mode_of(caller), agent, setting)
+        return handover_mode(*self._asking(caller), agent, setting)
 
     def _auto_beside(
         self, row: WorkerChatRow, agent: AgentProvider, settings: EffectiveSettings
@@ -735,10 +758,25 @@ class WorkerChats:
         mode = self._mode_beside(row.parent_session, agent, setting)
         return mode is not None and provider(agent).modes[mode] == "auto"
 
-    def _mode_of(self, caller: str) -> str:
+    def _asking(self, caller: str) -> tuple[AgentProvider, str]:
+        """The agent of a chat that hands work over, and its mode now."""
+        agent: AgentProvider = "claude" if self._store.codex_session(caller) is None else "codex"
         # `prefs` puts the default in place of a mode it does not know, which would guess here.
         stored = self._store.get(caller)
-        return self._state.prefs(caller).mode if stored is None else stored["mode"]
+        return agent, self._state.prefs(caller).mode if stored is None else stored["mode"]
+
+    def _plan_counts(self, caller: str, agent: AgentProvider) -> bool:
+        """Whether the plan pause is asked about work that `caller` hands to `agent`. It holds
+        while no chat of that agent has reported the plan in this launch. A caller of that agent
+        brings the report itself. For one of another agent it would wait for a report that may
+        never come, so until there is one the owner agrees to each start (`check_beside`)."""
+        return provider(agent).plan_pause and (
+            provider(self._asking(caller)[0]).plan_pause or self._plan_known()
+        )
+
+    def _holds_start(self, beside: str | None, agent: AgentProvider) -> bool:
+        """`beside` is the caller of a `start_beside`."""
+        return self._holds(beside is None or self._plan_counts(beside, agent))
 
     async def _read[**P, R](self, read: Callable[P, R], *args: P.args, **kwargs: P.kwargs) -> R:
         """`read` in a worker thread, a store failure `unavailable`."""
@@ -767,12 +805,8 @@ class WorkerChats:
         return self._select("WHERE ended_at IS NULL ORDER BY created_at,session_id")
 
     def _not_allowed(self, caller: str) -> bool:
-        """Only ordinary Claude Code chats can hold the parent CLI grant."""
-        return (
-            self._row(caller) is not None
-            or self._store.session_origin(caller) == "profile"
-            or self._store.codex_session(caller) is not None
-        )
+        """Work goes one level down, and only from an ordinary chat."""
+        return self._row(caller) is not None or self._store.session_origin(caller) == "profile"
 
     def _claim(self, caller: str, session_id: str, worktree_id: str | None, vault_id: str) -> None:
         """In one write: the tree has no worker and the caller fewer than the total, then the
@@ -857,38 +891,29 @@ class WorkerChats:
             or not self._spare(row.session_id)
         )
 
-    def _placed(self, row: WorkerChatRow, held: WorkerSession) -> bool:
-        return held.live or self._works(row, held)
-
-    async def _live(self, but: str = "") -> int:
-        """The places taken, over every chat but `but`: the cap is 3 at once in all."""
-        rows = await self._read(self._open_rows)
-        return sum(
-            1
-            for row in rows
-            if row.session_id not in self._ending
-            and row.session_id != but
+    async def _others(self, but: str = "") -> list[tuple[str, bool, bool]]:
+        """Each open worker with an actor held, `but` left out, oldest first: its id, whether it
+        has a process, whether it is at work."""
+        return [
+            (row.session_id, held.live, self._works(row, held))
+            for row in await self._read(self._open_rows)
+            if row.session_id != but
+            and row.session_id not in self._ending
             and (held := self._manager.get(row.session_id)) is not None
-            and self._placed(row, held)
-        )
+        ]
 
     async def _full(self, but: str = "") -> bool:
-        """Whether no worker may start or reopen now, after closing one that is spare if needed;
-        `but` is the one that would. Under the lock."""
-        if await self._live(but) < MAX_LIVE_WORKERS:
-            return False
-        spare = await self._closable()
-        if spare is None:
+        """Whether 3 others are at work, over every chat; `but` is the one that would be the next.
+        If not, those that are done are closed until its process is the third at most. Under the
+        lock."""
+        others = await self._others(but)
+        if sum(works for _, _, works in others) >= MAX_LIVE_WORKERS:
             return True
-        await self._close(spare, idle_only=True)  # the owner may have just written there
-        return await self._live(but) >= MAX_LIVE_WORKERS
-
-    async def _closable(self) -> str | None:
-        for row in await self._read(self._open_rows):
-            held = self._manager.get(row.session_id)
-            if held is not None and held.live and not self._works(row, held):
-                return row.session_id
-        return None
+        over = sum(live or works for _, live, works in others) - MAX_LIVE_WORKERS + 1
+        done = [session_id for session_id, live, works in others if live and not works]
+        # Idle only: the owner may have just written there.
+        await asyncio.gather(*(self._close(x, idle_only=True) for x in done[: max(over, 0)]))
+        return False
 
     def _agent(self, agent: AgentProvider) -> tuple[CodexWorkers | None, Mapping[str, str]]:
         """Codex's factory, None for Claude Code, and the agent's mode for each setting."""
@@ -958,12 +983,11 @@ class WorkerChats:
         choice: str,
         admitted: int | None,
         *,
-        named: AgentProvider | None = None,
+        beside: str | None = None,
     ) -> None:
-        if await self._start_settings(named) != (agent, choice):
+        if await self._start_settings(None if beside is None else agent) != (agent, choice):
             raise WorkerError("worker_mode_changed")
-        plan = named is None or provider(named).plan_pause
-        if await asyncio.to_thread(self._holds, plan) or (
+        if await self._read(self._holds_start, beside, agent) or (
             agent == "codex" and self._stop_count() != admitted
         ):
             raise WorkerError("workers_held")

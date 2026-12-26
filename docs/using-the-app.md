@@ -191,8 +191,8 @@ script or a long WebFetch prompt. Ask Claude Code to split the request.
 
 Set the default for new ordinary chats in **Settings › Chat › Codex permissions**. This applies
 in every location, including protected and read-only vaults and chats without a folder.
-New Codex Bot chats start with **Full access** regardless of this default. You can change
-permissions for each chat in its header before sending or between turns.
+Change permissions in the chat header before sending or between turns. For ordinary chats,
+choose the level of access you want.
 
 - **Full access** is the initial default. Codex can run commands, use the network and
   change files anywhere your account can, without asking you first.
@@ -206,6 +206,11 @@ permissions for each chat in its header before sending or between turns.
 Older Codex chats saved with Manual, Accept edits, Auto or Plan reopen with **Ask for
 approval**. All three choices allow some edits. Codex changes files directly. VIKI's
 own note editor still follows the vault's write policy.
+
+[Codex Bot chats](security.md#codex-bot-permissions) always start in **Full access**
+with VIKI Agent checking commands and file changes. **Ask for approval** also shows
+you each request that passes these checks. **Approve for me** turns the Bot checks off.
+Codex reviews eligible requests and can still ask you to decide.
 
 ### Use skills in a Codex chat
 
@@ -247,15 +252,18 @@ any other version, newer ones included, its message stays in the box with a note
 
 ### Hand work to another agent
 
-In an ordinary Claude Code chat, ask for the other agent by name, for example "Have Codex write
-the tests for the parser". Claude Code hands that part over, goes on with its own part and uses
-the result in the same reply. It can also decide to hand over a long part that has its own
-files. The work can go to Codex or to another Claude Code, whichever is installed and signed in
-when the chat's process starts. After you sign in to the other agent or turn the setting on, close
-the chat and open it again.
+In an ordinary Claude Code or Codex chat, ask for the other agent by name, for example "Have Codex
+write the tests for the parser". The chat's agent hands that part over, goes on with its own part
+and uses the result in the same reply. It can also decide to hand over a long part that has its own
+files. The work can go to the other agent or to a second chat of the same one, whichever is
+installed and signed in when the chat's process starts.
+
+After you sign in to the other agent or turn the setting on, close a Claude Code chat and open it
+again. In Codex, start a new chat: a Codex chat keeps the tools it began with, so one from before
+can't hand work over.
 
 A card in the chat shows the logos of both agents, the title, the time and the other agent's newest
-step. It shows the model too when Claude Code chose one.
+step. It shows the model too when the chat's agent chose one.
 
 - **When the other agent needs you:** its permission request, question or plan is on the card.
   Answer it there, or in the other agent's own chat.
@@ -268,22 +276,29 @@ step. It shows the model too when Claude Code chose one.
 - **Several at once:** the cards stand together under a line with the counts. **Show more** lists
   the ones past the third.
 
-While Claude Code waits, the chat reads "Waiting for Codex". If you write in the chat then, the
-wait ends and Claude Code reads your message first. The other agent goes on working.
+While the chat's agent waits, the chat reads "Waiting for Codex" or "Waiting for Claude Code". If
+you write in the chat then, the wait ends and the agent reads your message first. The other agent
+goes on working.
 
 If the reply ends before the other agent does, the result comes back by itself. A line in the chat
-names the work that ended, then Claude Code reads the result and answers. That reply uses your plan
-like any other. The result waits on the card instead, with **Give to this chat**, when:
+names the work that ended, then the chat's agent reads the result and answers. That reply uses your
+plan like any other. The result waits on the card instead, with **Give to this chat**, when:
 
-- you pressed **Stop** or **Stop all**, or the chat's last reply failed;
-- no VIKI Agent window was open at that moment, or VIKI Agent has started again since;
-- **Hand work to other agents** is **Off**, or **Pause automatic starts at Claude plan usage** is
-  holding VIKI's starts;
-- 10 results have come back by themselves since your last message.
+- you pressed **Stop** in the chat, or **Stop all**, after the work had ended;
+- you closed the chat, or VIKI Agent has started again since;
+- no VIKI Agent window was open when the work ended, or the chat's last reply had failed;
+- **Hand work to other agents** is **Off**, or your Claude plan usage is at its limit or at the one
+  you set in **Pause automatic starts at Claude plan usage**;
+- the chat is a Codex chat in **Full access**, where nothing would check what a result leads it to
+  do;
+- 10 such replies have started since your last message.
+
+One click brings back every result that waits in the chat. Except after a stop, a closed chat or a
+restart, they also come back by themselves once the chat's next reply has ended well.
 
 **Stop** in the chat also stops the work it handed over, and so does **Stop all**. Closing the
 chat's tab leaves that work running. If VIKI Agent closes first, the card reads "Stopped when
-VIKI Agent closed" and nothing starts again by itself. Ask Claude Code to send the same agent on
+VIKI Agent closed" and nothing starts again by itself. Ask the chat's agent to send the other one on
 with it.
 
 **Settings › Chat › Worker chats › Hand work to other agents** decides how it starts:
@@ -292,24 +307,26 @@ with it.
 |---|---|
 | **Off** | Chats hand nothing over. A chat can still read what it handed over before. |
 | **Ask** (the default) | A card asks you before the other agent starts. The other agent then asks for permissions as in **Manual** or **Ask for approval**. |
-| **Auto** | In a chat that is itself in **Auto**, the other agent starts without a card and works in **Auto** or **Approve for me**. In any other mode a card asks you first, as under **Ask**. |
+| **Auto** | In a chat that is itself in **Auto**, **Approve for me** or **Full access**, the other agent starts without a card and works in **Auto** or **Approve for me**. In any other mode a card asks you first, as under **Ask**. |
 
 A follow-up to work you already allowed starts without another card. The other agent works in a
-mode no wider than the asking chat's. For example, a chat in **Manual** starts Codex in **Ask for
-approval**, whatever the setting says. Codex can edit files in the folder in each of its modes,
-as in a chat of its own. From a chat in **Plan**, only Claude Code can take work.
+mode no wider than the asking chat's, and never in **Full access**. For example, a chat in
+**Manual** starts Codex in **Ask for approval**, and a Codex chat in **Ask for approval** starts
+Claude Code in **Manual**, whatever the setting says. Codex can edit files in the folder in each of
+its modes, as in a chat of its own. From a chat in **Plan**, only Claude Code can take work.
 
-- **Where it works:** in the same folder as your chat, at the same time. Claude Code is told to give
-  the other agent separate files, but nothing locks a file that both change.
+- **Where it works:** in the same folder as your chat, at the same time. The chat's agent is told to
+  give the other one separate files, but nothing locks a file that both change.
 - **Limits:** at most 3 at work over all chats, and 12 from one chat. Worker chats count toward
   both. Giving the same agent a follow-up doesn't count again.
 - **What it costs:** each piece of work is a chat of its own and uses that agent's plan and
   usage limits. An agent at its limit is not started, and the card says so. When it gets there
   midway, the card names the time the usage resets, if the agent gives one. **Pause automatic
-  starts at Claude plan usage** holds work for another Claude Code, not for Codex.
-- **Who can't hand work over:** Codex chats, chats on a model connection such as a local LLM,
-  Bots, routines, profile chats, a chat that was itself handed work, and Claude Code's own
-  subagents.
+  starts at Claude plan usage** holds work for Claude Code, not for Codex. Until a Claude Code chat
+  has reported your plan usage after VIKI Agent opened, the pause doesn't know it. A Codex chat then
+  asks you before each start of Claude Code, also under **Auto**.
+- **Who can't hand work over:** chats on a model connection such as a local LLM, Bots, routines,
+  profile chats, a chat that was itself handed work, and an agent's own subagents.
 
 [Work handed over in a chat](security.md#work-handed-over-in-a-chat) says what the other agent can
 do and what leaves your computer.
@@ -378,6 +395,17 @@ while a reply runs, and **Close session**.
 
 Below 800 px wide, where the list is a drawer, the top bar's button for it shows a dot and how many
 rows wait for you (`frontend/src/state/liveNow.ts` `liveNowOf`).
+
+In the dated list, **Awaiting result** means the chat has yet to receive a command result.
+**Using tool…** means a different tool has a request open. After a reply ends, the row shows
+what the agent still reports as active. **Background command** and **Background agent** name
+the kind of work. **Background work** means both. **Needs review** takes priority when the
+chat needs your answer.
+
+If tests are in a separate queue, you can mark an open, idle chat in this window. In its
+**Session menu**, choose **Mark as waiting for tests**. A clock and **Test queue** appear in
+the dated list. The mark does not start or track tests. Choose **Clear test wait** to remove it.
+Starting the next turn or closing the chat also clears it.
 
 ### Attachments and turn actions
 
@@ -1770,7 +1798,8 @@ project list` shows them.
   - Claude Code workers use Manual for **Ask** and auto mode for **Auto**.
   - Codex workers can edit their worktree in both modes. **Ask** sends approval requests
     to you. **Auto** lets Codex review them. Workers don't inherit **Full access**.
-    [Worker safeguards](security.md#worker-chats) differ by agent.
+    If Codex starts reviewing a command the push guard refuses, VIKI Agent asks Codex
+    to stop the turn. [Worker safeguards](security.md#worker-chats) differ by agent.
   - Open **Decision › Running chats** to open or stop a worker. **Stop all** ends them all.
 - An upgrade leaves one [backup](troubleshooting.md#read-only-recovery-window) at the database
   version it started from. Schema 49 added worker records, 50 added lesson scores, 51 added

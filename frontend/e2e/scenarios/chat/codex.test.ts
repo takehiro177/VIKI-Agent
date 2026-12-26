@@ -6,7 +6,7 @@ import { join } from "node:path";
 import type { Browser } from "playwright-core";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from "vitest";
 import { blankProfileDocument } from "../../../src/clients/profiles/profileApi";
-import { appUrl, launchEdge, openApp, send, TEST_TOKEN } from "../../harness";
+import { appUrl, catchAnswer, launchEdge, openApp, send, TEST_TOKEN } from "../../harness";
 import { type Server, startServer } from "../../server";
 import { navigateSidebar } from "../../sidebar-navigation";
 
@@ -141,11 +141,9 @@ test("New session keeps unsent tabs and sends the first turn with the chosen mod
     expect(await message.inputValue()).toBe("Keep this Claude draft");
     await chip.filter({ hasText: "sonnet · max" }).waitFor();
     expect(await page.locator(".session-tab-select").count()).toBe(3);
-    const saved = page.waitForResponse(
-      (response) => response.url().endsWith("/prefs") && response.request().method() === "PATCH",
-    );
+    const saved = await catchAnswer(page, "PATCH", /\/prefs$/);
     await page.getByRole("button", { name: "Send", exact: true }).click();
-    expect(await (await saved).json()).toMatchObject({ model: "sonnet", effort: "max" });
+    expect((await saved()).body).toMatchObject({ model: "sonnet", effort: "max" });
     await page.locator(".reply").filter({ hasText: "Never edit or overwrite" }).waitFor();
     await tab("Draft 3").click();
     expect(await message.inputValue()).toBe("");
@@ -378,14 +376,9 @@ test("both continuations send the next message with the earlier exchange", async
     await page.getByRole("menu").getByText(effort, { exact: true }).click();
     await picker.filter({ hasText: effort }).waitFor();
     const preferenceSave =
-      to === "Claude Code"
-        ? page.waitForResponse(
-            (response) =>
-              response.url().endsWith("/prefs") && response.request().method() === "PATCH",
-          )
-        : null;
+      to === "Claude Code" ? await catchAnswer(page, "PATCH", /\/prefs$/) : null;
     await send(page, message);
-    if (preferenceSave) expect(await (await preferenceSave).json()).toMatchObject({ effort });
+    if (preferenceSave) expect((await preferenceSave()).body).toMatchObject({ effort });
     await page.locator(".earlier-user").filter({ hasText: "First question" }).waitFor();
     if (from === "Codex") {
       const latest = page.locator(".earlier-pair").filter({ hasText: "Continue the review" });

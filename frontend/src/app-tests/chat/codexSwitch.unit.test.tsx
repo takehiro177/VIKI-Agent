@@ -454,7 +454,7 @@ test("the status bar follows the chosen engine and shows only weekly usage for C
       get: async () => ({
         observed_at: null,
         status: "allowed",
-        limiting: "five_hour",
+        limiting: "seven_day",
         utilization: 0.29,
         resets_at: reset,
         windows: { five_hour: null, seven_day: null },
