@@ -1834,6 +1834,10 @@ that need you show on the card at once and appear in **Needs you** after 24 hour
 | The pull request is open on GitHub | Automatic merging is off | Merge it on GitHub, then choose Approve. Or turn automatic merging back on in Project settings. |
 | Merged, but the main branch wasn't checked after it | Automatic work was switched off before the merge was settled | Check the main branch, then choose Approve to finish. |
 
+**When GitHub runs no checks.** If the project's workflows never start on a pull request, VIKI Agent
+waits until GitHub has shown the pull request ready to merge, with no check on it, for 10 minutes.
+Then it merges. Your own command has passed by then.
+
 **Stop all** pauses landing for one check interval only. To switch it off for good, choose
 **Remove proof command** or turn off **Bots work on their own**. You can change the command or
 its time limit while a merge is unfinished; the next run uses the new one. Quitting VIKI Agent ends
