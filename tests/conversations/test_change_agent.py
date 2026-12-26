@@ -65,6 +65,19 @@ class Chats:
         }
         return await self.client.post(PATH, headers=WRITE, json=body)
 
+    async def say(self, session_id: str, text: str) -> httpx.Response:
+        """An ordinary message."""
+        draft = self.drafts.save(session_id, self.drafts.get(session_id).revision, text)
+        body = {
+            "command_id": str(uuid.uuid4()),
+            "session_id": session_id,
+            "generation": self.manager.get(session_id).generation,
+            "draft_revision": draft.revision,
+        }
+        response = await self.client.post(PATH, headers=WRITE, json=body)
+        await settle(self.app.state.commands)
+        return response
+
     async def parts(self, session_id: str) -> list[dict[str, Any]]:
         answer = await self.client.get(f"/api/v2/sessions/{session_id}/parts", headers=AUTH)
         assert answer.status_code == 200, answer.text
@@ -126,13 +139,8 @@ async def test_the_message_that_changes_the_agent_makes_one_chat(chats: Chats) -
 
 
 async def test_an_ordinary_message_has_no_parts_and_records_none(chats: Chats) -> None:
-    actor = chats.open(CLAUDE)
-    draft = chats.drafts.save(CLAUDE, 0, "Hello")
-    body = {"command_id": str(uuid.uuid4()), "session_id": CLAUDE, "draft_revision": draft.revision}
-    answer = await chats.client.post(
-        PATH, headers=WRITE, json={**body, "generation": actor.generation}
-    )
-    await settle(chats.app.state.commands)
+    chats.open(CLAUDE)
+    answer = await chats.say(CLAUDE, "Hello")
     assert answer.status_code == 202 and "parts" not in answer.json()
     assert chats.recorded() == []
 
@@ -177,6 +185,18 @@ async def test_a_new_session_of_an_agent_that_had_a_part_gets_the_whole_chat(cha
 
 
 # ---- who is not let in ---------------------------------------------------------------------------
+
+
+async def test_a_message_into_a_part_the_chat_has_left_is_refused(chats: Chats) -> None:
+    """Another window can still show that part. Its draft stays."""
+    await there(chats)
+    sent = chats.messages_sent()
+    refused = await chats.say(CODEX, "Are you there?")
+    assert (refused.status_code, refused.json()["error"]["code"]) == (409, "stale_generation")
+    assert chats.drafts.get(CODEX).text == "Are you there?"
+    assert chats.messages_sent() == sent
+    assert (await chats.say(CLAUDE, "And you?")).status_code == 202
+    assert chats.messages_sent() == sent + 1
 
 
 def hand_over(chats: Chats, child: str) -> None:

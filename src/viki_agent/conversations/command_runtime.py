@@ -167,6 +167,13 @@ class CommandRunner:
                 raise CommandDispatchRejected("closing")
             check_target()
             if (
+                change is None
+                and self._parts is not None
+                and await run_sync(self._parts.left, value.session_id)
+            ):
+                # Another window can still show the part the chat has left.
+                raise CommandDispatchRejected("stale_generation")
+            if (
                 change is not None
                 and actor is not None
                 and self._handovers is not None

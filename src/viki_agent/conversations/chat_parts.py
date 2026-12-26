@@ -206,6 +206,10 @@ class ChatParts:
             return tuple(row.part for row in counted)
         return (alone,)
 
+    def left(self, session_id: str) -> bool:
+        """Whether the chat that has this session went on in a newer one."""
+        return self.chat(session_id)[-1].session_id != session_id
+
     def after(self, command_id: str, source: str, target: str) -> tuple[ChatPart, ...]:
         """The chat as this message leaves it, also while the message is still on its way."""
         with self._store._connection() as connection:
