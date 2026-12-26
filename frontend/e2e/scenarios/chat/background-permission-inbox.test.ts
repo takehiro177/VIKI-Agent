@@ -83,14 +83,13 @@ async function open(target: Server = server): Promise<Page> {
 }
 
 /** Opens the VIKI panel drawer (the undocked right rail), confirms Needs you's own badge shows
- * `count`, then opens Approvals from its "Open Approvals" button. */
+ * `count`, then opens Approvals from the Decision page that Decide leads to. */
 async function openInbox(page: Page, count: string): Promise<void> {
   await page.getByRole("button", { name: "VIKI panel" }).click();
   await page.getByRole("dialog", { name: "VIKI panel" }).waitFor();
   await waitForText(page, ".rail-section:has(.need-open) .rail-section-count", count);
-  // A second Open Approvals sits beside Needs you's own button, so a name-based lookup is
-  // ambiguous in strict mode.
-  await page.locator("button.need-open").click();
+  await page.getByRole("button", { name: "Decide" }).click();
+  await page.getByRole("button", { name: "Open Approvals", exact: true }).click();
   await page.locator('[role="dialog"][aria-label="Approvals"]').waitFor();
 }
 
@@ -253,7 +252,9 @@ test("Deny in the inbox denies a background session's card, once, and it stays c
   await waitForCount(page, ".decision-inbox-row", 2);
 
   // The foreground session's own card is untouched: the denial reached a background one.
-  expect(await page.locator(".card-column .card").count()).toBe(1);
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "Back", exact: true }).click();
+  await waitForCount(page, ".card-column .card", 1);
 
   // Needs you's own badge is gone from the DOM with the drawer (above): widen past the 1280px
   // breakpoint so the rail docks and the badge mounts there, then narrow back so the VIKI panel

@@ -7,7 +7,9 @@ project or run saved checks on a new commit. The optional
 [Decision model](#what-needs-the-decision-model) also weighs each item against your goals and
 feedback, and each due task and card against [what you have already decided](#decisions).
 
-On the **Decision** page, choose what it watches, what it suggests and what it can start on its own.
+On the **Decision** page, you [answer what waits for you](using-the-app.md#what-waits-for-you).
+Under **How VIKI decides**, choose what it watches, what it suggests and what it can start on its
+own.
 
 Turn on **Proactive VIKI** and keep an app window open. While Decision is active,
 the floating launcher shows why an item came up and what you can do next.
@@ -19,7 +21,8 @@ under their own settings.
 
 ## Turning it on
 
-Select the **Decision** icon in the left sidebar. The page opens with the **Proactive VIKI** card:
+Select the **Decision** icon in the left sidebar, then **How VIKI decides**. The **Proactive VIKI**
+card comes first:
 
 - **While it’s off**, Decision skips its checks and starts. Kanban can still start eligible
   cards and run Checker. Choose **Turn proactive VIKI on** to start Decision.
@@ -30,7 +33,7 @@ Select the **Decision** icon in the left sidebar. The page opens with the **Proa
 - **Pause and Focus:** Pause stops checks and starts. Focus keeps VIKI watching but holds nudges and
   alerts. Both leave Kanban's automatic work under its own settings.
 
-Under the card, **How VIKI works** explains the page in steps. Each opens its settings:
+Under the card, **How VIKI works** explains the settings in steps. Each opens its own:
 
 - **Notices:** what VIKI watches, in **What VIKI watches**.
 - **Decides:** how VIKI judges each item, in **Decision model**.
@@ -42,10 +45,10 @@ Two more lines follow the steps. **Learns** opens **How VIKI is doing**, and **Y
 it's on, it is one line you can open.
 
 The settings below follow those steps in four groups, each with a number: **What VIKI notices**
-(**What VIKI watches**), **How VIKI decides** (**Decision model** and
+(**What VIKI watches**), **What VIKI decides with** (**Decision model** and
 **What leaves this computer**), **How VIKI tells you** (**How VIKI may reach you**) and
 **Work VIKI can start** (**What VIKI may do**). **History and learning** comes last, without a
-number. While settings can't change, one notice under the page title says so.
+number. While settings can't change, one notice above them says so.
 
 ### What needs the Decision model
 
@@ -1141,10 +1144,11 @@ removes the history behind a shadow week's count and the offer tally, so both st
 
 **The silent week.** A new saved action only watches for a week. It matches items as it will once
 it is on, but VIKI makes no model call for them, shows you nothing, and leaves them out of the
-[weekly check](#weekly-check). Under **Decision** › **Work VIKI can start** › **Saved actions**
-the row reads "In shadow", with how many items it would have raised since you saved it and up to
-five examples. After the week it reads "Ready to turn on", and it keeps matching silently until you
-press **Turn on**. Then it raises its items, each at most a badge, with its buttons.
+[weekly check](#weekly-check). Under **Decision** › **How VIKI decides** ›
+**Work VIKI can start** › **Saved actions** the row reads "In shadow", with how many items it would
+have raised since you saved it and up to five examples. After the week it reads "Ready to turn on",
+and it keeps matching silently until you press **Turn on**. Then it raises its items, each at most
+a badge, with its buttons.
 
 **By itself.** An action with a plan button has a **By itself** switch, on when you save it. Once the
 action is on, with the switch on and **Prepare drafts** set to **Allowed**, VIKI starts the plan chat

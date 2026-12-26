@@ -154,7 +154,10 @@ async function openPanel() {
 }
 /** The panel's one card for `what`. */
 function card(what: string): HTMLElement {
-  const found = screen.getByText(what).closest("article");
+  // The Decision page draws the same suggestion on a card of its own, behind the panel.
+  const open = panel();
+  if (!open) throw new Error("no panel");
+  const found = within(open).getByText(what).closest("article");
   if (!(found instanceof HTMLElement)) throw new Error(`no card for ${what}`);
   return found;
 }
@@ -1049,6 +1052,7 @@ test("the Decision page's See the last state sent lands on Context's Decision ta
   mount({ decisionApi: createFakeDecisionLoopApi(), shell, contextApi: context });
   await settled();
   await click(sidebar().getByRole("button", { name: "Decision" }));
+  await click(screen.getByRole("tab", { name: "How VIKI decides" }));
   await settled();
   const privacy = screen.getByRole("region", { name: "What leaves this computer" });
   await click(within(privacy).getByRole("button", { name: "What leaves this computer" }));

@@ -10,8 +10,8 @@ With that note, Claude Code or Codex can explain why a retry should resume after
 last saved row. Discarding matching rows could lose a valid order.
 
 The **Decision Engine** works out what should happen next and tells you why. Under
-**Decision**, select **Turn proactive VIKI on** and choose what it may start. Bots take cards
-to a checked result and bring back the questions only a person can settle.
+**Decision** › **How VIKI decides**, select **Turn proactive VIKI on** and choose what it may
+start. Bots take cards to a checked result and bring back the questions only a person can settle.
 
 Start a chat in a vault, a trusted project or worktree, or without a folder. Choose your
 agent beside the message box. VIKI Agent uses the installed CLI for that agent. Choose

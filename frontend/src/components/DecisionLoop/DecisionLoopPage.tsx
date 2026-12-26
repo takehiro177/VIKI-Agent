@@ -1,6 +1,7 @@
 /**
- * The Decision page: the page head, the Proactive VIKI card, the How VIKI works strip and the rows
- * in five groups, over the row kit (`DecisionRow.tsx`). This file owns only assembly and `page`'s
+ * The Decision page's How VIKI decides tab (DecisionPage.tsx draws the page's head and tabs): the
+ * Proactive VIKI card, the How VIKI works strip and the rows in five groups, over the row kit
+ * (`DecisionRow.tsx`). This file owns only assembly and `page`'s
  * own fetch/refresh cycle; every row's own fields, controls and copy live in its own file
  * (`rows/*.tsx`).
  *
@@ -11,7 +12,7 @@
  * effect needs a fresh signal even when React preserves the component's refs.
  *
  * States: loading (`page` not yet fetched) shows the loading kit; a failed fetch shows "Decision
- * is unavailable right now." with Retry, which simply calls `load` again; both keep the page head.
+ * is unavailable right now." with Retry, which simply calls `load` again.
  * Otherwise the page shows one read-only notice while settings cannot change
  * (the rows carry none), the card, the strip and the groups. The card and the strip are not rows:
  * they have no disclosure and no entry in the open record.
@@ -88,14 +89,6 @@ function defaultOpen(): Record<RowId, boolean> {
     learning: false,
     data: false,
   };
-}
-
-function PageHead() {
-  return (
-    <header className="page-head">
-      <h1 className="page-title">Decision</h1>
-    </header>
-  );
 }
 
 /** A group's title: its step number (decoration, so hidden from the accessible name), if any,
@@ -195,7 +188,6 @@ export function DecisionLoopPage({
   if (failed) {
     return (
       <div className="dloop-page">
-        <PageHead />
         <p role="alert" className="dloop-error">
           Decision is unavailable right now.
         </p>
@@ -211,7 +203,6 @@ export function DecisionLoopPage({
   if (page === null) {
     return (
       <div className="dloop-page">
-        <PageHead />
         <Loading>Loading Decision…</Loading>
       </div>
     );
@@ -221,7 +212,6 @@ export function DecisionLoopPage({
 
   return (
     <div className="dloop-page">
-      <PageHead />
       {!writable ? <p className="dloop-hint">{t("decision_page.read_only")}</p> : null}
       <ProactiveCard page={page} writable={writable} patch={patch} onRefresh={load} />
       <HowItWorks enabled={page.enabled} onJump={jumpTo} />

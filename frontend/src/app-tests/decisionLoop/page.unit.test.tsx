@@ -8,12 +8,14 @@
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { App } from "../../App";
-import { fakeRest, fakeViki } from "../../accept/m3b/fakes";
+import { fakeRest, fakeViki, GENERATION, REQUEST } from "../../accept/m3b/fakes";
 import type { SettingsView } from "../../clients/app/shellApi";
 import type { ContextApi } from "../../clients/conversations/contextApi";
 import { createFakeDecisionLoopApi, decisionLoopExamples } from "../../clients/decisionLoop/fake";
 import type { DecisionLoopApi } from "../../clients/decisionLoop/types";
 import type { ProfileApi } from "../../clients/profiles/profileApi";
+import { OPEN_HOLD_MS } from "../../components/DecisionLoop/useOpenHold";
+import type { Envelope } from "../../protocol";
 import { fakeDurable } from "../../testDurable";
 import { type FakeShellApi, fakeShellApi, settingsFixture } from "../../testShell";
 
@@ -63,7 +65,7 @@ function mount(
     />,
   );
   act(() => socket.open());
-  return { socket, shell, ...view };
+  return { viki, socket, shell, ...view };
 }
 const sidebar = () => within(screen.getByRole("navigation", { name: "Navigation and sessions" }));
 const destinations = () =>
@@ -73,8 +75,10 @@ const destinations = () =>
 const pageHeading = () => screen.queryByRole("heading", { level: 1, name: "Decision" });
 const click = async (element: Element) => act(async () => void fireEvent.click(element));
 
+/** Opens the page on its settings, the second tab. */
 async function openDecision(): Promise<void> {
   await click(sidebar().getByRole("button", { name: "Decision" }));
+  await click(screen.getByRole("tab", { name: "How VIKI decides" }));
   await settled();
 }
 /** Expands the page's row named `name` and answers its section. */
@@ -94,13 +98,21 @@ test("the rail offers Decision, and only with a decisionApi", async () => {
   expect(destinations()).toEqual(["Chat", "Capabilities", "Agents"]);
 });
 
-test("the rail opens the Decision page, which reads the page view, and Back leaves it", async () => {
+test("the rail opens the Decision page on what waits; its second tab reads the page view, and Back leaves", async () => {
   const api = createFakeDecisionLoopApi();
   mount({ decisionApi: api });
   await settled();
   expect(pageHeading()).toBeNull();
-  await openDecision();
+  await click(sidebar().getByRole("button", { name: "Decision" }));
+  await settled();
   expect(pageHeading()).toBeTruthy();
+  expect(screen.getByRole("tab", { name: "Waiting for you" }).getAttribute("aria-selected")).toBe(
+    "true",
+  );
+  expect(screen.getByRole("navigation", { name: "What waits" })).toBeTruthy();
+  expect(screen.queryByRole("region", { name: "Proactive VIKI" })).toBeNull();
+  await click(screen.getByRole("tab", { name: "How VIKI decides" }));
+  await settled();
   expect(sidebar().getByRole("button", { name: "Decision" }).getAttribute("aria-current")).toBe(
     "page",
   );
@@ -108,6 +120,132 @@ test("the rail opens the Decision page, which reads the page view, and Back leav
   expect(screen.getByRole("region", { name: "Proactive VIKI" })).toBeTruthy();
   await click(screen.getByRole("button", { name: "Back" }));
   expect(pageHeading()).toBeNull();
+});
+
+/** The chat asks whether it may write `a.md`. */
+const permission = (sessionId: string) =>
+  ({
+    v: 2,
+    generation: GENERATION,
+    request_id: "",
+    type: "permission.requested",
+    session_id: sessionId,
+    seq: 1,
+    data: {
+      tool_use_id: "tu-1",
+      kind: "tool",
+      tool: "Write",
+      summary: "a.md",
+      question: "",
+      reason: "",
+      agent: "",
+      plan: "",
+    },
+    native_request: { runtime_id: GENERATION, request_id: "req-1", turn_id: REQUEST },
+  }) as Envelope;
+
+/** The Decision page's lines, from the top. */
+const listed = () =>
+  [...document.querySelectorAll(".dqueue-entry-line")].map((line) => line.textContent);
+
+test("a start that fails says so on the page, under its own suggestion", async () => {
+  const api = createFakeDecisionLoopApi();
+  mount({ decisionApi: api });
+  await settled();
+  await click(sidebar().getByRole("button", { name: "Decision" }));
+  await settled();
+  const start = decisionLoopExamples().launcher.items.find(
+    (item) => item.candidate === "seat_start",
+  );
+  if (!start) throw new Error("the example launcher lacks the seat item");
+  const list = within(screen.getByRole("navigation", { name: "What waits" }));
+  await click(list.getByText(start.what));
+  vi.spyOn(performance, "now").mockReturnValue(performance.now() + OPEN_HOLD_MS);
+  api.fail("startSeat", "unavailable");
+  await click(screen.getByRole("button", { name: "Start" }));
+  await settled();
+  expect(screen.getByRole("alert").textContent).toBe("VIKI couldn't start that Bot.");
+  const other = listed().find((line) => line !== start.what) ?? "";
+  await click(list.getByText(other));
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
+test("a suggestion about a chat goes only while that chat waits above it", async () => {
+  const data = decisionLoopExamples();
+  const [first] = data.launcher.items;
+  if (!first) throw new Error("the example launcher has no items");
+  const about = (chat: string) => ({
+    ...first,
+    item_key: chat,
+    candidate: "chat_waiting" as const,
+    what: `about ${chat}`,
+    evidence: [],
+    actions: [{ type: "open_chat" as const, label: "Open", primary: true, session_id: chat }],
+  });
+  data.launcher.items = [about("asking-chat"), about("quiet-chat")];
+  const { viki, socket } = mount({ decisionApi: createFakeDecisionLoopApi(data) });
+  await settled();
+  await click(sidebar().getByRole("button", { name: "Decision" }));
+  await settled();
+  expect(listed()).toEqual(["about asking-chat", "about quiet-chat"]);
+  await act(async () => {
+    viki.actions.openSession("quiet-chat");
+    viki.actions.openSession("asking-chat");
+  });
+  await act(async () => socket.receive(permission("asking-chat")));
+  expect(listed()).toHaveLength(2);
+  expect(listed()[0]).toContain("a.md");
+  expect(listed()[1]).toBe("about quiet-chat");
+});
+
+test("the page lists what the launcher lists, less what already waits, and sends its feedback as the page's", async () => {
+  const api = createFakeDecisionLoopApi();
+  const { viki, socket } = mount({ decisionApi: api });
+  await settled();
+  const reads = () =>
+    api.requests.filter(({ method }) => ["launcher", "openLauncher", "page"].includes(method));
+  const before = reads().length;
+  await click(sidebar().getByRole("button", { name: "Decision" }));
+  await settled();
+  const { items } = decisionLoopExamples().launcher;
+  const [first] = items.filter((item) => item.candidate !== "approvals");
+  const approval = items.find((item) => item.candidate === "approvals");
+  if (!first || !approval) throw new Error("the example launcher lacks items");
+  expect(listed()).toEqual(items.map((item) => item.what));
+  expect(reads()).toHaveLength(before);
+
+  // A chat asks for a permission: its own row says so, and the launcher's reminder goes.
+  await act(async () => {
+    viki.actions.openSession("asking-chat");
+  });
+  await act(async () => socket.receive(permission("asking-chat")));
+  expect(listed()[0]).toContain("a.md");
+  expect(listed().slice(1)).toEqual(
+    items.filter((item) => item !== approval).map((item) => item.what),
+  );
+
+  const list = screen.getByRole("navigation", { name: "What waits" });
+  await click(within(list).getByText(first.what));
+  const card = document.querySelector<HTMLElement>(".dqueue-pane article");
+  if (!card) throw new Error("no card for the suggestion");
+  vi.spyOn(performance, "now").mockReturnValue(performance.now() + OPEN_HOLD_MS);
+  await click(within(card).getByRole("button", { name: "Not now" }));
+  await settled();
+  expect(api.requests.filter((request) => request.method === "feedback")).toEqual([
+    {
+      method: "feedback",
+      args: [
+        {
+          item_key: first.item_key,
+          episode_id: null,
+          value: "later",
+          reason: null,
+          source: "page",
+        },
+      ],
+    },
+  ]);
+  expect(listed()).not.toContain(first.what);
 });
 
 test("the Decision view survives a reload, and comes back only with its client", async () => {

@@ -25,6 +25,7 @@ import {
   listingFixture,
   settingsFixture,
 } from "../../testShell";
+import { openApprovals } from "../openApprovals";
 
 beforeEach(() => {
   sessionStorage.clear();
@@ -329,7 +330,7 @@ test("Approve in the question-proposal inspector calls actProposal through the q
   };
   const api = createFakeDecisionLoopApi({ question_proposal: { ...seed, proposal: openProposal } });
   await mountVault({ decisionApi: api, decisions: fakeDecisions([openProposal]) });
-  await click(screen.getByRole("button", { name: "Open Approvals" }));
+  await openApprovals();
   const section = await screen.findByRole("region", { name: "Proposals" });
   await click(within(section).getByRole("button", { name: /^Review details/ }));
   const inspector = await screen.findByRole("dialog", { name: openProposal.title });

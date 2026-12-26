@@ -19,6 +19,8 @@ export interface CardNeed {
   ref: string;
   title: string;
   why: "blocked" | "review" | "stopped" | "asking" | "start";
+  /** What a blocked card asks, once the card has been read. */
+  question?: string;
   /** The chat the card's newest run worked in. */
   sessionId?: string;
   /** When it began to wait, as an ISO time; absent when the vault cannot tell. */
@@ -26,7 +28,7 @@ export interface CardNeed {
 }
 
 export interface WaitingSources {
-  /** `needsYou`'s rows; the chats' own requests among them are skipped here. */
+  /** `needsYou`'s rows. */
   needs: readonly NeedRow[];
   cards: readonly CardNeed[];
   routines: readonly RoutineItem[];
@@ -84,20 +86,17 @@ function needRow(row: NeedRow, { threadAt, proposalLine, open }: WaitingSources)
       ),
     ];
   }
-  if (row.kind === "proposal") {
-    const { item } = row;
-    return [
-      rowOf(row.key, "proposal", item.title, proposalLine(item), item.created_at, () =>
-        open.proposal(item),
-      ),
-    ];
-  }
-  return [];
+  const { item } = row;
+  return [
+    rowOf(row.key, "proposal", item.title, proposalLine(item), item.created_at, () =>
+      open.proposal(item),
+    ),
+  ];
 }
 
 function cardRow(card: CardNeed, { listed, open }: WaitingSources): LiveNowRow[] {
   if (card.sessionId !== undefined && listed.has(card.sessionId)) return [];
-  const line = t(`live_now.line.card.${card.why}`);
+  const line = card.question ?? t(`live_now.line.card.${card.why}`);
   return [
     rowOf(`card:${card.ref}`, "card", card.title, line, card.since, () => open.card(card.ref)),
   ];

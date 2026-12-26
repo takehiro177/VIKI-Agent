@@ -218,7 +218,6 @@ export function WatchRow({
     <DecisionRow
       id="watch"
       name="What VIKI watches"
-      description={t("decision_page.watch.description")}
       status={`${onCount} of ${WATCH_ITEMS.length} on`}
       control={null}
       open={open}
@@ -351,7 +350,6 @@ export function ReachRow({
     <DecisionRow
       id="reach"
       name="How VIKI may reach you"
-      description={t("decision_page.reach.description")}
       status={`${nudgesWord} · ${alertsOn ? "Alerts on" : "Alerts off"}`}
       control={null}
       open={open}

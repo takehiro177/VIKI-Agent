@@ -372,6 +372,11 @@ test("the Decision page shows no jev or System 1 with every row open", async () 
   await settled();
   await act(async () => void fireEvent.click(sidebar().getByRole("button", { name: "Decision" })));
   await settled();
+  // What waits is scanned with the settings: its panel stays in the page.
+  await act(
+    async () => void fireEvent.click(screen.getByRole("tab", { name: "How VIKI decides" })),
+  );
+  await settled();
   for (const name of DECISION_ROW_NAMES) {
     const row = screen.getByRole("region", { name });
     const toggle = within(row).getByRole("button", { name });

@@ -185,7 +185,6 @@ export function SeesRow({
     <DecisionRow
       id="sees"
       name={t("decision_page.sees.name")}
-      description={t("decision_page.sees.description")}
       status={<span className="dloop-sees-counts">{status}</span>}
       control={null}
       open={open}
