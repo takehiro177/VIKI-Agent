@@ -201,8 +201,8 @@ async function openChat(
         data,
       } as never),
     );
-  const turn = (text: string, finished = true) => {
-    receive("user.message", { text, command: "", at: AT });
+  const turn = (text: string, finished = true, more = {}) => {
+    receive("user.message", { text, command: "", at: AT, ...more });
     if (finished) receive("turn.done", DONE);
   };
   const interrupts = () => socket.sent.filter((frame) => frame.type === "turn.interrupt").length;
@@ -246,6 +246,41 @@ test("the row menu enters selection mode, and Close selection leaves it for the 
   expect(document.activeElement).toBe(box());
   await rowAction("Select turns to export");
   expect(bar()?.textContent).toContain("0 selected");
+});
+
+test("Select all picks what has a box: the messages since the last change of agent", async () => {
+  const part = (session_id: string, provider: "claude" | "codex") => ({
+    session_id,
+    provider,
+    model: null,
+  });
+  // To the other agent and back, so this session holds the first part and the newest one.
+  const parts = [part(CHAT, "claude"), part("s-codex", "codex"), part(CHAT, "claude")];
+  const { container, socket, turn, rowAction } = await openChat({
+    props: {
+      rest: fakeRest({ sessions: [sessionRow({ session_id: CHAT, title: "Foo", parts })] }),
+    },
+  });
+  await rowAction("Select turns to export");
+  turn("one");
+  const earlier = { messages: [], left_out: 0 };
+  turn("three", true, { earlier });
+  // The other agent's part is read into this window, so the first part shows above it.
+  for (const [seq, type, data] of [
+    [1, "user.message", { text: "two", command: "", at: AT, earlier }],
+    [2, "turn.done", DONE],
+  ] as const)
+    act(() =>
+      socket.receive({
+        ...{ v: 2, generation: GENERATION, request_id: "", session_id: "s-codex" },
+        ...{ seq, type, data },
+      } as never),
+    );
+  expect(container.querySelectorAll(".turn")).toHaveLength(3);
+  expect(ticks()).toHaveLength(1);
+  await press("Select all");
+  expect(ticks().map((tick) => tick.checked)).toEqual([true]);
+  expect(bar()?.textContent).toContain("1 selected");
 });
 
 test("Escape in the message box leaves selection mode without stopping the reply", async () => {

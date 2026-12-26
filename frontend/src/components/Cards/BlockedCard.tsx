@@ -7,7 +7,8 @@ import "./Errors.css";
 
 export interface BlockedCardProps {
   data: SessionBlockedData;
-  onFork: () => void;
+  /** Omitted where no fork can start. */
+  onFork?: () => void;
   onClose: () => void;
 }
 
@@ -18,7 +19,7 @@ export function BlockedCard({ data, onFork, onClose }: BlockedCardProps): ReactE
   function fork(): void {
     if (done) return;
     setDone(true);
-    onFork();
+    onFork?.();
   }
 
   function close(): void {
@@ -35,12 +36,15 @@ export function BlockedCard({ data, onFork, onClose }: BlockedCardProps): ReactE
       </div>
       <div className="card-question jp">{`This conversation is still open in ${where}`}</div>
       <div className="blocked-line jp">
-        Writing from both places can corrupt the record, so continue in a fork here.
+        Writing from both places can corrupt the record
+        {onFork ? ", so continue in a fork here." : "."}
       </div>
       <div className="card-actions jp">
-        <button type="button" className="btn go" disabled={done} onClick={fork}>
-          Continue in a fork
-        </button>
+        {onFork ? (
+          <button type="button" className="btn go" disabled={done} onClick={fork}>
+            Continue in a fork
+          </button>
+        ) : null}
         <button type="button" className="btn txt" disabled={done} onClick={close}>
           Close
         </button>

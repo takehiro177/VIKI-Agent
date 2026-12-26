@@ -237,6 +237,17 @@ describe("the focus", () => {
     }
   });
 
+  test("finds the asking chat also where its row still has the key of its first part", async () => {
+    const rows = [{ ...live(ASKER, ASKER_NAME), key: chatRowKey("first") }];
+    const show = (under: React.ReactNode) => (
+      <LiveNow groups={[{ group: "working", rows }]} nowMs={NOW} under={() => under} />
+    );
+    const { rerender } = render(show(block(two, { open: true })));
+    await focusRow(/Task t2/);
+    await act(async () => rerender(show(block(two))));
+    expect(at()).toBe(chatRowKey("first"));
+  });
+
   test("goes to the asking chat when its row leaves the block, also for a row of its own", async () => {
     const { rerender } = render(inLiveNow(block(two, { open: true })));
     await focusRow(/Task t1/);

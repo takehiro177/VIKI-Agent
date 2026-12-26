@@ -628,6 +628,13 @@ test("the work stays with a chat that goes on with another agent, once and as it
   expect(groups()).toEqual([side[0]]);
   await press(runs().getByRole("button", { name: "Stop: Add settings tests" }));
   expect(stop.mock.calls).toEqual([[NEW, "h1"]]);
+
+  // Ctrl+K, which lists the other open chats, names both agents of this one too.
+  await press(runs().getByRole("button", { name: "Open: Add settings tests" }));
+  fireEvent.keyDown(window, { key: "k", ctrlKey: true });
+  await screen.findByPlaceholderText("Search sessions");
+  const logos = [...document.querySelectorAll(".palette .hit-agents")];
+  expect(logos.map((el) => el.getAttribute("title"))).toEqual(["Codex now, Claude Code before"]);
 });
 
 /** Both agents are ready, so the message box has the agent menu. */

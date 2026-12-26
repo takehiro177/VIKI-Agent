@@ -21,13 +21,7 @@ import {
 } from "react";
 import { t, tf } from "../../i18n/t";
 import { SESSION_COLOR_LABELS } from "../../state/accentLabels";
-import {
-  chatRowKey,
-  type LiveNowKind,
-  type LiveNowRow,
-  type LiveNowWho,
-  type PlacedLiveNow,
-} from "../../state/liveNow";
+import type { LiveNowKind, LiveNowRow, LiveNowWho, PlacedLiveNow } from "../../state/liveNow";
 import { agentsWords } from "../../state/rowAgents";
 import { timeLabel } from "../../state/rows";
 import { howLong } from "../../state/shortAge";
@@ -167,9 +161,7 @@ function focusAsker(askerId: string, key: string): void {
   ];
   const next =
     all.find(({ dataset }) => dataset.askedBy === askerId && (dataset.liveKey ?? "") === key) ??
-    all.find(
-      ({ dataset }) => dataset.liveKey === chatRowKey(askerId) || dataset.sessionId === askerId,
-    );
+    all.find(({ dataset }) => dataset.liveSession === askerId || dataset.sessionId === askerId);
   (next?.querySelector<HTMLElement>(".live-now-open") ?? next)?.focus();
 }
 
@@ -216,6 +208,7 @@ export function LiveNowItem({ row, nowMs, waiting, menu }: LiveNowItemProps): Re
       ref={itemRef}
       className="live-now-row"
       data-live-key={row.key}
+      data-live-session={row.sessionId}
       data-kind={row.kind}
       data-state={row.state}
       data-selected={row.selected ? "true" : undefined}

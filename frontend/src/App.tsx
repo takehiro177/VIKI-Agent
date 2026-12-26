@@ -6635,9 +6635,12 @@ export function App({
     selectedView && selectedTurns.size
       ? selectedArchive(selectedView, selectedTurns, headerTitle)
       : undefined;
+  /** The replies that have a box. An earlier part's have none, also where the same session is the
+   * newest part again. */
   function selectAllTurns(): void {
-    const finished = selectedView?.turns.filter((turn) => turn.status !== "running") ?? [];
-    setSelectedTurns(new Set(finished.map((turn) => turn.id)));
+    const turns = selectedId ? (chatViews[selectedId]?.turns ?? []) : [];
+    const own = turns.filter((turn) => !turn.part && turn.status !== "running");
+    setSelectedTurns(new Set(own.map((turn) => turn.id)));
   }
   function exitSelection(): void {
     clearSelection();
@@ -9227,7 +9230,7 @@ export function App({
           <BlockedCard
             key={view.sessionId}
             data={view.blocked}
-            onFork={() => armFork(sid)}
+            {...(canFork(sid) ? { onFork: () => armFork(sid) } : {})}
             onClose={() => requestClose(sid)}
           />
         ) : null}
