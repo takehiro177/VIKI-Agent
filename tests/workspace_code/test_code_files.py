@@ -442,7 +442,8 @@ def test_final_open_refuses_a_replaced_path_before_reading_bytes(
     else:
         refusal = code(files.read_page, workspace_id, "src/a.txt", None)
     assert refusal in ("invalid_path", "private_path")
-    assert reads == ([len(b"inside\n") + 1] if stage == "window" else [])
+    # The second read, of 1 byte, confirms the end of the file.
+    assert reads == ([len(b"inside\n") + 1, 1] if stage == "window" else [])
 
 
 def test_a_smaller_read_limit_never_hashes_a_partial_file_and_charges_no_stat_only_refusal(
