@@ -393,7 +393,7 @@ export function createViki(options: VikiOptions): Viki {
         trackSession(id, true);
       } else if (observers.size === 1 && !explicit.has(id)) {
         if (view(id)?.openRefused) trackSession(id, true);
-        else readAgain(id);
+        readAgain(id);
       }
       return () => {
         if (!observers.delete(lease)) return;
