@@ -431,6 +431,11 @@ describe("the line", () => {
       { tool: "mcp__github__create_pull_request", summary: "" },
       "Wants to use github · create_pull_request",
     ],
+    [
+      "work to hand over, by its title",
+      { tool: "Hand over", summary: "Add settings tests\nCover each field.\nModel: gpt-x" },
+      "Wants to hand over Add settings tests",
+    ],
     ["a tool with no summary", { tool: "Write", summary: "" }, "Waiting for your approval"],
   ])("words %s", (_name, request, line) => {
     const app = snapshot([view(A, { cards: [permission("p1", request)] })]);

@@ -124,6 +124,17 @@ export function createViki(options: VikiOptions): Viki {
     store.update(id, (v) => ({ ...v, historyLoading: true }));
     sendHistory(id);
   }
+  /** After a failure that can pass. What the view holds stays while it is read again. */
+  function readAgain(id: string): void {
+    const error = view(id)?.historyError;
+    if (error !== "busy" && error !== "unavailable") return;
+    store.update(id, (v) => ({
+      ...v,
+      historyError: null,
+      ...(error === "unavailable" ? { historyCursor: v.historyRetryCursor } : {}),
+    }));
+    requestHistory(id);
+  }
   function untrack(id: string, detach = false): void {
     tracked.delete(id);
     explicit.delete(id);
@@ -368,14 +379,13 @@ export function createViki(options: VikiOptions): Viki {
       if (!tracked.has(id)) {
         observed.add(id);
         trackSession(id, true);
-      }
+      } else if (observers.size === 1 && !explicit.has(id)) readAgain(id);
       return () => {
         if (!observers.delete(lease)) return;
         if (observers.size === 0 && historyObservers.get(id) === observers) {
           historyObservers.delete(id);
-          // A chat the window follows stays, unless its history could not be read: the next
-          // observer reads it anew.
-          if (!explicit.has(id) && (observed.has(id) || view(id)?.historyError)) untrack(id, true);
+          // A chat the window follows stays.
+          if (!explicit.has(id) && observed.has(id)) untrack(id, true);
         }
       };
     },
