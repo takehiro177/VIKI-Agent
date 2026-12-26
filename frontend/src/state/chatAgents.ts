@@ -198,7 +198,9 @@ export function codexChoices(
 export type ContinuationPlace =
   | { kind: "vault" }
   | { kind: "project"; root: SessionRootJson }
-  | { kind: "unavailable" };
+  | { kind: "unavailable" }
+  /** The chat was handed its work and stays with its agent. */
+  | { kind: "handed" };
 
 /** Keep the source's entire folder selection. The server rechecks it on send. */
 export function continuationPlace(

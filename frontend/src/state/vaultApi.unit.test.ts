@@ -42,6 +42,79 @@ const mixCase = (value: string): string =>
     .join("");
 
 describe("vault API", () => {
+  it("reads the same change stamp on the note, page and content-free HEAD", async () => {
+    const ref = "ideas/a & b.md";
+    const version = "a".repeat(32);
+    const headers = { "X-Viki-Note-Version": version };
+    const body = { note: { ref, text: "ok" }, resolved_links: [] };
+    const page = { size: 2, start: 0, end: 2, text: "ok", reason: null };
+    const fetcher = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(new Response(JSON.stringify(body), { headers }))
+      .mockResolvedValueOnce(new Response(JSON.stringify(page), { headers }))
+      .mockResolvedValueOnce(new Response(null, { headers }));
+    const api = createVaultApi("token", fetcher);
+    expect(await api.note(ID, ref)).toMatchObject({ ...body, version });
+    expect(await api.notePage?.(ID, ref, 2)).toEqual({ ...page, version });
+    expect(await api.noteVersion?.(ID, ref)).toBe(version);
+    const url = `/api/v2/vaults/${ID}/note-pages/ideas/a%20%26%20b.md`;
+    expect(fetcher.mock.calls[1]?.[0]).toBe(`${url}?before=2`);
+    expect(fetcher.mock.calls[2]?.[0]).toBe(url);
+    expect(fetcher.mock.calls[2]?.[1]).toMatchObject({
+      method: "HEAD",
+      headers: { authorization: "Bearer token" },
+    });
+  });
+
+  it("rejects bad offsets, refs, cancelled reads and invalid pages or stamps", async () => {
+    const fetcher = vi.fn<typeof fetch>();
+    const api = createVaultApi("token", fetcher);
+    expect(api.notePage).toBeDefined();
+    for (const before of [-1, 0.5, NaN, Infinity, 2 ** 54]) {
+      await expect(api.notePage?.(ID, "n.md", before)).rejects.toThrow("invalid_query");
+    }
+    await expect(api.notePage?.(ID, "../n.md")).rejects.toThrow("invalid_ref");
+    await expect(api.noteVersion?.(ID, "../n.md")).rejects.toThrow("invalid_ref");
+    await expect(api.notePage?.(ID, "n.md", undefined, AbortSignal.abort())).rejects.toThrow(
+      "cancelled",
+    );
+    await expect(api.noteVersion?.(ID, "n.md", AbortSignal.abort())).rejects.toThrow("cancelled");
+    expect(fetcher).not.toHaveBeenCalled();
+    fetcher.mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({ size: 3, start: 0, end: 3, text: "abc", reason: null, extra: true }),
+        { headers: { "X-Viki-Note-Version": "a".repeat(32) } },
+      ),
+    );
+    await expect(api.notePage?.(ID, "n.md")).rejects.toThrow("invalid_response");
+    fetcher.mockResolvedValueOnce(new Response(null));
+    await expect(api.noteVersion?.(ID, "n.md")).rejects.toThrow("invalid_response");
+  });
+
+  it("distinguishes a busy HEAD from a refused or missing note without a body", async () => {
+    const fetcher = vi.fn<typeof fetch>();
+    const api = createVaultApi("token", fetcher);
+    for (const [status, code] of [
+      [423, "overloaded"],
+      [429, "overloaded"],
+      [403, "forbidden"],
+      [404, "not_found"],
+      [503, "unavailable"],
+    ] as const) {
+      fetcher.mockResolvedValueOnce(new Response(null, { status }));
+      await expect(api.noteVersion?.(ID, "n.md")).rejects.toThrow(code);
+    }
+  });
+
+  it("does not add readers to app memory or page a vault's Bot memory", async () => {
+    const fetcher = vi.fn<typeof fetch>();
+    const app = createVaultApi("token", fetcher, "/api/v2/bot-memory");
+    expect(app.notePage).toBeUndefined();
+    expect(app.noteVersion).toBeUndefined();
+    const api = createVaultApi("token", fetcher);
+    await expect(api.notePage?.(ID, "BOT-MEMORY/n.md")).rejects.toThrow("invalid_ref");
+    expect(fetcher).not.toHaveBeenCalled();
+  });
   it("uses the listing and search bounds and refuses lone surrogates", async () => {
     for (const [count, query, accepted] of [
       [5000, undefined, true],

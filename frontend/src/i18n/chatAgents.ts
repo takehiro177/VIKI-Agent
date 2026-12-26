@@ -20,6 +20,7 @@ export const catalog = defineCatalog({
     "chat.agent.limit.draft": "Continue where this chat stopped.",
 
     "chat.agent.continue.unavailable": "VIKI couldn’t confirm this chat’s folder.",
+    "chat.agent.continue.handed": "This chat was handed its work, so it stays with its agent.",
     "chat.agent.wait": "Finish the current reply or answer its request before switching.",
     "chat.agent.background":
       "Agents of this chat still work in the background. Wait for them before switching.",

@@ -42,6 +42,7 @@ interface Switch {
 type Outcome = { note: string } | { targetId: string } | null;
 
 export function switchBlocked(source: SessionView, place: ContinuationPlace) {
+  if (place.kind === "handed") return t(`chat.agent.continue.${place.kind}`);
   if (!canChangeAgent(source)) return t("chat.agent.wait");
   // They end with the session that the chat leaves, and their results with them.
   if (source.background) return t("chat.agent.background");
@@ -55,6 +56,8 @@ export function switchBlocked(source: SessionView, place: ContinuationPlace) {
 const ECHO_MS = 1000;
 /** How often a message without a record goes out again, under the same id. */
 const TRIES = 4;
+/** How long typed words wait for the messages of the session they go along to. */
+const READ_MS = 10_000;
 
 /** What a person reads of a turn. */
 function words(turn: Turn | undefined): string {
@@ -103,6 +106,22 @@ export async function confirmMode(viki: Viki, id: string, mode: string): Promise
     const unsubscribe = viki.store.subscribe(check);
     const timer = setTimeout(() => finish(false), 30_000);
     check();
+  });
+}
+
+/** Once `check` holds, or after `ms`. */
+function until(viki: Viki, check: () => boolean, ms: number): Promise<void> {
+  if (check()) return Promise.resolve();
+  return new Promise((resolve) => {
+    const finish = () => {
+      clearTimeout(timer);
+      unsubscribe();
+      resolve();
+    };
+    const unsubscribe = viki.store.subscribe(() => {
+      if (check()) finish();
+    });
+    const timer = setTimeout(finish, ms);
   });
 }
 
@@ -181,22 +200,31 @@ export function useChatSwitch(
 
   /** The chat of `from` goes on in `to` without a send of this window's: another window changed
    * the agent, or a message from before a reload did. Words typed here go along, unless they are
-   * that message. The box of `to` was hidden, and may still wait for it. */
+   * that message, under what another window typed in the box of `to`. That box was hidden here,
+   * and may still wait for the message. */
   async function follow(from: string, to: string): Promise<void> {
     if (switching.has(from)) return;
     const box = (id: string) => editors.getSnapshot().editors[id];
+    const view = () => viki.store.getSnapshot().sessions[to];
+    const message = () => view()?.turns.findLast((turn) => turn.earlier)?.user?.text;
+    const read = () => {
+      const { openRefused, historyError, historyCursor, synced } = view() ?? {};
+      const known = message() !== undefined || (synced && historyCursor !== undefined);
+      return Boolean(known || openRefused || historyError);
+    };
     const words = box(from)?.text ?? "";
     await editors.ensure(to);
     if (box(to)?.pendingCommand) {
       await editors.recoverPending(to);
       editors.releaseAccepted(to);
     }
-    const { turns = [] } = viki.store.getSnapshot().sessions[to] ?? {};
-    const sent = turns.findLast((turn) => turn.earlier)?.user?.text;
-    const held = box(to)?.text;
-    if (held && held !== sent) return;
-    if (words && trimTrailingNewlines(words) !== sent) editors.edit(to, words);
-    else if (held) editors.edit(to, "");
+    if (words || box(to)?.text) await until(viki, read, READ_MS);
+    const sent = message();
+    const held = box(to)?.text ?? "";
+    const rest = [held, held === words ? "" : words]
+      .filter((text) => text && trimTrailingNewlines(text) !== sent)
+      .join("\n\n");
+    if (rest !== held) editors.edit(to, rest);
     if (words) clearIfUnchanged(editors, from, words);
   }
 

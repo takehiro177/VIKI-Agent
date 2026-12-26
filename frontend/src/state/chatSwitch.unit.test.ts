@@ -146,14 +146,16 @@ test("a chat with nothing to carry, or with work on its way, stays with its agen
   const { hook, durable, request } = await chat();
   const empty = { ...SOURCE, turns: [] };
   const running = { ...SOURCE, turns: [{ ...original, status: "running" as const }] };
-  for (const [source, note] of [
+  for (const [source, note, handed] of [
     [empty, /^No completed exchange is available/],
     [running, /^Finish the current reply/],
     [{ ...SOURCE, background: 1 }, /^Agents of this chat still work in the background/],
+    [running, /^This chat was handed its work/, "handed"],
   ] as const) {
-    expect(switchBlocked(source, { kind: "vault" })).toMatch(note);
+    const place = { kind: handed ?? ("vault" as const) };
+    expect(switchBlocked(source, place)).toMatch(note);
     await act(async () => {
-      expect(await hook.result.current.send({ ...request, source })).toEqual({
+      expect(await hook.result.current.send({ ...request, source, place })).toEqual({
         note: expect.stringMatching(note),
       });
     });
@@ -560,21 +562,17 @@ test("a session that starts in place of one whose mode was never shown waits for
   hook.unmount();
 });
 
+const MARK = { ...original, id: "echo", earlier: { messages: [], left_out: 0 } };
+const KEEP_GOING = { ...MARK, user: { text: "Keep going", command: "", at: "" } };
+
 test("words typed in a chat that went on elsewhere go along, except the ones it was sent", async () => {
-  const mark = { ...original, id: "echo", earlier: { messages: [], left_out: 0 } };
   for (const [typed, kept] of [
     ["Do something else", "Do something else"],
     ["Keep going", ""],
   ] as const) {
     const { hook, editors, durable } = await chat({
       parts: PARTS,
-      views: [
-        {
-          ...emptyView("first"),
-          ...open,
-          turns: [{ ...mark, user: { text: "Keep going", command: "", at: "" } }],
-        },
-      ],
+      views: [{ ...emptyView("first"), ...open, turns: [KEEP_GOING] }],
       earlier: EARLIER,
     });
     await durable.saveDraft("first", 0, "Keep going");
@@ -593,4 +591,39 @@ test("words typed in a chat that went on elsewhere go along, except the ones it 
     expect([source?.text, first?.text, first?.pendingCommand]).toEqual(["", kept, null]);
     hook.unmount();
   }
+});
+
+test("words that two windows typed for one chat both stay", async () => {
+  const { hook, editors, durable } = await chat({
+    parts: PARTS,
+    views: [{ ...emptyView("first"), ...open, turns: [KEEP_GOING] }],
+  });
+  await durable.saveDraft("first", 0, "Words of the other window");
+  editors.edit("source", "Do something else");
+  await act(async () => hook.result.current.follow("source", "first"));
+  const { source, first } = editors.getSnapshot().editors;
+  expect(source?.text).toBe("");
+  expect(first?.text).toBe("Words of the other window\n\nDo something else");
+  hook.unmount();
+});
+
+test("typed words wait until the messages show which of them went out", async () => {
+  const { hook, editors, store } = await chat({
+    parts: PARTS,
+    views: [{ ...emptyView("first"), synced: false }],
+  });
+  editors.edit("source", "Keep going\n");
+  let followed = false;
+  const following = hook.result.current.follow("source", "first").then(() => {
+    followed = true;
+  });
+  await act(async () => {
+    for (let turn = 0; turn < 20; turn += 1) await Promise.resolve();
+  });
+  expect(followed).toBe(false);
+  act(() => store.update("first", (view) => ({ ...view, ...open, turns: [KEEP_GOING] })));
+  await act(async () => following);
+  const { source, first } = editors.getSnapshot().editors;
+  expect([source?.text, first?.text]).toEqual(["", ""]);
+  hook.unmount();
 });

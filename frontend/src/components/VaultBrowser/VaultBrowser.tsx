@@ -5,6 +5,7 @@ import {
   type ReactNode,
   useCallback,
   useEffect,
+  useEffectEvent,
   useId,
   useLayoutEffect,
   useMemo,
@@ -40,6 +41,7 @@ import { Icon } from "../Icon/Icon";
 import { CardReader, isKanbanCard } from "../Kanban/CardReader";
 import { BusyLabel, Loading, useHeld } from "../Loading/Loading";
 import { ResizeHandle } from "../Shell/ResizeHandle";
+import { PagedText } from "../Workbench/PagedText";
 import { MemoryPanel } from "./MemoryPanel";
 import { NoteActions } from "./NoteActions";
 import { statusTone } from "./NoteCard";
@@ -112,6 +114,7 @@ type Marks = {
 type Link = { target: string; state: string; candidates: string[] };
 export type Note = {
   ref: string;
+  version?: string;
   title: string;
   text: string;
   source: string;
@@ -123,7 +126,7 @@ export type Note = {
 type Backlink = { source: string; line: number };
 type Commit = { short: string; date: string; subject: string };
 type History = { phase: "loading" | "ready" | "unknown" | "error"; commits: Commit[] };
-type Selection = { ref: string; workspaceId: string; api: VaultReadApi };
+type Selection = { ref: string; workspaceId: string; api: VaultReadApi; pageGeneration?: number };
 /** A note as it was read: the hash a save must be based on, and the text that hash names. */
 type Version = { sha256: string; source: string };
 /**
@@ -529,6 +532,7 @@ export function noteResult(
   return {
     note: {
       ref: value.ref,
+      ...(typeof raw.version === "string" ? { version: raw.version } : {}),
       title: value.title,
       text: value.text,
       source: value.source,
@@ -757,6 +761,105 @@ function bookmarkMessage(error: unknown): string {
 
 function isBotMemoryRef(ref: string): boolean {
   return ref.split("/", 1)[0]?.toLowerCase() === "bot-memory";
+}
+
+type NoteReader = Pick<VaultReadApi, "notePage" | "noteVersion">;
+
+export function canPageNote(api: NoteReader, ref: string, error: unknown) {
+  return Boolean(
+    api.notePage &&
+      !isBotMemoryRef(ref) &&
+      error instanceof Error &&
+      error.message === "note_too_large",
+  );
+}
+
+// A visible note checks its opened file's stamp, without scanning or reading the vault on idle.
+// Readers without a stamp refresh only on return to the window.
+export function useNoteRefresh(
+  api: NoteReader,
+  workspaceId: string,
+  ref: string | null,
+  version: string | undefined,
+  onChange: () => void,
+) {
+  const changed = useEffectEvent(onChange);
+  useEffect(() => {
+    if (!ref || isBotMemoryRef(ref)) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    let checking = false;
+    async function check() {
+      if (!ref || checking || document.visibilityState === "hidden") return;
+      checking = true;
+      if (!version || !api.noteVersion) {
+        changed();
+        return;
+      }
+      try {
+        const current = await api.noteVersion(workspaceId, ref, signal);
+        if (!signal.aborted && current !== version) changed();
+      } catch (error) {
+        // Leave busy checks for the next tick. A refused binding needs a new ordinary read.
+        if (
+          !signal.aborted &&
+          error instanceof Error &&
+          ["not_found", "forbidden", "unavailable"].includes(error.message)
+        )
+          changed();
+      } finally {
+        checking = false;
+      }
+    }
+    const timer = version && api.noteVersion ? window.setInterval(check, 10_000) : undefined;
+    window.addEventListener("focus", check);
+    document.addEventListener("visibilitychange", check);
+    return () => {
+      controller.abort();
+      window.clearInterval(timer);
+      window.removeEventListener("focus", check);
+      document.removeEventListener("visibilitychange", check);
+    };
+  }, [api, workspaceId, ref, version]);
+}
+
+export function PagedNote({
+  api,
+  workspaceId,
+  noteRef,
+  onChange,
+  onKeep,
+}: {
+  api: NoteReader;
+  workspaceId: string;
+  noteRef: string;
+  onChange: () => void;
+  onKeep?: () => void;
+}) {
+  const [version, setVersion] = useState<string>();
+  useNoteRefresh(api, workspaceId, noteRef, version, onChange);
+  const changed = useEffectEvent(onChange);
+  return (
+    <PagedText
+      path={noteRef}
+      {...(onKeep ? { onKeep } : {})}
+      load={async (before, signal) => {
+        if (!api.notePage) throw new Error("unavailable");
+        const page = await api.notePage(workspaceId, noteRef, before, signal);
+        if (signal?.aborted) throw new Error("cancelled");
+        // An offset from another revision cannot be used even if the file is the same size.
+        if (
+          (version && version !== page.version) ||
+          (page.version && page.size <= MAX_NOTE_BYTES)
+        ) {
+          changed();
+          throw new Error("changed");
+        }
+        setVersion(page.version);
+        return page;
+      }}
+    />
+  );
 }
 
 // Names the rule a disabled Create note is refusing. While the path is still being
@@ -1290,8 +1393,13 @@ export function VaultBrowser({
         }
       },
       (error) => {
-        if (!controller.signal.aborted && current())
-          setNoteState({ ...emptyCoverage("error"), error: message(error) });
+        if (controller.signal.aborted || !current()) return;
+        if (canPageNote(api, ref, error)) {
+          // A fast reply can batch with clearing this selection. Reset the page even
+          // when the path and byte count still match the previous read.
+          setSelection({ ref, workspaceId: workspace, api, pageGeneration: mine });
+          setNoteState(emptyCoverage("ready"));
+        } else setNoteState({ ...emptyCoverage("error"), error: message(error) });
       },
     );
     api.backlinks(workspace, ref, controller.signal).then(
@@ -1497,7 +1605,9 @@ export function VaultBrowser({
         const text =
           error.code === "read_only_target" && platformKind() !== "windows"
             ? POSIX_READ_ONLY_TARGET
-            : CODE_COPY[error.code];
+            : error.code === "note_too_large"
+              ? "This note is too large to save."
+              : CODE_COPY[error.code];
         setSaveMessage(`${text} Your draft is still here.`);
       } else {
         setSaveMessage("The note could not be saved. Your draft is still here.");
@@ -1929,6 +2039,16 @@ export function VaultBrowser({
   }, [initialFolder, listingReady, overviewCount, searching]);
   const selected =
     selection?.api === api && selection.workspaceId === workspaceId ? selection.ref : null;
+  function refreshSelection() {
+    if (selected && !draft && !excerptRef && canLeave()) open(selected);
+  }
+  useNoteRefresh(
+    api,
+    workspaceId,
+    note?.version && !draft ? selected : null,
+    note?.version,
+    refreshSelection,
+  );
 
   useEffect(() => {
     const target = restoreFocus.current;
@@ -2609,6 +2729,18 @@ export function VaultBrowser({
               </button>
             )}
             <State value={noteState} />
+            {selection?.pageGeneration !== undefined && (
+              <section aria-label="Note content">
+                <h2>{selected}</h2>
+                <PagedNote
+                  key={selection.pageGeneration}
+                  api={api}
+                  workspaceId={workspaceId}
+                  noteRef={selected}
+                  onChange={refreshSelection}
+                />
+              </section>
+            )}
             {note ? (
               <>
                 <header className="vault-reader-head">
