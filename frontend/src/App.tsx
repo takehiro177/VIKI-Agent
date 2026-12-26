@@ -501,6 +501,7 @@ import {
   recordTransition,
 } from "./state/navigation";
 import { needsYou, threadNeedsAnswer } from "./state/needsYou";
+import { outgoingOf, stillOutgoing, useOutgoing } from "./state/outgoing";
 import {
   clearActive,
   closeTab,
@@ -2861,6 +2862,15 @@ export function App({
   const [rightRailRequest, setRightRailRequest] = useState(0);
   // Local refusal or an unconfirmed control result leaves the editor text available for review.
   const [sendRefusals, setSendRefusals] = useState<Readonly<Record<string, string | null>>>({});
+  const onNotSent = useCallback(
+    (key: string) =>
+      setSendRefusals((current) => ({
+        ...current,
+        [key]: current[key] ?? "This message wasn't sent. Its text is in the send history.",
+      })),
+    [],
+  );
+  const outgoing = useOutgoing(appSnapshot.sessions, durable, onNotSent);
   const [rightRailPanel, setRightRailPanel] = useState<RailTabId>("home");
   const [codeRailVisited, setCodeRailVisited] = useState(false);
   const codeRailId = useId();
@@ -8127,6 +8137,9 @@ export function App({
     // A ref renders nothing, and the fork note's Cancel has to show that the send has begun.
     if (forkArmed) setSendingFork(key);
     if (excerptParts.length > 0) pendingExcerptEditors.current.add(key);
+    const shown = outgoingOf(text, attachments.length, viki.store.getSnapshot().sessions[key]);
+    outgoing.show(key, shown);
+    let sent = false;
     try {
       if (id !== null) {
         const pick = modePicks.wait(id);
@@ -8273,6 +8286,8 @@ export function App({
       // Acceptance is not yet evidence that the quotation went out, so this submission keeps them
       // until its record settles: settleExcerpts puts them back on an excerpt refusal.
       if (receipt) {
+        sent = true;
+        outgoing.accepted(key, shown, receipt.command_id);
         // Sending to an archived session also resumes it in the session list.
         if (archivedIds.has(target.session_id))
           void metadata.update(target.session_id, { archived: false });
@@ -8293,6 +8308,7 @@ export function App({
         );
       return receipt !== null;
     } finally {
+      if (!sent) outgoing.drop(key);
       sendingKeys.current.delete(key);
       setSendingFork((current) => (current === key ? null : current));
       pendingExcerptEditors.current.delete(key);
@@ -8676,9 +8692,14 @@ export function App({
       (root
         ? root.workspace_id === writeScope.workspaceId && root.worktree_id === null
         : !rootsApi || roots.rootsComplete);
+    const outgoingItem = sid === null ? undefined : outgoing.messages[sid];
+    // Checked here too: the effect that drops an answered row runs a render later.
+    const outgoingHere =
+      outgoingItem && stillOutgoing(outgoingItem, view) ? outgoingItem : undefined;
     const hasContent =
       view !== undefined &&
       (view.turns.length > 0 ||
+        outgoingHere !== undefined ||
         previous ||
         view.cards.length > 0 ||
         view.blocked !== null ||
@@ -8806,6 +8827,7 @@ export function App({
             {...(displayName ? { userLabel: displayName } : {})}
             onOpenUrl={viki.actions.openUrl}
             onLoadOlder={() => viki.actions.loadOlder(sid)}
+            outgoing={outgoingHere}
             {...(canDraftMarkdown ? { onDraftMarkdown: draftMarkdownInVault } : {})}
             {...(main
               ? {
@@ -14822,6 +14844,7 @@ export function App({
               editor?.pendingCommand ||
               editor?.conflictRevision != null,
           )}
+          sendingText={outgoing.messages[editorKey]?.text}
           onSend={(text) => handleSend(text, editorKey, selectedId)}
           {...(!switchingTo && !codex && vaultKnowledgeApi && writeScope
             ? { keepInVault: { api: vaultKnowledgeApi, ...writeScope } }

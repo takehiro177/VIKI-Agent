@@ -1197,3 +1197,47 @@ test("the announcer skips a turn whose running -> success flip is a steer fold (
   rerender(<Conversation view={finished} nowMs={NOW} onOpenUrl={vi.fn()} />);
   expect(liveRegion()).toBe("Reply finished");
 });
+
+test("a message on its way shows below the turns until the chat has its own copy", () => {
+  const view = { ...emptyView("s"), turns: [] };
+  const { container, rerender } = render(
+    <Conversation
+      view={view}
+      nowMs={Date.parse(AT)}
+      onOpenUrl={() => {}}
+      outgoing={{ text: "on its way", images: 2 }}
+    />,
+  );
+  const row = container.querySelector(".outgoing-turn");
+  expect(row?.textContent).toBe("on its way+2 images · Sending…");
+  expect(container.querySelector(".user-turn")).toBeNull();
+
+  rerender(<Conversation view={view} nowMs={Date.parse(AT)} onOpenUrl={() => {}} />);
+  expect(container.querySelector(".outgoing-turn")).toBeNull();
+});
+
+test("a render that moves only the clock leaves a sent message alone until the day changes", () => {
+  let reads = 0;
+  const user = {
+    get text() {
+      reads += 1;
+      return "hello";
+    },
+    command: null,
+    at: AT,
+  } as unknown as NonNullable<Turn["user"]>;
+  const now = Date.parse(AT);
+  const { container, rerender } = render(<UserTurn user={user} nowMs={now} />);
+  const first = reads;
+  const label = container.querySelector(".user-at")?.textContent;
+
+  rerender(<UserTurn user={user} nowMs={now + 1} />);
+  expect(reads).toBe(first);
+
+  rerender(<UserTurn user={user} nowMs={now + 48 * 3_600_000} />);
+  expect(reads).toBeGreaterThan(first);
+  expect(container.querySelector(".user-at")?.textContent).not.toBe(label);
+
+  rerender(<UserTurn user={user} nowMs={now} userLabel="Someone" />);
+  expect(container.querySelector(".user-at")?.textContent).toContain("Someone");
+});
