@@ -267,8 +267,13 @@ describe("reviewRoute", () => {
       expect(at(over, { auto: ON })).toMatchObject({ action: null, line: { text, next: BOT } });
     });
 
-    it("goes to a Bot by itself after the owner's own Start, whatever the switch says", () => {
-      expect(at({ landing: "reverted" }, { work: task }).line?.next).toBe(BOT);
+    it("waits for the switch after an undone merge, even when the owner started the card", () => {
+      expect(at({ landing: "reverted" }, { work: task }).action).toBe("send_back");
+      expect(at({ landing: "reverted" }, { work: task, auto: ON }).line?.next).toBe(BOT);
+    });
+
+    it("goes to a Bot by itself after the owner's own Start when it was only sent back", () => {
+      expect(at({ landing: "sent_back" }, { work: task }).line?.next).toBe(BOT);
     });
 
     it("needs the author, or Ops in their place, and Chief after two fixes", () => {

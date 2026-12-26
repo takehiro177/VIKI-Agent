@@ -108,7 +108,8 @@ function botTakes(
   const author = last?.bot ?? (owner && "bot" in owner ? owner.bot : null);
   if (!author || !seatUsable(bots, workspaceId, author)) return helps("ops");
   const ownStart = last?.run.kind === "task" && !last.run.auto && Boolean(last.run.proof_key);
-  return alone || ownStart;
+  // The repair after an undone merge waits for the project's switch, whoever started the card.
+  return alone || (ownStart && check.landing !== "reverted");
 }
 
 /** The merge can't be read until the owner fetches the project's whole history. */
