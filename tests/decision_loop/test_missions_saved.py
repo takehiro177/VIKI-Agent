@@ -14,7 +14,6 @@ from __future__ import annotations
 import itertools
 from dataclasses import replace
 from datetime import timedelta
-from pathlib import Path
 
 import pytest
 
@@ -51,7 +50,6 @@ from viki_agent.decision_loop.contracts import (
 from viki_agent.decision_loop.missions import MissionSpec, _admitted, brief, mission_spec
 from viki_agent.decision_loop.saved_actions import Shape
 from viki_agent.events import Error, Event, RequestAnswered, SessionClosed, Status
-from viki_agent.state import AppState, Prefs
 from viki_agent.storage import SessionStore
 
 PLAN = Shape("chat", "failed", ("open", "plan"), None)
@@ -70,11 +68,6 @@ STATUS_ROWS: dict[str, dict[str, object]] = {
 def restore_registry(request: pytest.FixtureRequest) -> None:
     """Every test may install saved records; the built-in and look records alone come back."""
     request.addfinalizer(lambda: action_registry.install(()))
-
-
-@pytest.fixture
-def store(tmp_path: Path) -> SessionStore:
-    return AppState(tmp_path / "state.json", Prefs()).store
 
 
 @pytest.fixture

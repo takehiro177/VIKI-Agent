@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { expect, test } from "vitest";
 import { type ActionFacts, type PrimaryAction, primaryAction } from "./primaryAction";
 import type { PrFacts, PrPull } from "./pullFacts";
