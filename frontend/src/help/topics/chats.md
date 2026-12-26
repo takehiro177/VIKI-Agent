@@ -71,7 +71,7 @@ Only skills in this vault appear here. Personal skills and project chats are exc
 
 To install a Markdown project skill, ask Codex to save `.agents/skills/<name>/SKILL.md`, then start your message with `/<name>`. Skills with scripts or other files need a separate installation step. **Draft in vault** on a Markdown code block opens the New note editor for a manual save.
 
-In a Codex chat, the model menu shows the reasoning levels and the default for the selected model. A saved choice applies on the next turn, including when you reopen the chat. A model without that level uses its own default. Both agents can show a context ring beside the model when context use is known. In Codex, select the ring to open **Context**. Claude Code also reports a breakdown of token use. The status bar shows weekly usage for Codex and five-hour and weekly usage for Claude Code, with local reset times when available.
+In a Codex chat, the model menu shows the reasoning levels and the default for the selected model. A saved choice applies on the next turn, including when you reopen the chat. A model without that level uses its own default. Both agents can show a context ring beside the model when context use is known. In Codex, select the ring to open **Context**. Claude Code also reports a breakdown of token use. The status bar shows weekly usage for Claude Code and Codex, with local reset times when available.
 
 ## Reply actions
 

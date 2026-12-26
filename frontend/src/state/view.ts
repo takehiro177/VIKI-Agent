@@ -85,6 +85,8 @@ export interface NoticeBlock {
   tone: "denied" | "hook" | "compacted" | "error";
   subject: string;
   detail: string;
+  /** denied only: the classifier judged the call, so asking again by name can help. */
+  judged?: boolean | undefined;
 }
 
 /** A task handed to another agent: one hand_over call. */

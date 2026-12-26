@@ -609,6 +609,10 @@ class PermissionDenied(Event):
     TYPE: ClassVar[str] = "permission.denied"
     tool: str
     reason: str
+    judged: bool = False  # False when the classifier gave no verdict on the call
+
+    def data(self) -> dict[str, Any]:
+        return {key: value for key, value in asdict(self).items() if key != "judged" or value}
 
 
 @dataclass(frozen=True, kw_only=True)

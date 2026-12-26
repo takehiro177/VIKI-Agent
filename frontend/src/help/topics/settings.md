@@ -59,7 +59,7 @@ Under **Worker chats**, choose **Claude Code** (the default) or **Codex** as the
 
 In **Providers**, find the **Codex** card and select **Sign in with ChatGPT**. Finish sign-in in your browser. When the card says **Ready**, choose **Codex** in a new chat to see the models reported by the CLI. **Check Codex** refreshes the account status. VIKI Agent uses its own Codex profile for sign-in and conversation history. If VIKI Agent can't find Codex, use **Codex CLI setup** to install it and check again.
 
-In **Providers**, the Claude Code and Codex cards show each agent's logo, version, installation and sign-in status. Git has its own check below the model connections. The status bar shows weekly usage for Codex and five-hour and weekly usage for Claude Code, with local reset times when available. A dash means the agent has no current figure for that window.
+In **Providers**, the Claude Code and Codex cards show each agent's logo, version, installation and sign-in status. Git has its own check below the model connections. The status bar shows weekly usage for Claude Code and Codex, with local reset times when available. A dash means the agent has no current figure for that window.
 
 ## Connecting your own model
 

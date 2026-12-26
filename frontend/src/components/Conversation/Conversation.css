@@ -603,20 +603,24 @@ html[data-motion="reduce"] .thought--running .tool-icon {
    and --t3, is the tokens.css role token --t-head, so each theme sets its own. */
 
 .notice-row {
-  display: flex;
-  gap: 8px;
+  display: grid;
+  grid-template-columns: 14px minmax(0, 1fr);
+  column-gap: 8px;
   color: var(--t-head);
 }
 
 .notice-mark {
-  flex: none;
-  width: 14px;
   text-align: center;
   color: var(--chat-tool);
 }
 
-.notice-tail {
+.notice-tail,
+.notice-next {
   color: var(--t3);
+}
+
+.notice-next {
+  grid-column: 2;
 }
 
 /* --- header title ---------------------------------------------------------------------------- */

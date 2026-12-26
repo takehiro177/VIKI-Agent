@@ -215,6 +215,21 @@ MAX_ROUTING_LINE = 4096
 MAX_ROUTING_CHARS = 64 << 10
 
 
+# How claude 2.1.358 opens the result of a call auto mode judged and refused. The CLI writes it
+# into the transcript too, so a past chat can show the refusal the live stream reported in its own
+# frame. A call refused because the classifier gave no verdict opens differently.
+_REFUSED = "Permission for this action was denied by the Claude Code auto mode classifier."
+
+
+def _refusal_reason(text: str) -> str:
+    """The classifier's reason out of a refusal, without the advice to the model around it.
+    Text that is not a refusal comes back unchanged."""
+    if not text.startswith(_REFUSED):
+        return text
+    reason = text.removeprefix(_REFUSED).split(" If you have other tasks", 1)[0]
+    return reason.strip().removeprefix("Reason: ").rstrip(".")
+
+
 class MapperOverflow(BufferError):
     """Live output exceeded the routing scratch budget; the driver must end the attempt."""
 
@@ -489,6 +504,7 @@ class Mapper:
         self._msg_block_count: dict[str, int] = {}
         self._thinking_start: dict[str, float] = {}
         self._tool_names: dict[str, str] = {}
+        self._refused: set[str] = set()  # tool_use ids whose refusal has had its line
         self._subagent_ids: set[str] = set()
         self._subagent_done: set[str] = set()
         self._subagent_starts: dict[str, SubagentStarted] = {}
@@ -661,12 +677,21 @@ class Mapper:
 
     def _permission_denied(self, frame: dict[str, Any]) -> list[Event]:
         reason = frame.get("decision_reason") or frame.get("message") or ""
-        return [
-            PermissionDenied(
-                tool=str(frame.get("tool_name", "")),
-                reason=_cut(_strip_ansi(str(reason)), FREE_TEXT_LIMIT),
-            )
-        ]
+        return self._refusal(
+            str(frame.get("tool_use_id", "")),
+            str(frame.get("tool_name", "")),
+            str(reason),
+            judged=str(frame.get("message", "")).startswith(_REFUSED),
+        )
+
+    def _refusal(self, tool_id: str, tool: str, reason: str, *, judged: bool) -> list[Event]:
+        """One line per refused call, whether its frame or its result is read first."""
+        if tool_id:
+            if tool_id in self._refused:
+                return []
+            self._refused.add(tool_id)
+        reason = _cut(_strip_ansi(_refusal_reason(reason)), FREE_TEXT_LIMIT)
+        return [PermissionDenied(tool=tool, reason=reason, judged=judged)]
 
     def _task_notification(self, frame: dict[str, Any]) -> list[Event]:
         # The CLI's counts for the run pass only as non-negative ints: a negative, fractional,
@@ -1196,6 +1221,15 @@ class Mapper:
 
     def _tool_result(self, block: dict[str, Any], structured: Any) -> list[Event]:
         tool_id = str(block.get("tool_use_id", ""))
+        events = self._tool_outcome(tool_id, block, structured)
+        if block.get("is_error"):
+            text = _result_text(block.get("content"))
+            if text.startswith(_REFUSED):
+                tool = self._tool_names.get(tool_id, "")
+                events += self._refusal(tool_id, tool, text, judged=True)
+        return events
+
+    def _tool_outcome(self, tool_id: str, block: dict[str, Any], structured: Any) -> list[Event]:
         is_error = bool(block.get("is_error"))
         if tool_id in self._subagent_ids:
             if isinstance(structured, dict) and structured.get("status") == "async_launched":
