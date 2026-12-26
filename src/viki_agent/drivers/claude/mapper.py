@@ -940,10 +940,11 @@ class Mapper:
         # (stream_state._bounded), so a 20-turn history page can't blow past its 2 MiB cap.
         if match:
             name, args = match
-            text, from_agent = split(args or "")
+            text, from_agent, from_title = split(args or "")
             return [
                 UserMessage(
                     from_agent=from_agent or "",
+                    from_title=from_title,
                     text=text[: self._text_limit],
                     command=name,
                     at=at,
@@ -954,10 +955,11 @@ class Mapper:
         if not has_entries and (back := returned(content)):
             return [replace(back, at=at)]
         # Before the cut, which would take the tail that names the asking agent.
-        content, from_agent = split(content)
+        content, from_agent, from_title = split(content)
         return [
             UserMessage(
                 from_agent=from_agent or "",
+                from_title=from_title,
                 text=content[: self._text_limit],
                 command="",
                 at=at,

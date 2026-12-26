@@ -159,7 +159,7 @@ def test_claude_code_works_asks_and_its_result_is_in_the_same_reply(
         frames = process.process.replayer.seen
         assert "sdkMcpServers" not in frames[0]["request"]  # no tools: one level
         [task] = [f["message"]["content"] for f in frames if f.get("type") == "user"]
-        assert split(task) == (TASK, "codex")
+        assert split(task) == (TASK, "codex", TITLE)
         for text in (TASK, TITLE, DONE):
             assert text not in app.stored_text()
 

@@ -210,11 +210,11 @@ class ChatTools:
         try:
             if agent is None:
                 raise _Refused("agent_not_ready")
-            task = self._task(call)
-            facts = await self._ready(agent)
-            must_ask = await self._app.handovers.check(self._session_id, agent=agent, task=task)
             title = call.arguments.get("title")
             title = title if isinstance(title, str) else ""
+            task = self._task(call, title)
+            facts = await self._ready(agent)
+            must_ask = await self._app.handovers.check(self._session_id, agent=agent, task=task)
             if must_ask and len(call.arguments["task"]) + len(title) > MAX_CARD_CHARS:
                 raise _Refused("too_long")
             model = _choice(call.arguments.get("model"), facts.models)
@@ -279,11 +279,11 @@ class ChatTools:
             return _refusal(exc, "stop", handover=_short(named))
         return _json({"handover": f"h{view.number}", "agent": view.agent, "state": view.state})
 
-    def _task(self, call: AppToolCall) -> str:
+    def _task(self, call: AppToolCall, title: str = "") -> str:
         task = call.arguments.get("task")
         if not isinstance(task, str) or not task.strip():
             raise _Refused("too_long")
-        return handed_over(task, self._agent)
+        return handed_over(task, self._agent, title)
 
     async def _ready(self, agent: AgentProvider) -> AgentFacts:
         check = self._app.agents.get(agent)

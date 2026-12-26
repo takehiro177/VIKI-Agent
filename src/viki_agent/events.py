@@ -173,7 +173,7 @@ class SessionRow:
     is not here: it comes from the running app, not the file."""
 
     session_id: str
-    title: str  # custom title, else AI title, else the first prompt; one line
+    title: str  # custom title, else a handed-over one, else AI title, else first prompt; one line
     first_prompt: str  # one line
     entrypoint: str  # of the first entry: claude-vscode, cli, viki-agent, sdk-py, ...
     modified: str  # ISO 8601 UTC of the newest entry (the client groups Today/Yesterday/Earlier)
@@ -183,6 +183,7 @@ class SessionRow:
     bot_id: str | None = None  # the owning Bot; the sessions route sets it with bot_role
     bot_role: BotRole | None = None
     provider: AgentProvider = "claude"
+    asked_by: str | None = None  # the chat that handed this work over; the sessions route adds it
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -380,16 +381,18 @@ class UserMessage(Event):
     attachments: tuple[Attachment, ...] = ()
     unavailable_attachments: tuple[UnavailableAttachment, ...] = ()
     from_agent: str = ""  # the agent that handed this task over, "" when a person wrote it
+    from_title: str = ""  # the title that agent gave the work
 
     def __post_init__(self) -> None:
         # Here, so that every producer (the live echo, both histories) shows the task alone.
         from viki_agent.conversations.handovers import split  # it imports this module
 
         if not self.from_agent:
-            task, agent = split(self.text)
+            task, agent, title = split(self.text)
             if agent:
                 object.__setattr__(self, "text", task)
                 object.__setattr__(self, "from_agent", agent)
+                object.__setattr__(self, "from_title", title)
 
     def data(self) -> dict[str, Any]:
         result: dict[str, Any] = {"text": self.text, "command": self.command, "at": self.at}
@@ -397,6 +400,8 @@ class UserMessage(Event):
             result["attachments"] = [attachment.data() for attachment in self.attachments]
         if self.from_agent:
             result["from_agent"] = self.from_agent
+        if self.from_title:
+            result["from_title"] = self.from_title
         if self.unavailable_attachments:
             result["unavailable_attachments"] = [
                 asdict(value) for value in self.unavailable_attachments

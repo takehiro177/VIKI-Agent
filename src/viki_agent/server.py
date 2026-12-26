@@ -121,7 +121,7 @@ from viki_agent.code.code_review import CodeReview
 from viki_agent.code.code_save import CodeSaver
 from viki_agent.code.code_update import CodeUpdate
 from viki_agent.code.handover_returns import AskingChat, HandoverReturns
-from viki_agent.code.handovers import Handovers
+from viki_agent.code.handovers import Handovers, asking_chats
 from viki_agent.code.integration_api import integration_routes
 from viki_agent.code.issues import IssueReader
 from viki_agent.code.issues_api import issue_routes
@@ -1985,6 +1985,19 @@ def create_app(
                         for owner in [owners.get(row.session_id)]
                     ],
                 )
+        try:
+            askers = await storage_call(functools.partial(asking_chats, manager.app_state.store))
+        except StateError:
+            if listing.state == "ready":
+                listing = dataclasses.replace(listing, state="error", reason="read_failed")
+        else:
+            listing = dataclasses.replace(
+                listing,
+                sessions=[
+                    dataclasses.replace(row, asked_by=askers.get(row.session_id))
+                    for row in listing.sessions
+                ],
+            )
         return Response(
             _dumps(dataclasses.asdict(listing)), status_code=200, media_type="application/json"
         )

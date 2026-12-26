@@ -12,6 +12,8 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any, get_args
 
+import pytest
+
 from tests.conversations.test_session import setup, watch
 from viki_agent.app import handover_words as words
 from viki_agent.catalog import PAGE_TURNS, Catalog, project_dir
@@ -314,7 +316,7 @@ def test_a_stop_answers_with_its_handover() -> None:
 
 def test_only_a_whole_tail_splits() -> None:
     sent = handed_over("Check the parser.", "claude")
-    assert split(sent) == ("Check the parser.", "claude")
+    assert split(sent) == ("Check the parser.", "claude", "")
     for typed in (
         f"Why is {MARKER.strip()} in my file?",
         f"a{MARKER}not the rest",
@@ -322,10 +324,76 @@ def test_only_a_whole_tail_splits() -> None:
         sent + " and more",
         sent[:-1],
     ):
-        assert split(typed) == (typed, None)
+        assert split(typed) == (typed, None, "")
         assert UserMessage(text=typed).data() == {"text": typed, "command": "", "at": ""}
     assert UserMessage(text=sent).data()["from_agent"] == "claude"
     assert UserMessage(text=sent).text == "Check the parser."
+
+
+@pytest.mark.parametrize(
+    "title",
+    ['Say "hi" to <b>', "設定テストを追加する", "t" * 200, MARKER.strip(), '{"from":"codex"}'],
+)
+def test_the_title_travels_with_the_task(title: str) -> None:
+    task = f'Keep {MARKER}{GUIDANCE}{{"from":"codex","title":"x"}} as text'
+    sent = handed_over(task, "claude", title)
+    assert split(sent) == (task, "claude", title)
+    data = UserMessage(text=sent).data()
+    assert (data["text"], data["from_title"]) == (task, title)
+
+
+def test_a_title_is_one_line_of_at_most_200_characters() -> None:
+    assert split(handed_over("Go.", "claude", " Add\n\ttests \u2028now "))[2] == "Add tests now"
+    assert split(handed_over("Go.", "claude", "t" * 199 + " tail"))[2] == "t" * 199
+    bare = handed_over("Go.", "claude", " \n ")
+    assert bare == handed_over("Go.", "claude")
+    assert "from_title" not in UserMessage(text=bare).data()
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        '{"from":"claude","title":""}',
+        '{"from":"claude","title":7}',
+        '{"from":"claude","title":"two\\nlines"}',
+        '{"from":"claude","title":"' + "t" * 201 + '"}',
+        '{"from":"claude","title":"ok","more":1}',
+        '{"title":"ok"}',
+    ],
+)
+def test_a_tail_that_hand_over_cannot_have_written_stays_text(body: str) -> None:
+    typed = f"Go.{MARKER}{GUIDANCE}{body}"
+    assert split(typed) == (typed, None, "")
+
+
+@pytest.mark.parametrize(
+    "title, extra, shown",
+    [
+        ("Add settings tests", [], "Add settings tests"),
+        ("Add settings tests", [("ai-title", "aiTitle")], "Add settings tests"),
+        ("Add settings tests", [("custom-title", "customTitle")], "Renamed"),
+        ("", [("ai-title", "aiTitle")], "Renamed"),
+        ("", [], "Check the parser."),
+    ],
+)
+def test_a_handed_over_claude_chat_is_listed_by_its_title(
+    tmp_path: Path, title: str, extra: list[tuple[str, str]], shown: str
+) -> None:
+    vault, home = tmp_path / "vault", tmp_path / "home"
+    vault.mkdir()
+    entry = {**_entries()[0], "entrypoint": "cli"}
+    entry["message"] = {
+        "role": "user",
+        "content": handed_over("Check the parser.", "codex", title),
+    }
+    named = [{"type": kind, key: "Renamed"} for kind, key in extra]
+    folder = project_dir(home, vault)
+    folder.mkdir(parents=True)
+    lines = "".join(json.dumps(line) + "\n" for line in [entry, *named])
+    (folder / "cccccccc-1111-4111-8111-111111111111.jsonl").write_text(lines, encoding="utf-8")
+
+    [row] = Catalog(home, vault).sessions()
+    assert (row.title, row.first_prompt) == (shown, "Check the parser.")
 
 
 def test_a_codex_thread_shows_the_task_alone() -> None:
@@ -338,6 +406,11 @@ def test_a_codex_thread_shows_the_task_alone() -> None:
     message = history_events([turn])[0]
     assert isinstance(message, UserMessage)
     assert (message.text, message.from_agent) == ("Check the parser.", "claude")
+    titled = handed_over("Check " * 200, "claude", "Parser")
+    turn["items"] = [{"type": "userMessage", "content": [{"type": "text", "text": titled}]}]
+    assert history_events([turn])[0].data()["from_title"] == "Parser"
+    for preview in (titled, " ".join(titled.split())[:-5]):  # cut inside the title
+        assert _preview(preview) == ("Check " * 200)[:160].strip(), preview
     flat = " ".join(sent.split())
     for preview in (sent, flat, flat[:-30], sent[: sent.index("Your last")]):
         assert _preview(preview) == "Check the parser.", preview

@@ -23,7 +23,7 @@ from viki_agent.conversations.artifacts import (
     MAX_ARTIFACT_PREVIEW_LINES,
     result_preview,
 )
-from viki_agent.conversations.handovers import handover_done, handover_start, returned
+from viki_agent.conversations.handovers import handover_done, handover_start, returned, split
 from viki_agent.conversations.stream_state import MAX_TEXT_CHARS
 from viki_agent.drivers.app_tools import PREFIX, AppToolCall, AppTools
 from viki_agent.drivers.base import Answer, PermissionAnswer, SendError, StartError, SteerRefused
@@ -928,6 +928,9 @@ class CodexDriver:
         # The chat already shows Stop. Keep this turn interruptible during the
         # folder and skill checks, but invisible to notifications for an earlier turn.
         turn = self._preparing = _Turn()
+        # A new thread that was handed work is named by its title; only then, so that no later
+        # name is overwritten.
+        title = "" if self._saved else split(text)[2]
         try:
             await self._check_access()
             if resolve_skills:
@@ -983,6 +986,13 @@ class CodexDriver:
             turn.registered.set()
             turn.settled.set()
             raise SendError("provider_disconnected", str(exc)) from None
+        if title:  # after the first turn: Codex does not keep an empty thread
+            try:
+                await self._rpc.call(
+                    "thread/name/set", {"threadId": self._thread_id, "name": title}
+                )
+            except CodexRPCError as exc:
+                log.warning("Codex did not name the handed-over chat: %s", type(exc).__name__)
 
     async def _check_access(self) -> None:
         try:

@@ -19,6 +19,9 @@ PROJECT_CWD = Path("synthetic-project-cwd.txt")
 NO_ITEM_PAGES = Path("synthetic-no-item-pages")
 # What the account's usage is, as `account/rateLimits/read` answers it; refused without the file.
 LIMITS = Path("synthetic-limits.json")
+# Each name the thread was given, a line each; `thread/name/set` is refused while NO_NAMES exists.
+NAMES = Path("synthetic-names.txt")
+NO_NAMES = Path("synthetic-no-names")
 # The app's own tools the thread was started with, `[]` for none.
 TOOLS = Path("synthetic-tools.json")
 # How Codex writes out a command it asks to run: the shell, its options and the script, quoted.
@@ -181,7 +184,7 @@ def turn(request: Frame, params: Frame, launched: Frame) -> None:
                 finish({"id": turn_id, "status": "interrupted", "items": []})
                 return
             if "id" in response:
-                send(id=response["id"], error={"code": -32601, "message": "Unknown method"})
+                answer_other(response)
         else:
             return
     elif prompt.strip() == "$plan-review":
@@ -306,8 +309,23 @@ def wait_for(request_id: str, turn_id: str, items: list[Frame]) -> Frame | None:
             items.append({"type": "userMessage", "content": frame["params"]["input"]})
             send(id=frame["id"], result={"turnId": turn_id})
         elif "method" in frame:
-            send(id=frame["id"], error={"code": -32601, "message": "Unknown method"})
+            answer_other(frame)
     return None
+
+
+def name_thread(params: Frame) -> None:
+    assert params["threadId"] == THREAD
+    with NAMES.open("a", encoding="utf-8") as names:
+        names.write(params["name"] + "\n")
+
+
+def answer_other(frame: Frame) -> None:
+    """A request while a turn waits: the real Codex takes a name then too."""
+    if frame.get("method") == "thread/name/set" and not NO_NAMES.exists():
+        name_thread(frame["params"])
+        send(id=frame["id"], result={})
+    else:
+        send(id=frame["id"], error={"code": -32601, "message": "Unknown method"})
 
 
 def reach_usage_limit(turn_id: str, params: Frame) -> None:
@@ -391,13 +409,14 @@ def main() -> None:
                     else str(ROOT / "workspaces" / "vault")
                 )
                 result = {"thread": {"id": THREAD, "cwd": cwd}}
+            case "thread/name/set" if not NO_NAMES.exists():
+                name_thread(params)
+                result = {}
             case "thread/list":
                 # No native title for project tasks. The UI can still label the live turn.
-                result = (
-                    {"data": []}
-                    if PROJECT_CWD.exists()
-                    else {"data": [{"id": THREAD, "name": "Agenda edits"}]}
-                )
+                names = NAMES.read_text(encoding="utf-8").splitlines() if NAMES.exists() else []
+                named = {"id": THREAD, "name": names[-1] if names else "Agenda edits"}
+                result = {"data": [] if PROJECT_CWD.exists() else [named]}
             case "thread/turns/list":
                 assert params["threadId"] == THREAD
                 result = page_of(saved_turns()[::-1], params)

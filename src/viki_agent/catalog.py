@@ -50,8 +50,9 @@ sessions() → list[SessionRow], newest `modified` first:
 - first_prompt: the first entry that maps to a user.message (mapper.entry rules), as typed:
   "/cmd args" for a command, else its text; whitespace runs collapsed to one space, cut to
   PROMPT_LEN characters ("…" last if cut).
-- title: the last `custom-title` entry's customTitle, else the last `ai-title` entry's aiTitle,
-  else first_prompt; collapsed and cut the same way to TITLE_LEN.
+- title: the last `custom-title` entry's customTitle, else the title a handed-over first prompt
+  came with, else the last `ai-title` entry's aiTitle, else first_prompt; collapsed and cut the
+  same way to TITLE_LEN.
 - entrypoint: the first user or assistant entry's `entrypoint`, "" if none; other: entrypoint
   not in MAIN_ENTRYPOINTS.
 - modified: the newest `timestamp` in the file, else the file's mtime, as ISO 8601 UTC with
@@ -803,6 +804,7 @@ class _RowState:
     sidechain: bool = False
     first_prompt_raw: str = ""
     custom_title: str | None = None
+    handed_title: str = ""  # of a first prompt that another chat handed over
     ai_title: str | None = None
     entrypoint: str = ""
     entrypoint_seen: bool = False
@@ -818,6 +820,7 @@ def _fold_row_lines(state: _RowState, lines: Iterator[bytes], vault: Path) -> _R
     first_entry_seen = state.first_entry_seen
     first_prompt_raw = state.first_prompt_raw
     custom_title = state.custom_title
+    handed_title = state.handed_title
     ai_title = state.ai_title
     entrypoint, entrypoint_seen = state.entrypoint, state.entrypoint_seen
     version = state.version
@@ -838,6 +841,7 @@ def _fold_row_lines(state: _RowState, lines: Iterator[bytes], vault: Path) -> _R
             for event in _map_entry(mapper, entry):
                 if isinstance(event, UserMessage):
                     first_prompt_raw = f"{event.command} {event.text}".strip()
+                    handed_title = event.from_title
                     break
         elif etype == "custom-title" and isinstance(entry.get("customTitle"), str):
             custom_title = entry["customTitle"]
@@ -857,6 +861,7 @@ def _fold_row_lines(state: _RowState, lines: Iterator[bytes], vault: Path) -> _R
         first_entry_seen=first_entry_seen,
         first_prompt_raw=first_prompt_raw,
         custom_title=custom_title,
+        handed_title=handed_title,
         ai_title=ai_title,
         entrypoint=entrypoint,
         entrypoint_seen=entrypoint_seen,
@@ -927,7 +932,10 @@ def _row_from_state(state: _RowState, session_id: str, stat: os.stat_result) -> 
     nothing to title it by)."""
     if state.sidechain or not state.first_entry_seen:
         return None
-    title = _clip(state.custom_title or state.ai_title or state.first_prompt_raw, TITLE_LEN)
+    title = _clip(
+        state.custom_title or state.handed_title or state.ai_title or state.first_prompt_raw,
+        TITLE_LEN,
+    )
     if not title:
         return None
     return SessionRow(
