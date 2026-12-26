@@ -109,8 +109,9 @@ function props(overrides: Partial<DecisionQueueProps> = {}): DecisionQueueProps 
             plan: "",
           }}
           onRespond={() => {
-            onSend();
-            return onAnswer();
+            const answer = onAnswer();
+            onSend(answer);
+            return answer;
           }}
           onOpenUrl={vi.fn()}
         />
@@ -118,8 +119,9 @@ function props(overrides: Partial<DecisionQueueProps> = {}): DecisionQueueProps 
         <QuestionCard
           data={{ ...QUESTIONS, tool_use_id: sessionId }}
           onAnswer={() => {
-            onSend();
-            return onAnswer();
+            const answer = onAnswer();
+            onSend(answer);
+            return answer;
           }}
         />
       ),
@@ -309,14 +311,40 @@ test("a refused answer stays with its own note", async () => {
   expect(screen.getByText(/delivery result is unknown/)).toBeTruthy();
 });
 
-test("work on the card after a refused answer counts: when it ends elsewhere, the page says so", async () => {
+test("a refused answer did not end the request: when that ends elsewhere, the page says so", async () => {
   onAnswer.mockImplementation(async () => "rejected");
   const view = mount({ rows: [asking("perm-a", "permission"), asking("b")] });
-  await act(async () => void fireEvent.click(button("Allow once")));
+  // As in a browser, the pressed button keeps the focus through the refusal.
   button("Allow once").focus();
+  await act(async () => void fireEvent.click(button("Allow once")));
   view.update({ rows: [asking("b")] });
   expect(title().textContent).toBe("title perm-a");
   expect(screen.getByText(/^This one no longer waits/)).toBeTruthy();
+});
+
+test("work on the card after an answer nobody heard back about counts again", async () => {
+  onAnswer.mockImplementation(async () => "unknown");
+  const cardsOf: DecisionQueueProps["cardsOf"] = (sessionId, onSend) => (
+    <>
+      {props().cardsOf(sessionId, onSend)}
+      <a href="https://example.com/">What it would push</a>
+    </>
+  );
+  const rows = [asking("perm-a", "permission"), asking("b")];
+  const view = mount({ rows, cardsOf });
+  button("Allow once").focus();
+  await act(async () => void fireEvent.click(button("Allow once")));
+  // Nothing more was done here, so it was this answer that arrived.
+  view.update({ rows: [asking("b")] });
+  expect(title().textContent).toBe("title b");
+
+  view.update({ rows });
+  fireEvent.click(entry("line perm-a"));
+  now += OPEN_HOLD_MS;
+  await act(async () => void fireEvent.click(button("Allow once")));
+  screen.getByRole("link").focus();
+  view.update({ rows: [asking("b")] });
+  expect(title().textContent).toBe("title perm-a");
 });
 
 test("an answer to one of two requests stays and takes the focus to the heading", async () => {

@@ -272,6 +272,7 @@ test("a decision left open for a day is listed, and going through it only fills 
     await page.goto(appUrl(vault.port));
     await page.locator('html[data-app-ready="true"]').waitFor();
     await page.getByRole("button", { name: "Decision", exact: true }).click();
+    await page.getByRole("tab", { name: "How VIKI decides" }).click();
     await page.getByRole("button", { name: "Turn proactive VIKI on" }).click();
     await page.locator(".dloop-launcher").click();
     const panel = page.getByRole("dialog", { name: "VIKI" });

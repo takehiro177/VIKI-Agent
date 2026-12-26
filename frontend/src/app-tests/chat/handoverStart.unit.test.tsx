@@ -3,6 +3,7 @@ import { afterEach, expect, test } from "vitest";
 import { App } from "../../App";
 import { fakeRest, fakeViki, GENERATION, sessionRow } from "../../accept/m3b/fakes";
 import type { HandoversApi } from "../../clients/conversations/handoversApi";
+import { createFakeDecisionLoopApi } from "../../clients/decisionLoop/fake";
 import { fakeDurable } from "../../testDurable";
 
 afterEach(() => {
@@ -31,6 +32,7 @@ test.each(["claude", "codex"] as const)(
         durable={fakeDurable()}
         rest={fakeRest({ sessions: [{ ...sessionRow({ session_id: "s1" }), provider }] })}
         handoversApi={api}
+        decisionApi={createFakeDecisionLoopApi()}
       />,
     );
     act(() => socket.open());
@@ -91,6 +93,10 @@ test.each(["claude", "codex"] as const)(
     }
     expect(screen.getAllByText(QUESTION)).toHaveLength(1);
     expect(card()).toBe("needs");
+    // That card is the question's only place in the chat, so the Decision page leads to it.
+    await act(async () => void fireEvent.click(screen.getByRole("button", { name: "Decide" })));
+    await act(async () => void fireEvent.click(screen.getByRole("button", { name: "Open chat" })));
+    expect(document.activeElement).toBe(container.querySelector(".handover .card-target"));
     say("request.answered", { tool_use_id: "call-1" });
     expect(card()).toBe("starting");
   },

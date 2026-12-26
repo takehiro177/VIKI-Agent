@@ -8465,15 +8465,18 @@ export function App({
     });
   }
 
-  /** One open card of session `sid`, answerable. The chat's own card column (`inColumn`, the one
-   * place a request is scrolled to), a handover's card, the Decision page and Approvals all render
-   * through here, so a card has one answer path wherever it is shown. `onSend` is called as an
-   * answer is sent. */
+  /** One open card of session `sid`, answerable. The chat's card column, a handover's card, the
+   * Decision page and Approvals all render through here, so a card has one answer path wherever it
+   * is shown. `inColumn`: it stands in its own chat, where a request that was opened is scrolled
+   * to. `onSend` is called as an answer is sent, with what becomes of it. */
   function renderCard(
     card: Card,
     sid: string,
     view: SessionView,
-    { inColumn = false, onSend }: { inColumn?: boolean; onSend?: () => void } = {},
+    {
+      inColumn = false,
+      onSend,
+    }: { inColumn?: boolean; onSend?: (answer: Promise<AnswerOutcome>) => void } = {},
   ): ReactNode {
     // The ledger's own view of this request, when this page has one. The answer itself goes
     // through `approvals.decide`, which records it before the server delivers it.
@@ -8496,13 +8499,12 @@ export function App({
         {...(targeted ? { target: true, targetRequest: cardTarget.request } : {})}
         {...(approval ? { approval } : {})}
         onRespond={(_toolUseId, allow) => {
-          onSend?.();
-          return approvals
-            .decide(card, sid, generation, { kind: "permission", allow })
-            .then((outcome) => {
-              if (targeted) setCardTarget(null);
-              return outcome;
-            });
+          const answer = approvals.decide(card, sid, generation, { kind: "permission", allow });
+          onSend?.(answer);
+          return answer.then((outcome) => {
+            if (targeted) setCardTarget(null);
+            return outcome;
+          });
         }}
         onOpenUrl={viki.actions.openUrl}
       />
@@ -8517,13 +8519,16 @@ export function App({
         {...(approval ? { approval } : {})}
         draft={answerDrafts.of(requestId(card))}
         onAnswer={(_toolUseId, answers, response) => {
-          onSend?.();
-          return approvals
-            .decide(card, sid, generation, { kind: "question", answers, response })
-            .then((outcome) => {
-              if (targeted) setCardTarget(null);
-              return outcome;
-            });
+          const answer = approvals.decide(card, sid, generation, {
+            kind: "question",
+            answers,
+            response,
+          });
+          onSend?.(answer);
+          return answer.then((outcome) => {
+            if (targeted) setCardTarget(null);
+            return outcome;
+          });
         }}
       />
     );
@@ -9012,7 +9017,11 @@ export function App({
                         toolUseId === undefined
                           ? from?.cards[0]
                           : from?.cards.find((open) => open.data.tool_use_id === toolUseId);
-                      return from && card ? renderCard(card, id, from) : null;
+                      // This chat's own request, to hand the work over, stands here alone; the other
+                      // agent's stands in its own chat too.
+                      return from && card
+                        ? renderCard(card, id, from, { inColumn: id === sid })
+                        : null;
                     },
                     open: openHandover,
                     openUrl: viki.actions.openUrl,
