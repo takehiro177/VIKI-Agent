@@ -16,6 +16,7 @@ import pytest
 from viki_agent import protection
 from viki_agent.catalog import HISTORY_PAGE_BYTES, HistoryPage, history_page_bytes
 from viki_agent.conversations.codex import CodexConversations, _parts
+from viki_agent.conversations.handovers import handed_back
 from viki_agent.drivers.codex import transport
 
 THREAD = "018d1234-7777-7999-8aaa-123456789012"
@@ -254,7 +255,7 @@ async def test_a_legacy_turn_over_the_larger_limit_says_what_is_left_out(
 
     older, question, note, *rest = _texts(page)
     assert [older, question, *rest] == ["Older", "Question", "Answer", "Newer"]
-    assert "could not be read" in note and "messages in between are left out" in note
+    assert "could not be shown" in note and "messages in between are left out" in note
     # How many steps or messages are missing is unknown, so no count is claimed.
     assert page.omitted_steps == 0 and page.next_before_uuid is None
 
@@ -512,7 +513,7 @@ async def test_a_slow_thread_reaches_the_summary_before_the_deadline(
 
     assert page.status == "complete" and page.failure == ""
     question, note, answer = _texts(page)
-    assert (question, answer) == ("Question", "Answer") and "could not be read" in note
+    assert (question, answer) == ("Question", "Answer") and "could not be shown" in note
 
 
 async def test_a_turn_started_while_a_page_is_cut_is_not_repeated(
@@ -545,3 +546,71 @@ async def test_a_turn_started_while_a_page_is_cut_is_not_repeated(
         *(f"Turn {index}" for index in range(5)),
         "Late",
     ]
+
+
+@pytest.mark.parametrize(
+    ("legacy", "output"),
+    [(True, transport.MAX_FRAME), (True, 8), (False, 8)],
+    ids=["legacy over the frame limit", "legacy", "item pages"],
+)
+async def test_a_reply_whose_text_alone_passes_a_page_shows_its_two_ends(
+    data: Path, legacy: bool, output: int
+) -> None:
+    if legacy:
+        (data / "synthetic-no-item-pages").touch()
+    long = [_reply("y" * 900_000) for _ in range(3)]
+    _save(data, [_user("Older")], [_user("Question"), *long, _step(output), _reply("Answer")])
+    service, generation = CodexConversations(data), str(uuid.uuid4())
+
+    page = await _page(service, generation, None)
+
+    assert page.status == "complete" and page.failure == ""
+    assert history_page_bytes(page.events) <= HISTORY_PAGE_BYTES
+    older, question, note, answer = _texts(page)
+    assert (older, question, answer) == ("Older", "Question", "Answer")
+    assert note.startswith("Note from VIKI Agent")
+    assert page.omitted_steps == 0 and page.next_before_uuid is None
+
+
+async def test_a_slow_thread_does_not_lose_a_page_cut_inside_a_batch(
+    data: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("viki_agent.conversations.codex._PAGE_DEADLINE_S", 5.9)
+    (data / "synthetic-no-item-pages").touch()
+    _save(data, *([_user(f"Turn {index}"), _reply("z" * 900_000)] for index in range(3)))
+    real = transport.CodexRPC.call
+
+    async def slow(
+        self: transport.CodexRPC, method: str, params: transport.Object | None = None
+    ) -> transport.Object:
+        if method == "thread/turns/list":
+            await asyncio.sleep(2)
+        return await real(self, method, params)
+
+    monkeypatch.setattr(transport.CodexRPC, "call", slow)
+    service, generation = CodexConversations(data), str(uuid.uuid4())
+    page = await _page(service, generation, None)
+
+    assert page.status == "complete" and page.failure == ""
+    assert _texts(page)[0] == "Turn 2" and page.next_before_uuid is not None
+    monkeypatch.setattr(transport.CodexRPC, "call", real)
+    older = await _page(service, generation, page.next_before_uuid)
+    assert [text for text in _texts(older) if not text.startswith("z")] == ["Turn 0", "Turn 1"]
+
+
+async def test_a_long_reply_to_a_returned_result_still_says_whose_result_came(data: Path) -> None:
+    long = [_reply("y" * 900_000) for _ in range(3)]
+    back = handed_back([("h1", "Claude Code", "finished")])
+    _save(data, [_user(back), *long, _reply("Answer")])
+
+    page = await _load(data)
+
+    assert [e.TYPE for e in page.events] == [
+        "handover.returned",
+        "turn.started",
+        "text.done",
+        "text.done",
+        "turn.done",
+    ]
+    note, answer = _texts(page)
+    assert note.startswith("Note from VIKI Agent") and answer == "Answer"
