@@ -30,9 +30,19 @@ test.each([
   "run `npm i @Codex` now",
   "```\n@Codex\n```",
   "```\n@Codex never closed",
+  "``@Codex`` and ``a ` @Codex b``",
+  "~~~\n@Codex\n~~~",
+  "~~~~\n~~~\n@Codex never closed",
 ])("no logo in %j", (text) => {
   expect(sent(text).names).toEqual([]);
 });
+
+test.each(["a ` b @Codex", "~~~ @Codex~~", "`a` @Codex `b`", "``a`` @Codex"])(
+  "a logo beside code in %j",
+  (text) => {
+    expect(sent(text).names).toEqual(text.startsWith("~~~") ? [] : ["@Codex"]);
+  },
+);
 
 test("a task another agent wrote shows names as plain text", () => {
   expect(sent("@Codex write tests", "claude").names).toEqual([]);

@@ -84,6 +84,7 @@ function place(
   over: { groups?: Groups; rows?: SessionRow[]; archive?: boolean } & {
     pinned?: string[];
     archived?: string[];
+    onScreen?: string;
   } = {},
 ) {
   const placed = placeHandedOver({
@@ -93,6 +94,7 @@ function place(
     isPinned: (id) => over.pinned?.includes(id) ?? false,
     isArchived: (id) => over.archived?.includes(id) ?? false,
     archive: over.archive ?? false,
+    onScreen: (id) => id === over.onScreen,
   });
   return {
     live: Object.fromEntries(
@@ -130,6 +132,7 @@ describe("placeHandedOver", () => {
       isPinned: () => false,
       isArchived: () => false,
       archive: false,
+      onScreen: () => false,
     });
     expect(placed.groups).toEqual(before.groups);
     expect(placed.rows).toEqual([before.rows[1]]);
@@ -189,13 +192,30 @@ describe("placeHandedOver", () => {
     // In the collapsed Other group.
     const other = { ...lists, rows: [...lists.rows, row("p", { other: true })] };
     expect(place({ c1: "p", c2: "p" }, other)).toEqual({ ...alone, dated: ["c2", "p"] });
-    // Archived, while the list shows no archive: the archive filter comes after this.
-    const archived = { ...lists, rows: [...lists.rows, row("p")], archived: ["p"] };
-    expect(place({ c1: "p", c2: "p" }, archived)).toEqual({ ...alone, dated: ["c2", "p"] });
+    // Archived, in the collapsed Other group of the archive.
+    expect(place({ c1: "p", c2: "p" }, { ...other, archived: ["p"] })).toEqual({
+      ...alone,
+      dated: ["c2", "p"],
+    });
   });
 
   it("follows an archived asking chat into the archive", () => {
     const rows = [row("p"), row("c1"), row("c2")];
+    // Out of the list with it, but for one that is live, pinned or on screen. The archive filter
+    // comes after this.
+    const askers = { c1: "p", c2: "p", c3: "p", c4: "p" };
+    const list = {
+      rows: [...rows, row("c3"), row("c4")],
+      archived: ["p"],
+      groups: groups({ working: ["c1"] }),
+      pinned: ["c3"],
+    };
+    expect(place(askers, list)).toEqual({
+      live: { working: ["c1"] },
+      dated: ["p", "c3"],
+      under: {},
+    });
+    expect(place(askers, { ...list, onScreen: "c4" }).dated).toEqual(["p", "c3", "c4"]);
     const archive = { rows, archive: true };
     const under = { p: ["c1", "c2"] };
     expect(place({ c1: "p", c2: "p" }, { ...archive, archived: ["p"] }).under).toEqual(under);

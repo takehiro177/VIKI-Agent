@@ -6,7 +6,7 @@
  *
  * A handed-over chat follows its asking chat: into Live now or the dated list, to its date, into
  * Pinned and the archive. It has a row of its own while it needs the user, when the user pinned or
- * archived it, and when the asking chat has no row on show.
+ * archived it, and when the asking chat has no row on show, here or in the archive.
  */
 import type { HandoverEntry } from "../clients/conversations/handoversApi";
 import { type HandoverState, isRunning } from "../components/Handover/words";
@@ -46,6 +46,8 @@ export interface PlaceHandedOver {
   isArchived(sessionId: string): boolean;
   /** The dated list shows the archive. */
   archive: boolean;
+  /** The chat in front, which always has a row. */
+  onScreen(sessionId: string): boolean;
 }
 
 export interface HandedOverPlaces {
@@ -63,6 +65,7 @@ export function placeHandedOver({
   isPinned,
   isArchived,
   archive,
+  onScreen,
 }: PlaceHandedOver): HandedOverPlaces {
   const live = new Map<string, LiveNowGroup>();
   for (const entry of groups)
@@ -73,6 +76,9 @@ export function placeHandedOver({
       !row.other && isArchived(row.session_id) === archive ? row.session_id : [],
     ),
   );
+  const inArchive = new Set(
+    rows.flatMap((row) => (!row.other && isArchived(row.session_id) ? row.session_id : [])),
+  );
   const own = new Set(live.keys());
   const under = new Map<string, string[]>();
   const placed = new Set<string>();
@@ -80,7 +86,11 @@ export function placeHandedOver({
     const asker = askers.get(id);
     // A chat that was handed over hands nothing over itself.
     if (asker === undefined || askers.has(asker)) continue;
-    if (!live.has(asker) && !dated.has(asker)) continue;
+    if (!live.has(asker) && !dated.has(asker)) {
+      // It went into the archive with its asking chat, and stands under it there.
+      if (inArchive.has(asker) && !live.has(id) && !isPinned(id) && !onScreen(id)) placed.add(id);
+      continue;
+    }
     if (live.get(id) === "needs") continue;
     if (isPinned(id)) {
       if (dated.has(id)) own.delete(id);

@@ -311,9 +311,11 @@ test("the asking chat stays under Working with the work under it until it ends, 
   expect(liveRow(ONE)?.querySelector(".live-now-caption")?.textContent).toBe(
     "for Fix the settings page",
   );
+  expect(line()).toBe("Codex needs you");
   child.answered();
   await settled();
   expect(shown(".live-now")).toEqual(working);
+  expect(line()).toBe("Codex works on Add settings tests");
 
   child.text("The tests pass.");
   enter(ASKER, ONE, "finished");
@@ -397,7 +399,7 @@ test("a handed-over chat on screen opens its block, and the block is as it was w
   expect(shown(".rail-sessions")).toEqual(closed);
 });
 
-test("one the user pinned stands in Pinned, and one whose asking chat is archived or gone stands alone", async () => {
+test("one the user pinned stands in Pinned, one whose asking chat is gone alone, and one goes with it into the archive", async () => {
   mount(
     [
       listed(ASKER),
@@ -414,10 +416,9 @@ test("one the user pinned stands in Pinned, and one whose asking chat is archive
     "Add settings tests",
     "[Earlier]",
     "Fix the settings page",
-    "Write the help page",
     "Check the colours",
   ]);
-  // The archive has the chat that asked, so the work stands with it there.
+  // The archive has the chat that asked, so the work stands with it there and only there.
   await press(within(rail()).getByRole("button", { name: "Archived (1)" }));
   expect(shown(".rail-sessions")).toEqual(["[Earlier]", "Plan the trip", "\tWrite the help page"]);
 });

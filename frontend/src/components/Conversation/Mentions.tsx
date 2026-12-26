@@ -6,11 +6,13 @@ import { AgentIcon } from "../AgentMark/AgentMark";
 import { NOT_AFTER } from "../Composer/mention";
 import "./Mentions.css";
 
-/** A fenced block or a `code` span, else an agent's name at a word's start. */
+/** A fenced block or a code span, whose ends have the same marks, else an agent's name at a word's
+ * start. */
 function pattern(names: readonly string[]): RegExp {
   return new RegExp(
-    "```[\\s\\S]*?(?:```|$)|`[^`\\n]*`|" +
-      `${NOT_AFTER}[@\\uFF20](${names.join("|")})(?![\\w/-]|\\.\\w)`,
+    "(?<fence>`{3,}|(?<=(?:^|\\n) {0,3})~{3,})[\\s\\S]*?(?:\\k<fence>|$)|" +
+      "(?<tick>`+)(?!`)[^\\n]*?(?<!`)\\k<tick>(?!`)|" +
+      `${NOT_AFTER}[@\\uFF20](?<name>${names.join("|")})(?![\\w/-]|\\.\\w)`,
     "g",
   );
 }
@@ -21,7 +23,7 @@ export function withMentions(text: string): ReactNode {
   const parts: ReactNode[] = [];
   let done = 0;
   for (const match of text.matchAll(pattern([...agents.keys()]))) {
-    const agent = agents.get(match[1] ?? "");
+    const agent = agents.get(match.groups?.name ?? "");
     if (!agent) continue;
     parts.push(
       text.slice(done, match.index),

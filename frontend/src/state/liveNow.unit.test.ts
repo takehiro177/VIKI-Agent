@@ -10,6 +10,7 @@ import {
   chatLine,
   chatState,
   cutLine,
+  type HandedWork,
   LINE_CHARS,
   type LiveNowLookups,
   type LiveNowPlaces,
@@ -322,7 +323,7 @@ describe("background agents", () => {
 describe("handed-over work", () => {
   const codex = { agent: "codex" as const, title: "Add settings tests" };
   const claude = { agent: "claude" as const, title: "Write the docs" };
-  const handing = (...work: (typeof codex | typeof claude)[]) =>
+  const handing = (...work: HandedWork[]) =>
     lookups({ handingOf: () => work.length > 0, workOf: () => work });
   const over = (overrides: Partial<Turn> = {}) =>
     turn({ durationMs: 60_000, blocks: [text("I asked Codex.")], ...overrides });
@@ -344,6 +345,9 @@ describe("handed-over work", () => {
     expect(lineOf({ ...chat, background: 1 }, handing(codex))).toBe("2 agents at work");
     const thinking = view(A, { turns: [turn({ status: "running" })] });
     expect(lineOf(thinking, handing(codex))).toBe("Codex works on Add settings tests");
+    // One that waits for the user is not at work, whatever the others do.
+    expect(lineOf(chat, handing({ ...codex, needs: true }))).toBe("Codex needs you");
+    expect(lineOf(chat, handing(claude, { ...codex, needs: true }))).toBe("Codex needs you");
   });
 
   it("lets the chat's own card, error and running tool speak first, and its wait", () => {

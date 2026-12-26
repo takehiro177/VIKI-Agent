@@ -64,10 +64,12 @@ export type LiveNowWho =
   | { kind: "agent"; agent: string; label?: string }
   | { kind: "chat"; model: string | null; connection?: string | null; provider?: AgentProvider };
 
-/** Handed-over work that goes on: whose, and what its chat is called. */
+/** Handed-over work that goes on: whose, what its chat is called, and whether it waits for the
+ * user. */
 export interface HandedWork {
   agent: AgentProvider;
   title: string;
+  needs?: boolean;
 }
 
 /** What the row component draws; App builds one per session and one per open terminal. */
@@ -414,10 +416,13 @@ export function handoverWait(view: SessionView): string | null {
 }
 
 /** "Codex works on Add settings tests", or how many agents are at work with the chat's own
- * `background` ones; "" while no handed-over work goes on. */
+ * `background` ones; first "Codex needs you" while one waits for the user. "" while no handed-over
+ * work goes on. */
 function handedLine(work: readonly HandedWork[], background: number): string {
   const [first] = work;
   if (!first) return "";
+  const waits = work.find((one) => one.needs);
+  if (waits) return tf("handover.needs", { agent: agentLabel(waits.agent) });
   const count = work.length + background;
   return count === 1
     ? tf("handover.works_on", { agent: agentLabel(first.agent), title: first.title })

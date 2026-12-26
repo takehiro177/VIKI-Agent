@@ -5472,10 +5472,13 @@ export function App({
     ...seenLookups,
     askerOf,
     workOf: (id) =>
-      (handoverRecords.get(id) ?? []).filter(isOpenEntry).map(({ agent, sessionId, callId }) => {
+      (handoverRecords.get(id) ?? []).filter(isOpenEntry).map((entry) => {
+        const { agent, sessionId, callId } = entry;
         const held = appSnapshot.sessions[id];
         const card = held && handoverBlocks(held).find((block) => block.id === callId);
+        const { state } = handedFacts(entry, appSnapshot.sessions[sessionId], undefined);
         return {
+          needs: state === "needs",
           agent,
           title: sessionLabel(sessionId, restSnapshot.sessions, metadata.sessions, card?.title),
         };
@@ -11479,6 +11482,7 @@ export function App({
     isPinned: (id) => metadata.sessions.some((row) => row.session_id === id && row.pinned),
     isArchived: (id) => archivedIds.has(id),
     archive: Boolean(organization) && showArchived,
+    onScreen: (id) => id === selectedId,
   });
   const listGrouped =
     handedOver.rows.length === sidebarSessions.length ? allGrouped : grouping(handedOver.rows);
@@ -12478,7 +12482,9 @@ export function App({
   const chatMenu = (row: LiveNowRow): ReactNode => {
     const { sessionId, kind, onStop, onClose } = row;
     if (sessionId === undefined || !sessionActions) return null;
-    const testWait = row.handed ? undefined : liveTestWait(row);
+    // Handed-over work says itself when it ends. A mark set while it stood alone can still go.
+    const wait = row.handed ? testWaitOf(sessionId) : liveTestWait(row);
+    const testWait = row.handed && !wait?.marked ? undefined : wait;
     return (
       <SessionMenu
         sessionId={sessionId}
