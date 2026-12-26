@@ -1420,8 +1420,8 @@ can start 12 in total.
   because an approved command can run outside the sandbox. A Codex worker cannot start
   if VIKI Agent finds a Codex rules file or cannot check the rules folder.
 - **Claude Code workers:** **Ask** uses Manual. **Auto** lets Claude Code act on the messages
-  it receives. Starting or resuming an Auto worker requires **Hand work to other agents** or
-  **Claude Code permissions** to be **Auto**.
+  it receives. Starting an Auto worker, and each message that starts a turn in one, requires
+  **Hand work to other agents** or **Claude Code permissions** to be **Auto**.
 - **No key, and what that doesn't promise:** a worker never gets a `viki-agent` key, even when you
   reopen it from the window, so a worker that follows its rules can't use `viki-agent`. That is a
   precaution. A Claude Code worker runs as your account. Its file tools are confined (below), and
@@ -1512,10 +1512,12 @@ hold for it. This section says what differs.
   the asking chat one message. It names the work and how it ended and holds no text of the other
   agent. The asking agent reads the result with its tool and answers, in that chat's own mode. Each
   piece of work starts at most one such reply, and at most 10 follow one another without a message
-  from you. None starts without an open window, after a restart, after **Stop**, **Stop all** or a
-  failed reply, while **Hand work to other agents** is **Off** or starts are on hold, or in a chat
-  that may do anything without a check. **Stop all** also ends such a reply. The window, search and
-  export never show the message as yours.
+  from you. None starts without an open window, for work handed over before you last closed that
+  chat, pressed **Stop** in it or pressed **Stop all**, or for work from before VIKI Agent last
+  started. None starts while **Hand work to other agents** is **Off** or starts are on hold, or in a
+  chat that may do anything without a check. Plan usage that Claude Code has not reported yet holds
+  none back. After a failed reply it waits until one there ends well.
+  **Stop all** also ends such a reply. The window, search and export never show the message as yours.
 - **The connection:** Claude Code reaches these tools over the pipe it already has to VIKI Agent. No
   port, key or file is added. The chat's MCP controls can't switch them off; the setting does. Under
   **Off**, a chat that handed work over before can still read and stop it.

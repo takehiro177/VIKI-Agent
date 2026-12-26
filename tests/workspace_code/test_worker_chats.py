@@ -427,7 +427,7 @@ async def test_worker_rechecks_permissions_after_waiting_for_the_lock(
         rig.store.create_codex_session(sid, "scope", None, STAMP, mode="auto_review")
         rig.store.bind_codex_thread(sid, uid(800))
 
-    async def live(_but: str) -> int:
+    async def full(_but: str = "") -> bool:
         # The last capacity check runs under the lock, after the account and admission checks.
         if change == "off":
             rig.settings.worker_mode = "off"
@@ -437,9 +437,9 @@ async def test_worker_rechecks_permissions_after_waiting_for_the_lock(
             rig.settings.worker_agent = "claude"
         else:
             rig.settings.worker_mode = "ask"
-        return 0
+        return False
 
-    monkeypatch.setattr(rig.service, "_live", live)
+    monkeypatch.setattr(rig.service, "_full", full)
     attempt = rig.service.send(CALLER, sid, "More") if reopen else rig.start()
     if reopen and change == "agent":
         assert await attempt == "sent"

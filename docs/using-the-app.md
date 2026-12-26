@@ -280,11 +280,15 @@ If the reply ends before the other agent does, the result comes back by itself. 
 names the work that ended, then Claude Code reads the result and answers. That reply uses your plan
 like any other. The result waits on the card instead, with **Give to this chat**, when:
 
-- you pressed **Stop** or **Stop all**, or the chat's last reply failed;
-- no VIKI Agent window was open at that moment, or VIKI Agent has started again since;
-- **Hand work to other agents** is **Off**, or **Pause automatic starts at Claude plan usage** is
-  holding VIKI's starts;
-- 10 results have come back by themselves since your last message.
+- you pressed **Stop** in the chat, or **Stop all**, after the work had ended;
+- you closed the chat, or VIKI Agent has started again since;
+- no VIKI Agent window was open when the work ended, or the chat's last reply had failed;
+- **Hand work to other agents** is **Off**, or your Claude plan usage is at its limit or at the one
+  you set in **Pause automatic starts at Claude plan usage**;
+- 10 such replies have started since your last message.
+
+One click brings back every result that waits in the chat. Except after a stop, a closed chat or a
+restart, they also come back by themselves once the chat's next reply has ended well.
 
 **Stop** in the chat also stops the work it handed over, and so does **Stop all**. Closing the
 chat's tab leaves that work running. If VIKI Agent closes first, the card reads "Stopped when
@@ -383,6 +387,17 @@ while a reply runs, and **Close session**.
 
 Below 800 px wide, where the list is a drawer, the top bar's button for it shows a dot and how many
 rows wait for you (`frontend/src/state/liveNow.ts` `liveNowOf`).
+
+In the dated list, **Awaiting result** means the chat has yet to receive a command result.
+**Using tool…** means a different tool has a request open. After a reply ends, the row shows
+what the agent still reports as active. **Background command** and **Background agent** name
+the kind of work. **Background work** means both. **Needs review** takes priority when the
+chat needs your answer.
+
+If tests are in a separate queue, you can mark an open, idle chat in this window. In its
+**Session menu**, choose **Mark as waiting for tests**. A clock and **Test queue** appear in
+the dated list. The mark does not start or track tests. Choose **Clear test wait** to remove it.
+Starting the next turn or closing the chat also clears it.
 
 ### Attachments and turn actions
 

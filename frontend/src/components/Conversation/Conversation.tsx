@@ -58,7 +58,19 @@ export interface UserTurnProps {
   onOpenVault?: ((ref: string, start: number) => void) | undefined;
 }
 
-export function UserTurn({
+/** Memoized on what it shows. App hands every render a new `nowMs`, which changes the label only
+ * when the day does; without this, each streamed token re-rendered every message in the chat. */
+export const UserTurn = memo(UserTurnRow, (before, after) => {
+  const { nowMs: beforeMs, ...rest } = before;
+  const { nowMs: afterMs, ...next } = after;
+  const keys = new Set([...Object.keys(rest), ...Object.keys(next)]) as Set<keyof typeof rest>;
+  return (
+    [...keys].every((key) => rest[key] === next[key]) &&
+    timeLabel(before.user.at, beforeMs) === timeLabel(after.user.at, afterMs)
+  );
+});
+
+function UserTurnRow({
   user,
   nowMs,
   userLabel = DEFAULT_USER_LABEL,
@@ -157,11 +169,12 @@ interface PlainItem {
 function replyBlocks(turn: Turn): readonly Block[] {
   if (!turn.returned) return turn.blocks;
   const named = new Set(turn.returned.map(([handover]) => handover));
-  return turn.blocks.map((block) =>
-    block.kind === "handback" && block.done
+  return turn.blocks.map((block) => {
+    if (block.kind === "handover") named.delete(block.handover); // a follow-up has its own result
+    return block.kind === "handback" && block.done
       ? { ...block, states: block.states.filter((item) => !named.has(item.handover)) }
-      : block,
-  );
+      : block;
+  });
 }
 
 /** What stands where a message would in such a turn: the same line as after a wait. */
@@ -284,8 +297,8 @@ export interface ReplyProps {
  * its tool rows and its thoughts are never reconciled again. `onOpenUrl` is stable (see
  * MemoizedMarkdown above), so nothing else defeats it.
  *
- * Deliberately NOT on the `.turn` wrapper below: that one also renders `UserTurn`, which takes
- * `nowMs` — `Date.now()` at every App render — so a memo there would never bail out. */
+ * Deliberately NOT on the `.turn` wrapper below: that one takes callbacks App makes anew at every
+ * render, so a memo there would never bail out. `UserTurn` has its own. */
 function EarlierConversation({
   context,
   userLabel,
@@ -611,6 +624,8 @@ export interface ConversationProps {
   workspaceId?: string;
   onOpenVault?: (ref: string, start: number) => void;
   onDraftMarkdown?: (content: string) => void;
+  /** A message on its way that the chat does not hold yet (state/outgoing.ts). */
+  outgoing?: { text: string; images: number } | undefined;
 }
 
 export function Conversation({
@@ -635,9 +650,11 @@ export function Conversation({
   userLabel,
   excerptApi,
   workspaceId,
-  onOpenVault,
+  onOpenVault: onOpenVaultProp,
   onDraftMarkdown,
+  outgoing,
 }: ConversationProps): ReactElement {
+  const onOpenVault = useMenuAction(onOpenVaultProp);
   const onQuoteTurn = useMenuAction(onQuoteTurnProp);
   const onSelectTurn = useMenuAction(onSelectTurnProp);
   const onBranchTurn = useMenuAction(onBranchTurnProp);
@@ -1065,6 +1082,14 @@ export function Conversation({
           </div>
         </div>
       ))}
+      {outgoing ? (
+        <div className="outgoing-turn">
+          <div className="outgoing-text jp">{outgoing.text}</div>
+          <div className="user-at">
+            {outgoing.images > 0 ? `+${outgoing.images} images · Sending…` : "Sending…"}
+          </div>
+        </div>
+      ) : null}
       {/* The jump-to-latest pill. Sticky rather than absolutely placed over the composer: the
           state that decides it (are we at the live edge) lives here, with the scroll listener,
           and lifting it out to App would need a second channel back down to scroll. Negative

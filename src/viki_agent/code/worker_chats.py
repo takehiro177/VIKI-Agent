@@ -11,7 +11,7 @@ all, the plan pause) holding starts, or unbound, or failing `workers_held`; a tr
 not of origin `cli` or owned by another chat `not_your_worktree`; not `ready` `worktree_not_ready`;
 an active workspace that is not a persistent vault `vault_unavailable`; a message that is no turn
 `invalid_input`. Then, under one asyncio lock:
-`MAX_LIVE_WORKERS` places taken across every chat (`_placed`) `workers_full`; in one `BEGIN
+`MAX_LIVE_WORKERS` others at work, across every chat (`_works`), `workers_full`; in one `BEGIN
 IMMEDIATE` write, a row for the tree `worktree_taken` and `MAX_WORKERS_PER_CHAT` rows of the caller
 `workers_used_up`, else the row is inserted; then the root (`SessionRoots.prepare`, whose codes pass
 through), the worker's agent and mode, and creation without a CLI key. A failure before
@@ -41,11 +41,11 @@ the caller has none: both then run in the vault), the hold leaves the plan pause
 whose plan it does not measure (`Provider.plan_pause`) or does not know yet (`_plan_counts`), and
 its mode is `handover_mode`'s, `plan_mode` when no mode is strict enough. A `send` is held to that
 mode of now, and so is work without questions (auto) at every later start, also the window's
-(`spawn_guard`, `check_codex`). Such a chat takes one of the `MAX_LIVE_WORKERS` places only while it
-works or has a process: the window holds the chats of the cards on screen, and opens each again
-that closes. When every place is taken, a start, or a send to a chat without a process, first closes
-one that has done its work (`bind_handovers`' `spare`). `check_beside` makes the refusals of such a
-start before the owner is asked about it.
+(`spawn_guard`, `check_codex`). Such a chat counts as at work until its work has ended
+(`bind_handovers`' `spare`), and again while something runs in it, not while it is only open: the
+window holds the chat of every card on screen. A start and each send first close the ones that are
+done, oldest first, until at most `MAX_LIVE_WORKERS` have a process. `check_beside` makes the
+refusals of such a start before the owner is asked about it.
 """
 
 from __future__ import annotations
@@ -399,7 +399,7 @@ class WorkerChats:
         it changes something or while the plan is not known (`_plan_counts`). Starts and closes
         nothing."""
         _, choice, _, _ = await self._admit_beside(caller, message, agent)
-        if await self._live() >= MAX_LIVE_WORKERS and await self._closable() is None:
+        if sum(works for _, _, works in await self._others()) >= MAX_LIVE_WORKERS:
             raise WorkerError("workers_full")
         if len(await self._read(self.rows, caller)) >= MAX_WORKERS_PER_CHAT:
             raise WorkerError("workers_used_up")
@@ -556,18 +556,15 @@ class WorkerChats:
         if session is not None and session.busy:
             raise WorkerError("chat_busy")
         reopened = False
-        beside = row.worktree_id is None  # the window may hold it, without a process, to show it
-        if session is None or (beside and not session.live):
+        if session is None or row.worktree_id is None:
             async with self._lock:
                 current = await self._read(self._row, session_id)
                 if current is None:
                     raise WorkerError("unknown_chat")
                 self._refuse_ended(current)  # a stop or an end while the lock was waited for
+                if await self._full(session_id):
+                    raise WorkerError("workers_full")
                 session = self._manager.get(session_id)
-                if session is None or (beside and not session.live):
-                    if await self._full(but=session_id):
-                        raise WorkerError("workers_full")
-                    session = self._manager.get(session_id)
                 if session is None:
                     if binding is None and not await asyncio.to_thread(self._exists, session_id):
                         raise WorkerError("chat_missing")
@@ -894,38 +891,29 @@ class WorkerChats:
             or not self._spare(row.session_id)
         )
 
-    def _placed(self, row: WorkerChatRow, held: WorkerSession) -> bool:
-        return held.live or self._works(row, held)
-
-    async def _live(self, but: str = "") -> int:
-        """The places taken, over every chat but `but`: the cap is 3 at once in all."""
-        rows = await self._read(self._open_rows)
-        return sum(
-            1
-            for row in rows
-            if row.session_id not in self._ending
-            and row.session_id != but
+    async def _others(self, but: str = "") -> list[tuple[str, bool, bool]]:
+        """Each open worker with an actor held, `but` left out, oldest first: its id, whether it
+        has a process, whether it is at work."""
+        return [
+            (row.session_id, held.live, self._works(row, held))
+            for row in await self._read(self._open_rows)
+            if row.session_id != but
+            and row.session_id not in self._ending
             and (held := self._manager.get(row.session_id)) is not None
-            and self._placed(row, held)
-        )
+        ]
 
     async def _full(self, but: str = "") -> bool:
-        """Whether no worker may start or reopen now, after closing one that is spare if needed;
-        `but` is the one that would. Under the lock."""
-        if await self._live(but) < MAX_LIVE_WORKERS:
-            return False
-        spare = await self._closable()
-        if spare is None:
+        """Whether 3 others are at work, over every chat; `but` is the one that would be the next.
+        If not, those that are done are closed until its process is the third at most. Under the
+        lock."""
+        others = await self._others(but)
+        if sum(works for _, _, works in others) >= MAX_LIVE_WORKERS:
             return True
-        await self._close(spare, idle_only=True)  # the owner may have just written there
-        return await self._live(but) >= MAX_LIVE_WORKERS
-
-    async def _closable(self) -> str | None:
-        for row in await self._read(self._open_rows):
-            held = self._manager.get(row.session_id)
-            if held is not None and held.live and not self._works(row, held):
-                return row.session_id
-        return None
+        over = sum(live or works for _, live, works in others) - MAX_LIVE_WORKERS + 1
+        done = [session_id for session_id, live, works in others if live and not works]
+        # Idle only: the owner may have just written there.
+        await asyncio.gather(*(self._close(x, idle_only=True) for x in done[: max(over, 0)]))
+        return False
 
     def _agent(self, agent: AgentProvider) -> tuple[CodexWorkers | None, Mapping[str, str]]:
         """Codex's factory, None for Claude Code, and the agent's mode for each setting."""

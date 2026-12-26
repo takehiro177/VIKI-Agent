@@ -491,12 +491,43 @@ async def test_a_follow_up_to_a_chat_that_is_only_shown_needs_a_place(chats: Cha
     assert sum(actor.busy for actor in chats.host.actors.values()) == 3
 
 
+async def test_a_chat_its_owner_goes_on_in_makes_room_when_it_is_done(chats: Chats) -> None:
+    """Their message gives an older one its process back, so more than three can have one."""
+    children: list[str] = []
+    for _ in range(5):
+        children.append((await chats.ask()).child)
+        chats.turn(children[-1], "Done.")
+        await chats.settle()
+    for child in children[:2]:
+        assert chats.host.get(child) is None
+        assert await chats.host.open(child).send("One more question")
+        chats.turn(child, "Yes.")
+        await chats.settle()
+    assert sum(actor.live for actor in chats.host.actors.values()) == 5
+    assert (await chats.ask()).state == "working"
+    assert [chats.host.get(child) is None for child in children] == [True, True, True, False, False]
+
+
+async def test_a_follow_up_to_a_chat_with_a_process_needs_a_place_too(chats: Chats) -> None:
+    first = (await chats.ask()).child
+    chats.turn(first, "Done.")
+    await chats.settle()
+    for _ in range(3):
+        await chats.ask()
+    assert await chats.host.open(first).send("One more question")
+    chats.turn(first, "Yes.")
+    await chats.settle()
+    check = chats.handovers.check(CALLER, agent="claude", task="Look.")
+    assert await chats.refusal(check) == "full"  # before the owner is asked
+    assert await chats.refusal(chats.follow_up(1)) == "full"
+
+
 async def test_a_chat_its_owner_just_wrote_in_stays_open(chats: Chats) -> None:
     first, _, _ = [(await chats.ask()).child for _ in range(3)]
     chats.turn(first, "Done.")
     await chats.settle()
     chats.host.before_close = lambda actor: setattr(actor, "busy", True)  # their message is first
-    assert await chats.refusal(chats.ask()) == "full"
+    assert (await chats.ask()).state == "working"
     assert chats.host.get(first) is not None
 
 

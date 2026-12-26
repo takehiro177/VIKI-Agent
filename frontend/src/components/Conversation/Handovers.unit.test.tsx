@@ -377,6 +377,7 @@ test("a result that waits has one button, which gives it to this chat", async ()
   fireEvent.click(screen.getByRole("button", GIVE));
   await act(async () => {});
   expect(give).toHaveBeenCalledWith(PARENT);
+  expect(screen.queryByText("Giving it to this chat…")).toBeNull();
 });
 
 test("the button is not offered for a result that does not wait, nor while the chat runs", () => {
@@ -389,12 +390,32 @@ test("the button is not offered for a result that does not wait, nor while the c
   expect(screen.queryByRole("button", GIVE)).toBeNull();
 });
 
-test("a refusal of the button is said in the card", async () => {
-  mount(view(PARENT, [done([handover()])]), null, [ended({ held: true })], {
-    give: vi.fn(async () => Promise.reject(new Error("handovers_refused"))),
-  });
+test("a click on the button says so until the server answers, and a refusal is said too", async () => {
+  let refuse = (_error: Error): void => {};
+  const give = vi.fn(() => new Promise<void>((_, reject) => (refuse = reject)));
+  mount(view(PARENT, [done([handover()])]), null, [ended({ held: true })], { give });
   fireEvent.click(screen.getByRole("button", GIVE));
-  expect(await screen.findByText("Could not give it. Try again.")).toBeTruthy();
+  expect(screen.getByText("Giving it to this chat…")).toBeTruthy();
+  expect(screen.queryByRole("button", GIVE)).toBeNull();
+  await act(async () => refuse(new Error("handovers_refused")));
+  expect(screen.getByText("Could not give it. Try again.")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", GIVE));
+  expect(give).toHaveBeenCalledTimes(2);
+});
+
+test("a refusal is gone once the chat has run again", async () => {
+  const give = vi.fn(() => Promise.reject(new Error("handovers_refused")));
+  const asked = done([handover()]);
+  const { store } = mount(view(PARENT, [asked]), null, [ended({ held: true })], { give });
+  fireEvent.click(screen.getByRole("button", GIVE));
+  await act(async () => {});
+  expect(screen.getByText("Could not give it. Try again.")).toBeTruthy();
+  for (const status of ["running", "success"] as const)
+    act(() =>
+      store.update(PARENT, () => view(PARENT, [asked, turn([], { id: "turn-2", status })])),
+    );
+  expect(screen.queryByText("Could not give it. Try again.")).toBeNull();
+  expect(screen.getByRole("button", GIVE)).toBeTruthy();
 });
 
 const returnedTo = (blocks: Block[]) => {
@@ -422,4 +443,14 @@ test("the reply's own handover_result draws no second line for it", () => {
     { kind: "handback", id: "t6", done: true, states: [{ handover: "h1", state: "finished" }] },
   ]);
   expect(second?.querySelectorAll(".handback")).toHaveLength(1);
+});
+
+test("a follow-up made and read in that reply has its own line", () => {
+  const second = returnedTo([
+    handover({ id: "t7", title: "Cover the empty file", followUpTo: "h1" }),
+    { kind: "handback", id: "t8", done: true, states: [{ handover: "h1", state: "failed" }] },
+  ]);
+  const lines = [...(second?.querySelectorAll(".handback") ?? [])].map((line) => line.textContent);
+  expect(lines).toHaveLength(2);
+  expect(lines[1]).toContain("Failed: Cover the empty file");
 });

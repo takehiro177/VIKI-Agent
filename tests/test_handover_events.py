@@ -14,8 +14,9 @@ from typing import Any, get_args
 
 from tests.conversations.test_session import setup, watch
 from viki_agent.app import handover_words as words
-from viki_agent.catalog import Catalog, project_dir
+from viki_agent.catalog import PAGE_TURNS, Catalog, project_dir
 from viki_agent.conversations.codex import _Part, _preview, _turn_events
+from viki_agent.conversations.conversation_search import ConversationSearch
 from viki_agent.conversations.handovers import (
     GUIDANCE,
     MARKER,
@@ -27,7 +28,7 @@ from viki_agent.conversations.handovers import (
     returned,
     split,
 )
-from viki_agent.conversations.stream_state import StreamState
+from viki_agent.conversations.stream_state import MAX_TURNS, StreamState
 from viki_agent.drivers.claude.mapper import Mapper
 from viki_agent.drivers.codex.driver import history_events
 from viki_agent.events import (
@@ -212,6 +213,18 @@ def test_replay_and_snapshot_keep_the_handover_fields() -> None:
         assert json.loads(json.dumps(items)) == fixture
 
 
+def test_a_snapshot_that_drops_older_turns_keeps_the_start_of_a_return_turn() -> None:
+    asked, back = UserMessage(text="Go on"), HandoverReturned(ended=(("h1", "finished"),))
+    turn = (TurnStarted(turn_id="t"), TurnDone(status="success", usage=Usage(), duration_ms=0))
+    state = StreamState()
+    events = [
+        event for opens in (asked, back, *[asked] * (MAX_TURNS - 1)) for event in (opens, *turn)
+    ]
+    for seq, event in enumerate(events, start=1):
+        state.append(event.envelope("s1", seq))
+    assert state.snapshot()["events"][0]["type"] == "handover.returned"
+
+
 def test_a_subagent_call_is_an_ordinary_tool_row() -> None:
     mapper = Mapper(vault="vault", mode="default")
     call = _call("t9", "hand_over", {"agent": "codex", "task": "x", "title": "t"})
@@ -357,8 +370,8 @@ def test_a_claude_transcript_lists_and_searches_the_task_alone(tmp_path: Path) -
 def test_only_a_whole_return_message_is_the_apps() -> None:
     assert RETURN == (
         "Work you handed over has ended: h1 (Codex) finished, h2 (Claude Code) failed. The user "
-        "did not type this. Read it with handover_result, then go on with what the user asked "
-        "for. If nothing is left to do, say in one or two sentences what came back."
+        "did not type this. Read it with handover_result and these ids, then go on with what the "
+        "user asked for. If nothing is left to do, say in one or two sentences what came back."
         '\n\n[VIKI handover return v1]\n{"ended":[["h1","finished"],["h2","failed"]]}'
     )
     ended = (("h1", "finished"), ("h2", "failed"))
@@ -423,6 +436,63 @@ def test_a_codex_history_gives_the_event_before_its_turn() -> None:
     done = TurnDone(status="success", usage=Usage(), context_percent=None, duration_ms=0)
     paged = _turn_events([started, done], [_Part([message], 1, True)])
     assert paged == [message, started, done]
+
+
+def test_a_search_hit_leads_to_the_turn_it_stands_in(tmp_path: Path) -> None:
+    entries = _entries()
+    said = [("assistant", "The zebra passed."), ("user", "And now?"), ("assistant", "A giraffe.")]
+    for number, (role, text) in enumerate(said):
+        block = text if role == "user" else [{"type": "text", "text": text}]
+        entries.append(
+            {
+                **entries[-1],
+                "type": role,
+                "uuid": f"{900 + number:08x}-1111-4111-8111-111111111111",
+                "parentUuid": entries[-1]["uuid"],
+                "message": {"id": f"msg_{900 + number}", "role": role, "content": block},
+            }
+        )
+    vault, home = tmp_path / "vault", tmp_path / "home"
+    vault.mkdir()
+    session_id = "cccccccc-1111-4111-8111-111111111111"
+    folder = project_dir(home, vault)
+    folder.mkdir(parents=True)
+    lines = "".join(json.dumps(entry) + "\n" for entry in entries)
+    (folder / f"{session_id}.jsonl").write_text(lines, encoding="utf-8")
+    search = ConversationSearch(Catalog(home, vault), lambda session_id: (session_id, None))
+    for word, opened_by in (("zebra", "handover.returned"), ("giraffe", "user.message")):
+        [hit] = search.search(session_id, word)["hits"]
+        page = search.anchor(session_id, hit["anchor"])
+        turns: list[list[dict[str, Any]]] = []  # as the window cuts a page
+        for item in page["events"]:
+            if item["type"] in ("user.message", "handover.returned") or not turns:
+                turns.append([])
+            turns[-1].append(item)
+        landed = turns[page["anchor_turn_index"]]
+        assert landed[0]["type"] == opened_by and word in json.dumps(landed)
+
+
+def test_a_page_of_history_counts_a_return_turn(tmp_path: Path) -> None:
+    entries = _entries()[:1]
+    for number in range(PAGE_TURNS):
+        entries.append(
+            {
+                **entries[-1],
+                "uuid": f"{700 + number:08x}-1111-4111-8111-111111111111",
+                "parentUuid": entries[-1]["uuid"],
+                "message": {"role": "user", "content": RETURN},
+            }
+        )
+    vault, home = tmp_path / "vault", tmp_path / "home"
+    vault.mkdir()
+    session_id = "cccccccc-1111-4111-8111-111111111111"
+    folder = project_dir(home, vault)
+    folder.mkdir(parents=True)
+    lines = "".join(json.dumps(entry) + "\n" for entry in entries)
+    (folder / f"{session_id}.jsonl").write_text(lines, encoding="utf-8")
+    page = Catalog(home, vault).history(session_id)
+    assert [type(event) for event in page.events] == [HandoverReturned] * PAGE_TURNS
+    assert page.next_before_uuid is not None
 
 
 def test_a_return_turn_is_no_title_and_no_search_hit(tmp_path: Path) -> None:

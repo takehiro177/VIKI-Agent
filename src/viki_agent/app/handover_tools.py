@@ -140,7 +140,6 @@ class HandoverTools:
         self._tools: tuple[AppTool, ...] = ()
 
     async def refresh(self, session_id: str) -> None:
-        # Kept until the new ones are known: another chat may be about to take them.
         tools: tuple[AppTool, ...] = ()
         try:
             if await asyncio.to_thread(self._setting) != "off":
@@ -151,7 +150,7 @@ class HandoverTools:
                 await self.handovers.load(session_id)
         except Exception as exc:
             log.warning("handover tools not read: %s", type(exc).__name__)
-        self._tools = tools
+        self._tools = tools  # once, since another chat may be starting too
 
     def for_chat(self, session_id: str, agent: AgentProvider) -> ChatTools | None:
         """With nothing to hand work to, a chat still reads and stops what it handed over."""

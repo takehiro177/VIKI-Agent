@@ -272,12 +272,15 @@ function sinceOf(
 /** The agents whose handed-over work this chat has not read the end of. */
 function handedTo(view: SessionView): AgentProvider[] {
   const open = new Map<string, AgentProvider>();
-  for (const block of view.turns.flatMap((turn) => turn.blocks)) {
-    if (block.kind === "handover" && block.handover && isChatAgent(block.agent)) {
-      open.set(block.handover, block.agent);
-    } else if (block.kind === "handback") {
-      for (const { handover, state } of block.states) {
-        if (state !== "working" && state !== "needs_user") open.delete(handover);
+  for (const turn of view.turns) {
+    for (const [handover] of turn.returned ?? []) open.delete(handover);
+    for (const block of turn.blocks) {
+      if (block.kind === "handover" && block.handover && isChatAgent(block.agent)) {
+        open.set(block.handover, block.agent);
+      } else if (block.kind === "handback") {
+        for (const { handover, state } of block.states) {
+          if (state !== "working" && state !== "needs_user") open.delete(handover);
+        }
       }
     }
   }

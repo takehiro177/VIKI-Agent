@@ -191,9 +191,12 @@ function Live({
     useSyncExternalStore(records.subscribe, records.snapshot).get(parentId) ?? NONE;
   // Each Stop pressed here, by call, until the server has answered it.
   const [stops, setStops] = useState<ReadonlyMap<string, "sent" | "failed">>(() => new Map());
-  const [ungiven, setUngiven] = useState<ReadonlySet<string>>(() => new Set());
+  const [gives, setGives] = useState<ReadonlyMap<string, "sent" | "failed">>(() => new Map());
   const parent = sessions[parentId];
   const busy = parent?.turns.at(-1)?.status === "running";
+  useEffect(() => {
+    if (busy) setGives(new Map());
+  }, [busy]);
   const entryOf = (block: HandoverBlock) => entries.find((item) => item.callId === block.id);
   const calls = blocks.flatMap((block) => (block.kind === "handover" ? [block] : []));
   const children = calls.flatMap((block) => entryOf(block)?.sessionId || block.childId || []);
@@ -238,6 +241,7 @@ function Live({
     const number = entry?.handover ?? block.handover;
     // While a Stop is out, the other chat closes and says nothing true about its state.
     const stop = stops.get(block.id);
+    const give = gives.get(block.id);
     const state = stop === "sent" ? "working" : facts.state;
     // Before the other chat exists, what needs the user is the start itself.
     const request =
@@ -252,8 +256,8 @@ function Live({
       line:
         stop && isRunning(state)
           ? t(`handover.stop_${stop}`)
-          : entry?.held && ungiven.has(block.id)
-            ? t("handover.give_failed")
+          : entry?.held && give
+            ? t(`handover.give_${give}`)
             : facts.line,
       id: block.id,
       from: asker,
@@ -273,13 +277,14 @@ function Live({
         ? { children: <Unfolded work={work} openUrl={services.openUrl} /> }
         : {}),
       ...(childId ? { onOpen: () => services.open(parentId, childId) } : {}),
-      ...(entry?.held && !busy
+      ...(entry?.held && !busy && give !== "sent"
         ? {
             onGive: () => {
-              setUngiven((current) => new Set([...current].filter((id) => id !== block.id)));
-              records
-                .give(parentId)
-                .catch(() => setUngiven((current) => new Set([...current, block.id])));
+              setGives((current) => new Map(current).set(block.id, "sent"));
+              records.give(parentId).then(
+                () => setGives((current) => without(current, block.id)),
+                () => setGives((current) => new Map(current).set(block.id, "failed")),
+              );
             },
           }
         : {}),
@@ -289,8 +294,7 @@ function Live({
               if (stop === "sent") return;
               setStops((current) => new Map(current).set(block.id, "sent"));
               records.stop(parentId, number).then(
-                () =>
-                  setStops((current) => new Map([...current].filter(([id]) => id !== block.id))),
+                () => setStops((current) => without(current, block.id)),
                 () => setStops((current) => new Map(current).set(block.id, "failed")),
               );
             },
@@ -309,6 +313,8 @@ function Live({
 }
 
 const NONE: readonly HandoverEntry[] = [];
+const without = <T,>(map: ReadonlyMap<string, T>, id: string) =>
+  new Map([...map].filter(([key]) => key !== id));
 
 function Connected(props: {
   blocks: HandoverBlock[] | [HandbackBlock];
