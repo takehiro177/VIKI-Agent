@@ -12,4 +12,5 @@ CODEX = Provider(
     modes={"ask": "ask", "auto_review": "auto", "full_access": "full"},
     app_tools=False,
     plan_pause=False,
+    watches_bot_chats=False,
 )

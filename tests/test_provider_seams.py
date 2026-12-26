@@ -102,6 +102,7 @@ SAMPLE = Provider(
     modes={},
     app_tools=False,
     plan_pause=False,
+    watches_bot_chats=False,
 )
 
 

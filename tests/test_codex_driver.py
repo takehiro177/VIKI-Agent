@@ -4,15 +4,19 @@ from __future__ import annotations
 
 import asyncio
 import importlib.metadata
+import re
 import sys
 import threading
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 
 from tests.conversations.test_session import setup, watch
+from tests.messaging import test_push_guard as pushes
+from tests.messaging import test_shell_paths as shell
+from tests.messaging.test_bot_fence import CARD_RUN_PLACES, NOTHING_OFF
 from viki_agent import protection, session, winproc
 from viki_agent.conversations.drafts import draft_scope
 from viki_agent.drivers.base import (
@@ -23,6 +27,7 @@ from viki_agent.drivers.base import (
     SteerRefused,
 )
 from viki_agent.drivers.codex import driver as codex_driver
+from viki_agent.drivers.codex import transport
 from viki_agent.drivers.codex.driver import CodexDriver, history_events
 from viki_agent.drivers.codex.transport import (
     CHUNK,
@@ -50,6 +55,9 @@ from viki_agent.events import (
     ToolStarted,
     TurnDone,
 )
+from viki_agent.messaging.bot_fence import FenceRoots, WriteFence
+from viki_agent.messaging.push_guard import MSG_PUSH, push_reason
+from viki_agent.messaging.shell_paths import vault_reason
 from viki_agent.turn_input import TurnInput
 
 from replay import SID, Entry, FakeChild, FakeSpawner, Frame, expect, out
@@ -85,6 +93,7 @@ def _spawn(monkeypatch: pytest.MonkeyPatch, script: list[Entry], root: Path) -> 
     monkeypatch.setenv("openai_api_key", "inherited-test-key")
     monkeypatch.setenv("CODEX_ACCESS_TOKEN", "inherited-test-key")
     monkeypatch.setenv("CODEX_HOME", str(root / "ignored"))
+    monkeypatch.setattr(transport, "_system_rules", lambda: root / "system" / "rules")
     monkeypatch.setattr(winproc, "spawn", start)
     return spawner
 
@@ -136,7 +145,7 @@ def _start_result(cwd: Path, sandbox: Frame | None = None) -> Frame:
     }
 
 
-def _command_request(cwd: Path, request_id: str = "command", **overrides: object) -> Entry:
+def _command_request(cwd: Path | str, request_id: str = "command", **overrides: object) -> Entry:
     return out(
         {
             "id": request_id,
@@ -288,6 +297,9 @@ async def test_native_codex_permissions_on_start_resume_and_turn(
     root, extra = tmp_path / "main folder", tmp_path / "共有プロジェクト"
     root.mkdir()
     extra.mkdir()
+    rules = tmp_path / "system" / "rules"
+    rules.mkdir(parents=True)
+    (rules / "ordinary.rules").touch()
     permissions = (
         {"type": "dangerFullAccess"}
         if mode == "full_access"
@@ -377,21 +389,53 @@ def test_codex_bot_requires_an_isolated_launch(tmp_path: Path, override: Frame) 
         )
 
 
+def _fence(
+    root: Path,
+    *,
+    card_run: bool = False,
+    mark: Callable[[str], None] = lambda _: None,
+    roots: FenceRoots | None = None,
+) -> WriteFence:
+    return WriteFence(
+        roots or FenceRoots(root, root, root / "data" / "bot-memory", (root / "provider",)),
+        tainted=lambda: False,
+        mark=mark,
+        mcp_off=lambda: NOTHING_OFF,
+        own=frozenset(),
+        card_run=lambda: card_run,
+    )
+
+
+def _bot(root: Path, **overrides: object) -> CodexDriver:
+    kwargs: Frame = {
+        "bot_prompt": "Review notes.",
+        "guard": _fence(root),
+        "model": None,
+        "thread_id": None,
+        "save_thread": lambda _: None,
+        "emit": lambda _: None,
+        **overrides,
+    }
+    return CodexDriver(root / "codex.exe", root, home=root / "data" / "codex", **kwargs)
+
+
+@pytest.mark.parametrize("mode", ["full_access", "ask", "auto_review"])
+def test_codex_bot_requires_its_guard(tmp_path: Path, mode: str) -> None:
+    with pytest.raises(StartError, match="safety checks") as error:
+        _bot(tmp_path, guard=None, mode=mode)
+    assert error.value.code == "bad_request"
+
+
 @pytest.mark.parametrize(("model", "effort"), [("claude", None), ("gpt-y", "high")])
 async def test_codex_bot_refuses_missing_model_or_effort_before_start(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, model: str, effort: str | None
 ) -> None:
     spawner = _spawn(monkeypatch, _setup(tmp_path), tmp_path)
-    driver = CodexDriver(
-        tmp_path / "codex.exe",
+    driver = _bot(
         tmp_path,
-        home=tmp_path / "data" / "codex",
         model=model,
         effort=effort,
-        thread_id=None,
         save_thread=lambda _: pytest.fail("Unlisted selection started a thread"),
-        emit=lambda _: None,
-        bot_prompt="Review.",
     )
     with pytest.raises(StartError, match="model|reasoning"):
         await driver.open()
@@ -405,7 +449,7 @@ async def test_codex_bot_keeps_its_prompt_and_permissions_on_start_resume_and_tu
 ) -> None:
     full = mode == "full_access"
     permissions = {"type": "dangerFullAccess"} if full else WORKSPACE
-    policy = "never" if full else "on-request"
+    policy = "untrusted"
     reviewer = "auto_review" if mode == "auto_review" else "user"
     steps = _setup(tmp_path)
     if resume:
@@ -439,14 +483,10 @@ async def test_codex_bot_keeps_its_prompt_and_permissions_on_start_resume_and_tu
     )
     saved: list[str] = []
     prompt = "You are the editor. Suggest edits here."
-    driver = CodexDriver(
-        tmp_path / "codex.exe",
+    driver = _bot(
         tmp_path,
-        home=tmp_path / "data" / "codex",
-        model=None,
         thread_id=THREAD if resume else None,
         save_thread=saved.append,
-        emit=lambda _: None,
         mode=mode,
         bot_prompt=prompt,
     )
@@ -493,6 +533,9 @@ async def test_codex_bot_keeps_its_prompt_and_permissions_on_start_resume_and_tu
         ({"sandbox": {"type": "readOnly", "networkAccess": False}}, None),
         ({"sandbox": {}}, None),
         ({"approvalPolicy": "on-request"}, None),
+        ({"approvalPolicy": "never"}, None),
+        ({"approvalsReviewer": "auto_review"}, None),
+        ({"approvalsReviewer": None}, None),
         ({}, {"data": [{"name": "inherited"}]}),
         ({}, {"data": [], "nextCursor": "second"}),
         ({}, {}),
@@ -504,25 +547,1139 @@ async def test_codex_bot_refuses_unconfirmed_permissions_or_mcp(
     steps = [
         *_setup(tmp_path),
         _call(4, "thread/start"),
-        _reply(4, {**_start_result(tmp_path), **override}),
+        _reply(4, {**_start_result(tmp_path), "approvalPolicy": "untrusted", **override}),
     ]
     if inventory is not None:
         steps.extend([_call(5, "mcpServerStatus/list"), _reply(5, inventory)])
     spawner = _spawn(monkeypatch, steps, tmp_path)
-    driver = CodexDriver(
-        tmp_path / "codex.exe",
-        tmp_path,
-        home=tmp_path / "data" / "codex",
-        model=None,
-        thread_id=None,
-        save_thread=lambda _: pytest.fail("unexpected thread binding"),
-        emit=lambda _: None,
-        mode="full_access",
-        bot_prompt="Review notes.",
-    )
+    driver = _bot(tmp_path, save_thread=lambda _: pytest.fail("unexpected thread binding"))
     with pytest.raises(StartError, match="permissions" if inventory is None else "MCP"):
         await driver.open()
     assert spawner.children[0].released
+
+
+@pytest.mark.parametrize(("mode", "wrong"), [("ask", "auto_review"), ("auto_review", "user")])
+async def test_codex_bot_requires_the_chosen_reviewer(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: str, wrong: str
+) -> None:
+    reply = {
+        **_start_result(tmp_path, WORKSPACE),
+        "approvalPolicy": "untrusted",
+        "approvalsReviewer": wrong,
+    }
+    _spawn(monkeypatch, [*_setup(tmp_path), _call(4, "thread/start"), _reply(4, reply)], tmp_path)
+    with pytest.raises(StartError, match="permissions"):
+        await _bot(tmp_path, mode=mode).open()
+
+
+def _step(method: str, **params: object) -> Entry:
+    return _notify(method, threadId=THREAD, turnId=TURN, **params)
+
+
+def _edit(key: str, path: str = "note.md", *, count: int = 1, **move: str) -> Entry:
+    change = {"path": path, "diff": "+hello", "kind": {"type": "update", **move}}
+    return _step(
+        "item/started", item={"id": key, "type": "fileChange", "changes": [change] * count}
+    )
+
+
+def _ask_edit(key: str, **params: object) -> Entry:
+    return out(
+        {
+            "id": key,
+            "method": "item/fileChange/requestApproval",
+            "params": {"threadId": THREAD, "turnId": TURN, "itemId": key, **params},
+        }
+    )
+
+
+async def _guarded_turn(
+    root: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    steps: list[Entry],
+    *,
+    mode: str = "full_access",
+    guard: WriteFence | None = None,
+    worker: bool = False,
+    stopped: bool = False,
+    allow: bool = True,
+) -> tuple[list[Event], dict[str, str]]:
+    report = {
+        **_start_result(root, None if mode == "full_access" else WORKSPACE),
+        "approvalPolicy": "on-request" if worker else "untrusted",
+        "approvalsReviewer": "auto_review" if mode == "auto_review" else "user",
+    }
+    status = "interrupted" if stopped else "completed"
+    spawner = _spawn(
+        monkeypatch,
+        [
+            *_setup(root),
+            _call(4, "thread/start"),
+            _reply(4, report),
+            _call(5, "mcpServerStatus/list"),
+            _reply(5, {"data": []}),
+            _call(6, "turn/start"),
+            _notify("turn/started", threadId=THREAD, turn={"id": TURN}),
+            _reply(6, {"turn": {"id": TURN}}),
+            *steps,
+            *([_call(7, "turn/interrupt"), _reply(7, {})] if stopped else []),
+            _notify("turn/completed", threadId=THREAD, turn={"id": TURN, "status": status}),
+        ],
+        root,
+    )
+    events: list[Event] = []
+    done = asyncio.Event()
+
+    def emit(event: Event) -> None:
+        events.append(event)
+        if isinstance(event, PermissionRequested):
+            assert driver.respond(event.tool_use_id, PermissionAnswer(allow=allow))
+        if isinstance(event, TurnDone):
+            done.set()
+
+    driver = (
+        _worker(root, mode=mode, emit=emit)
+        if worker
+        else _bot(root, guard=guard or _fence(root), mode=mode, emit=emit)
+    )
+    try:
+        await driver.open()
+        await driver.send("Review")
+        await asyncio.wait_for(done.wait(), HANG_GUARD_S)
+        assert not driver.pending()
+    finally:
+        await driver.close()
+    seen = spawner.children[0].process.replayer.seen
+    interrupts = [f["params"] for f in seen if f.get("method") == "turn/interrupt"]
+    assert interrupts == ([{"threadId": THREAD, "turnId": TURN}] if stopped else [])
+    return events, {f["id"]: f["result"]["decision"] for f in seen if "result" in f}
+
+
+def _quoted(word: str) -> str:
+    """One word as Codex writes it: `Quoter::quote` of Rust's shlex 1.3.0. Each chunk is the
+    longest text one quoting style can hold, unquoted if possible, then `'`, then `"`."""
+    out = "" if word else "''"
+    while word:
+        styles, size = ("", "'", '"'), 0
+        if word[0] == "^":
+            styles, size = ("'",), 1
+        while size < len(word):
+            char = word[size]
+            left = [style for style in styles if _style_holds(style, char)]
+            if not left:
+                break
+            styles, size = tuple(left), size + 1
+        chunk, word = word[:size], word[size:]
+        if styles[0] == '"':
+            chunk = re.sub(r'(["\\])', r"\\\1", chunk)
+        out += styles[0] + chunk + styles[0]
+    return out
+
+
+def _style_holds(style: str, char: str) -> bool:
+    if not style:
+        return char.isascii() and (char.isalnum() or char in "+-./:@]_")
+    return char not in ("'^\\" if style == "'" else "`$!^")
+
+
+def _rendered(*argv: str) -> str:
+    return " ".join(map(_quoted, argv))
+
+
+# The shells Codex runs a script with, as it finds them on each system.
+_WRAPPERS = [
+    (r"C:\WINDOWS\System32\WindowsPowerShell\v1.0\powershell.exe", "-Command"),
+    (r"C:\WINDOWS\System32\WindowsPowerShell\v1.0\powershell.exe", "-NoProfile", "-Command"),
+    (r"C:\Program Files\PowerShell\7\pwsh.exe", "-Command"),
+    (r"C:\Program Files\PowerShell\7\pwsh.exe", "-NoProfile", "-Command"),
+    ("powershell.exe", "-Command"),
+    ("/usr/local/bin/pwsh", "-NoProfile", "-Command"),
+    ("/bin/zsh", "-lc"),
+    ("/bin/bash", "-lc"),
+    ("/bin/bash", "-c"),
+    ("/bin/sh", "-c"),
+    ("sh", "-c"),
+    (r"C:\Program Files\Git\bin\bash.exe", "-lc"),
+    (r"C:\WINDOWS\system32\cmd.exe", "/c"),
+    ("cmd", "/c"),
+]
+_POWERSHELL = _rendered(*_WRAPPERS[0]) + " "
+# Codex starts a PowerShell script with this line when it runs it, after the approval.
+_ENCODING = "try { [Console]::OutputEncoding=[System.Text.Encoding]::UTF8 } catch {}\n"
+_ALLOWED_SCRIPTS = [
+    _ENCODING + "git status",
+    "git status",
+    "gh pr view 1",
+    'git commit -m "it\'s done"',
+    "git commit -m 'costs $5 \"now\"'",
+    r"type C:\notes\a.md",
+    "echo `date` $HOME",
+    "echo a^b!",
+    "^echo ok",
+    "git status\ngit diff",
+    "git status\r\ngit diff",
+    "echo 日本語 > notes/メモ.md",
+    "Get-ChildItem | Where-Object { $_.Name -like '*.md' }",
+    "# git\n  ",
+]
+_REFUSED_SCRIPTS = [
+    _ENCODING + "git push",
+    "git push",
+    "gh pr create --fill",
+    "git 'push'",
+    'git "push" origin',
+    "git $x push",
+    "git status\ngit push",
+    "git status\r\ngit push",
+    "echo 日本語; git push",
+    "echo ok ^& git push!",
+    "echo `git push`",
+]
+_KEPT_SCRIPTS = ["cat memory/メモ.md", r"type memory\a.md", "cat 'bot-memory/a.md'"]
+
+
+@pytest.mark.parametrize(
+    "word,text",
+    [
+        ("", "''"),
+        ("foobar", "foobar"),
+        ("foo bar", "'foo bar'"),
+        ("'\"", r'''"'\""'''),
+        (r"C:\a b", r'"C:\\a b"'),
+        ("^a^", "'^a''^'"),
+        ("it's $5", """"it's "'$5\'"""),
+        ("メモ", "'メモ'"),
+    ],
+)
+def test_the_quoting_helper_follows_the_rules_of_rusts_shlex(word: str, text: str) -> None:
+    assert _quoted(word) == text
+
+
+@pytest.mark.parametrize("command", [" ", "'", "git status", "it's done", "/usr/bin/git status"])
+def test_text_that_starts_no_shell_is_judged_as_it_is(command: str) -> None:
+    assert codex_driver._guard_command(command) == command
+
+
+@pytest.mark.parametrize("wrapper", _WRAPPERS, ids=" ".join)
+async def test_codex_commands_get_the_answer_their_script_gets(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, wrapper: tuple[str, ...]
+) -> None:
+    monkeypatch.setattr(CodexRPC, "active", True)
+    for role in ("Bot", "worker"):
+        driver = _approving_worker(tmp_path)
+        if role == "Bot":
+            driver = _bot(tmp_path, thread_id=THREAD)
+        for script in (*_ALLOWED_SCRIPTS, *_REFUSED_SCRIPTS, *_KEPT_SCRIPTS):
+            refused = script in _REFUSED_SCRIPTS or (role == "Bot" and script in _KEPT_SCRIPTS)
+            for command in (script, _rendered(*wrapper, script)):
+                got = await _answer(driver, tmp_path, command)
+                assert got == ("decline" if refused else "accept"), (role, command)
+
+
+@pytest.mark.parametrize("state", ["plain", "card", "web", "unreadable"])
+async def test_codex_bot_reads_vault_skills_until_the_session_is_marked(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, state: str
+) -> None:
+    monkeypatch.setattr(CodexRPC, "active", True)
+    guard = _fence(tmp_path, card_run=state == "card")
+    if state == "web":
+        guard.note("web")
+    if state == "unreadable":
+        monkeypatch.setattr(guard, "_tainted", Mock(side_effect=OSError("store")))
+    driver = _bot(tmp_path, guard=guard, thread_id=THREAD)
+    expected = "decline" if state in ("web", "unreadable") else "accept"
+    for wrapper in (_WRAPPERS[1], _WRAPPERS[7]):
+        read = _rendered(*wrapper, "cat .agents/skills/x/SKILL.md")
+        assert await _answer(driver, tmp_path, read) == expected
+        listing = _rendered(*wrapper, "ls")
+        assert await _answer(driver, tmp_path / ".agents" / "skills", listing) == expected
+        assert await _answer(driver, tmp_path, listing) == "accept"
+
+
+async def test_codex_bot_rechecks_a_pending_command_after_a_web_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(CodexRPC, "active", True)
+    guard = _fence(tmp_path)
+
+    def emit(event: Event) -> None:
+        if isinstance(event, PermissionRequested):
+            guard.note("web")
+        _allow(driver, event)
+
+    driver = _bot(tmp_path, mode="ask", guard=guard, thread_id=THREAD, emit=emit)
+    assert await _answer(driver, tmp_path, "cat .agents/skills/x/SKILL.md") == "decline"
+    assert driver._turn is not None and driver._turn.refusals == 1 and not driver._turn.reviewed
+
+
+def _allow(driver: CodexDriver, event: Event) -> None:
+    if isinstance(event, PermissionRequested):
+        assert driver.respond(event.tool_use_id, PermissionAnswer(allow=True))
+
+
+def _approving_worker(root: Path) -> CodexDriver:
+    driver = _worker(root, thread_id=THREAD, emit=lambda e: _allow(driver, e))
+    return driver
+
+
+async def _answer(driver: CodexDriver, cwd: Path | str, command: str) -> str:
+    """The decision on one command, in a turn of its own."""
+    driver._turn = codex_driver._Turn(id=TURN)
+    request = _command_request(cwd, command=command)["frame"]
+    reply = driver._request(request["id"], request["method"], request["params"])
+    assert callable(reply)
+    answer = await reply()
+    assert answer is not None
+    return answer["decision"]
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "powershell.exe",
+        "powershell.exe -NoExit -Command 'git status'",
+        "powershell.exe -Command git status",
+        "powershell.exe -Command 'git status",
+        _rendered("powershell.exe", "-Command", ""),
+        "bash notes.sh",
+        "bash -lc 'git status' extra",
+        "bash -C 'git status'",
+        "./bash -lc 'git status'",
+        "cmd /k 'git status'",
+        r"C:\Windows\powershell.exe -Command 'git status'",
+        "<command included NUL byte>",
+    ],
+)
+async def test_a_shell_in_a_shape_codex_never_writes_is_refused_for_a_bot_only(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, command: str
+) -> None:
+    monkeypatch.setattr(CodexRPC, "active", True)
+    assert await _answer(_bot(tmp_path, thread_id=THREAD), tmp_path, command) == "decline"
+    worker = _approving_worker(tmp_path)
+    assert await _answer(worker, tmp_path, command) == "accept"
+    assert await _answer(worker, tmp_path, command + " git push") == "decline"
+
+
+@pytest.mark.parametrize("mode", ["full_access", "ask"])
+@pytest.mark.parametrize(
+    "folder,refused",
+    [
+        ("memory", True),
+        ("bot-memory/b1", True),
+        ("system/memory", True),
+        ("data", True),
+        ("data/bot-memory/w1", True),
+        ("provider/hooks", True),
+        (".claude", True),
+        (".agents/skills", False),
+        (".codex", False),
+        ("data/session-tmp/ab12cd34", False),
+        ("notes", False),
+        (".", False),
+    ],
+)
+async def test_codex_bot_commands_are_refused_in_a_protected_working_folder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: str, folder: str, refused: bool
+) -> None:
+    monkeypatch.setattr(CodexRPC, "active", True)
+    cwd = tmp_path / folder
+    cwd.mkdir(parents=True, exist_ok=True)
+    cards: list[Event] = []
+
+    def emit(event: Event) -> None:
+        cards.append(event)
+        _allow(driver, event)
+
+    driver = _bot(tmp_path, mode=mode, thread_id=THREAD, emit=emit)
+    assert await _answer(driver, cwd, "git status") == ("decline" if refused else "accept")
+    assert driver._turn is not None and driver._turn.refusals == refused
+    assert bool(cards) == (mode == "ask" and not refused)
+
+
+@pytest.mark.parametrize("mode", ["ask", "full_access"])
+async def test_codex_bot_command_approvals_run_the_push_guard(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: str
+) -> None:
+    push = {"type": "commandExecution", "id": "p", "command": "git -C . push origin HEAD"}
+    read = {"type": "commandExecution", "id": "r", "command": _POWERSHELL + "'git status'"}
+    events, answers = await _guarded_turn(
+        tmp_path,
+        monkeypatch,
+        [
+            _step("item/started", item=push),
+            _command_request(tmp_path, "push", itemId="p", command=push["command"]),
+            expect({"id": "push"}),
+            _step("item/completed", item={**push, "status": "declined"}),
+            _step("item/started", item=read),
+            _command_request(tmp_path, "read", itemId="r", command=read["command"]),
+            expect({"id": "read"}),
+            _step("item/commandExecution/outputDelta", itemId="r", delta="output"),
+            _step("item/completed", item={**read, "status": "completed"}),
+        ],
+        mode=mode,
+    )
+    assert answers == {"push": "decline", "read": "accept"}
+    cards = [e.host_command for e in events if isinstance(e, PermissionRequested)]
+    assert cards == ([read["command"]] if mode == "ask" else [])
+    assert not any(isinstance(e, Error) for e in events)
+    assert [e.summary for e in events if isinstance(e, ToolDone)] == [MSG_PUSH, "Tool finished"]
+
+
+async def test_codex_bot_forwards_the_same_commands_as_the_shared_guards(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("HOME", shell.U)
+    monkeypatch.setenv("USERPROFILE", shell.U)
+    monkeypatch.setattr(CodexRPC, "active", True)
+
+    async def compare(roots: FenceRoots, command: str, cwd: str | None) -> None:
+        driver = _bot(tmp_path, guard=_fence(tmp_path, roots=roots), thread_id=THREAD)
+        folder = cwd or str(roots.cwd)
+        reason = push_reason(command) or vault_reason(command, roots, folder, tainted=False)
+        rendered = _POWERSHELL + _quoted(command)
+        got = await _answer(driver, folder, rendered)
+        assert got == ("decline" if reason else "accept"), command
+
+    for command in pushes.ALLOWED + pushes.PUSH + pushes.GITHUB:
+        await compare(shell.WIN_ROOTS, command, shell.WIN)
+    for table in (
+        shell.WIN_DENIED,
+        shell.WIN_ALLOWED,
+        shell.WIN_DATA_DENIED,
+        shell.WIN_DATA_ALLOWED,
+    ):
+        for command, cwd in table:
+            await compare(shell.WIN_ROOTS, command, cwd)
+    for command, cwd in shell.POSIX_DENIED + shell.POSIX_ALLOWED:
+        await compare(shell.POSIX_ROOTS, command, cwd)
+    for cwd in (shell.HOME_TREE, shell.HOME_VAULT):
+        for command, _ in shell.HOME_DENIED:
+            await compare(shell._home_roots(cwd), command, cwd)
+    for command in shell.HOME_ALLOWED:
+        await compare(shell._home_roots(shell.HOME_TREE), command, shell.HOME_TREE)
+
+
+async def test_codex_bot_refusals_share_one_limit_per_turn(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    events, answers = await _guarded_turn(
+        tmp_path,
+        monkeypatch,
+        [
+            _command_request(tmp_path, "wrapper", command=_POWERSHELL + "'unterminated"),
+            expect({"id": "wrapper"}),
+            _edit("move", move_path="memory/note.md"),
+            _ask_edit("move"),
+            expect({"id": "move"}),
+            _command_request(tmp_path, "push", command=_POWERSHELL + "'git push'"),
+            expect({"id": "push"}),
+        ],
+    )
+    assert answers == {"wrapper": "decline", "move": "decline", "push": "cancel"}
+    (error,) = [e for e in events if isinstance(e, Error)]
+    assert error.recoverable and error.code == "bad_request"
+    assert error.message.endswith(MSG_PUSH)
+
+
+async def test_codex_bot_each_turn_starts_without_approvals_or_refusals(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    spawner = _spawn(
+        monkeypatch,
+        [
+            *_setup(tmp_path),
+            _call(4, "thread/start"),
+            _reply(4, {**_start_result(tmp_path), "approvalPolicy": "untrusted"}),
+            _call(5, "mcpServerStatus/list"),
+            _reply(5, {"data": []}),
+            _call(6, "turn/start"),
+            _notify("turn/started", threadId=THREAD, turn={"id": TURN}),
+            _reply(6, {"turn": {"id": TURN}}),
+            _command_request(tmp_path, "one", command="git push", itemId="a"),
+            expect({"id": "one"}),
+            _command_request(tmp_path, "two", command="git push", itemId="b"),
+            expect({"id": "two"}),
+            _command_request(tmp_path, "read", command="git status", itemId="c"),
+            expect({"id": "read"}),
+            _notify("turn/completed", threadId=THREAD, turn={"id": TURN, "status": "completed"}),
+            _call(7, "turn/start"),
+            _notify("turn/started", threadId=THREAD, turn={"id": "next"}),
+            _reply(7, {"turn": {"id": "next"}}),
+            _command_request(tmp_path, "three", command="git push", turnId="next"),
+            expect({"id": "three"}),
+            _notify(
+                "item/commandExecution/outputDelta",
+                threadId=THREAD,
+                turnId="next",
+                itemId="c",
+                delta="output",
+            ),
+            _call(8, "turn/interrupt"),
+            _reply(8, {}),
+            _notify(
+                "turn/completed", threadId=THREAD, turn={"id": "next", "status": "interrupted"}
+            ),
+        ],
+        tmp_path,
+    )
+    done = asyncio.Event()
+    driver = _bot(tmp_path, emit=lambda e: done.set() if isinstance(e, TurnDone) else None)
+    try:
+        await driver.open()
+        for _ in range(2):
+            done.clear()
+            await driver.send("Review")
+            await asyncio.wait_for(done.wait(), HANG_GUARD_S)
+    finally:
+        await driver.close()
+    seen = spawner.children[0].process.replayer.seen
+    assert [f["result"]["decision"] for f in seen if "result" in f] == [
+        "decline",
+        "decline",
+        "accept",
+        "decline",
+    ]
+    assert seen[-1]["method"] == "turn/interrupt" and seen[-1]["params"]["turnId"] == "next"
+
+
+async def test_codex_bot_rechecks_a_pending_edit_after_a_web_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(CodexRPC, "active", True)
+
+    def emit(event: Event) -> None:
+        if isinstance(event, PermissionRequested):
+            driver._notification(
+                "item/started",
+                {"threadId": THREAD, "turnId": TURN, "item": {"id": "search", "type": "webSearch"}},
+            )
+            assert driver.respond(event.tool_use_id, PermissionAnswer(allow=True))
+
+    driver = _bot(tmp_path, mode="ask", thread_id=THREAD, emit=emit)
+    driver._turn = codex_driver._Turn(id=TURN)
+    driver._notification("item/started", _edit("edit", "CLAUDE.md")["frame"]["params"])
+    request = _ask_edit("edit")["frame"]
+    reply = driver._request("edit", request["method"], request["params"])
+    assert callable(reply)
+    assert await reply() == {"decision": "decline"}
+    assert driver._turn.refusals == 1 and not driver._turn.reviewed
+
+
+@pytest.mark.parametrize("failure", ["raise", "deadline"])
+async def test_codex_bot_guard_errors_decline_before_any_card(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure: str
+) -> None:
+    guard = _fence(tmp_path)
+    check = AsyncMock(return_value=None)
+    if failure == "raise":
+        check.side_effect = RuntimeError("test failure")
+    else:
+        monkeypatch.setattr(codex_driver, "GUARD_DEADLINE_S", 0)
+    monkeypatch.setattr(guard, "check_command", check)
+    monkeypatch.setattr(guard, "check_write", check)
+    events, answers = await _guarded_turn(
+        tmp_path,
+        monkeypatch,
+        [
+            _command_request(tmp_path, command=_POWERSHELL + "pwsh"),
+            expect({"id": "command"}),
+            _edit("move", movePath="new.md"),
+            _ask_edit("move"),
+            expect({"id": "move"}),
+        ],
+        mode="ask",
+        guard=guard,
+    )
+    assert answers == {"command": "decline", "move": "decline"}
+    assert not any(isinstance(e, PermissionRequested) for e in events)
+    assert check.await_args_list[0].args == ("pwsh", str(tmp_path))
+    paths, sid = check.await_args_list[1].args
+    assert list(paths) == [str(tmp_path / "note.md"), str(tmp_path / "new.md")]
+    assert sid is None
+
+
+@pytest.mark.parametrize("mode", ["full_access", "ask"])
+async def test_codex_bot_checks_every_edit_and_keeps_the_request_limits(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: str
+) -> None:
+    steps: list[Entry] = []
+    for name, params in [
+        ("stdin", {"kind": "writeStdin"}),
+        ("network", {"networkApprovalContext": {}}),
+        ("extra", {"additionalPermissions": {}}),
+        ("empty", {"command": ""}),
+        ("long", {"command": "x" * 8193}),
+        ("stale", {"turnId": "earlier"}),
+        ("choice", {"availableDecisions": ["decline"]}),
+    ]:
+        steps.extend([_command_request(tmp_path, name, **params), expect({"id": name})])
+    events, answers = await _guarded_turn(
+        tmp_path,
+        monkeypatch,
+        [
+            *steps,
+            _ask_edit("missing"),
+            expect({"id": "missing"}),
+            _edit("many", count=33),
+            _ask_edit("many"),
+            expect({"id": "many"}),
+            _edit("grant"),
+            _ask_edit("grant", grantRoot=str(tmp_path)),
+            expect({"id": "grant"}),
+            _edit("move", movePath="bot-memory/note.md"),
+            _ask_edit("move"),
+            expect({"id": "move"}),
+            _step(
+                "item/completed", item={"id": "move", "type": "fileChange", "status": "declined"}
+            ),
+            _edit("ordinary"),
+            _ask_edit("ordinary"),
+            expect({"id": "ordinary"}),
+            _step(
+                "item/completed",
+                item={"id": "ordinary", "type": "fileChange", "status": "completed"},
+            ),
+        ],
+        mode=mode,
+    )
+    assert answers.pop("ordinary") == "accept"
+    assert len(answers) == len(steps) // 2 + 4 and set(answers.values()) == {"decline"}
+    cards = [e.tool for e in events if isinstance(e, PermissionRequested)]
+    assert cards == (["Edit"] if mode == "ask" else [])
+    assert not any(isinstance(e, Error) for e in events)
+
+
+@pytest.mark.parametrize("state", ["plain", "web", "mcp", "card"])
+async def test_codex_bot_file_requests_use_the_same_fence_including_new_marks(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, state: str
+) -> None:
+    monkeypatch.setattr(CodexRPC, "active", True)
+    marked = asyncio.Event()
+    loop = asyncio.get_running_loop()
+    stored: list[str] = []
+
+    def mark(source: str) -> None:
+        stored.append(source)
+        loop.call_soon_threadsafe(marked.set)
+
+    guard = _fence(tmp_path, card_run=state == "card", mark=mark)
+    driver = _bot(tmp_path, guard=guard, thread_id=THREAD)
+    blocked = ["memory/m.md", "bot-memory/m.md", "data/file", "provider/file"]
+    for name in [*CARD_RUN_PLACES, *blocked, "notes/draft.md"]:
+        driver._turn = codex_driver._Turn(id=TURN)
+        if state in ("web", "mcp"):
+            kind = "webSearch" if state == "web" else "mcpToolCall"
+            driver._notification(
+                "item/started",
+                _step("item/started", item={"id": "read", "type": kind})["frame"]["params"],
+            )
+        driver._notification("item/started", _edit("edit", name)["frame"]["params"])
+        request = _ask_edit("edit")["frame"]
+        reply = driver._request("edit", request["method"], request["params"])
+        assert callable(reply)
+        denied = name in blocked or (name in CARD_RUN_PLACES and state != "plain")
+        assert await reply() == {"decision": "decline" if denied else "accept"}, name
+    if state in ("web", "mcp"):
+        await asyncio.wait_for(marked.wait(), HANG_GUARD_S)
+        assert stored == [state]
+    else:
+        assert stored == []
+
+
+_REVIEW = "item/autoApprovalReview/started"
+_TERMINAL = "item/commandExecution/terminalInteraction"
+
+
+async def test_codex_bot_stops_when_its_terminal_check_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    guard = _fence(tmp_path)
+    check = AsyncMock(side_effect=RuntimeError("test failure"))
+    monkeypatch.setattr(guard, "check_command", check)
+    events, _ = await _guarded_turn(
+        tmp_path,
+        monkeypatch,
+        [_step(_TERMINAL, itemId="c", stdin="git status\n")],
+        guard=guard,
+        stopped=True,
+    )
+    check.assert_awaited_once()
+    assert len([event for event in events if isinstance(event, Error)]) == 1
+
+
+@pytest.mark.parametrize(
+    "hit",
+    [
+        _step(
+            "item/completed", item={"id": "c", "type": "commandExecution", "status": "completed"}
+        ),
+        _step("item/commandExecution/outputDelta", itemId="c", delta="result"),
+        _step("item/completed", item={"id": "edit", "type": "fileChange", "status": "completed"}),
+        _step(_REVIEW, action={"type": "command", "command": "git status"}),
+        _step(_TERMINAL, itemId="c", stdin="git push\n"),
+    ],
+    ids=["command", "output", "edit", "review", "terminal"],
+)
+@pytest.mark.parametrize("mode", ["full_access", "ask"])
+async def test_codex_bot_stops_the_current_turn_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, hit: Entry, mode: str
+) -> None:
+    events, _ = await _guarded_turn(
+        tmp_path,
+        monkeypatch,
+        [_step("item/started", item={"id": "c", "type": "commandExecution"}), hit, hit],
+        mode=mode,
+        stopped=True,
+    )
+    (error,) = [e for e in events if isinstance(e, Error)]
+    assert error.recoverable and error.code == "bad_request"
+    assert "hadn't checked" in error.message
+
+
+async def test_codex_bot_ignores_other_reviews_and_checks_terminal_input(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    guard = _fence(tmp_path)
+    check = AsyncMock(return_value=None)
+    monkeypatch.setattr(guard, "check_command", check)
+    events, _ = await _guarded_turn(
+        tmp_path,
+        monkeypatch,
+        [
+            _notify(_REVIEW, threadId=THREAD, turnId="previous"),
+            _notify(_REVIEW, threadId="other", turnId=TURN),
+            _step(_TERMINAL, itemId="c", stdin="git status\n"),
+            _step(
+                "item/completed", item={"id": "d", "type": "commandExecution", "status": "declined"}
+            ),
+        ],
+        guard=guard,
+    )
+    check.assert_awaited_once_with("git status\n", str(tmp_path), judge_cwd=True)
+    assert not any(isinstance(e, Error) for e in events)
+
+
+@pytest.mark.parametrize(
+    "typed,stopped",
+    [
+        ([("c", "git"), ("c", " push\n")], True),
+        ([("c", "git status\ngit"), ("c", " pu"), ("c", "sh\n")], True),
+        # A continued line is one line, and a chunk of its own is judged alone too.
+        ([("c", "git \\\n"), ("c", "push\n")], True),
+        ([("c", "y"), ("c", "git push\n")], True),
+        # Text typed into a program is not a command Codex wrote out for a shell.
+        ([("c", "powershell.exe\n"), ("c", "'git' status\n")], False),
+        ([("c", "git\n"), ("c", "echo push\n")], False),
+        ([("c", "git"), ("other", " push\n")], False),
+        ([("c", "x" * 5000 + "\n"), ("c", "x" * 5000 + "\n")], False),
+        ([("c", "x" * 5000), ("c", "x" * 5000)], True),
+    ],
+)
+async def test_codex_bot_judges_a_typed_line_whole(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, typed: list[tuple[str, str]], stopped: bool
+) -> None:
+    events, _ = await _guarded_turn(
+        tmp_path,
+        monkeypatch,
+        [_step(_TERMINAL, itemId=item, stdin=text) for item, text in typed],
+        stopped=stopped,
+    )
+    assert len([e for e in events if isinstance(e, Error)]) == stopped
+
+
+@pytest.mark.parametrize("ended", [False, True])
+async def test_codex_bot_judges_a_line_typed_over_two_turns(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, ended: bool
+) -> None:
+    driver = _bot(tmp_path, thread_id=THREAD)
+    stops: list[object] = []
+    monkeypatch.setattr(driver, "_stop_unreviewed", stops.append)
+
+    async def typed(turn_id: str, text: str) -> None:
+        driver._turn = codex_driver._Turn(id=turn_id)
+        params = {"threadId": THREAD, "turnId": turn_id, "itemId": "c", "stdin": text}
+        judged = driver._notification(_TERMINAL, params)
+        assert judged is not None
+        await judged
+
+    await typed("first", "git")
+    if ended:  # the program's own end arrives under the turn that started it
+        item = {"id": "c", "type": "commandExecution", "status": "completed"}
+        driver._turn = codex_driver._Turn(id="second")
+        done = {"threadId": THREAD, "turnId": "first", "item": item}
+        assert driver._notification("item/completed", done) is None
+    await typed("second", " push\n")
+    assert len(stops) == 1  # text reported after the end still joins its line
+
+
+async def test_codex_bot_stops_past_its_limit_of_unfinished_lines(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    driver = _bot(tmp_path, thread_id=THREAD)
+    turn = driver._turn = codex_driver._Turn(id=TURN)
+    stops: list[object] = []
+    monkeypatch.setattr(driver, "_stop_unreviewed", stops.append)
+    for number in range(codex_driver._MAX_TYPED_PROGRAMS):
+        await driver._typed_text(turn, str(number), "y")
+    assert stops == []
+    await driver._typed_text(turn, "one more", "y")
+    assert stops == [turn]
+
+
+async def test_codex_bot_input_reported_after_its_program_ended_uses_no_limit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    driver = _bot(tmp_path, thread_id=THREAD)
+    turn = driver._turn = codex_driver._Turn(id=TURN)
+    stops: list[object] = []
+    monkeypatch.setattr(driver, "_stop_unreviewed", stops.append)
+    for number in range(codex_driver._MAX_ENDED_PROGRAMS + 100):
+        item = {"id": str(number), "type": "commandExecution", "status": "completed"}
+        driver._notification("item/completed", {"threadId": THREAD, "turnId": "old", "item": item})
+        await driver._typed_text(turn, str(number), "q")
+    assert stops == []
+    assert len(driver._typed) == len(driver._ended) == codex_driver._MAX_ENDED_PROGRAMS
+    # Late input is still judged as one line.
+    last = next(reversed(driver._ended))
+    await driver._typed_text(turn, last, "\ngit")
+    await driver._typed_text(turn, last, " push\n")
+    assert stops == [turn]
+
+
+async def test_a_folder_replaced_during_the_last_check_declines_an_allowed_command(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(CodexRPC, "active", True)
+    guard = _fence(tmp_path)
+    folder = [1]
+    checks: list[str] = []
+
+    async def check(command: str, cwd: str, **_: object) -> None:
+        checks.append(command)
+        if len(checks) == 2:  # after Allow
+            folder[0] = 2
+
+    driver = _bot(
+        tmp_path, mode="ask", guard=guard, thread_id=THREAD, emit=lambda e: _allow(driver, e)
+    )
+    monkeypatch.setattr(guard, "check_command", check)
+    monkeypatch.setattr(driver, "_command_in_scope", AsyncMock(side_effect=lambda _: folder[0]))
+    async with asyncio.timeout(HANG_GUARD_S):
+        assert await _answer(driver, tmp_path, "git status") == "decline"
+    assert len(checks) == 2
+
+
+@pytest.mark.parametrize("when", ["before", "checking", "asking"])
+@pytest.mark.parametrize("mode", ["full_access", "ask"])
+async def test_codex_edits_that_change_after_they_were_shown_are_declined(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: str, when: str
+) -> None:
+    monkeypatch.setattr(CodexRPC, "active", True)
+    guard = _fence(tmp_path)
+    changed = _step("item/fileChange/patchUpdated", itemId="edit", changes=[])["frame"]
+    events: list[Event] = []
+
+    def change() -> None:
+        driver._notification(changed["method"], changed["params"])
+
+    async def check(paths: Sequence[str], session_id: str | None) -> None:
+        if when == "checking":
+            change()
+
+    def emit(event: Event) -> None:
+        events.append(event)
+        if isinstance(event, PermissionRequested):
+            if when == "asking":
+                change()
+            driver.respond(event.tool_use_id, PermissionAnswer(allow=True))
+
+    monkeypatch.setattr(guard, "check_write", check)
+    driver = _bot(tmp_path, mode=mode, guard=guard, thread_id=THREAD, emit=emit)
+    driver._turn = codex_driver._Turn(id=TURN)
+    driver._notification("item/started", _edit("edit")["frame"]["params"])
+    if when == "before":
+        change()
+    request = _ask_edit("edit")["frame"]
+    reply = driver._request("edit", request["method"], request["params"])
+    async with asyncio.timeout(HANG_GUARD_S):
+        answer = await reply() if callable(reply) else reply
+    shown = [type(e) for e in events if not isinstance(e, ToolStarted)]
+    if when == "asking" and mode == "full_access":
+        assert answer == {"decision": "accept"}  # nothing was shown, so nothing changed
+        return
+    assert answer == {"decision": "decline"} and not driver.pending()
+    assert shown == ([PermissionRequested, RequestCancelled] if when == "asking" else [])
+
+
+@pytest.mark.parametrize("first", ["checks", "owner"])
+async def test_codex_stops_of_one_turn_share_one_interrupt(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, first: str
+) -> None:
+    calls: list[str] = []
+
+    async def call(_rpc: CodexRPC, method: str, _params: Frame | None = None) -> Frame:
+        calls.append(method)
+        return {}
+
+    monkeypatch.setattr(CodexRPC, "active", True)
+    monkeypatch.setattr(CodexRPC, "call", call)
+    events: list[Event] = []
+    driver = _bot(tmp_path, thread_id=THREAD, emit=events.append)
+    turn = driver._turn = codex_driver._Turn(id=TURN)
+    turn.registered.set()
+    if first == "checks":
+        ran = _step("item/commandExecution/outputDelta", itemId="c", delta="result")["frame"]
+        driver._notification(ran["method"], ran["params"])
+    stops = [asyncio.create_task(driver.interrupt()) for _ in range(3)]
+    for _ in range(3):
+        await asyncio.sleep(0)
+    stops[0].cancel()  # a wait given up leaves the interrupt to the others
+    await asyncio.sleep(0)
+    assert not any(stop.done() for stop in stops[1:])
+    driver._notification(
+        "turn/completed", {"threadId": THREAD, "turn": {"id": TURN, "status": "interrupted"}}
+    )
+    async with asyncio.timeout(HANG_GUARD_S):
+        await asyncio.gather(*stops[1:])
+    assert calls == ["turn/interrupt"]
+    assert [e.status for e in events if isinstance(e, TurnDone)] == ["cancelled"]
+
+
+class _HeldChecks:
+    """A Bot's fence whose command checks wait until the test lets them go."""
+
+    def __init__(self, root: Path, monkeypatch: pytest.MonkeyPatch, count: int) -> None:
+        self.guard = _fence(root)
+        self.waiting, self.release = asyncio.Event(), asyncio.Event()
+        self.commands: list[str] = []
+        judge = self.guard.check_command
+
+        async def check(command: str, cwd: str, *, judge_cwd: bool = False) -> str | None:
+            self.commands.append(command)
+            if len(self.commands) == count:
+                self.waiting.set()
+            await self.release.wait()
+            return await judge(command, cwd, judge_cwd=judge_cwd)
+
+        monkeypatch.setattr(self.guard, "check_command", check)
+
+
+async def test_codex_bot_checks_two_commands_at_once_each_on_its_own(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    held = _HeldChecks(tmp_path, monkeypatch, 2)
+    monkeypatch.setattr(CodexRPC, "active", True)
+    driver = _bot(tmp_path, guard=held.guard, thread_id=THREAD)
+    turn = driver._turn = codex_driver._Turn(id=TURN)
+    replies = []
+    for item, command in (("a", "git push"), ("b", "git status")):
+        request = _command_request(tmp_path, item, itemId=item, command=command)["frame"]
+        reply = driver._request(request["id"], request["method"], request["params"])
+        assert callable(reply)
+        replies.append(asyncio.ensure_future(reply()))
+    async with asyncio.timeout(HANG_GUARD_S):
+        await held.waiting.wait()
+        assert not any(reply.done() for reply in replies)
+        held.release.set()
+        assert await asyncio.gather(*replies) == [{"decision": "decline"}, {"decision": "accept"}]
+    assert turn.reviewed == {"b"} and turn.refusals == 1 and list(turn.refusal_reasons) == ["a"]
+
+
+@pytest.mark.parametrize("mode", ["full_access", "ask"])
+@pytest.mark.parametrize("end", ["stop", "exit"])
+async def test_codex_bot_turn_that_ends_during_a_check_approves_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: str, end: str
+) -> None:
+    held = _HeldChecks(tmp_path, monkeypatch, 1)
+    report = _start_result(tmp_path, None if mode == "full_access" else WORKSPACE)
+    spawner = _spawn(
+        monkeypatch,
+        [
+            *_setup(tmp_path),
+            _call(4, "thread/start"),
+            _reply(4, {**report, "approvalPolicy": "untrusted"}),
+            _call(5, "mcpServerStatus/list"),
+            _reply(5, {"data": []}),
+            _call(6, "turn/start"),
+            _notify("turn/started", threadId=THREAD, turn={"id": TURN}),
+            _reply(6, {"turn": {"id": TURN}}),
+            _command_request(tmp_path, command="git status"),
+            _call(7, "turn/interrupt"),
+            _reply(7, {}),
+            _notify("turn/completed", threadId=THREAD, turn={"id": TURN, "status": "interrupted"}),
+            expect({"id": "command"}),
+        ],
+        tmp_path,
+    )
+    events: list[Event] = []
+    ended = asyncio.Event()
+
+    def emit(event: Event) -> None:
+        events.append(event)
+        if isinstance(event, TurnDone):
+            ended.set()
+
+    driver = _bot(tmp_path, mode=mode, guard=held.guard, emit=emit)
+    try:
+        async with asyncio.timeout(HANG_GUARD_S):
+            await driver.open()
+            await driver.send("Review")
+            await held.waiting.wait()
+            (child,) = spawner.children
+            reviews = list(driver._rpc._replies.values())
+            if end == "stop":
+                await driver.interrupt()
+            else:
+                child.process.exit(3)
+            await ended.wait()
+            held.release.set()
+            await asyncio.gather(*reviews, return_exceptions=True)
+        assert not driver.busy and not driver.pending()
+    finally:
+        await driver.close()
+    answers = [f["result"]["decision"] for f in child.process.replayer.seen if "result" in f]
+    assert answers == (["decline"] if end == "stop" else [])
+    assert not any(isinstance(e, PermissionRequested) for e in events)
+    assert [e.status for e in events if isinstance(e, TurnDone)] == [
+        "cancelled" if end == "stop" else "error"
+    ]
+    assert [e.code for e in events if isinstance(e, Error)] == (
+        [] if end == "stop" else ["crashed"]
+    )
+
+
+async def test_codex_bot_auto_review_leaves_decisions_to_codex_and_still_notes_web(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    guard = _fence(tmp_path)
+    command, write = AsyncMock(return_value=MSG_PUSH), AsyncMock(return_value=MSG_PUSH)
+    monkeypatch.setattr(guard, "check_command", command)
+    monkeypatch.setattr(guard, "check_write", write)
+    events, answers = await _guarded_turn(
+        tmp_path,
+        monkeypatch,
+        [
+            _step(_REVIEW, action={"type": "command", "command": "git push"}),
+            _step(_TERMINAL, itemId="c", stdin="git push\n"),
+            _step(
+                "item/completed",
+                item={"id": "c", "type": "commandExecution", "status": "completed"},
+            ),
+            _step("item/started", item={"id": "web", "type": "webSearch"}),
+            _command_request(tmp_path),
+            expect({"id": "command"}),
+            _edit("edit"),
+            _ask_edit("edit"),
+            expect({"id": "edit"}),
+        ],
+        mode="auto_review",
+        guard=guard,
+        allow=False,
+    )
+    assert answers == {"command": "decline", "edit": "decline"}
+    assert [e.tool for e in events if isinstance(e, PermissionRequested)] == [
+        "Codex command",
+        "Edit",
+    ]
+    assert not any(isinstance(e, Error) for e in events)
+    assert guard.is_tainted()
+    command.assert_not_awaited()
+    write.assert_not_awaited()
+
+
+@pytest.mark.parametrize("command,stopped", [("git push", True), ("git status", False)])
+async def test_codex_worker_checks_command_reviews_only(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, command: str, stopped: bool
+) -> None:
+    checked: list[tuple[str, int]] = []
+
+    def check(text: str) -> str | None:
+        checked.append((text, threading.get_ident()))
+        return push_reason(text)
+
+    monkeypatch.setattr(codex_driver, "push_reason", check)
+    events, _ = await _guarded_turn(
+        tmp_path,
+        monkeypatch,
+        [
+            _step(_REVIEW, action={"type": "networkAccess"}),
+            _step(_TERMINAL, itemId="c", stdin="git push\n"),
+            _step(
+                "item/completed",
+                item={"id": "c", "type": "commandExecution", "status": "completed"},
+            ),
+            _step(_REVIEW, action={"type": "command", "command": _POWERSHELL + f"'{command}'"}),
+        ],
+        mode="auto_review",
+        worker=True,
+        stopped=stopped,
+    )
+    assert len(checked) == 1 and checked[0][0] == command
+    assert checked[0][1] != threading.get_ident()
+    assert any(isinstance(e, Error) for e in events) == stopped
+
+
+@pytest.mark.parametrize("role", ["full_access", "ask", "auto_review", "worker"])
+@pytest.mark.parametrize(
+    "location,name", [("home", "x.rules"), ("system", "X.RULES"), ("home", None)]
+)
+async def test_codex_checks_rules_before_spawning(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, role: str, location: str, name: str | None
+) -> None:
+    spawner = _spawn(monkeypatch, [], tmp_path)
+    home = tmp_path / "data" / "codex"
+    protection.create_private_directory(home)
+    folder = (home if location == "home" else tmp_path / "system") / "rules"
+    if name:
+        folder.mkdir(parents=True)
+        (folder / name).touch()
+    else:
+        folder.touch()  # Exists but cannot be read as a directory.
+    driver = _worker(tmp_path) if role == "worker" else _bot(tmp_path, mode=role)
+    with pytest.raises(StartError) as error:
+        await driver.open()
+    assert error.value.code == "bad_request" and str(folder) in error.value.message
+    assert ("this worker" if role == "worker" else "this Bot") in error.value.message
+    assert not spawner.children
+
+
+@pytest.mark.parametrize("name", [None, "notes.txt"])
+async def test_codex_bot_allows_empty_and_unrelated_rules_folders(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str | None
+) -> None:
+    _spawn(
+        monkeypatch,
+        [
+            *_setup(tmp_path),
+            _call(4, "thread/start"),
+            _reply(4, {**_start_result(tmp_path), "approvalPolicy": "untrusted"}),
+            _call(5, "mcpServerStatus/list"),
+            _reply(5, {"data": []}),
+        ],
+        tmp_path,
+    )
+    home = tmp_path / "data" / "codex"
+    protection.create_private_directory(home)
+    folder = home / "rules"
+    folder.mkdir()
+    if name:
+        (folder / name).touch()
+    driver = _bot(tmp_path)
+    try:
+        await driver.open()
+        assert driver.alive
+    finally:
+        await driver.close()
+
+
+def test_codex_system_rules_folder(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("PROGRAMDATA", str(tmp_path))
+    if sys.platform == "win32":
+        assert transport._system_rules() == tmp_path / "OpenAI" / "Codex" / "rules"
+        monkeypatch.delenv("PROGRAMDATA")
+        assert transport._system_rules() == Path("C:/ProgramData/OpenAI/Codex/rules")
+    else:
+        assert transport._system_rules() == Path("/etc/codex/rules")
 
 
 def _worker(tmp_path: Path, **overrides: object) -> CodexDriver:

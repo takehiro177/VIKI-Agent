@@ -191,8 +191,8 @@ script or a long WebFetch prompt. Ask Claude Code to split the request.
 
 Set the default for new ordinary chats in **Settings › Chat › Codex permissions**. This applies
 in every location, including protected and read-only vaults and chats without a folder.
-New Codex Bot chats start with **Full access** regardless of this default. You can change
-permissions for each chat in its header before sending or between turns.
+Change permissions in the chat header before sending or between turns. For ordinary chats,
+choose the level of access you want.
 
 - **Full access** is the initial default. Codex can run commands, use the network and
   change files anywhere your account can, without asking you first.
@@ -206,6 +206,11 @@ permissions for each chat in its header before sending or between turns.
 Older Codex chats saved with Manual, Accept edits, Auto or Plan reopen with **Ask for
 approval**. All three choices allow some edits. Codex changes files directly. VIKI's
 own note editor still follows the vault's write policy.
+
+[Codex Bot chats](security.md#codex-bot-permissions) always start in **Full access**
+with VIKI Agent checking commands and file changes. **Ask for approval** also shows
+you each request that passes these checks. **Approve for me** turns the Bot checks off.
+Codex reviews eligible requests and can still ask you to decide.
 
 ### Use skills in a Codex chat
 
@@ -1770,7 +1775,8 @@ project list` shows them.
   - Claude Code workers use Manual for **Ask** and auto mode for **Auto**.
   - Codex workers can edit their worktree in both modes. **Ask** sends approval requests
     to you. **Auto** lets Codex review them. Workers don't inherit **Full access**.
-    [Worker safeguards](security.md#worker-chats) differ by agent.
+    If Codex starts reviewing a command the push guard refuses, VIKI Agent asks Codex
+    to stop the turn. [Worker safeguards](security.md#worker-chats) differ by agent.
   - Open **Decision › Running chats** to open or stop a worker. **Stop all** ends them all.
 - An upgrade leaves one [backup](troubleshooting.md#read-only-recovery-window) at the database
   version it started from. Schema 49 added worker records, 50 added lesson scores, 51 added

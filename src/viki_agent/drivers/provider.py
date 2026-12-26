@@ -34,3 +34,6 @@ class Provider:
     app_tools: bool
     # Whether **Pause automatic starts** measures its plan.
     plan_pause: bool
+    # Whether Bot learning watches its Bot chats from their start, with the Bot's own app servers
+    # and the lessons it was given. If not, the recorder reads the chat's events as they come.
+    watches_bot_chats: bool

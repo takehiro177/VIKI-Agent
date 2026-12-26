@@ -41,8 +41,8 @@ model connections.
 | Situation | What to expect |
 |---|---|
 | You have signed in to Codex in a terminal | The VIKI Agent profile signs in separately. Open **Settings › Providers › Codex** and select **Sign in with ChatGPT**. |
-| You want to review requests for extra access | Choose **Ask for approval** in the chat header. Codex can still edit files in the working folder and shared projects without asking. |
-| You want new Codex chats to use a sandbox | Change **Settings › Chat › Codex permissions** from **Full access** to **Ask for approval** or **Approve for me**. Existing chats keep their choice. |
+| You want to review requests for extra access | Choose **Ask for approval** in the chat header. Ordinary Codex chats can still edit files in the working folder and shared projects without asking. For [Codex Bots](security.md#codex-bot-permissions), you review each command and file change that passes VIKI Agent's checks. |
+| You want new ordinary Codex chats to use a sandbox | Change **Settings › Chat › Codex permissions** from **Full access** to **Ask for approval** or **Approve for me**. Existing chats keep their choice. New Codex Bot chats always start in **Full access**. |
 | You share several projects with a vault chat | Both agents can continue with the same trusted folders. Reopen the chat after changing folder access. |
 | You want to send an image or steer a running reply | Use **Steer** or Enter to add text to the running Codex reply. Image attachments still require a Claude Code chat. |
 | You want to find a past Codex conversation | Open it from the sidebar. **Search sessions** searches Claude Code transcripts. |
@@ -188,6 +188,7 @@ like this:
 | A Bot task thread beyond the newest 50 | It opens with its Bot's header when the chat's saved Bot identity names that Bot. In a vault whose policy is not **Ordinary** it still opens as a profile chat, and for a Bot with more than 50 threads a routine run's chat opens with the header reading **Task thread**. |
 | A Bot pins a model connection and the connection is removed or unreadable | Its Claude Code chats that use the connection refuse to start. Routine runs use the native default. Codex Bot chats use their own model settings. |
 | A Codex Bot reports that MCP servers must be off | Codex reported a server for the Bot's thread. Review VIKI's Codex profile settings or [choose Claude Code for a new Bot chat](bots.md#choose-an-agent-for-a-bot). |
+| A Codex Bot or worker reports a problem with Codex rules | Check the folder named in the message. A rules file or a folder VIKI Agent cannot check prevents the chat from starting. Review the rules with whoever manages the folder. |
 | Cards in a vault synced from another computer | The card starter remembers your approval for a path in this vault on this computer. A new card synced to a path you already approved keeps that approval. A card at a new path needs its own **Start**. Decision uses file times to pick a seat's routine. A sync can change whether it offers the routine or starts one on a card. |
 | A `todo` card synced in with a file time before a Bot's last run | Decision can miss the card when deciding whether to start or offer the seat's routine. Edit the card again or choose **Start** on Kanban. |
 | Stopping a Bot run VIKI started | With **Start Bots' work** set to **Allowed**, VIKI starts that seat again on its own only once you add or change one of its `todo` cards. **Run now** and the routine's own times still run it. The Checker launcher is a separate path: it can also start that seat's Bot again, with a failed review sent back to it (see [A team using Kanban](bots.md#a-team-using-kanban)). |
