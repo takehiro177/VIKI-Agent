@@ -1506,7 +1506,8 @@ hold for it. This section says what differs.
 - **When the asking chat's mode changes later:** the agent's follow-up is refused when the asking
   chat is now in a stricter mode. When you write in the other agent's chat yourself, it works in the
   mode that chat shows. **Auto** and **Approve for me** are the exception: they are refused unless
-  the asking chat and the setting are both still on **Auto**.
+  the setting is still on **Auto** and the asking chat in **Auto**, **Approve for me** or
+  **Full access**.
 - **What passes without a card:** the asking agent's calls to read a result, to stop the work and to
   give a follow-up to work that has started. VIKI Agent answers these itself.
 - **A reply you didn't start:** when work ends after the reply that asked for it, VIKI Agent sends

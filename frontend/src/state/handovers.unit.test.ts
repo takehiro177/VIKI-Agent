@@ -146,6 +146,28 @@ test("a usage limit that resets on another day says which, though the other chat
   expect(facts.line).toContain(`${resets.getMonth() + 1}/${resets.getDate()} `);
 });
 
+test("a message sent into the reply that hands work over changes nothing on its card", () => {
+  const block: HandoverBlock = { ...handover("a"), handover: "", childId: "", status: "starting" };
+  const asked = turn("t", [block], { steered: true });
+  const state = (...rest: Turn[]) =>
+    cardFacts(block, asked, view("parent", [asked, ...rest]), undefined, undefined, undefined)
+      .state;
+  const last = (status: Turn["status"]) => turn("t:steer", [], { status });
+  expect(state(last("running"))).toBe("starting");
+  expect(state(last("cancelled"))).toBe("stopped");
+  expect(state(last("error"))).toBe("failed");
+  expect(state(turn("t:steer", [], { steered: true }), last("running"))).toBe("starting");
+  // A later reply says nothing about this one.
+  expect(state(last("success"), turn("next", [], { status: "running" }))).toBe("failed");
+});
+
+test("the record is read again when a reply ends that a message has split", () => {
+  const asked = turn("t", [handover("a")], { steered: true });
+  const key = (status: Turn["status"]) =>
+    recordKey(view("parent", [asked, turn("t:steer", [], { status })]), [], {});
+  expect(key("running")).not.toBe(key("success"));
+});
+
 test("each result line keeps the ask it brought back, whatever follows it", () => {
   const read = (id: string): HandbackBlock => ({
     kind: "handback",

@@ -38,7 +38,7 @@ When the other agent needs you, its permission request, question or plan is on t
 
 To have a change checked, ask for that, for example "Have Codex check my change". The other agent then reads a copy of the folder, with the change as one diff, and can change nothing. The card says **Reads a copy** and, when files changed while it read, how many. A folder needs Git history for this.
 
-Otherwise both agents work in the same folder. At most 3 work at once over all chats, and each uses its own plan. The other agent works in a mode no wider than your chat's. Codex can edit files in the folder in each of them. In **Settings** › **Chat** › **Worker chats**, **Hand work to other agents** is **Ask** by default, so a card asks you before the other agent starts. With **Auto**, a chat that is itself in **Auto** starts it without that card. **Off** turns this off. Bots and routines can't hand work over. In Codex, start a new chat for it: one from before this version has no tools for it.
+Otherwise both agents work in the same folder. At most 3 work at once over all chats, and each uses its own plan. The other agent works in a mode no wider than your chat's. Codex can edit files in the folder in each of them. In **Settings** › **Chat** › **Worker chats**, **Hand work to other agents** is **Ask** by default, so a card asks you before the other agent starts. With **Auto**, a chat that is itself in **Auto**, **Approve for me** or **Full access** starts it without that card. **Off** turns this off. Bots and routines can't hand work over. In Codex, start a new chat for it: one from before this version has no tools for it.
 
 ## Send, steer and stop
 

@@ -312,11 +312,11 @@ class Handovers:
         return None if found is None else found[:MAX_MOVED]
 
     async def wait(
-        self, caller: str, numbers: tuple[int, ...] | None
+        self, caller: str, numbers: tuple[int, ...] | None, *, unread: bool = False
     ) -> list[tuple[HandoverView, str]]:
         """The named handovers once each is done, with the other chat's last message; for None,
         those not given yet, or all when each was. Sooner while a message of the owner's waits to
-        be read here: one not done then has no text."""
+        be read here, at once when one already does (`unread`): one not done then has no text."""
         chat = await self._load(caller)
         if numbers is None:
             every = list(chat.children.values())
@@ -326,7 +326,7 @@ class Handovers:
         changed = asyncio.Event()
         chat.waits.add(changed)
         try:
-            while not chat.steers and any(child.ask.outcome is None for child in chosen):
+            while not (unread or chat.steers) and any(c.ask.outcome is None for c in chosen):
                 changed.clear()
                 await changed.wait()
             asks = [(child, child.ask) for child in chosen]
