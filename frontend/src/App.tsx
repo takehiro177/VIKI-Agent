@@ -452,6 +452,7 @@ import {
   CHAT_AGENTS,
   CHAT_CAPABILITIES,
   type ChatAgent,
+  type ContinuationPlace,
   codexChoices,
   codexModelOption,
   continuationPlace,
@@ -7907,7 +7908,14 @@ export function App({
     setSendRefusals((current) => ({ ...current, [key]: null }));
   }
 
-  function switchPlace(source: SessionView) {
+  /** Another chat handed this one its work. */
+  function wasHanded({ sessionId, codexWorker, turns }: SessionView): boolean {
+    const told = codexWorker || turns.some((turn) => turn.user?.fromAgent);
+    return Boolean(told || askers.has(sessionId) || handovers?.askedBy(sessionId));
+  }
+
+  function switchPlace(source: SessionView): ContinuationPlace {
+    if (wasHanded(source)) return { kind: "handed" };
     return continuationPlace(source, roots, Boolean(rootsApi));
   }
 
@@ -14948,9 +14956,7 @@ export function App({
         id &&
           (botChatIds.has(id) ||
             routineOfSession.has(id) ||
-            handovers?.askedBy(id) ||
-            selectedView?.codexWorker ||
-            selectedView?.turns.some((turn) => turn.user?.fromAgent)),
+            (selectedView && wasHanded(selectedView))),
       ),
     })
       ? {

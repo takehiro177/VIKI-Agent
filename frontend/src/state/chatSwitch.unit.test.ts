@@ -146,14 +146,16 @@ test("a chat with nothing to carry, or with work on its way, stays with its agen
   const { hook, durable, request } = await chat();
   const empty = { ...SOURCE, turns: [] };
   const running = { ...SOURCE, turns: [{ ...original, status: "running" as const }] };
-  for (const [source, note] of [
+  for (const [source, note, handed] of [
     [empty, /^No completed exchange is available/],
     [running, /^Finish the current reply/],
     [{ ...SOURCE, background: 1 }, /^Agents of this chat still work in the background/],
+    [running, /^This chat was handed its work/, "handed"],
   ] as const) {
-    expect(switchBlocked(source, { kind: "vault" })).toMatch(note);
+    const place = { kind: handed ?? ("vault" as const) };
+    expect(switchBlocked(source, place)).toMatch(note);
     await act(async () => {
-      expect(await hook.result.current.send({ ...request, source })).toEqual({
+      expect(await hook.result.current.send({ ...request, source, place })).toEqual({
         note: expect.stringMatching(note),
       });
     });

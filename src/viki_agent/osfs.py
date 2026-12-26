@@ -236,30 +236,43 @@ def fsync_dir(path: str | os.PathLike[str]) -> None:
         os.close(fd)
 
 
+def _read_up_to(read: Callable[[int], bytes | None], amount: int) -> bytes:
+    """`amount` bytes, or fewer only at the end of the file. One system read may return less than
+    it was asked for, as a Windows drive under WSL does after 64 KiB."""
+    data = bytearray()
+    while len(data) < amount and (chunk := read(amount - len(data))):
+        data += chunk
+    return bytes(data)
+
+
 def read_regular(
     path: str | os.PathLike[str],
     limit: int,
     *,
     follow_symlinks: bool = True,
     pre_read: Callable[[int], None] | None = None,
+    offset: int | None = None,
 ) -> bytes:
-    """Read at most `limit` bytes of a regular file.
+    """Read at most `limit` bytes of a regular file, optionally starting at a byte offset.
 
     Refuses (OSError) a FIFO, a device or a directory, and a symlink when `follow_symlinks` is
     False, instead of blocking on or following one: a plain open can stall forever on a FIFO or
     a link to a terminal, and would otherwise follow a link past a caller's own check. A missing
     or permission-denied path raises as `open` already would. Windows does a plain read:
-    the non-blocking, type-checked open is a POSIX mechanism. Both branches request at most
-    `min(limit, size + 1)` bytes, sized from the open descriptor's own fstat, so a large `limit`
-    never allocates more than the file can hold. `pre_read` may validate that descriptor before
-    any bytes are read; a refusal closes it just as a read failure does.
+    the non-blocking, type-checked open is a POSIX mechanism. The descriptor's own fstat bounds
+    the request to the remaining bytes plus one. `pre_read` may validate that descriptor before
+    any seek or read. A refusal closes it just as a read failure does.
     """
     if sys.platform == "win32":
-        with open(path, "rb") as source:
+        # An explicit window (including an offset of zero) must not read ahead.
+        with open(path, "rb", buffering=-1 if offset is None else 0) as source:
             size = os.fstat(source.fileno()).st_size
             if pre_read is not None:
                 pre_read(source.fileno())
-            return source.read(min(limit, size + 1))
+            if offset:
+                source.seek(offset)
+                size = max(0, size - offset)
+            return _read_up_to(source.read, min(limit, size + 1))
     # O_NOCTTY: a link to a terminal must not become this process's controlling terminal just
     # because it was opened; the plain open this replaces had the same exposure.
     flags = os.O_RDONLY | os.O_NONBLOCK | os.O_CLOEXEC | os.O_NOCTTY
@@ -272,7 +285,11 @@ def read_regular(
             raise OSError(errno.EINVAL, "refusing a non-regular file", os.fsdecode(path))
         if pre_read is not None:
             pre_read(fd)
-        return os.read(fd, min(limit, info.st_size + 1))
+        size = info.st_size
+        if offset:
+            os.lseek(fd, offset, os.SEEK_SET)
+            size = max(0, size - offset)
+        return _read_up_to(lambda amount: os.read(fd, amount), min(limit, size + 1))
     finally:
         os.close(fd)
 

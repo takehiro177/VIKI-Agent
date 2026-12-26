@@ -42,6 +42,7 @@ interface Switch {
 type Outcome = { note: string } | { targetId: string } | null;
 
 export function switchBlocked(source: SessionView, place: ContinuationPlace) {
+  if (place.kind === "handed") return t(`chat.agent.continue.${place.kind}`);
   if (!canChangeAgent(source)) return t("chat.agent.wait");
   // They end with the session that the chat leaves, and their results with them.
   if (source.background) return t("chat.agent.background");

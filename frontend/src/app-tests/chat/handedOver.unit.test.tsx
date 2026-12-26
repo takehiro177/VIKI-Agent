@@ -630,29 +630,34 @@ test("the work stays with a chat that goes on with another agent, once and as it
   expect(stop.mock.calls).toEqual([[NEW, "h1"]]);
 });
 
+/** Both agents are ready, so the message box has the agent menu. */
+const bothAgents = (): Partial<AppProps> => ({
+  codexProviderApi: {
+    status: async () => ({ state: "ready", models: [], login_pending: false }),
+    limits: async () => ({ five_hour_limit: null, weekly_limit: null }),
+    startLogin: vi.fn(),
+    cancelLogin: vi.fn(),
+  },
+  profileLaunchApi: {
+    capabilities: vi.fn(),
+    models: vi.fn(),
+    prepare: vi.fn(),
+    inspect: async () => {
+      throw new ProfileLaunchApiError(404, "not_found");
+    },
+  },
+  shell: fakeShellApi({
+    capabilities: capabilitiesFixture({ features: { codex: true } }),
+    settings: settingsFixture({ "onboarding.completed": true }),
+  }),
+});
+
 test("the cards, what was looked at and the work go along with a change of agent made here", async () => {
   const durable = fakeDurable();
   const { socket } = mount([listed(ASKER), handed(ONE), handed(TWO)], {
     ...organized(),
     durable,
-    codexProviderApi: {
-      status: async () => ({ state: "ready", models: [], login_pending: false }),
-      limits: async () => ({ five_hour_limit: null, weekly_limit: null }),
-      startLogin: vi.fn(),
-      cancelLogin: vi.fn(),
-    },
-    profileLaunchApi: {
-      capabilities: vi.fn(),
-      models: vi.fn(),
-      prepare: vi.fn(),
-      inspect: async () => {
-        throw new ProfileLaunchApiError(404, "not_found");
-      },
-    },
-    shell: fakeShellApi({
-      capabilities: capabilitiesFixture({ features: { codex: true } }),
-      settings: settingsFixture({ "onboarding.completed": true }),
-    }),
+    ...bothAgents(),
   });
   await settled();
   report(socket, [ASKER, ONE]);
@@ -720,4 +725,19 @@ test("a chat says that its work goes on although no card of it is loaded", async
   await openRow(ASKER);
   expect(document.querySelectorAll(".handover")).toHaveLength(0);
   expect(groups()).toEqual([["Working 1", "Add settings tests"]]);
+});
+
+test("a chat that was handed its work stays with its agent, and the menu says why", async () => {
+  const { socket } = mount([listed(ASKER), handed(ONE)], { ...organized(), ...bothAgents() });
+  await settled();
+  await openRow(ONE);
+  const child = chat(socket, ONE);
+  child.synced("codex");
+  child.write("And the docs, please");
+  child.text("Done.");
+  child.end();
+  await press(await screen.findByRole("button", { name: "Agent: Codex" }));
+  const other = screen.getByRole("menuitem", { name: /Continue with Claude Code/ });
+  expect(other.getAttribute("aria-disabled")).toBe("true");
+  expect(other.textContent).toContain("This chat was handed its work, so it stays with its agent.");
 });

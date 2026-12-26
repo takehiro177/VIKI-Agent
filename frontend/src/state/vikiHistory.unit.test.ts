@@ -273,7 +273,12 @@ test("a chat a card brought in stays once the window shows it or the server list
   viki.client.close();
 });
 
-test("a live chat whose history could not be read is read anew by the next observer", () => {
+test.each([
+  ["busy", true],
+  ["unavailable", true],
+  ["tail_budget", false],
+  ["transcript_missing", false],
+] as const)("a live chat stays after %s, and is read again if that can help", (error, again) => {
   const { viki, socket } = connected();
   const id = crypto.randomUUID();
   liveList(socket)([id]);
@@ -285,15 +290,73 @@ test("a live chat whose history could not be read is read anew by the next obser
     type: "history.page",
     session_id: id,
     request_id: read?.request_id,
-    data: { events: [], next_before_uuid: null, error: "unavailable" },
+    data: { events: [], next_before_uuid: null, error },
   });
-  expect(viki.store.getSnapshot().sessions[id]?.historyError).toBe("unavailable");
+  const requestId = viki.client.subscriptionId(id);
+  const held = viki.store.getSnapshot().sessions[id];
+  expect(held?.historyError).toBe(error);
   stop?.();
-  viki.actions.observeHistorySession?.(id);
+  expect(viki.store.getSnapshot().sessions[id]).toBe(held);
+
+  const next = viki.actions.observeHistorySession?.(id);
+  viki.actions.observeHistorySession?.(id)();
+  const now = viki.store.getSnapshot().sessions[id];
+  expect(now?.historyError).toBe(again ? null : error);
+  expect(now?.synced).toBe(true);
+  const reads = socket.sent.filter((frame) => frame.type === "history.more");
+  expect(reads).toHaveLength(again ? 2 : 1);
+  next?.();
+  expect(viki.client.subscriptionId(id)).toBe(requestId);
+  viki.client.close();
+});
+
+test("a read again goes on where the page that failed would have", () => {
+  const { viki, socket } = connected();
+  const id = crypto.randomUUID();
+  const reads = () => socket.sent.filter((frame) => frame.type === "history.more");
+  const page = (data: object) =>
+    socket.receive({
+      ...CLOSED,
+      type: "history.page",
+      session_id: id,
+      request_id: reads().at(-1)?.request_id,
+      data: { events: [], next_before_uuid: null, ...data },
+    });
+  liveList(socket)([id]);
   socket.synchronize(id);
-  expect(viki.store.getSnapshot().sessions[id]?.historyError).toBeFalsy();
-  const again = socket.sent.findLast((frame) => frame.type === "history.more");
-  expect(again?.request_id).not.toBe(read?.request_id);
+  page({ next_before_uuid: "older" });
+  for (const error of ["busy", "unavailable"]) {
+    viki.actions.loadOlder(id);
+    page({ error });
+    viki.actions.observeHistorySession?.(id)();
+    expect(reads().at(-1)?.before_uuid).toBe("older");
+    page({ next_before_uuid: "older" });
+  }
+  expect(reads()).toHaveLength(5);
+  viki.client.close();
+});
+
+test("a live chat the server refused to open is asked for by the next observer", () => {
+  const { viki, socket } = connected();
+  const id = crypto.randomUUID();
+  const stop = viki.actions.observeHistorySession?.(id);
+  socket.synchronize(id);
+  liveList(socket)([id]);
+  stop?.();
+  socket.receive({
+    ...CLOSED,
+    type: "session.open.refused",
+    session_id: id,
+    generation: "",
+    seq: 0,
+    request_id: viki.client.subscriptionId(id),
+    data: { reason: "unavailable" },
+  });
+  expect(viki.store.getSnapshot().sessions[id]?.openRefused).toBe("unavailable");
+  socket.sent.length = 0;
+  viki.actions.observeHistorySession?.(id);
+  expect(viki.store.getSnapshot().sessions[id]?.openRefused).toBeNull();
+  expect(socket.sent.at(-1)).toMatchObject({ type: "session.open", session_id: id });
   viki.client.close();
 });
 
