@@ -173,9 +173,7 @@ test("expires the weekly percentage even with a future five-hour reset", async (
   );
   const { container } = render(<PlanLimitMeter api={api} nowMs={NOW} />);
   await flush();
-  expect(windows(container)).toEqual([
-    { label: "Weekly", used: null, reset: "reset at 09:00" },
-  ]);
+  expect(windows(container)).toEqual([{ label: "Weekly", used: null, reset: "reset at 09:00" }]);
 });
 
 test("refetches and aborts the fetch in flight when refreshKey changes, and again on unmount", () => {
@@ -284,9 +282,7 @@ test("expires weekly usage while idle", async () => {
     await flush();
     expect(windows(container)[0]?.used).toBe("0% used");
     act(() => vi.advanceTimersByTime(60000));
-    expect(windows(container)).toEqual([
-      { label: "Weekly", used: null, reset: "reset at 10:01" },
-    ]);
+    expect(windows(container)).toEqual([{ label: "Weekly", used: null, reset: "reset at 10:01" }]);
   } finally {
     vi.useRealTimers();
   }

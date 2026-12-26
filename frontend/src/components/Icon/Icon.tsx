@@ -14,6 +14,7 @@ export const ICONS = {
   check: "M3 8.5l3 3 7-7",
   markUnread: "M8 5a3 3 0 1 1 0 6a3 3 0 1 1 0-6z",
   color: "M2 2h6l6 6-6 6-6-6z M5.5 5.5h.01",
+  clock: "M8 2a6 6 0 1 1 0 12a6 6 0 1 1 0-12z M8 4.5V8l3 1.5",
   copy: "M5 5h8v9H5z M3 11V2h8",
   fork: "M5 2v12 M5 10c0-3 6-2 6-6 M11 2v2",
   transcript: "M9 2h5v5 M14 2L7 9 M12 9v5H2V4h5",
