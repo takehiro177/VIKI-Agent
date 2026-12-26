@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { expect, test } from "vitest";
 import type { ReviewJson } from "../clients/code/reviewApi";
 import { branchRows } from "./branchRows";

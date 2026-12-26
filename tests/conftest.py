@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import gc
 import itertools
 import json
 import os
@@ -14,12 +15,16 @@ import sys
 import tempfile
 from collections.abc import Callable, Generator, Iterator, Sequence
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import pytest
 
 from viki_agent import protection, workspaces
 
 from replay import Entry
+
+if TYPE_CHECKING:
+    from xdist.workermanage import WorkerController
 
 TESTS = Path(__file__).parent
 FAKE_CLAUDE = TESTS / "fake_claude.py"
@@ -28,6 +33,7 @@ FAKE_CLAUDE = TESTS / "fake_claude.py"
 _OUTCOME = pytest.StashKey[dict[str, bool]]()
 # The private parent of the test's `tmp_path`, set by the fixture, removed by the teardown hook.
 _HOME = pytest.StashKey[Path]()
+_SHORT_ROOT = pytest.StashKey[tuple[Path, Path, os.stat_result]]()
 _COUNTER = itertools.count()
 
 
@@ -72,8 +78,68 @@ def _clear_readonly_and_retry(
         pass
 
 
+@pytest.hookimpl(optionalhook=True)
+def pytest_configure_node(node: WorkerController) -> None:
+    # xdist sets --basetemp on every local worker. Only the controller knows who requested it.
+    node.workerinput["default_basetemp"] = node.config.getoption("basetemp") is None
+
+
+@pytest.fixture(scope="session")
+def _short_tmp_root(
+    pytestconfig: pytest.Config, tmp_path_factory: pytest.TempPathFactory
+) -> Path | None:
+    """Keep room for transcript paths that include an encoded copy of the workspace path."""
+    if sys.platform != "win32" or os.environ.get("PYTEST_DEBUG_TEMPROOT"):
+        return None
+    worker = getattr(pytestconfig, "workerinput", {})
+    if not worker.get("default_basetemp", pytestconfig.getoption("basetemp") is None):
+        return None
+    base = tmp_path_factory.getbasetemp()
+    root = Path(tempfile.mkdtemp(prefix="v-")).resolve()
+    pytestconfig.stash[_SHORT_ROOT] = (root, base / root.name, root.lstat())
+    return root
+
+
+def _short_root_unchanged(config: pytest.Config) -> bool:
+    # A replacement at the same path, even a junction to the original, isn't ours.
+    paths = config.stash.get(_SHORT_ROOT, None)
+    if paths is None:
+        return True
+    root, _, original = paths
+    try:
+        return os.path.samestat(original, root.lstat())
+    except OSError:
+        return False
+
+
+@pytest.hookimpl(tryfirst=True)
+def pytest_sessionfinish(session: pytest.Session) -> None:
+    # After the last test's teardown hook, before pytest applies its retention policy.
+    paths = session.config.stash.get(_SHORT_ROOT, None)
+    if paths is None or not _short_root_unchanged(session.config):
+        return
+    root, destination, _ = paths
+    with contextlib.suppress(OSError):
+        root.rmdir()
+        return
+
+    gc.collect()  # Let unreachable SQLite connections release their file handles.
+    if not _short_root_unchanged(session.config):
+        return
+    try:
+        root.rename(destination)  # Windows refuses to overwrite an existing destination.
+    except OSError as exc:
+        print(f"pytest temp files left in {root} ({exc})", file=sys.stderr)
+    else:
+        print(f"pytest temp files moved from {root} to {destination}", file=sys.stderr)
+
+
 @pytest.fixture
-def tmp_path(request: pytest.FixtureRequest, tmp_path_factory: pytest.TempPathFactory) -> Path:
+def tmp_path(
+    request: pytest.FixtureRequest,
+    tmp_path_factory: pytest.TempPathFactory,
+    _short_tmp_root: Path | None,
+) -> Path:
     """pytest's `tmp_path`, in a short private parent that is removed unless the test failed.
 
     pytest's own policy is not enough: it removes the folder with `rmtree(..., ignore_errors=True)`,
@@ -85,8 +151,17 @@ def tmp_path(request: pytest.FixtureRequest, tmp_path_factory: pytest.TempPathFa
     """
     # A per-process counter, not pytest's numbering, which hands a removed folder's name out again:
     # a late write from a finished test must never land in the next test's folder.
-    home = tmp_path_factory.mktemp(f"p{next(_COUNTER)}", numbered=False)
-    path = home / re.sub(r"\W", "_", request.node.name)[:30]
+    parent = f"p{next(_COUNTER)}"
+    name = re.sub(r"\W", "_", request.node.name)[:30]
+    if _short_tmp_root is None:
+        home = tmp_path_factory.mktemp(parent, numbered=False)
+    else:
+        if not _short_root_unchanged(request.config):
+            pytest.fail("Windows temporary root was removed or replaced")
+        home = _short_tmp_root / parent
+        home.mkdir(mode=0o700)
+        name = name[:10]
+    path = home / name
     path.mkdir()
     request.node.stash[_HOME] = home
     return path
@@ -101,6 +176,8 @@ def pytest_runtest_teardown(item: pytest.Item, nextitem: pytest.Item | None) -> 
     home = item.stash.get(_HOME, None)
     failed = item.stash.get(_OUTCOME, {})
     if home is not None and "setup" in failed and "call" in failed and not any(failed.values()):
+        if not _short_root_unchanged(item.config):
+            return
         with contextlib.suppress(OSError):  # best effort: a folder left behind never fails a test
             shutil.rmtree(home, onexc=_clear_readonly_and_retry)
 

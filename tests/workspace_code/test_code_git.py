@@ -46,11 +46,16 @@ def _git(cwd: Path, *args: str) -> str:
 
 def _repo(root: Path) -> Path:
     root.mkdir(parents=True)
+    # Seed before init to skip four Git processes and keep templates from supplying config.
+    git_dir = root / ".git"
+    git_dir.mkdir()
+    with (git_dir / "config").open("xb") as config:
+        config.write(
+            b"[user]\n\temail = t@example.com\n\tname = t\n"
+            b"[core]\n\tautocrlf = false\n"
+            b"[commit]\n\tgpgsign = false\n"
+        )
     _git(root, "init", "-q", "-b", "main")
-    _git(root, "config", "user.email", "t@example.com")
-    _git(root, "config", "user.name", "t")
-    _git(root, "config", "core.autocrlf", "false")
-    _git(root, "config", "commit.gpgsign", "false")
     return root
 
 
@@ -101,6 +106,26 @@ def _refusal(call: Callable[[], object]) -> str:
 
 
 # --- changes --------------------------------------------------------------------------------
+
+
+@needs_git
+def test_repo_sets_local_git_defaults(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    template = tmp_path / "template"
+    (template / "hooks").mkdir(parents=True)
+    (template / "hooks" / "example.sample").write_bytes(b"sample")
+    (template / "config").write_bytes(b"[user]\n\tname = template\n\temail = other@example.com\n")
+    monkeypatch.setenv("GIT_TEMPLATE_DIR", str(template))
+
+    root = _repo(tmp_path / "repo")
+    assert (root / ".git" / "hooks" / "example.sample").read_bytes() == b"sample"
+    lines = _git(root, "config", "--local", "--list").splitlines()
+    for key, value in {
+        "user.email": "t@example.com",
+        "user.name": "t",
+        "core.autocrlf": "false",
+        "commit.gpgsign": "false",
+    }.items():
+        assert [line for line in lines if line.startswith(key + "=")] == [f"{key}={value}"]
 
 
 @needs_git

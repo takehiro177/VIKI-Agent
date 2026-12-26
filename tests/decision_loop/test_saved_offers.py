@@ -11,7 +11,6 @@ import uuid
 from collections.abc import Callable
 from dataclasses import astuple, fields
 from datetime import UTC, datetime, timedelta, timezone
-from pathlib import Path
 from typing import Any
 
 import pytest
@@ -26,7 +25,6 @@ from viki_agent.decision_loop.proposals import QuestionProposals
 from viki_agent.decision_loop.saved_actions import SavedRow, Shape, record_of, shape_hash
 from viki_agent.decision_loop.saved_offers import OFFER, OfferRecord, SavedOffers
 from viki_agent.decision_loop.saved_store import SavedActions
-from viki_agent.state import AppState, Prefs
 from viki_agent.storage import SessionStore, StateError
 
 NOW = datetime(2026, 12, 12, 9, 0, tzinfo=UTC)
@@ -44,11 +42,6 @@ TOKYO = timezone(timedelta(hours=9))
 @pytest.fixture(autouse=True)
 def keep_registry(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(action_registry, "REGISTRY", action_registry.REGISTRY)
-
-
-@pytest.fixture
-def store(tmp_path: Path) -> SessionStore:
-    return AppState(tmp_path / "state.json", Prefs()).store
 
 
 @pytest.fixture

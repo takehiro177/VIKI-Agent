@@ -7,7 +7,6 @@ from __future__ import annotations
 
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
 from typing import Any
 
 import pytest
@@ -25,7 +24,6 @@ from viki_agent.decision_loop.cycle import encode_answers
 from viki_agent.decision_loop.rules import POLICY_VERSION
 from viki_agent.decision_loop.stats import LearningRow
 from viki_agent.decision_loop.store import DecisionLoopStore, EpisodeInput
-from viki_agent.state import AppState, Prefs
 from viki_agent.storage import SessionStore
 
 NOW = datetime(2026, 12, 10, 9, 0, tzinfo=UTC)
@@ -38,11 +36,6 @@ ACTION = action_registry.BUILT_IN[0].name
 UNKNOWN = "act_nope"
 THROWAWAY = "act_sample_only"
 RETIRED = "act_sample_retired"
-
-
-@pytest.fixture
-def store(tmp_path: Path) -> SessionStore:
-    return AppState(tmp_path / "state.json", Prefs()).store
 
 
 @pytest.fixture

@@ -10,7 +10,6 @@ import uuid
 from collections.abc import Callable
 from dataclasses import astuple, fields, replace
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
 from typing import Any
 
 import pytest
@@ -22,7 +21,6 @@ from viki_agent.decision_loop.action_registry import DRAFTS, LINE_FLAGS, MAX_SAV
 from viki_agent.decision_loop.contracts import DecisionLoopError
 from viki_agent.decision_loop.saved_actions import SavedRow, Shape
 from viki_agent.decision_loop.saved_store import MAX_EXAMPLES, SavedActions
-from viki_agent.state import AppState, Prefs
 from viki_agent.storage import SessionStore, StateError
 
 NOW = datetime(2026, 12, 12, 9, 0, tzinfo=UTC)
@@ -39,11 +37,6 @@ SKIPPED = "decision saved actions skipped: %d"
 def keep_registry(monkeypatch: pytest.MonkeyPatch) -> None:
     """A test may install; the original `REGISTRY` comes back after it."""
     monkeypatch.setattr(action_registry, "REGISTRY", action_registry.REGISTRY)
-
-
-@pytest.fixture
-def store(tmp_path: Path) -> SessionStore:
-    return AppState(tmp_path / "state.json", Prefs()).store
 
 
 @pytest.fixture

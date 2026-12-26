@@ -1,3 +1,4 @@
+// @vitest-environment node
 // @ts-expect-error no @types/node in this browser-focused tsconfig; Node itself is present
 // under Vitest, which runs tests through Node, not a bundled browser.
 import { readFileSync } from "node:fs";
