@@ -86,7 +86,9 @@ export function HeaderTrail({
     ? CODEX_MODES.map((value) => ({
         value,
         label: t(`settings.value.chat_codex_mode.${value}`),
-        descriptionKey: `codex.mode.${value}` as const,
+        descriptionKey: codexBot
+          ? (`codex.mode.bot.${value}` as const)
+          : (`codex.mode.${value}` as const),
       }))
     : CLAUDE_ITEMS;
   const label = items.find((item) => item.value === current)?.label ?? mode;

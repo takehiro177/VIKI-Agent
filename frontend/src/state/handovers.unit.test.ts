@@ -259,7 +259,18 @@ test("a turn the app opened reads the record, and ends like any reply", () => {
   expect(finishedSinceShown(view("own", [returnedTurn]), 0)).toBe(true);
 });
 
-test("an idle chat's record is read once more after an ask ended", async () => {
+test("the record is read again after the button, sent or refused", async () => {
+  const list = vi.fn(async () => ({ entries: [entry("t1", "finished")], askedBy: null }));
+  const give = vi.fn(async (_id: string) => {});
+  const store = createHandoversStore({ list, stop: vi.fn(), give });
+  await store.give("parent");
+  expect(list).toHaveBeenCalledTimes(1);
+  give.mockRejectedValueOnce(new Error("handovers_refused"));
+  await expect(store.give("parent")).rejects.toThrow("handovers_refused");
+  expect(list).toHaveBeenCalledTimes(2);
+});
+
+test("an idle chat's record is read again after an ask ended", async () => {
   vi.useFakeTimers();
   try {
     const list = vi.fn(async () => ({ entries: [entry("t1", "finished")], askedBy: null }));
@@ -285,6 +296,8 @@ test("an idle chat's record is read once more after an ask ended", async () => {
     await vi.advanceTimersByTimeAsync(10_000);
     hook.rerender();
     expect(list).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(list).toHaveBeenCalledTimes(3); // the app was slow to send it, and could not
   } finally {
     vi.useRealTimers();
   }

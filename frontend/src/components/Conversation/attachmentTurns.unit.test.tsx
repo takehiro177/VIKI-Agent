@@ -63,7 +63,8 @@ test("preview dialog traps focus, closes on Escape, and revokes the object URL",
   );
   await act(async () => resolve(new Blob(["png"], { type: "image/png" })));
   fireEvent.click(screen.getByRole("button", { name: "Preview: screen.png" }));
-  expect(screen.getByRole("dialog")).toBeTruthy();
+  // A turn contains its own layout and paint, so the window-wide layer must sit outside it.
+  expect(screen.getByRole("dialog").closest(".turn-user")).toBeNull();
   expect(screen.getByRole("button", { name: "Close preview" })).toBe(document.activeElement);
   fireEvent.keyDown(window, { key: "Escape" });
   expect(screen.queryByRole("dialog")).toBeNull();

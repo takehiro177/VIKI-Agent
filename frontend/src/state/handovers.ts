@@ -92,8 +92,9 @@ export const handoverId = (block: Block): string[] => (block.kind === "handover"
 export const isOpenEntry = (entry: HandoverEntry): boolean =>
   entry.state === "working" || entry.state === "needs_user";
 
-/** The server waits this long, and more, before it gives a chat its results. */
-const REREAD_MS = 3_000;
+/** The server gives a chat its results before the first of these, or before the second when it
+ * has to start the chat's agent for it. */
+const REREADS_MS = [3_000, 30_000];
 
 /** An ask that has ended, unread, with nothing yet saying whether the chat gets it by itself. */
 function justEnded(entry: HandoverEntry, child: SessionView | undefined): boolean {
@@ -383,7 +384,7 @@ export function useHandoverSync(
     sessions[parent] && !sessions[parent]?.closed ? entries.filter(isOpenEntry) : [],
   );
   useChildLeases(observe, [...new Set(open.map((entry) => entry.sessionId))], sessions);
-  // Results the app does not send send no event: an idle chat's record is read once more.
+  // Results the app does not send send no event: an idle chat's record is read again.
   const reread = useRef(new Set<string>());
   const timers = useRef<ReturnType<typeof setTimeout>[]>([]);
   useEffect(() => {
@@ -395,7 +396,8 @@ export function useHandoverSync(
         const key = `${parentId}:${entry.callId}:${last.id}`;
         if (reread.current.has(key) || !justEnded(entry, sessions[entry.sessionId])) continue;
         reread.current.add(key);
-        timers.current.push(setTimeout(() => void store.refresh(parentId), REREAD_MS));
+        for (const delay of REREADS_MS)
+          timers.current.push(setTimeout(() => void store.refresh(parentId), delay));
       }
     }
   }, [store, records, sessions]);

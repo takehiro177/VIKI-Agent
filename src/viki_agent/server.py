@@ -947,8 +947,7 @@ class DecisionWorkers:
         return await self._chats.stop_owner(session_id)
 
     async def stop_all(self) -> int:
-        stopped = await self._chats.stop_all()
-        await self._returns.stop_all()
+        stopped, _ = await asyncio.gather(self._chats.stop_all(), self._returns.stop_all())
         return stopped
 
 
@@ -3728,7 +3727,7 @@ def create_app(
 
     async def claude_facts(fresh: bool) -> AgentFacts:
         if fresh:
-            # Claude Code reports the plan right after the reply that holds this call. No
+            # A Claude Code chat reports the plan right after its reply that holds this call. No
             # reading yet would hold the start as the plan pause does.
             await plan_limits.known(PLAN_READING_S)
         models: list[dict[str, str]] = []
@@ -4414,7 +4413,11 @@ def create_app(
         if worker_chats is not None and worktree_service is not None and settings is not None:
             # A worker's start and send wait out Stop all and the plan pause, as a card's
             # automatic Start does, and Decision lists and stops the running workers.
-            worker_chats.bind_hold(decision_engine.starts_held, decision_engine.stop_alls)
+            worker_chats.bind_hold(
+                decision_engine.starts_held,
+                decision_engine.stop_alls,
+                lambda: plan_limits.latest() is not None,
+            )
             worker_settings = settings
             engine = decision_engine
 
@@ -4439,7 +4442,11 @@ def create_app(
 
             returns = HandoverReturns(
                 chat=asking_chat,
-                held=lambda plan: hand_over_setting() == "off" or engine.starts_held(plan=plan),
+                # The chat's last reply ended well, so a plan never reported is not at its limit.
+                held=lambda plan: (
+                    hand_over_setting() == "off"
+                    or engine.starts_held(plan=plan and plan_limits.latest() is not None)
+                ),
                 stops=engine.stop_alls,
                 attended=attended,
             )

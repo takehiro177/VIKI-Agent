@@ -42,6 +42,7 @@ export const catalog = defineCatalog({
     "handover.stop.label": "Stop: {title}",
     "handover.give": "Give to this chat",
     "handover.give.label": "Give to this chat: {title}",
+    "handover.give_sent": "Giving it to this chat…",
     "handover.give_failed": "Could not give it. Try again.",
     "handover.files.one": "{count} file",
     "handover.files.many": "{count} files",

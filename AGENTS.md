@@ -112,15 +112,19 @@ implemented one.
   vault. The owner chooses the ref and saves through the journalled publication service.
   The create-only Save can create missing parent folders for `.agents/skills/<name>/SKILL.md`
   under the same lease and ref checks.
-- **Handovers:** an ordinary Claude Code chat can hand a part of its work to Codex or another
-  Claude Code and read the result in the same reply (`code/handovers.py`). The other agent works
-  in a worker chat in the asking chat's folder, within the worker limits. The plan brake holds it
-  only for a provider whose plan it reads (`Provider.plan_pause`). The table `handovers` keeps ids,
-  times and codes, no title or text. A Codex chat gets no such tools. Work that ends after its reply
+- **Handovers:** an ordinary chat can hand a part of its work to the other agent or to a second
+  chat of its own and read the result in the same reply (`code/handovers.py`). The other agent
+  works in a worker chat in the asking chat's folder, within the worker limits. The plan brake holds
+  it only for a provider whose plan it reads (`Provider.plan_pause`). The table `handovers` keeps
+  ids, times and codes, no title or text. The app answers the tools itself (`drivers/app_tools.py`):
+  Claude Code gets them as a server named in `initialize`, Codex as the dynamic tools of
+  `thread/start`, which stay with the thread; `experimentalApi` is on for such a chat only. Codex
+  still gets no key and nothing about the app in its environment. Work that ends after its reply
   starts one turn in the asking chat (`code/handover_returns.py`): once for each ask, at most
-  `MAX_RETURNS` since a person's message, never without a window, after a restart, a Stop, a Stop all
-  or a failed turn, while starts are held, or in a mode that reaches full. `handover.returned` takes
-  the place of `user.message` for the app's message, live and from history.
+  `MAX_RETURNS` since a person's message, never for one made before the chat was closed, a Stop there
+  or a Stop all, or by an earlier launch, never without a window, right after a failed turn, while
+  starts are held (a missing plan reading holds none), or in a mode that reaches full.
+  `handover.returned` takes the place of `user.message` for the app's message, live and from history.
 - **Bundled Magpie:** `llm/magpie.py` supervises the pinned stock Magpie CLI and its dashboard.
   Magpie manages providers, routing groups, retries and failover behind the saved
   connection; pinning that connection does not pin its ultimate upstream provider or model.
@@ -472,9 +476,9 @@ route or control only once it is implemented and tested. The read and wire contr
    The app's own tools pass without a card for the chat's own agent and are denied to its
    subagents; `hand_over` itself shows a card before it starts a new handover, unless that setting
    is Auto and the asking chat's mode reaches auto. Every spawn of a worker, resume included, and
-   every message to one that runs refuse `auto` unless that setting or the default mode is Auto
-   (`MSG_WORKER_AUTO_OFF`), and `chat send` answers
-   `worker_mode_changed` before sending. For a handed-over chat both `auto` and Codex's
+   each message that starts a turn in one refuse `auto` unless that setting or the default mode is
+   Auto (`MSG_WORKER_AUTO_OFF`), and `chat send` answers `worker_mode_changed` before sending. For a
+   handed-over chat both `auto` and Codex's
    `auto_review` also need the asking chat to reach auto at that moment (`_auto_beside`). Storing
    that mode is neither a header pick nor a permission update.
 7. **Security.** Per-launch token, kept in `sessionStorage`, never logged: on Windows it rides the

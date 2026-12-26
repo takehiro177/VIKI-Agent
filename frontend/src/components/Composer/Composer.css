@@ -198,6 +198,10 @@
   line-height: 24px;
 }
 
+.composer-box.sending {
+  opacity: 0.4;
+}
+
 .composer-box::placeholder {
   color: var(--t3);
 }

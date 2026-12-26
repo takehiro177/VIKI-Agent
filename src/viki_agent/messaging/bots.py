@@ -408,10 +408,11 @@ class BotService:
 
     def list(self) -> list[dict[str, Any]]:
         require_private_store(self.store)
-        with self.store._connection() as connection:
-            connection.row_factory = sqlite3.Row
-            rows = self._registry(connection)
-        return self._project(rows)
+        with self.store.shared_read():
+            with self.store._connection() as connection:
+                connection.row_factory = sqlite3.Row
+                rows = self._registry(connection)
+            return self._project(rows)
 
     def projects(self) -> list[dict[str, str]]:
         """Every registered project's folder id and slug, by slug, at most

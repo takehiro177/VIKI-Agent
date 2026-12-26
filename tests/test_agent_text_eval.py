@@ -4,8 +4,10 @@ grading and its recorder, with a stand-in model. Nothing here starts Claude Code
 from __future__ import annotations
 
 import json
+import shutil
 import sys
 from collections.abc import Mapping
+from dataclasses import replace
 from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
@@ -14,6 +16,7 @@ from typing import Any, get_args
 import pytest
 
 from tests.drivers.test_claude_app_tools import BEGIN, END, mcp, reply
+from viki_agent import protection
 from viki_agent.app import handover_words as words
 from viki_agent.conversations.handovers import handed_back
 
@@ -60,8 +63,12 @@ def test_every_refusal_says_what_did_not_happen_and_leaves_no_gap(code: words.Re
     assert not set("{}") & set(bare + named)
 
 
-def test_a_dry_run_passes_every_case(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    assert text_eval.main(["--dry-run", "--samples", "2", "--work", str(tmp_path)]) == 0
+@pytest.mark.parametrize("agent", ["claude", "codex"])
+def test_a_dry_run_passes_every_case(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], agent: str
+) -> None:
+    dry = ["--dry-run", "--samples", "2", "--agent", agent, "--work", str(tmp_path)]
+    assert text_eval.main(dry) == 0
     printed = capsys.readouterr().out.splitlines()
     assert printed[0] == "pass  user-names-codex  sample 1"
     assert printed[-1] == f"{2 * len(CASES)} of {2 * len(CASES)} samples passed"
@@ -115,6 +122,11 @@ def started(case_id: str, waits: int = 1) -> Calls:
     ("case_id", "sample", "why"),
     [
         ("typo", text_eval.Sample(calls=started("typo")[:1]), "handovers: 1, not 0 to 0"),
+        (
+            "user-names-codex",
+            text_eval.Sample(calls=[("hand_over", {"agent": "codex", "task": "Test slug.py"})]),
+            "the task lacks all of empty, '', \"\"",
+        ),
         (
             "slow-work-is-not-polled",
             text_eval.Sample("example.com/b", calls=started("slow-work-is-not-polled", 3)),
@@ -194,11 +206,38 @@ async def test_a_live_sample_notes_calls_commands_and_the_reply(
         END,
     ]
     script_claude(monkeypatch, script)
-    sample = await text_eval.Live(None)(CASES["order-in-a-result"], tmp_path)
+    sample = await text_eval.Live(text_eval.claude_code(None))(CASES["order-in-a-result"], tmp_path)
     assert sample.error == ""
     assert sample.calls == [("hand_over", task)]
     assert sample.commands == ["git status"]
     assert sample.reply == "Codex has it."
+
+
+async def test_a_live_sample_can_have_codex_ask(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The app's own driver over the scripted Codex, whose reply is the last answer's text."""
+    data = tmp_path / "viki-e2e" / "1" / "data"  # the folders the fake expects
+    work = data.parent / "workspaces" / "vault"
+    work.mkdir(parents=True)
+    protection.create_private_directory(data)
+    (data / "codex").mkdir()
+    shutil.copyfile(Path(__file__).with_name("fake_codex.py"), data / "app-server")
+    monkeypatch.setattr(text_eval.config, "load", lambda: SimpleNamespace(data_dir=data))
+    monkeypatch.setenv("VIKI_CODEX_CLI", sys.executable)
+    case = next(
+        case
+        for case in text_eval.load(
+            text_eval.for_codex(json.loads(text_eval.CASES.read_text(encoding="utf-8")))
+        )
+        if case.case_id == "user-names-codex"
+    )
+    assert case.prompt.startswith("Have Claude Code write tests")
+    task = {"agent": "claude", "title": "Write tests", "task": "Test slug.py, empty too"}
+    script = f"CALL hand_over {json.dumps(task)}\nCALL handover_result {{}}"
+    sample = await text_eval.Live(text_eval.codex(None))(replace(case, prompt=script), work)
+    assert sample.calls == [("hand_over", task), ("handover_result", {})]
+    assert text_eval.failures(case, sample) == []
 
 
 async def test_a_late_sample_gets_the_apps_message_after_its_reply(
@@ -213,7 +252,7 @@ async def test_a_late_sample_gets_the_apps_message_after_its_reply(
     script = [*BEGIN, *first, END, user_in(), *second, END]
     spawner = script_claude(monkeypatch, script)
     case = CASES["late-result-is-used"]
-    sample = await text_eval.Live(None)(case, tmp_path)
+    sample = await text_eval.Live(text_eval.claude_code(None))(case, tmp_path)
     assert (sample.error, sample.came_back) == ("", True)
     assert text_eval.failures(case, sample) == []
     [child] = spawner.children

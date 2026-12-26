@@ -84,9 +84,10 @@ MSG_GITHUB = (
     "your reply what should change."
 )
 MSG_VAULT = (
-    "Shell commands can't name the vault's memory, Bot memory, .claude or instruction files. "
-    "Say in your reply what should change. A relative name is read against this chat's "
-    "working folder; name a worktree's files by their full path."
+    "Shell commands can't name the vault's memory, Bot memory, .claude or instruction files, or "
+    "its .agents and .codex folders once this chat read web or MCP content. Say in your reply "
+    "what should change. A relative name is read against this chat's working folder; name a "
+    "worktree's files by their full path."
 )
 MSG_DATA = (
     "Shell commands can't touch VIKI Agent's data folder. Say in your reply what should change."

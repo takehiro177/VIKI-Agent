@@ -761,6 +761,10 @@ describe("exports the chat Home shares", () => {
     ]);
     expect(line(codex, claude, read, wait(false))).toBe("Waiting for Claude Code");
     expect(line(codex, wait(true, [{ handover: "h1", state: "finished" }]))).not.toMatch(/Waiting/);
+    // The app's own message brought the first one back; the reply it opened waits for the other.
+    const back = turn({ user: null, returned: [["h1", "finished"]], status: "running" });
+    const turns = [turn({ blocks: [codex, claude] }), { ...back, blocks: [wait(false)] }];
+    expect(chatLine(view(A, { turns }))).toBe("Waiting for Claude Code");
   });
 
   it("turnEnd is the prompt time plus the duration, null when unknown", () => {
