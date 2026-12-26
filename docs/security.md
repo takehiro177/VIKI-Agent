@@ -1413,8 +1413,8 @@ can start 12 in total.
   approves internally. Review requests carefully because an approved command can run outside
   the sandbox.
 - **Claude Code workers:** **Ask** uses Manual. **Auto** lets Claude Code act on the messages
-  it receives. Starting or resuming an Auto worker requires **Hand work to other agents** or
-  **Claude Code permissions** to be **Auto**.
+  it receives. Starting an Auto worker, and each message to one, requires **Hand work to other
+  agents** or **Claude Code permissions** to be **Auto**.
 - **No key, and what that doesn't promise:** a worker never gets a `viki-agent` key, even when you
   reopen it from the window, so a worker that follows its rules can't use `viki-agent`. That is a
   precaution. A Claude Code worker runs as your account. Its file tools are confined (below), and

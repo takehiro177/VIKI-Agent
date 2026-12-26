@@ -259,6 +259,24 @@ async def test_a_resolver_that_cannot_answer_refuses_and_spawns_nothing(
     assert not work.grants._grants
 
 
+async def test_a_running_worker_that_cannot_be_checked_gets_no_message(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    work = Worker(tmp_path, [*TURN, *TURN], monkeypatch)
+    actor = work.manager.create(SID)
+    seen = watch(actor)
+    assert await actor.send("hello")
+    await seen.until("turn.done")
+    work.failure = StateError("corrupt")
+    assert not await actor.send("go on")
+    assert (await seen.until("error"))["data"]["code"] == "internal"
+    work.failure = None
+    assert await actor.send("go on")
+    await seen.until("turn.done", count=2)
+    assert len(work.launches) == 1
+    await actor.close()
+
+
 async def test_none_leaves_an_ordinary_chat_as_it_was_key_included(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
