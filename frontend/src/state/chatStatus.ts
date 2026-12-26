@@ -1,12 +1,12 @@
 /**
  * Chat status: what one chat says about itself for the chat Home, the first rule that matches:
- * needs (an open card), working (the last turn runs or background agents do), failed (a view error
- * or a last turn in error), stopped (cancelled), done (succeeded), else ready. Unlike Live now it
- * has no seen or unseen rule and shows a done or failed chat that is on screen, and it tells a
- * stopped turn from a failed one. Pure and React-free, with no clock read: `since` carries times
- * and the caller measures the age.
+ * needs (an open card), working (the last turn runs, or background agents or handed-over work do),
+ * failed (a view error or a last turn in error), stopped (cancelled), done (succeeded), else ready.
+ * Unlike Live now it has no seen or unseen rule and shows a done or failed chat that is on screen,
+ * and it tells a stopped turn from a failed one. Pure and React-free, with no clock read: `since`
+ * carries times and the caller measures the age.
  */
-import { chatLine, cutLine, turnEnd } from "./liveNow";
+import { chatLine, cutLine, type HandedWork, turnEnd } from "./liveNow";
 import { type SessionView, turnStartedAt } from "./view";
 
 export type ChatStatusState = "needs" | "working" | "failed" | "stopped" | "done" | "ready";
@@ -24,12 +24,13 @@ export interface ChatStatus {
   askedAt: string | null;
 }
 
-export function chatStatus(view: SessionView): ChatStatus {
+/** `work`: what the chat handed over and still goes on. */
+export function chatStatus(view: SessionView, work: readonly HandedWork[] = []): ChatStatus {
   const last = view.turns.at(-1);
-  const state = stateOf(view);
+  const state = stateOf(view, work.length > 0);
   return {
     state,
-    line: state === "ready" ? "" : cutLine(chatLine(view)),
+    line: state === "ready" ? "" : cutLine(chatLine(view, work)),
     since: sinceOf(view, state),
     turn: holdsWholeHistory(view) ? view.turns.filter((t) => t.user).length : null,
     askedAt: last?.asked ? (turnStartedAt(last) ?? null) : null,
@@ -48,10 +49,10 @@ function holdsWholeHistory(view: SessionView): boolean {
   );
 }
 
-function stateOf(view: SessionView): ChatStatusState {
+function stateOf(view: SessionView, handing: boolean): ChatStatusState {
   if (view.cards.length > 0) return "needs";
   const last = view.turns.at(-1);
-  if (last?.status === "running" || (view.background ?? 0) > 0) return "working";
+  if (last?.status === "running" || (view.background ?? 0) > 0 || handing) return "working";
   if (view.error !== null || last?.status === "error") return "failed";
   if (last?.status === "cancelled") return "stopped";
   if (last?.status === "success") return "done";

@@ -13600,6 +13600,7 @@ export function App({
                   chat: (
                     <ChatHome
                       view={selectedView}
+                      work={selectedId ? lookups.workOf?.(selectedId) : undefined}
                       runsOn={selectedId ? chatRunsOn(selectedId).runsOn : null}
                       nowMs={now}
                       outlineOpen={foldOpen(folds, OUTLINE_FOLD, true)}
