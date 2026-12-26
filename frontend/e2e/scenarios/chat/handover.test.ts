@@ -126,7 +126,7 @@ test("work that ends after the reply comes back by itself, with no message of yo
 });
 
 test("a result that may not come back by itself waits on the card for your click", async () => {
-  const page = await open("handover-give"); // no plan reading, so the app holds its own starts
+  const page = await open("handover-give"); // its plan is nearly used up, so the app holds its own starts
   const handover = await handOver(page);
   await handover.getByText("npm test -- settings").waitFor();
   await allow(handover);

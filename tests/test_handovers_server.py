@@ -869,8 +869,8 @@ def test_after_a_restart_only_the_button_brings_it_back(
 
 @pytest.mark.usefixtures("join")
 def test_stop_all_ends_the_reply_the_app_started(stage: Stage) -> None:
-    reading = says("Reading it.", "back")
-    stopped = [user_in(), reading, interrupt_in(), interrupt_ack(), out(ABORTED)]
+    reading = [user_in(), out(init_frame()), says("Reading it.", "back")]
+    stopped = [*reading, interrupt_in(), interrupt_ack(), out(ABORTED)]
     with stage.launch() as app:
         child = late(app, [*LATE, *stopped])
         app.answer(child, allow=True)
@@ -878,6 +878,36 @@ def test_stop_all_ends_the_reply_the_app_started(stage: Stage) -> None:
         stop_all(app)
         assert app.event("turn.done", 2)["status"] == "cancelled"
         until_held(app)
+
+
+@pytest.mark.usefixtures("join")
+def test_a_stop_after_the_work_ended_leaves_it_to_the_button(stage: Stage) -> None:
+    stop = [says("Now my own part."), interrupt_in(), interrupt_ack(), out(ABORTED)]
+    own = [user_in(), says("Blue.", "own"), END]
+    with stage.launch() as app:
+        app.ask([*BEGIN, *hand_over(), *stop, *own, *NEXT])
+        app.allow_start()
+        app.answer(app.until("needs_user")["session_id"], allow=True)
+        app.until("finished")
+        app.on_loop(app.actor(ASKING).interrupt)
+        assert app.event("turn.done")["status"] == "cancelled"
+        app.on_loop(app.actor(ASKING).send, "Which colour is the sky?")
+        assert app.event("turn.done", 2)["status"] == "success"
+        until_held(app)
+        time.sleep(0.3)  # several joins long
+        assert "handover.returned" not in app.seen[ASKING].types
+        assert give(app).status_code == 200
+        app.event("turn.done", 3)
+        assert app.handovers()[0]["given_at"] is not None
+
+
+@pytest.mark.usefixtures("join")
+def test_it_comes_back_to_an_account_that_reports_no_plan_usage(stage: Stage) -> None:
+    with stage.launch(reading=None) as app:
+        child = late(app, [*LATE, *NEXT])
+        app.answer(child, allow=True)
+        app.event("turn.done", 2)
+        assert app.event("handover.returned")["ended"] == (("h1", "finished"),)
 
 
 @pytest.mark.usefixtures("join")

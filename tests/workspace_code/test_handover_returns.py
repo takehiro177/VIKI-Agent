@@ -259,6 +259,63 @@ async def test_a_turn_that_did_not_end_well_leaves_it_to_the_button(
     assert chat.told == [(("h1", "finished"),)]
 
 
+async def test_what_had_ended_at_a_stop_waits_for_the_button_from_then_on(chat: Asker) -> None:
+    await chat.ask("codex")
+    await chat.finish()
+    await chat.interrupt()
+    chat.write()
+    await chat.ask("codex")
+    chat.end()
+    await chat.finish(2)
+    assert chat.on_button() == [1]
+    await chat.joined()
+    assert chat.told == [(("h2", "finished"),)]
+    chat.end()
+    await chat.joined()
+    assert chat.on_button() == [1, 2]
+    await chat.handovers.give(CALLER)
+    assert chat.told[1:] == [(("h1", "finished"), ("h2", "finished"))]
+
+
+@pytest.mark.parametrize(
+    ("stopped", "then"),
+    [
+        ("in the reply", "its own turn"),
+        ("in the reply", "a person writes"),
+        ("in the reply", "opened again"),
+        ("as the reply ended", "its own turn"),
+        ("as the reply ended", "a person writes"),
+        ("before the work ended", "its own turn"),
+        ("before the work ended", "opened again"),
+    ],
+)
+async def test_what_was_asked_for_before_a_stop_waits_for_the_button(
+    chat: Asker, stopped: str, then: str
+) -> None:
+    await chat.ask("codex")
+    if stopped == "before the work ended":
+        await chat.interrupt()
+        await chat.finish()
+        assert chat.view(1).state == "finished"  # the stop reached it too late
+    else:
+        await chat.finish()
+        if stopped == "in the reply":
+            await chat.interrupt()
+        else:
+            chat.end()
+            chat.now(interrupts=1)
+    if then == "opened again":
+        chat.close()
+        chat.open()
+    if then == "its own turn":  # Claude Code's, for a background agent that has ended
+        chat.begin()
+    else:
+        chat.write()
+    chat.end()
+    await chat.joined()
+    assert chat.told == [] and chat.on_button() == [1]
+
+
 async def test_a_card_that_waits_holds_both(chat: Asker) -> None:
     await chat.ended_late()
     chat.now(waiting=True)

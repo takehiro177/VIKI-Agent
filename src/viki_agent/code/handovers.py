@@ -103,7 +103,7 @@ class _Ask:
     outcome: Outcome | None = None
     resets_at: int | None = None
     given_at: str | None = None
-    stops: int | None = None  # with `named`, what `handover_returns.Ask` says
+    stops: tuple[int, int] | None = None  # with `named`, what `handover_returns.Ask` says
     named: bool = False
     # What this process saw of it; an ask read from the store was not `seen`.
     seen: bool = False
@@ -205,7 +205,7 @@ class Handovers:
         return self._view(child)
 
     def _new_ask(self, caller: str, call_id: str) -> _Ask:
-        stops = self._returns.asked(caller)
+        stops = self._returns.count(caller)
         return _Ask(call_id=call_id, asked_at=self._now(), seen=True, stops=stops)
 
     async def _start(
@@ -428,7 +428,10 @@ class Handovers:
 
     def _stop_all(self, parent: str) -> None:
         for child in list(self._children.values()):
-            if child.parent == parent and child.ask.outcome is None:
+            if child.parent != parent:
+                continue
+            child.ask.stops = None  # a chat that is closed and opened again counts from 0
+            if child.ask.outcome is None:
                 self._workers.withdraw(child.session_id)
                 self._spawn(self._workers.stop_owner(child.session_id))
 

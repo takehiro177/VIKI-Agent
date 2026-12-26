@@ -275,11 +275,16 @@ If the reply ends before the other agent does, the result comes back by itself. 
 names the work that ended, then Claude Code reads the result and answers. That reply uses your plan
 like any other. The result waits on the card instead, with **Give to this chat**, when:
 
-- you pressed **Stop** or **Stop all**, or the chat's last reply failed;
-- no VIKI Agent window was open at that moment, or VIKI Agent has started again since;
+- you pressed **Stop** in the chat, or **Stop all**, after the work had ended;
+- VIKI Agent has started again since;
+- the chat was closed or no VIKI Agent window was open when the work ended, or the chat's last
+  reply had failed;
 - **Hand work to other agents** is **Off**, or **Pause automatic starts at Claude plan usage** is
   holding VIKI's starts;
-- 10 results have come back by themselves since your last message.
+- 10 such replies have started since your last message.
+
+One click brings back every result that waits in the chat. Except after a stop or a restart, they
+also come back by themselves once the chat's next reply has ended well.
 
 **Stop** in the chat also stops the work it handed over, and so does **Stop all**. Closing the
 chat's tab leaves that work running. If VIKI Agent closes first, the card reads "Stopped when

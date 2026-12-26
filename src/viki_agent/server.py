@@ -946,8 +946,7 @@ class DecisionWorkers:
         return await self._chats.stop_owner(session_id)
 
     async def stop_all(self) -> int:
-        stopped = await self._chats.stop_all()
-        await self._returns.stop_all()
+        stopped, _ = await asyncio.gather(self._chats.stop_all(), self._returns.stop_all())
         return stopped
 
 
@@ -4434,7 +4433,11 @@ def create_app(
 
             returns = HandoverReturns(
                 chat=asking_chat,
-                held=lambda plan: hand_over_setting() == "off" or engine.starts_held(plan=plan),
+                # The chat's last reply ended well, so a plan never reported is not at its limit.
+                held=lambda plan: (
+                    hand_over_setting() == "off"
+                    or engine.starts_held(plan=plan and plan_limits.latest() is not None)
+                ),
                 stops=engine.stop_alls,
                 attended=attended,
             )

@@ -3,6 +3,7 @@ way through the server is `tests/test_handovers_server.py`."""
 
 from __future__ import annotations
 
+import asyncio
 import json
 import time
 from datetime import datetime, timedelta
@@ -26,6 +27,7 @@ from viki_agent.drivers.app_tools import AppToolCall, AppToolCard
 from viki_agent.events import CodexModelOption
 
 CHAT = "00000000-0000-4000-8000-000000000001"
+OTHER = "00000000-0000-4000-8000-000000000002"
 CHILD = "00000000-0000-4000-8000-000000000002"
 
 
@@ -274,6 +276,14 @@ async def test_a_chat_still_reads_and_stops_what_it_handed_over_before(chat: Cha
     await chat.app.refresh(CHAT)
     tools = chat.app.for_chat(CHAT, "claude")
     assert tools is not None and tools.tools[0].name == "hand_over"
+
+
+async def test_the_start_of_another_chat_takes_no_tools_away(chat: Chat) -> None:
+    await chat.app.refresh(CHAT)
+    other = asyncio.create_task(chat.app.refresh(OTHER))
+    await asyncio.sleep(0)
+    assert chat.app.for_chat(CHAT, "claude") is not None
+    await other
 
 
 def test_room_a_short_text_leaves_goes_to_the_others() -> None:

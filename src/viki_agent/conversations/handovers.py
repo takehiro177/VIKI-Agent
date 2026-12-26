@@ -25,8 +25,8 @@ RETURN_MARKER = "\n\n[VIKI handover return v1]\n"
 # Part of the v1 format, like GUIDANCE: around the list of ended work.
 _BACK_HEAD = "Work you handed over has ended: "
 _BACK_TAIL = (
-    ". The user did not type this. Read it with handover_result, then go on with what the user "
-    "asked for. If nothing is left to do, say in one or two sentences what came back."
+    ". The user did not type this. Read it with handover_result and these ids, then go on with "
+    "what the user asked for. If nothing is left to do, say in one or two sentences what came back."
 )
 # The agents' own names only: what the line hides holds no words of anyone else's.
 _BACK_NAMES = "|".join(re.escape(record.name) for record in PROVIDERS)

@@ -157,11 +157,12 @@ interface PlainItem {
 function replyBlocks(turn: Turn): readonly Block[] {
   if (!turn.returned) return turn.blocks;
   const named = new Set(turn.returned.map(([handover]) => handover));
-  return turn.blocks.map((block) =>
-    block.kind === "handback" && block.done
+  return turn.blocks.map((block) => {
+    if (block.kind === "handover") named.delete(block.handover); // a follow-up has its own result
+    return block.kind === "handback" && block.done
       ? { ...block, states: block.states.filter((item) => !named.has(item.handover)) }
-      : block,
-  );
+      : block;
+  });
 }
 
 /** What stands where a message would in such a turn: the same line as after a wait. */
