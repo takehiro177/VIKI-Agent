@@ -292,7 +292,7 @@ as in a chat of its own. From a chat in **Plan**, only Claude Code can take work
 
 - **Where it works:** in the same folder as your chat, at the same time. Claude Code is told to give
   the other agent separate files, but nothing locks a file that both change.
-- **Limits:** at most 3 at once over all chats, and 12 from one chat. Worker chats count toward
+- **Limits:** at most 3 at work over all chats, and 12 from one chat. Worker chats count toward
   both. Giving the same agent a follow-up doesn't count again.
 - **What it costs:** each piece of work is a chat of its own and uses that agent's plan and
   usage limits. An agent at its limit is not started, and the card says so. When it gets there

@@ -95,6 +95,28 @@ test("each ask reads its own part of the other chat", () => {
   });
 });
 
+test("what the user goes on to say in the other chat is no part of the work", () => {
+  const said = (text: string): Block => ({ kind: "text", id: text, text, done: true });
+  const own = (id: string, at: string, blocks: Block[]) =>
+    turn(id, blocks, { user: { text: id, at, command: "" } });
+  const child = view("child", [
+    turn("1", [said("on it")]),
+    own("steer", "2026-01-01T00:05:00Z", [said("four tests pass")]),
+    own("talk", "2026-01-01T00:20:00Z", [edit("a", "a.py", "+3"), said("renamed the branch")]),
+    turn("2", [said("docs done")]),
+  ]);
+  const entries = [
+    { ...entry("t1", "finished"), doneAt: "2026-01-01T00:10:00Z" },
+    { ...entry("t2", "finished"), doneAt: "2026-01-01T00:30:00Z" },
+  ];
+  expect(childWork(child, entries, "t1")).toEqual({
+    task: "task 1",
+    steps: [],
+    result: "four tests pass",
+  });
+  expect(childWork(child, entries, "t2")).toMatchObject({ task: "task 2", result: "docs done" });
+});
+
 test("an ask whose part of the other chat is not loaded shows nothing of a later one", () => {
   const said = (text: string): Block => ({ kind: "text", id: text, text, done: true });
   const own = { text: "and the docs", at: "", command: "" };

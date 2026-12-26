@@ -891,8 +891,8 @@ a worker can and can't do.
 - **Session list:** a worker shows the **Started by VIKI** chip, like the chats Decision starts.
 - **Running chats:** each running worker gets its own row, "Worker in *worktree* — running
   *time*", with **Open** and **Stop**. Work a chat handed over reads "Worker in the asking
-  chat's folder". **Stop** interrupts a turn it is running and ends it for
-  VIKI, which can send it nothing more; the chat stays open for you.
+  chat's folder" and leaves the list when it ends. **Stop** interrupts a turn it is running and
+  ends it for VIKI, which can send it nothing more; the chat stays open for you.
 - **Stop all:** counts the running workers and stops them too. It first notes that you pressed
   it, then stops the workers after the missions, seat runs and check runs, so a message VIKI had
   not yet sent a worker is not sent.

@@ -407,11 +407,15 @@ async def test_three_at_once_and_a_finished_one_makes_room(chats: Chats) -> None
     children = [(await chats.ask()).child for _ in range(3)]
     assert await chats.refusal(chats.ask()) == "full"
     assert len(chats.stored()) == 3 and len(rows(chats.store)) == 3
+    first = chats.actor(children[0])
+    first.busy = False  # its process is up and its turn has not begun
+    assert await chats.refusal(chats.ask()) == "full"
     chats.turn(children[0], "Done.")
     await chats.settle()
-    chats.actor(children[0]).busy = True  # the owner writes there now
-    assert await chats.refusal(chats.ask()) == "full"
-    chats.actor(children[0]).busy = False
+    for state in ("busy", "waiting", "background"):  # the owner goes on there
+        setattr(first, state, True)
+        assert await chats.refusal(chats.ask()) == "full", state
+        setattr(first, state, False)
     assert (await chats.ask()).number == 4  # the refused calls took no number
     assert chats.host.get(children[0]) is None
     assert await chats.wait(1) == [(1, "finished", "Done.")]
@@ -423,13 +427,61 @@ async def test_three_that_ended_in_an_earlier_run_make_room(chats: Chats, caller
     chats.restart()
     chats.mode("auto", caller)
     for child in children:
-        chats.host.open(child)  # the owner looks at each, or writes there
+        chats.host.open(child).live = True  # the owner wrote there
         chats.actor(child).background = True
     assert await chats.refusal(chats.ask(caller=caller)) == "full"
     chats.actor(children[1]).background = False
     assert not await chats.handovers.check(caller, agent="claude", task="Look.")
     await chats.ask(caller=caller)
     assert [chats.host.get(child) is None for child in children] == [False, True, False]
+
+
+async def test_a_finished_chat_that_is_only_shown_takes_no_place(chats: Chats) -> None:
+    """The window holds the chat of every card on screen, and opens again each one that closes."""
+    for number in range(1, 9):
+        child = (await chats.ask()).child
+        assert chats.view(number).state == "working"
+        chats.turn(child, "Done.")
+        await chats.settle()
+        for shown in chats.handovers.views(CALLER):
+            if chats.host.get(shown.child) is None:
+                chats.host.open(shown.child)
+    assert len(chats.host.actors) == 8
+    assert sum(actor.live for actor in chats.host.actors.values()) == 3
+
+
+async def test_a_follow_up_to_a_chat_that_is_only_shown_needs_a_place(chats: Chats) -> None:
+    first = (await chats.ask()).child
+    chats.turn(first, "Done.")
+    await chats.settle()
+    others = [(await chats.ask()).child for _ in range(3)]
+    assert chats.host.get(first) is None  # closed for the last of them
+    chats.host.open(first)
+    assert await chats.refusal(chats.follow_up(1)) == "full"
+    chats.turn(others[0], "Done.")
+    await chats.settle()
+    assert (await chats.follow_up(1)).state == "working"
+    assert chats.host.get(others[0]) is None
+    assert sum(actor.busy for actor in chats.host.actors.values()) == 3
+
+
+async def test_a_chat_its_owner_just_wrote_in_stays_open(chats: Chats) -> None:
+    first, _, _ = [(await chats.ask()).child for _ in range(3)]
+    chats.turn(first, "Done.")
+    await chats.settle()
+    chats.host.before_close = lambda actor: setattr(actor, "busy", True)  # their message is first
+    assert await chats.refusal(chats.ask()) == "full"
+    assert chats.host.get(first) is not None
+
+
+async def test_decision_lists_handed_over_work_while_it_goes_on(chats: Chats) -> None:
+    child = (await chats.ask()).child
+    assert [row.session_id for row in chats.service.running()] == [child]
+    chats.turn(child, "Done.")
+    await chats.settle()
+    assert chats.service.running() == [] and chats.host.get(child) is not None
+    chats.emit(child, "turn.started", turn_id="t")  # the owner goes on there
+    assert [row.session_id for row in chats.service.running()] == [child]
 
 
 async def test_a_worker_in_a_worktree_is_never_closed_to_make_room(chats: Chats) -> None:
