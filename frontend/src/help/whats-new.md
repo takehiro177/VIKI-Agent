@@ -3,6 +3,9 @@
 ## Unreleased
 
 - **Agents hand work to each other.** Ask a Claude Code chat to have Codex do a part, or a new Codex chat to have Claude Code do one. It shows as a card with both logos, you answer the other agent's requests there, and the result comes back into the same reply, or by itself when that reply has ended. **Hand work to other agents** in Settings › Chat replaces **Worker permissions** and is **Ask** until you choose something else.
+- **What needs you comes first.** The left sidebar lists your live work as **Needs you**, **Finished** and **Working**, the longest first, and each row says how long. Kanban cards, Bot threads, terminals and routines that wait for you are in the same list, and one number counts them all.
+- **More tabs in view.** Chat tabs shrink again. With four or more, **All** at the end of the strip lists every tab and can close the ones with nothing new. **Pin** and **Rename…** are in each tab's menu.
+- **Go to the longest wait.** Press `Ctrl`+`K`, then `Enter`. Before you type, the search lists your live chats in the same order.
 - **Usage limits.** When Claude Code or Codex stops at its usage limit, the chat says when usage resets and offers one button to go on with the other agent. You still press **Send** yourself.
 - **Manage from a chat.** Ask a chat to edit, pause or delete a routine, create or delete a Bot, or change a Bot's profile. Deleting and higher-risk changes wait for your Apply.
 - **Faster chats.** In an open or new chat, your message appears as soon as you send it. Long chats open and scroll with less work, and large chats slow the rest of the app less.
@@ -38,6 +41,7 @@
 - **Worktree cleanup.** A worktree whose folder you deleted leaves the list a day after its last change, or three days for a branch you named, and its scratch folder stays. Cleanup leaves a folder alone when it is no longer that worktree.
 - **Opus 5.6 and Sonnet 5.6.** The model menu shows what your Claude Code offers, and Claude Code 2.1.358 lists both.
 - **Decisions that need you.** VIKI lists the decision notes that wait for your answer or are due a second look, and drafts a message to go through them with you.
+- **Work that follows your decisions.** With the Decision model, a due task or a card names the accepted decision that settles it. When an item goes against one, VIKI says so and leaves the start of a due task to you.
 
 - **Approval cards.** Claude Code shows the full web address, command options, skill arguments or workflow script when it asks for permission.
 - **Never send.** A tag anywhere in a tasks file holds back every task in it, and a tag in a project overview holds back its goal and plan offer.

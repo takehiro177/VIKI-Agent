@@ -27,7 +27,7 @@
 
 .new-terminal-menu {
   min-width: 220px;
-  max-width: 320px;
+  max-width: min(320px, calc((100vw - 16px) / var(--font-scale, 1)));
   padding: 4px 0;
 }
 

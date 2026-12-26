@@ -22,7 +22,7 @@ A plan card asks **Proceed with this plan?** Choose **Approve** to exit plan mod
 
 ## Everything waiting in one place
 
-**Needs you** stays above the right sidebar's tabs and shows how many items are waiting. Select **Open Approvals** to open the **Approvals** dialog and review every request and proposed change in one place.
+**Needs you** stays above the right sidebar's tabs and shows how many items are waiting, the same number as at the top of the left sidebar. Select **Open Approvals** to open the **Approvals** dialog and review every request and proposed change in one place.
 
 A tool permission from a chat that's off screen can be answered in the list with **Allow once** or **Deny**. The row shows the whole command beside the buttons, on the lines it was written on. A long command scrolls, and a line under it says when part of it is out of view. For half a second after the buttons appear or move, a mouse click on **Allow once** or **Deny** is ignored and the buttons look dimmed; the keyboard still works. An agent run opened from the VIKI panel lists its waiting tool requests the same way, with the same buttons. Open the conversation to review a Codex command or file change, a plan or a question.
 

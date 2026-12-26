@@ -964,6 +964,24 @@ Every request also opens with a fixed guide on how to answer and carries the fix
 Neither holds anything about your items, and together they ride along on top of that cap, about
 5.5 KB more.
 
+#### Titles of accepted decisions
+
+While **Decisions** is on in **What VIKI watches**, a request about a due task or a Kanban card also
+carries the titles of up to eight accepted decisions from the vault's `decisions/` folder, with two
+more questions about them. A decision's title here is its note's file name without `.md`. These ride
+along on top of the cap too, about 1.5 KB more besides the titles.
+
+- **What stays here:** a decision's reasons, its options, anyone's words in it and a `title` in its
+  frontmatter. The file name is cut at 120 characters.
+- **Holding one back:** **Never send** applies by the note's folder and by its tags, in its
+  frontmatter or anywhere in the note. While a tag is listed, a title that was cut stays out too.
+- **What one can change:** the item it settles names it and stays in the list, and a due task that
+  goes against it waits for you to start it. Like a goal's title, it can also sway the model's other
+  answers, and so whether VIKI starts work you already allow. It never lifts a grant, a daily limit
+  or quiet hours.
+- **Shared vaults:** anyone who can write in the vault can write a decision. Review a change to
+  `decisions/` as you review code.
+
 ### How VIKI calls TypeSafe
 
 The app makes only one call to TypeSafe, at `https://api.typesafe.ai`: asking a question.
@@ -1042,10 +1060,13 @@ Every request also includes a summary of your activity. This part leaves out not
 
 - Titles of your active projects
 - Titles of notes changed since yesterday
+- The title of the note or chat you have open
 - Titles of items shown to you lately
 - Titles of the items you most recently marked mute or wrong
 - Your recent feedback
 - How often VIKI showed you this item and how you answered, in words such as "one" or "a few"
+- Whether Focus is on, whether you are typing, the time of day and how many nudges the last hour had,
+  also in words
 
 **Never send** applies to this summary too.
 

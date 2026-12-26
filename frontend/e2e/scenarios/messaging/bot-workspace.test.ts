@@ -117,6 +117,7 @@ test("a standalone thread starts a core Bot without settings and shows the real 
     // Neither of the fixture's two turns ends with a VIKI_RESULT line: Chief's first reply gets
     // the relay's one repair in the same chat, and its second reply pauses the thread.
     await page
+      .locator(".bot-thread-pane")
       .getByText(
         "Paused: the Bot ended its turn twice without a result. Read its reply, then send a message to go on.",
         { exact: true },

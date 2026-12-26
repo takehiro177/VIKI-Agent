@@ -100,7 +100,7 @@ In a Bot chat the right sidebar shows **Needs you** first. Its **Home** tab then
 - The Bot's Kanban cards by state, which you answer in place. A working card shows its worktree, a closed card how it ended. **Needs you** and **In progress** are open, **Planned** and **Closed** are folded. Each group shows five rows, then **Show N more**.
 - **Automations**: the Bot's routines with **Run now**, and the latest run with **Open latest run chat**.
 
-The Kanban icon in the left sidebar shows how many cards wait for you. The Bots themselves are in the left sidebar's **Bots** section.
+A card that waits for you is also a row under **Needs you** at the top of the left sidebar. The Bots themselves are in its **Bots** section.
 In a Bot's chat or task thread, a message that is one list of two or more items offers to send it as task threads. Each item, after any text above the list, starts its own task thread at once, up to **Tasks at once per Bot** less the Bot's chats with a reply running and its routine runs. A longer list starts nothing and says how many places are free.
 
 ## When a card starts by itself

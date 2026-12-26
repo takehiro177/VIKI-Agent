@@ -94,24 +94,6 @@
   stroke-width: 1.5;
 }
 
-/* Position in viewport coordinates and scale only the contents of the floating panel. */
-[data-radix-popper-content-wrapper]:has(> .permission-menu) {
-  zoom: calc(1 / var(--font-scale, 1));
-}
-
-.chip-menu.permission-menu {
-  zoom: var(--font-scale, 1);
-  max-width: min(
-    calc((100vw - 16px) / var(--font-scale, 1)),
-    calc(var(--radix-dropdown-menu-content-available-width) / var(--font-scale, 1))
-  );
-  max-height: min(
-    calc((100dvh - 16px) / var(--font-scale, 1)),
-    calc(var(--radix-dropdown-menu-content-available-height) / var(--font-scale, 1))
-  );
-  overscroll-behavior: contain;
-}
-
 .chip-menu.permission-menu .mi {
   height: auto;
   min-height: 40px;

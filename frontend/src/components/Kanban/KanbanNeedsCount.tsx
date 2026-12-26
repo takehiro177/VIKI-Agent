@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useRef } from "react";
 import type { BotRow } from "../../clients/messaging/botsApi";
 import type { VaultApi } from "../../state/vaultApi";
+import type { CardNeed } from "../../state/waitingRows";
 import type { HealView } from "./cardHeals";
+import { cardNeeds } from "./cardNeeds";
 import { cardRuns, cardsAwaitingStart, kanbanLanes, needsYouSet } from "./kanbanCards";
 import { type UseKanbanReadOptions, useKanbanRead } from "./useKanbanRead";
 
@@ -20,17 +22,18 @@ export interface KanbanNeedsCountProps {
   awaitingStart?: ReadonlySet<string> | undefined;
   changes: UseKanbanReadOptions["changes"];
   online: UseKanbanReadOptions["online"];
-  /** The heal runner's view: a stopped card it is healing is not counted; without it, today's rule. */
+  /** The heal runner's view: a stopped card it is healing is not listed; without it, today's rule. */
   heal?: HealView | null;
-  /** `null` until the read is ready for this workspace and again on unmount. */
-  onCount(count: number | null): void;
+  /** The cards that need the owner, called when they change; `null` until the read is ready for
+   * this workspace and again on unmount. */
+  onNeeds(cards: readonly CardNeed[] | null): void;
   onTitles?(cards: CardTitles | null): void;
 }
 
-/** Renders nothing: counts what needs the owner in a workspace's Kanban (the same `needsYouSet`
- * rule `KanbanView` lists) for a badge outside the Kanban view. It reads the listing, metadata
- * and the card bodies `useKanbanRead` holds, so a hand-off or wait keeps a todo card from
- * counting as stopped here too. */
+/** Renders nothing: reports the cards that need the owner in a workspace's Kanban (the same
+ * `needsYouSet` rule `KanbanView` lists) for Live now, whatever view is on screen. It reads the
+ * listing, metadata and the card bodies `useKanbanRead` holds, so a hand-off or wait keeps a todo
+ * card from counting as stopped here too. */
 export function KanbanNeedsCount({
   api,
   workspaceId,
@@ -40,7 +43,7 @@ export function KanbanNeedsCount({
   changes,
   online,
   heal,
-  onCount,
+  onNeeds,
   onTitles,
 }: KanbanNeedsCountProps): null {
   const { entries, metadata, note } = api;
@@ -69,7 +72,7 @@ export function KanbanNeedsCount({
     return () => onTitles(null);
   }, [state, workspaceId, onTitles]);
 
-  const count = useMemo(() => {
+  const needs = useMemo(() => {
     if (state.phase !== "ready" || state.workspaceId !== workspaceId) return null;
     const lanes = kanbanLanes(state.listing, state.items, Date.now());
     const runs = cardRuns(bots, workspaceId);
@@ -83,22 +86,23 @@ export function KanbanNeedsCount({
       heal?.workspaceId === workspaceId ? heal : undefined,
     );
     const starts = cardsAwaitingStart(lanes, runs, awaitingStart, bots, workspaceId);
-    return new Set([...set.cards, ...set.stopped, ...set.asking, ...starts].map((card) => card.ref))
-      .size;
+    return cardNeeds(set, runs, state.waitingSince, starts);
   }, [state, bots, workspaceId, asking, heal, awaitingStart]);
 
-  const onCountRef = useRef(onCount);
-  onCountRef.current = onCount;
-  const reported = useRef<number | null | undefined>(undefined);
+  const onNeedsRef = useRef(onNeeds);
+  onNeedsRef.current = onNeeds;
+  // Compared by content: every read of an unchanged Kanban makes a new array.
+  const reported = useRef<string | undefined>(undefined);
   useEffect(() => {
-    if (reported.current === count) return;
-    reported.current = count;
-    onCountRef.current(count);
-  }, [count]);
+    const text = JSON.stringify(needs);
+    if (reported.current === text) return;
+    reported.current = text;
+    onNeedsRef.current(needs);
+  }, [needs]);
   useEffect(
     () => () => {
       reported.current = undefined;
-      onCountRef.current(null);
+      onNeedsRef.current(null);
     },
     [],
   );

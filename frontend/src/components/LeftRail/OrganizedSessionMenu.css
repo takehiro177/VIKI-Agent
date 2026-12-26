@@ -1,21 +1,5 @@
-/* Keep the floating wrapper in viewport coordinates while scaling its contents. */
-[data-radix-popper-content-wrapper]:has(> .organized-session-menu) {
-  zoom: calc(1 / var(--font-scale, 1));
-}
-
 .organized-session-menu {
-  zoom: var(--font-scale, 1);
   width: 240px;
-  max-width: min(
-    calc((100vw - 16px) / var(--font-scale, 1)),
-    calc(var(--radix-dropdown-menu-content-available-width) / var(--font-scale, 1))
-  );
-  max-height: min(
-    calc((100dvh - 16px) / var(--font-scale, 1)),
-    calc(var(--radix-dropdown-menu-content-available-height) / var(--font-scale, 1))
-  );
-  overflow: auto;
-  overscroll-behavior: contain;
   padding: 4px 0;
   box-sizing: border-box;
   z-index: 100;

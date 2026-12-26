@@ -98,6 +98,17 @@ const routed = {
   status: "running",
   tools: [tool("Bash")],
 } satisfies Turn["blocks"][number];
+function start(status: "starting" | "started") {
+  const names = { agent: "codex", title: "Add tests", model: "", followUpTo: "", refusal: "" };
+  return {
+    ...names,
+    kind: "handover",
+    id: "b4",
+    handover: status === "started" ? "h1" : "",
+    childId: "",
+    status,
+  } satisfies Turn["blocks"][number];
+}
 
 test.each([
   ["Shell", running(tool("Shell")), "Awaiting result"],
@@ -123,6 +134,8 @@ test.each([
     { ...running(), blocks: [{ kind: "handback", id: "b3", done: true, states: [] }] },
     "writing…",
   ],
+  ["a start under way", { ...running(), blocks: [start("starting")] }, "Using tool…"],
+  ["work handed over", { ...running(), blocks: [start("started")] }, "writing…"],
   ["history", { ...running(tool("Bash")), history: true }, "writing…"],
 ] satisfies [string, Turn, string][])(
   "%s reflects only pending calls in this turn",

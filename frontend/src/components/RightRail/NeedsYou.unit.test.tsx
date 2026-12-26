@@ -13,11 +13,12 @@ import type {
   QuestionProposalItem,
   VaultProposalItem,
 } from "../../state/decisionsApi";
+import type { LiveNowRow } from "../../state/liveNow";
 import type { NeedRow, NeedsYou as NeedsYouData, ProposalNeed } from "../../state/needsYou";
 import { runKey } from "../../state/runGroups";
 import type { SkillProposalItem } from "../../state/skillProposalsApi";
 import { readCss, ruleIn } from "../../testing/css";
-import { NeedsYou } from "./NeedsYou";
+import { NeedsYou, proposalLine } from "./NeedsYou";
 import { RequestActions } from "./RequestActions";
 import { type RunStops, STOP_CONFIRM_MS, useRunStops } from "./RunStop";
 import { ANSWER_SETTLE_MS } from "./useAnswerHold";
@@ -205,13 +206,18 @@ function proposalRow(item: ProposalNeed): ProposalRow {
 }
 
 function needsOf(rows: NeedRow[]): NeedsYouData {
-  return { rows, count: rows.length };
+  return { rows };
+}
+
+/** The merge's rows and the one count, when nothing else waits. */
+function needsProps(rows: NeedRow[]): { needs: NeedsYouData; total: number } {
+  return { needs: needsOf(rows), total: rows.length };
 }
 
 test("renders nothing when count is 0", () => {
   const { container } = render(
     <NeedsYou
-      needs={needsOf([])}
+      {...needsProps([])}
       selectedId={null}
       labelOf={() => ""}
       onOpenNative={vi.fn()}
@@ -225,7 +231,7 @@ test("a native tool row titles '<action> <resource>' and metas 'this chat · wai
   const row = nativeRow({ inline: true, action: "Write", resource: "30-knowledge/x.md" });
   const { container } = render(
     <NeedsYou
-      needs={needsOf([row])}
+      {...needsProps([row])}
       selectedId="s1"
       labelOf={() => "Other"}
       onOpenNative={vi.fn()}
@@ -241,7 +247,7 @@ test("a native plan row titles 'Plan · <resource>' and metas 'plan to approve'"
   const row = nativeRow({ inline: false, resource: "Ship the rail section" });
   const { container } = render(
     <NeedsYou
-      needs={needsOf([row])}
+      {...needsProps([row])}
       selectedId="s1"
       labelOf={() => "Other"}
       onOpenNative={vi.fn()}
@@ -257,7 +263,7 @@ test("a native question row titles its resource alone and metas 'question'", () 
   const row = nativeRow({ kind: "question", inline: false, resource: "Which folder?" });
   const { container } = render(
     <NeedsYou
-      needs={needsOf([row])}
+      {...needsProps([row])}
       selectedId="s1"
       labelOf={() => "Other"}
       onOpenNative={vi.fn()}
@@ -281,7 +287,7 @@ test.each([
     const resource = `echo ok${String.fromCodePoint(0x202e)}\nrm -rf ./build`;
     const { container } = render(
       <NeedsYou
-        needs={needsOf([nativeRow({ ...overrides, resource })])}
+        {...needsProps([nativeRow({ ...overrides, resource })])}
         selectedId="s1"
         labelOf={() => "Other"}
         onOpenNative={vi.fn()}
@@ -298,7 +304,7 @@ test("a native row not in the selected session names its chat via labelOf, with 
   const row = nativeRow({}, "researcher");
   const { container } = render(
     <NeedsYou
-      needs={needsOf([row])}
+      {...needsProps([row])}
       selectedId="other-session"
       labelOf={(id) => `Chat ${id}`}
       onOpenNative={vi.fn()}
@@ -315,7 +321,7 @@ test("clicking a native row calls onOpenNative with its row", () => {
   const onOpenNative = vi.fn();
   const { container } = render(
     <NeedsYou
-      needs={needsOf([row])}
+      {...needsProps([row])}
       selectedId={null}
       labelOf={() => ""}
       onOpenNative={onOpenNative}
@@ -332,7 +338,7 @@ test("a thread row with a resolved bot reads '<bot> needs you in <thread>'", () 
   const row = threadRow({ bot: "Researcher", title: "Ship the rail section" });
   const { container } = render(
     <NeedsYou
-      needs={needsOf([row])}
+      {...needsProps([row])}
       selectedId={null}
       labelOf={() => ""}
       onOpenNative={vi.fn()}
@@ -349,7 +355,7 @@ test("a thread row with no resolved bot reads the plain fallback", () => {
   const row = threadRow({ bot: null, title: "Ship the rail section" });
   const { container } = render(
     <NeedsYou
-      needs={needsOf([row])}
+      {...needsProps([row])}
       selectedId={null}
       labelOf={() => ""}
       onOpenNative={vi.fn()}
@@ -366,7 +372,7 @@ test("an empty thread title falls back to the thread view's own 'New thread'", (
   const row = threadRow({ bot: "Researcher", title: "" });
   const { container } = render(
     <NeedsYou
-      needs={needsOf([row])}
+      {...needsProps([row])}
       selectedId={null}
       labelOf={() => ""}
       onOpenNative={vi.fn()}
@@ -384,7 +390,7 @@ test("clicking a thread row calls onOpenThread with its threadId", () => {
   const onOpenThread = vi.fn();
   const { container } = render(
     <NeedsYou
-      needs={needsOf([row])}
+      {...needsProps([row])}
       selectedId={null}
       labelOf={() => ""}
       onOpenNative={vi.fn()}
@@ -400,7 +406,7 @@ test("a thread row with no onOpenThread given is a harmless no-op on click", () 
   const row = threadRow();
   const { container } = render(
     <NeedsYou
-      needs={needsOf([row])}
+      {...needsProps([row])}
       selectedId={null}
       labelOf={() => ""}
       onOpenNative={vi.fn()}
@@ -418,7 +424,7 @@ test("rows render natives, then threads, then proposals, and all three count tog
   const proposal = proposalRow(vaultProposal());
   const { container } = render(
     <NeedsYou
-      needs={needsOf([native, threadItem, proposal])}
+      {...needsProps([native, threadItem, proposal])}
       selectedId={null}
       labelOf={() => ""}
       onOpenNative={vi.fn()}
@@ -441,7 +447,7 @@ test("a proposal row shows its title and '<source> · <chip text>', and opens on
   const onOpenProposal = vi.fn();
   const { container } = render(
     <NeedsYou
-      needs={needsOf([row])}
+      {...needsProps([row])}
       selectedId={null}
       labelOf={() => ""}
       onOpenNative={vi.fn()}
@@ -462,7 +468,7 @@ test("a skill proposal row metas its relative id, not its name, · chip text", (
   const row = proposalRow(item);
   const { container } = render(
     <NeedsYou
-      needs={needsOf([row])}
+      {...needsProps([row])}
       selectedId={null}
       labelOf={() => ""}
       onOpenNative={vi.fn()}
@@ -481,7 +487,7 @@ test("a question proposal row metas 'Decision', not a file path, · chip text", 
   const row = proposalRow(item);
   const { container } = render(
     <NeedsYou
-      needs={needsOf([row])}
+      {...needsProps([row])}
       selectedId={null}
       labelOf={() => ""}
       onOpenNative={vi.fn()}
@@ -506,7 +512,7 @@ test("shows a change proposal row's title and '<ref> · Vault change', and opens
   const onOpenProposal = vi.fn();
   const { container } = render(
     <NeedsYou
-      needs={needsOf([row])}
+      {...needsProps([row])}
       selectedId={null}
       labelOf={() => ""}
       onOpenNative={vi.fn()}
@@ -525,7 +531,7 @@ test("shows an action proposal row's title and 'Decision · Save as an action', 
   const onOpenProposal = vi.fn();
   const { container } = render(
     <NeedsYou
-      needs={needsOf([proposalRow(item)])}
+      {...needsProps([proposalRow(item)])}
       selectedId={null}
       labelOf={() => ""}
       onOpenNative={vi.fn()}
@@ -543,7 +549,7 @@ test("the count badge shows only when count > 0, and 'Open Approvals' only when 
   const row = nativeRow();
   const { container, rerender } = render(
     <NeedsYou
-      needs={needsOf([row])}
+      {...needsProps([row])}
       selectedId={null}
       labelOf={() => ""}
       onOpenNative={vi.fn()}
@@ -556,7 +562,7 @@ test("the count badge shows only when count > 0, and 'Open Approvals' only when 
   const onOpenApprovals = vi.fn();
   rerender(
     <NeedsYou
-      needs={needsOf([row])}
+      {...needsProps([row])}
       selectedId={null}
       labelOf={() => ""}
       onOpenApprovals={onOpenApprovals}
@@ -586,7 +592,7 @@ function NeedsYouWithStops({
   const stops = useRunStops(runs, keys);
   return (
     <NeedsYou
-      needs={needsOf([row])}
+      {...needsProps([row])}
       selectedId="s1"
       labelOf={() => ""}
       onOpenNative={vi.fn()}
@@ -604,7 +610,7 @@ test("actions wraps the row in div.need-native alongside the unchanged button.ne
   const row = nativeRow();
   const { container } = render(
     <NeedsYou
-      needs={needsOf([row])}
+      {...needsProps([row])}
       selectedId={null}
       labelOf={() => ""}
       onOpenNative={vi.fn()}
@@ -622,7 +628,7 @@ test("without actions or stops, a native row's markup is unchanged (no .need-nat
   const row = nativeRow();
   const { container } = render(
     <NeedsYou
-      needs={needsOf([row])}
+      {...needsProps([row])}
       selectedId={null}
       labelOf={() => ""}
       onOpenNative={vi.fn()}
@@ -636,7 +642,7 @@ test("without actions or stops, a native row's markup is unchanged (no .need-nat
 test("the native urgency band names the region and keeps the count contract", () => {
   const { container } = render(
     <NeedsYou
-      needs={needsOf([nativeRow(), proposalRow(vaultProposal())])}
+      {...needsProps([nativeRow(), proposalRow(vaultProposal())])}
       selectedId={null}
       labelOf={() => ""}
       onOpenApprovals={vi.fn()}
@@ -659,7 +665,7 @@ test("the native urgency band names the region and keeps the count contract", ()
 test("a proposal-only band stays subdued", () => {
   const { container } = render(
     <NeedsYou
-      needs={needsOf([proposalRow(vaultProposal())])}
+      {...needsProps([proposalRow(vaultProposal())])}
       selectedId={null}
       labelOf={() => ""}
       onOpenNative={vi.fn()}
@@ -680,14 +686,14 @@ test("only later count rises mount a fresh two-ring pulse", () => {
     onOpenNative: vi.fn(),
     onOpenProposal: vi.fn(),
   };
-  const { container, rerender } = render(<NeedsYou {...props} needs={needsOf(rows.slice(0, 1))} />);
+  const { container, rerender } = render(<NeedsYou {...props} {...needsProps(rows.slice(0, 1))} />);
   expect(container.querySelector(".needs-you-pulse")).toBeNull();
 
-  rerender(<NeedsYou {...props} needs={needsOf(rows.slice(0, 2))} />);
+  rerender(<NeedsYou {...props} {...needsProps(rows.slice(0, 2))} />);
   const firstPulse = container.querySelector(".needs-you-pulse");
   expect(firstPulse).not.toBeNull();
 
-  rerender(<NeedsYou {...props} needs={needsOf(rows)} />);
+  rerender(<NeedsYou {...props} {...needsProps(rows)} />);
   expect(container.querySelector(".needs-you-pulse")).not.toBe(firstPulse);
 });
 
@@ -696,7 +702,7 @@ test("removing the last native row moves focus to the first proposal row", () =>
   const proposal = proposalRow(vaultProposal());
   const { container, rerender } = render(
     <NeedsYou
-      needs={needsOf([native, proposal])}
+      {...needsProps([native, proposal])}
       selectedId={null}
       labelOf={() => ""}
       onOpenApprovals={vi.fn()}
@@ -708,7 +714,7 @@ test("removing the last native row moves focus to the first proposal row", () =>
   button.focus();
   rerender(
     <NeedsYou
-      needs={needsOf([proposal])}
+      {...needsProps([proposal])}
       selectedId={null}
       labelOf={() => ""}
       onOpenApprovals={vi.fn()}
@@ -730,11 +736,11 @@ test("an Open-only native row gets focus rescue when removed", () => {
     onOpenProposal: vi.fn(),
   };
   const { container, rerender } = render(
-    <NeedsYou {...props} needs={needsOf([native, proposal])} />,
+    <NeedsYou {...props} {...needsProps([native, proposal])} />,
   );
   const button = container.querySelector('[data-need="native"]') as HTMLElement;
   button.focus();
-  rerender(<NeedsYou {...props} needs={needsOf([proposal])} />);
+  rerender(<NeedsYou {...props} {...needsProps([proposal])} />);
   expect(document.activeElement).toBe(container.querySelector('[data-need="proposal"]'));
 });
 
@@ -749,11 +755,11 @@ test("removing a proposal row moves focus to the previous native row", () => {
     onOpenProposal: vi.fn(),
   };
   const { container, rerender } = render(
-    <NeedsYou {...props} needs={needsOf([native, proposal])} />,
+    <NeedsYou {...props} {...needsProps([native, proposal])} />,
   );
   const button = container.querySelector('[data-need="proposal"]') as HTMLElement;
   button.focus();
-  rerender(<NeedsYou {...props} needs={needsOf([native])} />);
+  rerender(<NeedsYou {...props} {...needsProps([native])} />);
   expect(document.activeElement).toBe(container.querySelector('[data-need="native"]'));
 });
 
@@ -761,7 +767,7 @@ test("waiting appends ' · <text>' to .need-meta; null adds no suffix", () => {
   const row = nativeRow({ inline: true, action: "Write", resource: "30-knowledge/x.md" });
   const { container, rerender } = render(
     <NeedsYou
-      needs={needsOf([row])}
+      {...needsProps([row])}
       selectedId="s1"
       labelOf={() => ""}
       onOpenNative={vi.fn()}
@@ -774,7 +780,7 @@ test("waiting appends ' · <text>' to .need-meta; null adds no suffix", () => {
   );
   rerender(
     <NeedsYou
-      needs={needsOf([row])}
+      {...needsProps([row])}
       selectedId="s1"
       labelOf={() => ""}
       onOpenNative={vi.fn()}
@@ -802,7 +808,7 @@ test("an unattributed row (blockId null) gets no Stop even when stops is given",
   const stops: RunStops = { phase: () => undefined, ask: vi.fn(), cancel: vi.fn(), send: vi.fn() };
   const { container } = render(
     <NeedsYou
-      needs={needsOf([row])}
+      {...needsProps([row])}
       selectedId="s1"
       labelOf={() => ""}
       onOpenNative={vi.fn()}
@@ -885,7 +891,7 @@ test("after an applied inline answer removes its row, focus moves to the next ro
   const onDecide = vi.fn(async () => "applied" as const);
   const { container, rerender } = render(
     <NeedsYou
-      needs={needsOf([row1, row2])}
+      {...needsProps([row1, row2])}
       selectedId="s1"
       labelOf={() => ""}
       onOpenNative={vi.fn()}
@@ -927,7 +933,7 @@ test("after an applied inline answer removes its row, focus moves to the next ro
   // request.answered (applied): the whole row leaves, same as App dropping it from `needs`.
   rerender(
     <NeedsYou
-      needs={needsOf([row2])}
+      {...needsProps([row2])}
       selectedId="s1"
       labelOf={() => ""}
       onOpenNative={vi.fn()}
@@ -945,7 +951,7 @@ test("a row withdrawn while focus is on its Allow once never hands focus to anot
     const stops = useRunStops(runs, keys);
     return (
       <NeedsYou
-        needs={needsOf(shown)}
+        {...needsProps(shown)}
         selectedId={null}
         labelOf={() => "Other chat"}
         onOpenNative={vi.fn()}
@@ -992,7 +998,7 @@ test("the only row leaves and names a run: focus lands on the run's own row in W
         <button type="button">Jump</button>
       </div>
       <NeedsYou
-        needs={needsOf([row])}
+        {...needsProps([row])}
         selectedId="s1"
         labelOf={() => ""}
         onOpenNative={vi.fn()}
@@ -1035,7 +1041,7 @@ test("the only row leaves and names a run: focus lands on the run's own row in W
         <button type="button">Jump</button>
       </div>
       <NeedsYou
-        needs={needsOf([])}
+        {...needsProps([])}
         selectedId="s1"
         labelOf={() => ""}
         onOpenNative={vi.fn()}
@@ -1057,7 +1063,7 @@ test("the only row leaves and names no run: focus falls back to the rail's first
     <aside data-region="right-rail">
       <button type="button">Other control</button>
       <NeedsYou
-        needs={needsOf([row])}
+        {...needsProps([row])}
         selectedId="s1"
         labelOf={() => ""}
         onOpenNative={vi.fn()}
@@ -1096,7 +1102,7 @@ test("the only row leaves and names no run: focus falls back to the rail's first
     <aside data-region="right-rail">
       <button type="button">Other control</button>
       <NeedsYou
-        needs={needsOf([])}
+        {...needsProps([])}
         selectedId="s1"
         labelOf={() => ""}
         onOpenNative={vi.fn()}
@@ -1158,7 +1164,7 @@ function answerable(
 ) {
   return (
     <NeedsYou
-      needs={needsOf(rows)}
+      {...needsProps(rows)}
       selectedId={null}
       labelOf={() => "Other chat"}
       onOpenNative={vi.fn()}
@@ -1342,4 +1348,79 @@ test("a change that moves no buttons holds nothing", async () => {
   } finally {
     vi.useRealTimers();
   }
+});
+
+const otherRow = (over: Partial<LiveNowRow> = {}): LiveNowRow => ({
+  key: "card:kanban/a.md",
+  kind: "card",
+  state: "needs",
+  title: "Repair search",
+  caption: "",
+  line: "Ready for your review",
+  selected: false,
+  onOpen: vi.fn(),
+  ...over,
+});
+
+const bare = {
+  selectedId: null,
+  labelOf: () => "",
+  onOpenNative: vi.fn(),
+  onOpenProposal: vi.fn(),
+};
+
+test("the heading, the region name and the pulse use the one count", () => {
+  const { container, rerender } = render(
+    <NeedsYou {...bare} needs={needsOf([nativeRow()])} total={4} />,
+  );
+  expect(container.querySelector(".rail-section-count")?.textContent).toBe("4");
+  expect(screen.getByRole("region").getAttribute("aria-label")).toContain("4");
+  expect(container.querySelector(".needs-you-pulse")).toBeNull();
+  rerender(<NeedsYou {...bare} needs={needsOf([nativeRow()])} total={5} />);
+  expect(container.querySelector(".needs-you-pulse")).not.toBeNull();
+  rerender(<NeedsYou {...bare} needs={needsOf([nativeRow()])} total={0} />);
+  expect(container.firstChild).toBeNull();
+});
+
+test("rows with no row of their own follow the requests, open their place and make the band urgent", () => {
+  const onOpen = vi.fn();
+  const { container } = render(
+    <NeedsYou
+      {...bare}
+      needs={needsOf([nativeRow(), threadRow(), proposalRow(vaultProposal())])}
+      total={4}
+      others={[otherRow({ onOpen })]}
+    />,
+  );
+  expect(
+    [...container.querySelectorAll("[data-need-group]")].map((el) =>
+      el.getAttribute("data-need-group"),
+    ),
+  ).toEqual(["native", "other", "thread", "proposal"]);
+  const button = container.querySelector('[data-need="other"]') as HTMLElement;
+  expect(button.closest('[data-need-row="other"]')).not.toBeNull();
+  expect(button.querySelector(".need-title")?.textContent).toBe("Repair search");
+  expect(button.querySelector(".need-meta")?.textContent).toBe("Ready for your review");
+  fireEvent.click(button);
+  expect(onOpen).toHaveBeenCalledTimes(1);
+});
+
+test("other rows alone are urgent, and losing one moves focus to the next", () => {
+  const rows = [otherRow(), otherRow({ key: "routine:r1", kind: "routine", title: "Brief" })];
+  const { container, rerender } = render(
+    <NeedsYou {...bare} needs={needsOf([])} total={2} others={rows} />,
+  );
+  expect(container.querySelector(".needs-you-band--urgent")).not.toBeNull();
+  (container.querySelector('[data-need="other"]') as HTMLElement).focus();
+  rerender(<NeedsYou {...bare} needs={needsOf([])} total={1} others={rows.slice(1)} />);
+  expect(document.activeElement?.textContent).toContain("Brief");
+});
+
+test("proposalLine words a proposal row's meta", () => {
+  const item = vaultProposal();
+  const { container } = render(<NeedsYou {...bare} {...needsProps([proposalRow(item)])} />);
+  expect(container.querySelector('[data-need="proposal"] .need-meta')?.textContent).toBe(
+    proposalLine(item),
+  );
+  expect(proposalLine(item).startsWith("30-knowledge/r-1.md · ")).toBe(true);
 });

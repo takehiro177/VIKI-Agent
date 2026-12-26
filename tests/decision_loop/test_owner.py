@@ -149,7 +149,7 @@ def test_a_changed_notes_long_title_is_also_cut() -> None:
 def test_a_cut_title_losing_its_inline_never_send_tag_is_still_held_back() -> None:
     """A 126-character changed-note title carries "#private" at index 118. Cut to 120
     characters it would leave only a stray "#p" that no never-send rule matches -- the bug --
-    so `_cut` marks a cut title's tags unknown instead, and `state.build_state` holds any
+    so `cut_title` marks a cut title's tags unknown instead, and `state.build_state` holds any
     unknown-tagged entry back while a tag rule exists, the never-send list included."""
     long_title = "z" * 117 + " #private"
     assert len(long_title) == 126

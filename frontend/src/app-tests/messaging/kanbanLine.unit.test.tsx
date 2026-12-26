@@ -585,7 +585,7 @@ test.each(["start", "check"])(
     expect(launch.prepare).not.toHaveBeenCalled();
     if (route === "start") expect(retryTimer(timeouts)).toBeUndefined();
     const needs = within(screen.getByRole("region", { name: /^Needs you/ }));
-    expect(icons().getByRole("button", { name: "Kanban, 2 need you" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Needs you 2" })).toBeTruthy();
     expect(needs.getByText(WAIT_FOR_START)).toBeTruthy();
     expect(needs.getByRole("heading", { name: /^Needs you · 2/ })).toBeTruthy();
     expect(tileOf(TODO_REF).getByText(WAIT_FOR_START)).toBeTruthy();
@@ -598,7 +598,7 @@ test.each(["start", "check"])(
     });
     expect(sentText(durable)).toHaveLength(1);
     expect(screen.queryByText(WAIT_FOR_START)).toBeNull();
-    expect(icons().getByRole("button", { name: "Kanban, 1 need you" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Needs you 1" })).toBeTruthy();
   },
 );
 

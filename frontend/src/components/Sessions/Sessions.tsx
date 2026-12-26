@@ -1,7 +1,6 @@
 import * as Dropdown from "@radix-ui/react-dropdown-menu";
 import {
   type DragEvent,
-  type KeyboardEvent,
   type ReactElement,
   type ReactNode,
   useCallback,
@@ -16,22 +15,20 @@ import {
   SessionMetadataError,
   type SessionMetadataPatch,
 } from "../../clients/conversations/sessionMetadataApi";
+import type { LiveNowState } from "../../state/liveNow";
 import { isArchiveOnly } from "../../state/sessionOrganization";
+import { Icon } from "../Icon/Icon";
 import { RootLabel } from "../RootLabel/RootLabel";
+import { rootScale } from "../Shell/useLayoutMode";
+import { stopEscape, TabList, useMenuOpen } from "./TabList";
 import "./Sessions.css";
 
 const LABELS = {
-  rename: "Rename",
   pin: "Pin",
   unpin: "Unpin",
-  archive: "Archive",
-  unarchive: "Unarchive",
-  save: "Save",
-  reload: "Reload",
   close: "Close",
   pinTab: "Pin",
   previewTab: "Preview. Double-click to keep it open.",
-  error: "The session changed elsewhere. Reload before saving.",
 };
 
 export interface SessionMetadataStore {
@@ -195,75 +192,6 @@ export function useSessionMetadata(api: SessionMetadataApi | undefined): Session
   };
 }
 
-export interface SessionOrganizerProps {
-  session: SessionMetadata;
-  onPatch: (patch: SessionMetadataPatch) => Promise<SessionMetadata | null>;
-  onReload?: () => void;
-  pending?: boolean;
-  errorCode?: string | null;
-}
-export function SessionOrganizer({
-  session,
-  onPatch,
-  onReload,
-  pending = false,
-  errorCode,
-}: SessionOrganizerProps): ReactElement {
-  const text = LABELS;
-  const [title, setTitle] = useState(session.title);
-  const [error, setError] = useState(false);
-  useEffect(() => {
-    setTitle(session.title);
-  }, [session.title]);
-  async function patch(patch: SessionMetadataPatch): Promise<void> {
-    const result = await onPatch(patch);
-    setError(result === null);
-  }
-  return (
-    <section className="session-organizer" aria-label={text.rename}>
-      <input
-        value={title}
-        aria-label={text.rename}
-        maxLength={256}
-        onChange={(event) => setTitle(event.target.value)}
-      />
-      <div className="session-organizer-actions">
-        <button
-          type="button"
-          disabled={pending}
-          onClick={() => void patch({ title: title.trim() })}
-        >
-          {text.save}
-        </button>
-        <button
-          type="button"
-          disabled={pending}
-          onClick={() => void patch({ pinned: !session.pinned })}
-        >
-          {session.pinned ? text.unpin : text.pin}
-        </button>
-        <button
-          type="button"
-          disabled={pending}
-          onClick={() => void patch({ archived: !session.archived })}
-        >
-          {session.archived ? text.unarchive : text.archive}
-        </button>
-      </div>
-      {error ? (
-        <p className="session-organizer-error" role="alert">
-          {errorCode === "conflict"
-            ? text.error
-            : "Could not save. Reload and check the saved state."}{" "}
-          <button type="button" onClick={onReload}>
-            {text.reload}
-          </button>
-        </p>
-      ) : null}
-    </section>
-  );
-}
-
 export interface TabMenuItem {
   label: string;
   /** A function runs only while the menu is open, so a check that measures the page runs then. */
@@ -285,14 +213,18 @@ export interface SessionTabFile {
 }
 
 /** Optional per-row slots: `lead` is drawn before the title inside the tab (what the tab is: a
- * terminal's icon, a Bot's face) and `mark` after it (its state); `pinnable: false` leaves out
- * the row's pin control and keeps it from being dropped among the pinned tabs. */
+ * terminal's icon, a Bot's face) and `mark` after it (its state); `state` and `since` place the row
+ * in the list of all tabs; `pinnable: false` leaves out the row's Pin and keeps it from being
+ * dropped among the pinned tabs. */
 export interface SessionTabSlots {
   lead?: ReactNode;
   mark?: ReactNode;
   /** Words shown when the pointer rests on the tab (the model a chat runs on). */
   hint?: string;
   pinnable?: false;
+  state?: LiveNowState;
+  /** When the row entered `state`, as an ISO time. */
+  since?: string;
 }
 
 export interface SessionTabsProps {
@@ -312,7 +244,7 @@ export interface SessionTabsProps {
   /** Move a tab before `beforeId`, or to the end of its group when null. `onMove` also gets ids
    * from other strips and the rail. */
   onMove?: (sessionId: string, beforeId: string | null) => void;
-  /** A non-empty list adds a "Tab actions" menu button after the pin button. */
+  /** These follow Pin in the "Tab actions" menu; a tab with neither has no menu button. */
   menuFor?: (sessionId: string) => readonly TabMenuItem[];
   /** When true, the selected tab's label also carries `.conversation-title` (ConversationHeader's `tabs` mode). */
   asTitle?: boolean;
@@ -321,6 +253,10 @@ export interface SessionTabsProps {
   /** The pane's own active tab. Unless it is also `selectedId`, it gets `data-active` and a
    * dimmed selected look (a pane without the focus); `aria-selected` stays with `selectedId`. */
   activeId?: string | null;
+  /** The clock the list of all tabs counts from. */
+  nowMs?: number;
+  /** Which of these tabs the list of all tabs may close as having nothing new. */
+  closable?: (sessionIds: readonly string[]) => Promise<readonly string[]>;
 }
 const TAB_DRAG_TYPE = "text/x-viki-tab";
 
@@ -331,17 +267,7 @@ function splitFileName(name: string): { stem: string; ext: string } {
   return dot <= 0 ? { stem: name, ext: "" } : { stem: name.slice(0, dot), ext: name.slice(dot) };
 }
 
-// These buttons are siblings of the tab button, so nothing but App's window listener sees their
-// keys. Every key but Escape goes on to it (the shortcuts); Escape stays with the button, as it
-// did before the tab strip had a pin and a tab-actions menu button.
-function stopEscape(event: KeyboardEvent<HTMLElement>): void {
-  if (event.key === "Escape") event.stopPropagation();
-}
-
-/** The tab's "Tab actions" menu: the same Radix open handling as OrganizedSessionMenu (a
- * controlled `open` plus a pointerdown/click guard so Radix's own pointerdown toggle and the
- * trailing click never double-fire) — except only Escape stays local, like the tab's other
- * buttons. */
+/** The tab's "Tab actions" menu. */
 function TabMenu({
   title,
   selected,
@@ -351,8 +277,7 @@ function TabMenu({
   selected: boolean;
   items: readonly TabMenuItem[];
 }): ReactElement {
-  const [open, setOpen] = useState(false);
-  const pointerClick = useRef(false);
+  const { open, setOpen, trigger } = useMenuOpen();
   const menuId = useId();
   return (
     <Dropdown.Root open={open} onOpenChange={setOpen} modal={false}>
@@ -361,17 +286,7 @@ function TabMenu({
         className="session-tab-menu"
         aria-label={`Tab actions: ${title}`}
         tabIndex={selected ? 0 : -1}
-        onKeyDown={stopEscape}
-        onPointerDown={(event) => {
-          pointerClick.current = true;
-          event.stopPropagation();
-        }}
-        onClick={(event) => {
-          event.stopPropagation();
-          // Radix already toggled on pointerdown; its trailing click must not reopen it.
-          if (!pointerClick.current && !open) setOpen(true);
-          pointerClick.current = false;
-        }}
+        {...trigger}
       >
         ⋯
       </Dropdown.Trigger>
@@ -411,20 +326,21 @@ function TabMenu({
   );
 }
 
-/** How far the strip has to scroll to show `tab` whole; 0 when it already does. A tab wider than
- * the strip is shown from its start. Less than a pixel counts as shown, so rounding never nudges
- * the strip. */
+/** How far the strip has to scroll to show `tab` whole; 0 when it already does. To the right it
+ * goes on to the next tab's start, so the strip begins with a whole tab. A tab wider than the
+ * strip is shown from its start. Less than a pixel counts as shown, so rounding never nudges the
+ * strip. */
 function revealShift(strip: HTMLElement, tab: HTMLElement): number {
   const view = strip.getBoundingClientRect();
   const box = tab.getBoundingClientRect();
-  const shift =
-    box.left < view.left || box.width > view.width
-      ? box.left - view.left
-      : box.right > view.right
-        ? box.right - view.right
-        : 0;
-  return Math.abs(shift) < 1 ? 0 : shift;
+  if (box.left < view.left || box.width > view.width) return overAPixel(box.left - view.left);
+  const least = overAPixel(Math.max(0, box.right - view.right));
+  if (least === 0) return 0;
+  const starts = [...strip.children].map((item) => item.getBoundingClientRect().left - view.left);
+  return starts.find((start) => start >= least) ?? least;
 }
+
+const overAPixel = (shift: number) => (Math.abs(shift) < 1 ? 0 : shift);
 
 export function SessionTabs({
   sessions,
@@ -440,6 +356,8 @@ export function SessionTabs({
   asTitle,
   paneLabel,
   activeId,
+  nowMs,
+  closable,
 }: SessionTabsProps): ReactElement {
   const text = LABELS;
   const groupOf = (id: string) => pinned?.has(id) ?? false;
@@ -449,8 +367,13 @@ export function SessionTabs({
   const shownId = (has(activeId) ? activeId : has(selectedId) ? selectedId : null) ?? null;
   const shownIndex = sessions.findIndex((item) => item.session_id === shownId);
   const shownTab = useRef<HTMLDivElement | null>(null);
-  // What the last look found: which tab was shown, and whether it was whole in view.
-  const seen = useRef<{ id: string | null; inView: boolean }>({ id: null, inView: true });
+  // What the last look found: which tab was shown, whether it was whole in view, and the strip's
+  // width then.
+  const seen = useRef<{ id: string | null; inView: boolean; width: number }>({
+    id: null,
+    inView: true,
+    width: 0,
+  });
   const tabCount = sessions.length;
   // A crowded strip scrolls, so it keeps the shown tab in view. A newly shown tab is always
   // brought into view. When tabs open, close or move, or the strip or that tab changes size (a
@@ -468,20 +391,27 @@ export function SessionTabs({
     if (!tab || !strip) return;
     const look = () => {
       last.inView = revealShift(strip, tab) === 0;
+      last.width = strip.clientWidth;
+    };
+    // A zoom sends a scroll of its own before the observer hears of the new width. That is not the
+    // user scrolling away.
+    const onScroll = () => {
+      if (strip.clientWidth === last.width) look();
     };
     const keep = (always: boolean) => {
       const shift = always || last.inView ? revealShift(strip, tab) : 0;
-      if (shift !== 0) strip.scrollLeft += shift;
+      // Measured in screen pixels; `scrollLeft` counts the strip's own, which larger text sets apart.
+      if (shift !== 0) strip.scrollLeft += shift / rootScale();
       look();
     };
     keep(newlyShown);
-    strip.addEventListener("scroll", look, { passive: true });
+    strip.addEventListener("scroll", onScroll, { passive: true });
     const observer =
       typeof ResizeObserver === "undefined" ? null : new ResizeObserver(() => keep(false));
     observer?.observe(strip);
     observer?.observe(tab);
     return () => {
-      strip.removeEventListener("scroll", look);
+      strip.removeEventListener("scroll", onScroll);
       observer?.disconnect();
     };
   }, [shownId, shownIndex, tabCount]);
@@ -504,7 +434,7 @@ export function SessionTabs({
     }
     onMove(id, beforeId);
   };
-  return (
+  const strip = (
     <div
       className="session-tabs"
       role="tablist"
@@ -517,7 +447,16 @@ export function SessionTabs({
         const pinnable = session.pinnable !== false;
         const isPinned = pinnable && (pinned?.has(session.session_id) ?? false);
         const title = session.title || session.session_id;
-        const menuItems = menuFor?.(session.session_id) ?? [];
+        const pinItem =
+          onPin && pinnable
+            ? [
+                {
+                  label: isPinned ? text.unpin : text.pin,
+                  onSelect: () => onPin(session.session_id, !isPinned),
+                },
+              ]
+            : [];
+        const menuItems = [...pinItem, ...(menuFor?.(session.session_id) ?? [])];
         const file = session.file;
         const fileName = file ? splitFileName(file.name) : null;
         return (
@@ -637,18 +576,18 @@ export function SessionTabs({
                 </>
               ) : null}
             </button>
-            {onPin && pinnable ? (
+            {onPin && isPinned ? (
               <button
                 type="button"
                 className="session-tab-pin"
                 tabIndex={session.session_id === selectedId ? 0 : -1}
-                aria-pressed={isPinned}
+                aria-pressed="true"
                 aria-label={`${text.pinTab}: ${title}`}
                 data-pin-for={session.session_id}
                 onKeyDown={stopEscape}
-                onClick={() => onPin(session.session_id, !isPinned)}
+                onClick={() => onPin(session.session_id, false)}
               >
-                {isPinned ? "●" : "○"}
+                <Icon name="pin" size={12} />
               </button>
             ) : null}
             {menuItems.length > 0 ? (
@@ -676,6 +615,22 @@ export function SessionTabs({
           </div>
         );
       })}
+    </div>
+  );
+  return (
+    <div className="session-strip">
+      {strip}
+      {sessions.length >= 4 ? (
+        <TabList
+          rows={sessions.map((row) => ({ ...row, title: row.title || row.session_id }))}
+          shownId={shownId}
+          isPinned={(id) => groupOf(id)}
+          nowMs={nowMs}
+          closable={closable}
+          onSelect={onSelect}
+          onClose={onClose}
+        />
+      ) : null}
     </div>
   );
 }

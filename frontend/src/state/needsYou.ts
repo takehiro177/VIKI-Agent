@@ -62,7 +62,6 @@ export type NeedRow =
 
 export interface NeedsYou {
   rows: NeedRow[];
-  count: number;
 }
 
 type ThreadNeedNote = Extract<NeedRow, { kind: "thread" }>["note"];
@@ -134,8 +133,5 @@ export function needsYou(input: {
     rows.push({ kind: "proposal", key: `proposal:${item.kind}:${item.id}`, item });
   }
 
-  return {
-    rows,
-    count: rows.length,
-  };
+  return { rows };
 }
