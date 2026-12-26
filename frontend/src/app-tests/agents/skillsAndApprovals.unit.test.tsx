@@ -667,10 +667,12 @@ test("a waiting chat's row leads to its chat, Open chat on the Decision page to 
   fireEvent.click(proposalRow);
   await settled();
   await seesProposal();
-  // Its button on the Decision page opens the same place.
-  fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
-  await settled();
-  expect(screen.queryByRole("dialog", { name: "Approvals" })).toBeNull();
+  // Its button on the Decision page opens the same place. Escape closes the proposal, then the list.
+  for (const name of ["system/retro/2026-10-01.md", "Approvals"]) {
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
+    await settled();
+    expect(screen.queryByRole("dialog", { name })).toBeNull();
+  }
   fireEvent.click(screen.getByRole("button", { name: "Decide" }));
   await settled();
   const waiting = screen.getByRole("navigation", { name: "What waits" });
