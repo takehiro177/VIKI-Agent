@@ -46,6 +46,23 @@ test("only whole turns and finished text go to the next agent, including on retu
   ]);
 });
 
+test("a reply to handed-over work that came back goes along, without a message of the user's", () => {
+  const back: Turn = { ...turn(""), id: "back", user: null, returned: [["h1", "finished"]] };
+  const opened: Turn = { ...turn(""), id: "opened", user: null };
+  const messages = chatHandoff(chat(turn("Ready?"), opened, back), "codex")?.messages;
+  expect(messages).toEqual([
+    { user: "Ready?", assistant: "Final answer" },
+    { user: "", assistant: "Final answer" },
+  ]);
+  const body = { provider: "claude", messages };
+  expect(splitContinuation(`Next${marker}${JSON.stringify(body)}`).earlier).toEqual(body);
+  const stopped = chatHandoff(chat(turn("Ready?"), { ...back, status: "cancelled" }), "codex");
+  expect(stopped?.messages.at(-1)).toEqual({
+    user: "",
+    assistant: "Final answer\n[This reply was stopped.]",
+  });
+});
+
 test("the context is bounded, Unicode-safe and never sent while a turn is active", () => {
   const many = chat(
     ...Array.from({ length: 7 }, (_, i) => turn(String(i))),

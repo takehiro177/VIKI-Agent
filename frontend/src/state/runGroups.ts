@@ -293,6 +293,7 @@ const ASK: Readonly<Record<string, Key>> = {
   Agent: "live_now.ask.agent",
   Task: "live_now.ask.agent",
   Workflow: "live_now.ask.agent",
+  "Hand over": "live_now.ask.hand_over",
 };
 
 /** `runLine`'s words for pending permission requests: what the first one asks to do, plus how
@@ -303,9 +304,11 @@ export function approvalLine(requests: readonly PermissionRequestedData[]): stri
   if (!first) return "";
   const known = ASK[first.tool];
   // An MCP tool is `mcp__server__name`; a Codex command's summary is its folder.
-  const what = known
+  let what = known
     ? (first.host_command ?? first.summary)
     : first.tool.replace(/^mcp__/, "").replace("__", " · ");
+  // The work's title, without its task.
+  if (first.tool === "Hand over") what = what.split("\n", 1)[0] ?? "";
   const ask = what ? tf(known ?? "live_now.ask.use", { what }) : t("live_now.line.approval");
   const count = requests.length - 1;
   return count > 0 ? tf("live_now.ask.more", { ask, count }) : ask;

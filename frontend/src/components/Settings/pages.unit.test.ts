@@ -214,8 +214,8 @@ describe("keysOnPage", () => {
     const keys: Record<string, KeySpec> = {};
     const expected = [
       "chat.other_sign_in",
-      "chat.worker_agent",
       "chat.worker_mode",
+      "chat.worker_agent",
       "chat.max_live_sessions",
     ];
     for (const key of expected) keys[key] = {} as KeySpec;
@@ -227,11 +227,13 @@ describe("keysOnPage", () => {
     expect(keyLabel("chat.worker_agent")).toBe("Worker agent");
     expect(searchSettings(keys, "Worker chats")).toContainEqual({
       page: "chat",
-      keys: ["chat.worker_agent"],
+      keys: ["chat.worker_mode", "chat.worker_agent"],
     });
     expect(valueLabel("chat.worker_agent", "claude")).toBe("Claude Code");
     expect(valueLabel("chat.worker_agent", "codex")).toBe("Codex");
-    expect(keyLabel("chat.worker_mode")).toBe("Worker permissions");
+    expect(keyLabel("chat.worker_mode")).toBe("Hand work to other agents");
+    expect(keyDesc("chat.worker_mode")).toContain("never Full access");
+    expect(keyDesc("chat.worker_agent")).toContain("viki-agent command");
     expect(keyDesc("chat.worker_mode")).toContain("up to 3 at once");
     expect(valueLabel("chat.worker_mode", "off")).toBe("Off");
     expect(valueLabel("chat.worker_mode", "ask")).toBe("Ask");

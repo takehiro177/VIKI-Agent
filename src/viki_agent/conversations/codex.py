@@ -19,11 +19,13 @@ from viki_agent.catalog import (
     history_page_bytes,
 )
 from viki_agent.conversations.continuation import MARKER
+from viki_agent.conversations.handovers import shown_preview
 from viki_agent.drivers.codex.driver import history_events
 from viki_agent.drivers.codex.inventory import skill_inventory, skill_list_params
 from viki_agent.drivers.codex.transport import CodexRPC, CodexRPCError, find_cli
 from viki_agent.events import (
     Event,
+    HandoverReturned,
     SessionRow,
     TextDone,
     TurnDone,
@@ -69,7 +71,7 @@ def _one_line(value: object) -> str:
 
 def _preview(value: object) -> str:
     # Native previews may already be a single line, or cut midway through a quotation.
-    text = value[:512] if isinstance(value, str) else ""
+    text = shown_preview(value)[:512] if isinstance(value, str) else ""
     for marker in (
         MARKER.strip(),
         "Selected projects for this conversation:",
@@ -158,7 +160,8 @@ def _slim(parts: list[_Part], room: int) -> tuple[list[_Part], int]:
 
 def _ends(parts: list[_Part]) -> list[_Part]:
     """The first message and the last answer, as in Codex's own summary of a turn."""
-    asked = [p for p in parts if any(isinstance(e, UserMessage) for e in p.events)]
+    began = (UserMessage, HandoverReturned)
+    asked = [p for p in parts if any(isinstance(e, began) for e in p.events)]
     answered = [p for p in parts if any(isinstance(e, TextDone) for e in p.events)]
     return [*asked[:1], *answered[-1:]]
 
@@ -177,7 +180,7 @@ def _turn_events(frame: list[Event], parts: list[_Part]) -> list[Event]:
     opened = False
     for part in parts:
         for event in part.events:
-            if not opened and not isinstance(event, UserMessage):
+            if not opened and not isinstance(event, (UserMessage, HandoverReturned)):
                 events.append(started)
                 opened = True
             events.append(event)

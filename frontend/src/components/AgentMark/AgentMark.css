@@ -75,3 +75,9 @@
 html:not([data-theme="light"]) .agent-icon[src$="/codex.svg"] {
   filter: invert(1);
 }
+
+/* Its disc is white, so on a light surface only the glyph shows, two thirds of the box: even it
+   out beside the other marks where two sit together. */
+[data-theme="light"] :is(.agent-pair, .handover-logos) .agent-icon[src$="/codex.svg"] {
+  transform: scale(1.35);
+}

@@ -4,16 +4,19 @@ answer refuses the spawn rather than starting a possible worker without its hook
 
 from __future__ import annotations
 
+import uuid
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
 import pytest
 
+from tests.conversations.test_codex_sessions import FakeCodex
 from tests.conversations.test_session import FORK, watch
 from tests.test_agent_grants import CRASH, TURN, Spawns
 from viki_agent import session as session_module
 from viki_agent.app.agent_grants import AgentGrants
+from viki_agent.drivers.app_tools import AppTool, AppToolAnswer, AppToolCall, Ask
 from viki_agent.drivers.base import StartError
 from viki_agent.drivers.claude.control import Launch
 from viki_agent.drivers.claude.driver import ClaudeDriver, DriverConfig
@@ -200,6 +203,42 @@ async def test_auto_starts_when_workers_may_run_on_auto(
     await actor.close()
 
 
+@pytest.mark.parametrize("mode", ["auto", "manual"])
+async def test_a_worker_that_runs_already_answers_to_the_rule_at_each_message(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: str
+) -> None:
+    work = Worker(tmp_path, [*TURN, *TURN], monkeypatch, mode=mode)
+    actor = work.manager.create(SID)
+    seen = watch(actor)
+    assert await actor.send("hello")
+    await seen.until("turn.done")
+    work.auto_allowed = False  # the setting or the asking chat left Auto
+    assert await actor.send("hello") is (mode == "manual")
+    if mode == "auto":
+        assert (await seen.until("error"))["data"]["message"] == MSG_WORKER_AUTO_OFF
+        assert actor.live and seen.types.count("user.message") == 1
+        work.auto_allowed = True
+        assert await actor.send("hello")
+    await seen.until("turn.done", count=2)
+    assert len(work.launches) == 1  # the same process all along
+    await actor.close()
+
+
+async def test_an_ordinary_chat_that_runs_is_not_asked_about_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    work = Worker(tmp_path, [*TURN, *TURN], monkeypatch, mode="auto")
+    work.rows = set()
+    actor = work.manager.create(SID)
+    seen = watch(actor)
+    assert await actor.send("hello")
+    await seen.until("turn.done")
+    assert await actor.send("hello")
+    await seen.until("turn.done", count=2)
+    assert work.calls.count(("worker", SID)) == 1
+    await actor.close()
+
+
 @pytest.mark.parametrize(
     ("failure", "code"),
     [
@@ -220,6 +259,24 @@ async def test_a_resolver_that_cannot_answer_refuses_and_spawns_nothing(
     assert not work.launches and not work.spawns.envs and not actor.live
     assert work.calls == [("worker", SID)]  # nothing else was asked
     assert not work.grants._grants
+
+
+async def test_a_running_worker_that_cannot_be_checked_gets_no_message(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    work = Worker(tmp_path, [*TURN, *TURN], monkeypatch)
+    actor = work.manager.create(SID)
+    seen = watch(actor)
+    assert await actor.send("hello")
+    await seen.until("turn.done")
+    work.failure = StateError("corrupt")
+    assert not await actor.send("go on")
+    assert (await seen.until("error"))["data"]["code"] == "internal"
+    work.failure = None
+    assert await actor.send("go on")
+    await seen.until("turn.done", count=2)
+    assert len(work.launches) == 1
+    await actor.close()
 
 
 async def test_none_leaves_an_ordinary_chat_as_it_was_key_included(
@@ -270,3 +327,115 @@ def test_the_driver_issues_no_key_for_a_worker_launch(
     monkeypatch.setattr(session_module, "ClaudeDriver", lambda *_args, **_kwargs: None)
     work.manager._claude_driver(launch, Prefs(mode="manual", effort="low"), lambda _event: None)
     assert issued == []
+
+
+async def test_a_worker_without_a_root_runs_where_its_fence_is_and_gets_no_other_folder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A chat handed work by one that runs in the vault without a root record."""
+    work = Worker(tmp_path, TURN, monkeypatch)
+
+    async def nowhere(_session_id: str) -> Path | None:
+        return None
+
+    async def shared(_session_id: str) -> tuple[Path, ...]:
+        return (tmp_path / "shared",)
+
+    work.manager.bind_roots(nowhere, folders=shared)
+    actor = work.manager.create(SID)
+    seen = watch(actor)
+    assert await actor.send("hello")
+    await seen.until("turn.done")
+    [launch] = work.launches
+    assert _is_worker(work, launch) and launch.add_dirs == ()
+    await actor.close()
+
+
+class Source:
+    """The app's own tools as the manager asks for them."""
+
+    tools = (AppTool(name="hand_over", description="", schema={"type": "object"}),)
+
+    def __init__(self) -> None:
+        self.asked: list[str] = []
+        self.agents: list[str] = []
+
+    async def refresh(self, session_id: str) -> None:
+        self.asked.append("refresh")
+
+    def for_chat(self, session_id: str, agent: str) -> Source:
+        self.asked.append(session_id)
+        self.agents.append(agent)
+        return self
+
+    async def call(self, call: AppToolCall, ask: Ask) -> AppToolAnswer:
+        raise AssertionError
+
+
+async def test_only_an_ordinary_chat_gets_the_apps_own_tools(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    work = Worker(tmp_path, TURN, monkeypatch)
+    source = Source()
+    work.manager.bind_app_tools(source)
+    ordinary = "22222222-2222-4222-8222-222222222222"
+    fork = "44444444-4444-4444-8444-444444444444"
+    actors = [
+        work.manager.create(SID, agent_cli=True),  # a worker
+        work.manager.create("33333333-3333-4333-8333-333333333333"),  # without a CLI key
+        work.manager.create(
+            "55555555-5555-4555-8555-555555555555", read_only_tools=True, agent_cli=True
+        ),
+        work.manager.create(ordinary, agent_cli=True),
+        work.manager.fork(ordinary, fork, agent_cli=True),
+    ]
+    for actor in actors:
+        seen = watch(actor)
+        assert await actor.send("hello")
+        await seen.until("turn.done")
+        await actor.close()
+    assert source.asked == ["refresh", ordinary, "refresh", fork]
+    assert source.agents == ["claude", "claude"]
+
+
+async def test_a_codex_chat_gets_the_apps_own_tools_and_a_codex_worker_none(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    work = Worker(tmp_path, TURN, monkeypatch)
+    source = Source()
+    work.manager.bind_app_tools(source)
+    given: list[object] = []
+
+    class Codex(FakeCodex):
+        def __init__(self, _exe: Path, _cwd: Path, **params: Any) -> None:
+            given.append(params["app_tools"])
+            thread, save = str(uuid.uuid4()), params["save_thread"]
+            super().__init__(None, params["thread_id"], lambda _id: save(thread), params["emit"])
+
+        async def send(self, text: str, /, *, resolve_skills: bool = True) -> None:
+            await super().send(text)
+
+    async def root(_session_id: str) -> Path:
+        return work.tree
+
+    monkeypatch.setattr(session_module, "find_codex_cli", lambda: tmp_path / "codex.exe")
+    monkeypatch.setattr(session_module, "CodexDriver", Codex)
+    ordinary = "22222222-2222-4222-8222-222222222222"
+    store = work.manager.app_state.store
+    for session_id in (SID, ordinary):
+        binding = store.create_codex_session(session_id, "scope", None, "2000-01-01", mode="ask")
+        for _ in range(2):  # a new thread, then the same one in the chat's next process
+            actor = work.manager.open_codex(
+                binding,
+                root=root,
+                home=tmp_path / "codex",
+                mode="ask",
+                worker=session_id in work.rows,
+            )
+            seen = watch(actor)
+            assert await actor.send("hello")
+            await seen.until("turn.done")
+            await work.manager.close(session_id)
+    assert given == [None, None, source, source]
+    assert source.asked == ["refresh", ordinary] * 2
+    assert source.agents == ["codex", "codex"]

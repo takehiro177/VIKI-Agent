@@ -90,8 +90,8 @@ class Stack:
                 await super().begin_attempt(attempt, document)
 
         class Engine(DecisionLoopEngine):
-            def starts_held(self) -> bool:  # Stop all or the plan pause, as the test sets it
-                return stack.held
+            def starts_held(self, *, plan: bool = True) -> bool:
+                return stack.held  # Stop all or the plan pause, as the test sets it
 
         monkeypatch.setattr(server, "_VaultHub", Hub)
         monkeypatch.setattr(server, "DecisionLoopEngine", Engine)
@@ -189,7 +189,9 @@ class Stack:
         manager's one observer, as that chat's actor would."""
         observer = self.manager._observer
         assert observer is not None
-        actor = cast(SessionActor, SimpleNamespace(session_id=session_id, generation="g"))
+        actor = cast(
+            SessionActor, SimpleNamespace(session_id=session_id, generation="g", closed=False)
+        )
         for seq, kind in enumerate(kinds, 1):
             observer(
                 actor,

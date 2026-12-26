@@ -41,6 +41,7 @@ export const catalog = defineCatalog({
     "live_now.ask.open": "Wants to open {what}",
     "live_now.ask.web": "Wants to search the web for {what}",
     "live_now.ask.agent": "Wants to run a subagent: {what}",
+    "live_now.ask.hand_over": "Wants to hand over {what}",
     "live_now.ask.use": "Wants to use {what}",
     "live_now.ask.more": "{ask} (+{count} more)",
     "live_now.line.question": "Waiting for your answer",
