@@ -61,6 +61,7 @@ const entry = (over: Partial<HandoverEntry> = {}): HandoverEntry => ({
   doneAt: null,
   givenAt: null,
   resetsAt: null,
+  held: false,
   ...over,
 });
 
@@ -91,7 +92,7 @@ function mount(
   parent: SessionView,
   child: SessionView | null,
   entries: HandoverEntry[],
-  extra: { stop?: HandoversStore["stop"] } = {},
+  extra: { stop?: HandoversStore["stop"]; give?: HandoversStore["give"] } = {},
 ) {
   const store = new AppStore();
   store.update(PARENT, () => parent);
@@ -102,6 +103,7 @@ function mount(
     snapshot: () => map,
     refresh: vi.fn(async () => {}),
     stop: extra.stop ?? vi.fn(async () => {}),
+    give: extra.give ?? vi.fn(async () => {}),
     askedBy: () => null,
   };
   const answered = vi.fn();
@@ -294,4 +296,63 @@ test("a follow-up is its own card; the first keeps its finished state", () => {
   ]);
   expect(screen.getByText("1 working · 1 finished")).toBeTruthy();
   expect(screen.getAllByRole("button", { name: "Stop: Check the parser" })).toHaveLength(1);
+});
+
+const ended = (over: Partial<HandoverEntry> = {}) =>
+  entry({ state: "finished", doneAt: "2026-01-01T00:04:00Z", ...over });
+const done = (blocks: Block[], over: Partial<Turn> = {}) =>
+  turn(blocks, { status: "success", ...over });
+const GIVE = { name: "Give to this chat: Check the parser" };
+
+test("a result that waits has one button, which gives it to this chat", async () => {
+  const give = vi.fn(async () => {});
+  mount(view(PARENT, [done([handover()])]), null, [ended({ held: true })], { give });
+  fireEvent.click(screen.getByRole("button", GIVE));
+  await act(async () => {});
+  expect(give).toHaveBeenCalledWith(PARENT);
+});
+
+test("the button is not offered for a result that does not wait, nor while the chat runs", () => {
+  mount(view(PARENT, [done([handover()])]), null, [ended()]);
+  expect(screen.queryByRole("button", GIVE)).toBeNull();
+  cleanup();
+  mount(view(PARENT, [done([handover()]), turn([], { id: "turn-2" })]), null, [
+    ended({ held: true }),
+  ]);
+  expect(screen.queryByRole("button", GIVE)).toBeNull();
+});
+
+test("a refusal of the button is said in the card", async () => {
+  mount(view(PARENT, [done([handover()])]), null, [ended({ held: true })], {
+    give: vi.fn(async () => Promise.reject(new Error("handovers_refused"))),
+  });
+  fireEvent.click(screen.getByRole("button", GIVE));
+  expect(await screen.findByText("Could not give it. Try again.")).toBeTruthy();
+});
+
+const returnedTo = (blocks: Block[]) => {
+  const returned = done([...blocks, { kind: "text", id: "r", text: "It passes.", done: true }], {
+    id: "turn-2",
+    user: null,
+    returned: [["h1", "finished"]],
+    returnedAt: "2026-01-01T00:04:00Z",
+  });
+  mount(view(PARENT, [done([handover()]), returned]), null, [ended({ givenAt: "x" })]);
+  return document.querySelector('[data-turn-id="turn-2"]');
+};
+
+test("a turn the app opened shows the result line where a bubble would be", () => {
+  const second = returnedTo([]);
+  expect(second?.querySelector(".handback")?.textContent).toContain(
+    "Result: Check the parser · 4 min",
+  );
+  expect(second?.textContent).toContain("It passes.");
+  expect(second?.querySelector(".user-at")).toBeNull();
+});
+
+test("the reply's own handover_result draws no second line for it", () => {
+  const second = returnedTo([
+    { kind: "handback", id: "t6", done: true, states: [{ handover: "h1", state: "finished" }] },
+  ]);
+  expect(second?.querySelectorAll(".handback")).toHaveLength(1);
 });

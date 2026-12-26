@@ -190,7 +190,9 @@ function Live({
   const entries: readonly HandoverEntry[] =
     useSyncExternalStore(records.subscribe, records.snapshot).get(parentId) ?? NONE;
   const [unstopped, setUnstopped] = useState<ReadonlySet<string>>(() => new Set());
+  const [ungiven, setUngiven] = useState<ReadonlySet<string>>(() => new Set());
   const parent = sessions[parentId];
+  const busy = parent?.turns.at(-1)?.status === "running";
   const entryOf = (block: HandoverBlock) => entries.find((item) => item.callId === block.id);
   const calls = blocks.flatMap((block) => (block.kind === "handover" ? [block] : []));
   const children = calls.flatMap((block) => entryOf(block)?.sessionId || block.childId || []);
@@ -243,7 +245,11 @@ function Live({
     items.push({
       ...facts,
       state: facts.state,
-      line: unstopped.has(number) ? t("handover.stop_failed") : facts.line,
+      line: unstopped.has(number)
+        ? t("handover.stop_failed")
+        : ungiven.has(block.id)
+          ? t("handover.give_failed")
+          : facts.line,
       id: block.id,
       from: asker,
       to: agent,
@@ -262,6 +268,16 @@ function Live({
         ? { children: <Unfolded work={work} openUrl={services.openUrl} /> }
         : {}),
       ...(childId ? { onOpen: () => services.open(parentId, childId) } : {}),
+      ...(entry?.held && !busy
+        ? {
+            onGive: () => {
+              setUngiven((current) => new Set([...current].filter((id) => id !== block.id)));
+              records
+                .give(parentId)
+                .catch(() => setUngiven((current) => new Set([...current, block.id])));
+            },
+          }
+        : {}),
       ...(number
         ? {
             onStop: () => {

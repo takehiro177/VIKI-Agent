@@ -76,10 +76,30 @@ const EXPECTED = [
     ],
   },
   { kind: "handback", id: "t5", done: false, states: [] },
+  {
+    kind: "handback",
+    id: "t6",
+    done: true,
+    states: [
+      { handover: "h1", state: "finished" },
+      { handover: "h2", state: "failed" },
+    ],
+  },
 ];
+
+/** The turn the app opened by itself: no message of the owner's, and how each ask ended. */
+const RETURN_TURN = {
+  user: null,
+  returned: [
+    ["h1", "finished"],
+    ["h2", "failed"],
+  ],
+  returnedAt: "2026-09-11T00:00:00.000Z",
+};
 
 test("live, replayed, snapshot and history give the same handover blocks", () => {
   expect(blocks(live(fixture))).toEqual(EXPECTED);
+  expect(live(fixture).turns).toMatchObject([{ user: {} }, RETURN_TURN]);
 
   const half = live(fixture.slice(0, 4));
   expect(blocks(half).map((block) => block.kind === "handover" && block.status)).toEqual([
@@ -112,9 +132,20 @@ test("live, replayed, snapshot and history give the same handover blocks", () =>
     },
   } as unknown as SessionSnapshot;
   expect(blocks(applySnapshot(emptyView("s1"), snapshot))).toEqual(EXPECTED);
+  expect(applySnapshot(emptyView("s1"), snapshot).turns).toMatchObject([{}, RETURN_TURN]);
 
   const page = { events: fixture, next_before_uuid: null } as unknown as HistoryPage["data"];
   expect(blocks(applyHistoryPage(emptyView("s1"), page))).toEqual(EXPECTED);
+  expect(applyHistoryPage(emptyView("s1"), page).turns).toMatchObject([{}, RETURN_TURN]);
+});
+
+test("the turn the app opens takes its id from turn.started, like a sent one", () => {
+  const view = live([
+    { type: "handover.returned", data: { ended: [["h1", "finished"]], at: "" } },
+    { type: "turn.started", data: { turn_id: "turn-1" } },
+  ]);
+  expect(view.turns).toMatchObject([{ id: "turn-1", user: null, status: "running" }]);
+  expect(view.turns[0]?.returned).toEqual([["h1", "finished"]]);
 });
 
 test("stop_handover stays a tool row, and its result reaches it behind the first row", () => {

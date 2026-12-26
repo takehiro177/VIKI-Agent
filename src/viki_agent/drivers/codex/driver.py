@@ -21,6 +21,7 @@ from viki_agent.conversations.artifacts import (
     MAX_ARTIFACT_PREVIEW_LINES,
     result_preview,
 )
+from viki_agent.conversations.handovers import returned
 from viki_agent.conversations.stream_state import MAX_TEXT_CHARS
 from viki_agent.drivers.base import Answer, PermissionAnswer, SendError, StartError, SteerRefused
 from viki_agent.drivers.codex import CODEX_MODES, DEFAULT_CODEX_MODE
@@ -41,6 +42,7 @@ from viki_agent.events import (
     ContextUpdated,
     Error,
     Event,
+    HandoverReturned,
     ModelOption,
     PermissionRequested,
     RateLimit,
@@ -317,7 +319,7 @@ def _finished_item(item: Object, block_id: str, *, command_output: str = "") -> 
     return None
 
 
-def _user_message(item: Object, turn: Object) -> UserMessage:
+def _user_message(item: Object, turn: Object) -> UserMessage | HandoverReturned:
     contents = item.get("content")
     parts = (
         [_text(part.get("text")) for part in contents if _object(part).get("type") == "text"]
@@ -330,7 +332,10 @@ def _user_message(item: Object, turn: Object) -> UserMessage:
     if seconds:
         with suppress(ValueError, OSError, OverflowError):
             at = datetime.fromtimestamp(seconds, UTC).isoformat()
-    return UserMessage(text="\n".join(parts), at=at)
+    text = "\n".join(parts)
+    if back := returned(text):
+        return replace(back, at=at)
+    return UserMessage(text=text, at=at)
 
 
 def history_events(turns: list[Any]) -> list[Event]:

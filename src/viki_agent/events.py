@@ -405,6 +405,15 @@ class UserMessage(Event):
 
 
 @dataclass(frozen=True, kw_only=True)
+class HandoverReturned(Event):
+    """The app's own message that work handed over has ended; it takes user.message's place."""
+
+    TYPE: ClassVar[str] = "handover.returned"
+    ended: tuple[tuple[str, str], ...]  # ("h1", "finished"), ...
+    at: str = ""  # ISO 8601 timestamp
+
+
+@dataclass(frozen=True, kw_only=True)
 class TurnStarted(Event):
     TYPE: ClassVar[str] = "turn.started"
     turn_id: str

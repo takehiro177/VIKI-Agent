@@ -25,6 +25,7 @@ from viki_agent.drivers.codex.inventory import skill_inventory, skill_list_param
 from viki_agent.drivers.codex.transport import CodexRPC, CodexRPCError, find_cli
 from viki_agent.events import (
     Event,
+    HandoverReturned,
     SessionRow,
     TextDone,
     TurnDone,
@@ -171,7 +172,7 @@ def _turn_events(frame: list[Event], parts: list[_Part]) -> list[Event]:
     opened = False
     for part in parts:
         for event in part.events:
-            if not opened and not isinstance(event, UserMessage):
+            if not opened and not isinstance(event, (UserMessage, HandoverReturned)):
                 events.append(started)
                 opened = True
             events.append(event)

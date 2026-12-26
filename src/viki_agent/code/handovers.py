@@ -17,6 +17,9 @@ Closing the asking chat stops none, though its running turn ends as `cancelled` 
 chat that the app's own end closes in the middle of its work is `interrupted`: a follow-up can go on
 with it at the next launch.
 
+What ended after the reply that asked for it goes back to the asking chat by itself, or waits for
+the user's `give` (`handover_returns`); a handover's newest ask is the one that can.
+
 A start or follow-up runs to its end even when its call is cancelled, so nothing is left half made;
 a chat started for a call that is gone is then stopped. Every method but `views` and `recover` runs
 on the event loop. Refusals carry codes only.
@@ -28,11 +31,13 @@ import asyncio
 import logging
 import uuid
 from collections.abc import Awaitable, Callable, Coroutine, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, Literal, cast
 
+from viki_agent.code.handover_returns import Due, HandoverReturns
 from viki_agent.code.worker_chats import CLOSE_S, WorkerChats, WorkerError
 from viki_agent.drivers.provider import AgentProvider
+from viki_agent.drivers.roster import provider
 from viki_agent.session import now_iso
 from viki_agent.storage import SessionStore
 
@@ -79,6 +84,7 @@ class HandoverView:
     done_at: str | None
     given_at: str | None  # when a result last went to the asking chat
     resets_at: int | None = None  # epoch seconds, only for `limit`
+    held: bool = False  # unread, in an idle chat, and nothing will bring it back by itself
 
 
 class HandoverRefused(RuntimeError):
@@ -97,6 +103,8 @@ class _Ask:
     outcome: Outcome | None = None
     resets_at: int | None = None
     given_at: str | None = None
+    stops: int | None = None  # with `named`, what `handover_returns.Ask` says
+    named: bool = False
     # What this process saw of it; an ask read from the store was not `seen`.
     seen: bool = False
     text: str = ""
@@ -135,25 +143,28 @@ class _Chat:
 
 class Handovers:
     """`last_message(session_id)` reads the other chat's last message from its transcript, for a
-    result this process did not see."""
+    result this process did not see; `returns` brings back what ends after its reply."""
 
     def __init__(
         self,
         store: SessionStore,
         workers: WorkerChats,
         last_message: Callable[[str], Awaitable[str]],
+        returns: HandoverReturns,
         *,
         now: Callable[[], str] = now_iso,
     ) -> None:
         self._store = store
         self._workers = workers
         self._last_message = last_message
+        self._returns = returns
         self._now = now
         self._chats: dict[str, _Chat] = {}
         self._children: dict[str, _Child] = {}
         self._tasks: set[asyncio.Task[Any]] = set()
         self._closed = False
         workers.bind_handovers(self._spare, self._stopped)
+        returns.bind(self._due, self._reading)
 
     async def check(self, caller: str, *, agent: AgentProvider, task: str) -> bool:
         """Refuse a start that cannot happen now; else whether the owner must agree to it."""
@@ -179,7 +190,7 @@ class Handovers:
         """Start a chat of `agent` and send it `task` as it is."""
         chat = await self._load(caller)
         chat.last += 1
-        ask = _Ask(call_id=call_id, asked_at=self._now(), seen=True)
+        ask = self._new_ask(caller, call_id)
         child = _Child(
             parent=caller, number=chat.last, session_id=str(uuid.uuid4()), agent=agent, ask=ask
         )
@@ -192,6 +203,10 @@ class Handovers:
             self._spawn(self._abandon(started, child))
             raise
         return self._view(child)
+
+    def _new_ask(self, caller: str, call_id: str) -> _Ask:
+        stops = self._returns.asked(caller)
+        return _Ask(call_id=call_id, asked_at=self._now(), seen=True, stops=stops)
 
     async def _start(
         self, chat: _Chat, child: _Child, task: str, model: str | None, effort: str | None
@@ -222,7 +237,7 @@ class Handovers:
         if child.ask.outcome is None or not child.quiet:
             raise HandoverRefused("busy")
         before = child.ask
-        child.ask = _Ask(call_id=call_id, asked_at=self._now(), seen=True)
+        child.ask = self._new_ask(caller, call_id)
         await asyncio.shield(self._spawn(self._follow_up(child, before, task)))
         return self._view(child)
 
@@ -255,14 +270,14 @@ class Handovers:
             while not chat.steers and any(child.ask.outcome is None for child in chosen):
                 changed.clear()
                 await changed.wait()
+            asks = [(child, child.ask) for child in chosen]
+            texts = [await self._text(child, ask) for child, ask in asks]
+            for child, ask in asks:
+                if ask.outcome is not None:
+                    ask.given_at = self._now()
+                    self._spawn(self._write(self._give, child.parent, ask.call_id, ask.given_at))
         finally:
             chat.waits.discard(changed)
-        asks = [(child, child.ask) for child in chosen]
-        texts = [await self._text(child, ask) for child, ask in asks]
-        for child, ask in asks:
-            if ask.outcome is not None:
-                ask.given_at = self._now()
-                self._spawn(self._write(self._give, child.parent, ask.call_id, ask.given_at))
         return [
             (self._view(child, ask), text) for (child, ask), text in zip(asks, texts, strict=True)
         ]
@@ -278,11 +293,25 @@ class Handovers:
             self._stopped(child.session_id)  # its row had ended already
         return self._view(child)
 
+    async def give(self, caller: str) -> None:
+        """The user's **Give to this chat**: send the asking chat what it has not read."""
+        await self._load(caller)
+        refused = await asyncio.shield(self._spawn(self._returns.give(caller)))
+        if refused is not None:
+            raise HandoverRefused(refused)
+
     def views(self, caller: str) -> list[HandoverView]:
         """The chat's asks, one for each call, oldest first. Reads the store, on the
         caller's thread, until the chat's first call here."""
         chat = self._chats.get(caller) or self._read(caller)
-        return [self._view(child, ask) for child, ask in list(chat.asks)]
+        busy = self._returns.busy(caller)
+        return [
+            replace(
+                self._view(child, ask),
+                held=not busy and _is_due(child, ask) and not self._returns.scheduled(caller, ask),
+            )
+            for child, ask in list(chat.asks)
+        ]
 
     def observe(
         self, session_id: str, envelope: Mapping[str, Any], *, closing: bool = False
@@ -301,6 +330,7 @@ class Handovers:
                 chat.steers.clear()
             elif kind == "turn.done" and data.get("status") == "cancelled" and not closing:
                 self._stop_all(session_id)
+            self._returns.observe(session_id, kind, data)
         if child is not None:
             self._follow(child, kind, data, closing)
 
@@ -319,6 +349,7 @@ class Handovers:
         """At shutdown, before the chats are closed: what still runs stays open in the store, for
         the next launch to mark `interrupted`; writes under way finish."""
         self._closed = True
+        await self._returns.close(CLOSE_S)
         if self._tasks:
             await asyncio.wait(self._tasks, timeout=CLOSE_S)
 
@@ -378,6 +409,7 @@ class Handovers:
         )
         if (chat := self._chats.get(child.parent)) is not None:
             self._wake(chat)
+            self._returns.ended(child.parent)
 
     def _stopped(self, session_id: str) -> None:
         child = self._children.get(session_id)
@@ -393,6 +425,18 @@ class Handovers:
     def _spare(self, session_id: str) -> bool:
         child = self._children.get(session_id)
         return child is not None and child.ask.outcome is not None and child.quiet
+
+    def _due(self, session_id: str) -> list[Due]:
+        chat = self._chats.get(session_id)
+        return [
+            Due(ask, (f"h{child.number}", provider(child.agent).name, str(ask.outcome)))
+            for child, ask in (chat.asks if chat is not None else ())
+            if _is_due(child, ask)
+        ]
+
+    def _reading(self, session_id: str) -> bool:
+        chat = self._chats.get(session_id)
+        return chat is not None and bool(chat.waits)
 
     @staticmethod
     def _wake(chat: _Chat) -> None:
@@ -545,6 +589,12 @@ class Handovers:
         self._tasks.discard(task)
         if not task.cancelled():
             task.exception()  # a refusal whose call is gone was heard by nobody
+
+
+def _is_due(child: _Child, ask: _Ask) -> bool:
+    """It ended and nobody read it. An ask that has a follow-up can no longer be read, and what
+    was stopped is not wanted."""
+    return ask is child.ask and ask.outcome not in (None, "stopped") and ask.given_at is None
 
 
 def _steer(steers: set[str], kind: object, data: Mapping[str, Any]) -> None:

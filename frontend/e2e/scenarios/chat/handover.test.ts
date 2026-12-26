@@ -99,6 +99,32 @@ test("hand over, allow on the card, open beside and back, result in the same rep
   await card(page).getByText("Codex used ask.").waitFor();
 });
 
+test("work that ends after the reply comes back by itself, with no message of yours", async () => {
+  const page = await open("handover-return");
+  const handover = await handOver(page);
+  await page.getByText("I asked Codex to run the tests.").first().waitFor();
+  await handover.getByText("npm test -- settings").waitFor();
+  await shot(page, "reply-ended-first");
+  await allow(handover);
+
+  const goesOn = async () => {
+    await page.getByText("The tests passed.").first().waitFor();
+    await page
+      .locator(".handback")
+      .filter({ hasText: `Result: ${TITLE}` })
+      .waitFor();
+    // One result line, and the only bubble is what you typed.
+    expect(await page.locator(".handback").count()).toBe(1);
+    expect(await page.locator(".user-at").count()).toBe(1);
+    expect(await page.getByText("Work you handed over has ended").count()).toBe(0);
+  };
+  await goesOn();
+  await shot(page, "came-back");
+  await page.reload();
+  await goesOn();
+  await shot(page, "came-back-after-reload");
+});
+
 test("Deny starts nothing and the card says who said no", async () => {
   const page = await open("handover-deny");
   await send(page, "Hand the tests to Codex");

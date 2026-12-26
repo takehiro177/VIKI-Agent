@@ -120,6 +120,7 @@ from viki_agent.code.code_integration import CodeIntegration
 from viki_agent.code.code_review import CodeReview
 from viki_agent.code.code_save import CodeSaver
 from viki_agent.code.code_update import CodeUpdate
+from viki_agent.code.handover_returns import AskingChat, HandoverReturns
 from viki_agent.code.handovers import Handovers
 from viki_agent.code.integration_api import integration_routes
 from viki_agent.code.issues import IssueReader
@@ -4405,7 +4406,37 @@ def create_app(
             worker_chats.bind_hold(decision_engine.starts_held, decision_engine.stop_alls)
             decision_workers = DecisionWorkers(worker_chats, worktree_service)
             worker_settings = settings
-            handovers = Handovers(manager.app_state.store, worker_chats, last_message)
+            engine = decision_engine
+
+            def hand_over_setting() -> str:
+                return str(worker_settings.read().effective["chat.worker_mode"])
+
+            def asking_chat(session_id: str) -> AskingChat | None:
+                actor = manager.get(session_id)
+                if actor is None or actor.closed:
+                    return None
+                return AskingChat(
+                    agent=actor.provider,
+                    generation=actor.generation,
+                    live=actor.live,
+                    busy=actor.busy,
+                    waiting=actor.waiting,
+                    interrupts=actor._interrupt_revision,
+                    mode=actor._stream.state["mode"],
+                    send=actor.send,
+                )
+
+            handovers = Handovers(
+                manager.app_state.store,
+                worker_chats,
+                last_message,
+                HandoverReturns(
+                    chat=asking_chat,
+                    held=lambda plan: hand_over_setting() == "off" or engine.starts_held(plan=plan),
+                    stops=engine.stop_alls,
+                    attended=attended,
+                ),
+            )
             agents: dict[events.AgentProvider, AgentCheck] = {"claude": claude_facts}
             if codex_enabled and codex_login is not None:
                 agents["codex"] = functools.partial(codex_facts, codex_login)
@@ -4413,7 +4444,7 @@ def create_app(
                 HandoverTools(
                     handovers,
                     agents,
-                    lambda: str(worker_settings.read().effective["chat.worker_mode"]),
+                    hand_over_setting,
                 )
             )
             routes.extend(

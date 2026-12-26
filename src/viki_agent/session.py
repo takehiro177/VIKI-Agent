@@ -44,6 +44,7 @@ from viki_agent import winproc
 from viki_agent.app.agent_grants import AgentGrants
 from viki_agent.app.diagnostics import Readiness
 from viki_agent.conversations.continuation import Continuation
+from viki_agent.conversations.handovers import returned
 from viki_agent.conversations.stream_state import MAX_STEERS, STEER_TEXT_CHARS, StreamState
 from viki_agent.drivers.app_tools import AppTools
 from viki_agent.drivers.base import (
@@ -1281,8 +1282,12 @@ class SessionActor:
             assert self._driver is not None
             driver, token = self._driver, self._token
             configuration = self._configuration_revision
+            back = returned(turn.text)
             try:
                 sent = await self._with_root_context(turn.text)
+                if back:
+                    # After the folder check, and whole: every reader of the chat must know it.
+                    sent = turn.text
             except StateError as exc:
                 self.report_state_error(exc)
                 return False
@@ -1305,7 +1310,11 @@ class SessionActor:
             if self.busy:
                 raise CommandDispatchRejected("turn_running")
             command, rest = self._command(sent)
-            self._emit(UserMessage(text=rest, command=command, at=now_iso()))
+            self._emit(
+                replace(back, at=now_iso())
+                if back
+                else UserMessage(text=rest, command=command, at=now_iso())
+            )
             self._emit(TurnStarted(turn_id=str(uuid.uuid4())))
             self._guard(expected_generation, current)
             if (

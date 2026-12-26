@@ -26,6 +26,7 @@ from tests.workspace_code.test_worker_chats import (
     tree_id,
     uid,
 )
+from viki_agent.code.handover_returns import AskingChat, HandoverReturns
 from viki_agent.code.handovers import MAX_HELD_CHARS, HandoverRefused, Handovers, HandoverView
 from viki_agent.code.worker_chats import CodexWorkers, WorkerChats, handover_mode
 from viki_agent.code.worker_read import row_view
@@ -49,6 +50,8 @@ class Chats(Rig):
         self.asked: list[str] = []  # whose transcript was read
         self.bindings: list[CodexSessionRow] = []
         self.calls = 0
+        self.asking: dict[str, AskingChat] = {}  # the asking chats that are open
+        self.attended = True
         self.mode("auto")
         self.restart()
 
@@ -69,8 +72,20 @@ class Chats(Rig):
 
         self.service: WorkerChats = self.make(codex=CodexWorkers("scope", ready, attach))
         self.service.bind_hold(self.hold, lambda: self.stops)
-        self.handovers = Handovers(self.store, self.service, last_message, now=lambda: STAMP)
+        self.returns = HandoverReturns(
+            chat=lambda session_id: self.asking.get(session_id),
+            held=lambda plan: self.settings.worker_mode == "off" or self.hold(plan=plan),
+            stops=lambda: self.stops,
+            attended=lambda: self.attended,
+            sleep=self.join,
+        )
+        self.handovers = Handovers(
+            self.store, self.service, last_message, self.returns, now=lambda: STAMP
+        )
         self.handovers.recover()
+
+    async def join(self, _seconds: float) -> None:
+        """The wait before a return, which a test ends."""
 
     def mode(self, mode: str, caller: str = CALLER) -> None:
         """The asking chat's own mode, as the store holds it."""

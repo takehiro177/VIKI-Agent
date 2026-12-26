@@ -5,6 +5,7 @@
 import type {
   AgentProvider,
   Envelope,
+  HandoverReturnedData,
   HistoryItem,
   HistoryPage,
   NativeRequest,
@@ -70,7 +71,12 @@ function reduceEnvelope(
       return { ...base, blocked: envelope.data };
     case "session.closed":
       return { ...base, closed: true, cards: [], steers: [], background: 0, backgroundShells: [] };
-    case "user.message": {
+    case "user.message":
+    case "handover.returned": {
+      const opened = (id: string): Turn =>
+        envelope.type === "user.message"
+          ? newTurn(id, envelope.data)
+          : returnedTurn(id, envelope.data);
       const last = view.turns.at(-1);
       if (last && last.status === "running" && !last.history) {
         // Claude Code folded this message into the turn it was already running instead of
@@ -84,7 +90,7 @@ function reduceEnvelope(
           rateLimit: null,
           turns: [
             ...replaceTurn(view.turns, view.turns.length - 1, steered),
-            newTurn(`${last.id}:steer`, envelope.data),
+            opened(`${last.id}:steer`),
           ],
         };
       }
@@ -92,7 +98,7 @@ function reduceEnvelope(
         ...base,
         error: null,
         rateLimit: null,
-        turns: [...view.turns, newTurn(`local-${seq}`, envelope.data)],
+        turns: [...view.turns, opened(`local-${seq}`)],
       };
     }
     case "turn.started": {
@@ -338,7 +344,7 @@ export function sameRequest(a: NativeRequest | null, b: NativeRequest | null): b
 
 /**
  * Prepend an older history page: its items become turns (history: true, status "success"),
- * a new turn at every user.message (items before the first one form a turn with user null).
+ * a new turn at every user.message and handover.returned (items before the first one form a turn with user null).
  * Turn ids are `h-<next_before_uuid or "start">-<index>`. historyCursor = next_before_uuid;
  * historyLoading = false.
  */
@@ -371,11 +377,15 @@ export function applyHistoryPage(view: SessionView, page: HistoryPage["data"]): 
   const pageBase = oldestSkillCallOrder - page.events.length;
   let turns: Turn[] = [];
   for (const [index, item] of page.events.entries()) {
+    if (item.type === "handover.returned") {
+      turns = [...turns, returnedTurn(`${prefix}-${turns.length}`, item.data)];
+      continue;
+    }
     if (item.type === "user.message") {
       // Codex history groups all steers under one native turn.done, even when the
       // second message arrived before the first output. Match live handoff semantics.
       const last = turns.at(-1);
-      if (view.provider === "codex" && last?.user && last.status === "running")
+      if (view.provider === "codex" && (last?.user || last?.returned) && last.status === "running")
         turns = replaceTurn(turns, turns.length - 1, { ...last, status: "success", steered: true });
       const turn = newTurn(`${prefix}-${turns.length}`, item.data);
       const cut = [...item.data.text].length === HISTORY_TEXT_LIMIT;
@@ -451,6 +461,10 @@ function newTurn(id: string, user: UserMessageData | null): Turn {
     durationMs: 0,
     history: false,
   };
+}
+
+function returnedTurn(id: string, data: HandoverReturnedData): Turn {
+  return { ...newTurn(id, null), returned: data.ended, returnedAt: data.at };
 }
 
 function withCard(view: SessionView, card: Card): SessionView {

@@ -17,6 +17,7 @@ export interface HandoversStore {
   snapshot(): ReadonlyMap<string, readonly HandoverEntry[]>;
   refresh(parentId: string): Promise<void>;
   stop(parentId: string, handover: string): Promise<void>;
+  give(parentId: string): Promise<void>;
   /** The chat that handed `sessionId` its work, from that chat's own last read. */
   askedBy(sessionId: string): string | null;
 }
@@ -69,6 +70,14 @@ export function createHandoversStore(api: HandoversApi): HandoversStore {
         rest.map((item) => (item.callId === entry.callId ? entry : item)),
       );
     },
+    async give(parentId) {
+      try {
+        await api.give(parentId);
+      } finally {
+        // Refused or not, what waits may have changed.
+        await refresh(parentId);
+      }
+    },
     askedBy: (sessionId) => askers.get(sessionId) ?? null,
   };
 }
@@ -82,6 +91,17 @@ export const handoverId = (block: Block): string[] => (block.kind === "handover"
 export const isOpenEntry = (entry: HandoverEntry): boolean =>
   entry.state === "working" || entry.state === "needs_user";
 
+/** The server waits this long, and more, before it gives a chat its results. */
+const REREAD_MS = 3_000;
+
+/** An ask that has ended, unread, with nothing yet saying whether the chat gets it by itself. */
+function justEnded(entry: HandoverEntry, child: SessionView | undefined): boolean {
+  if (entry.givenAt !== null || entry.held || entry.state === "stopped") return false;
+  if (!isOpenEntry(entry)) return true;
+  const live = liveState(child);
+  return live === "finished" || live === "failed";
+}
+
 const turnKeys = new WeakMap<Turn, readonly string[]>();
 
 /** Kept per turn: a turn that did not change is the same object, and every update asks again. */
@@ -93,6 +113,8 @@ function turnKey(turn: Turn): readonly string[] {
         ? [`${block.id}:${"status" in block ? block.status : block.done}:${turn.status}`]
         : [],
     );
+    // Its line needs the record even when no call of this chat is loaded.
+    if (turn.returned) key = [`${turn.id}:returned:${turn.status}`, ...key];
     turnKeys.set(turn, key);
   }
   return key;
@@ -334,6 +356,23 @@ export function useHandoverSync(
     sessions[parent] && !sessions[parent]?.closed ? entries.filter(isOpenEntry) : [],
   );
   useChildLeases(observe, [...new Set(open.map((entry) => entry.sessionId))], sessions);
+  // Results the app does not send send no event: an idle chat's record is read once more.
+  const reread = useRef(new Set<string>());
+  const timers = useRef<ReturnType<typeof setTimeout>[]>([]);
+  useEffect(() => {
+    if (!store) return;
+    for (const [parentId, entries] of records) {
+      const last = sessions[parentId]?.turns.at(-1);
+      if (!last || last.status === "running") continue;
+      for (const entry of entries) {
+        const key = `${parentId}:${entry.callId}:${last.id}`;
+        if (reread.current.has(key) || !justEnded(entry, sessions[entry.sessionId])) continue;
+        reread.current.add(key);
+        timers.current.push(setTimeout(() => void store.refresh(parentId), REREAD_MS));
+      }
+    }
+  }, [store, records, sessions]);
+  useEffect(() => () => timers.current.forEach(clearTimeout), []);
   return (sessionId) => records.get(sessionId)?.some(isOpenEntry) ?? false;
 }
 

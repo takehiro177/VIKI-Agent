@@ -151,6 +151,24 @@ interface PlainItem {
   index: number;
 }
 
+/** A turn the app opened already says how these ended, at its top: a `handover_result` in its
+ * reply draws no second line for them. */
+function replyBlocks(turn: Turn): readonly Block[] {
+  if (!turn.returned) return turn.blocks;
+  const named = new Set(turn.returned.map(([handover]) => handover));
+  return turn.blocks.map((block) =>
+    block.kind === "handback" && block.done
+      ? { ...block, states: block.states.filter((item) => !named.has(item.handover)) }
+      : block,
+  );
+}
+
+/** What stands where a message would in such a turn: the same line as after a wait. */
+function returnedWait(turn: Turn): [HandbackBlock] {
+  const states = (turn.returned ?? []).map(([handover, state]) => ({ handover, state }));
+  return [{ kind: "handback", id: `returned:${turn.id}`, done: true, states }];
+}
+
 /** Folds every maximal run of ADJACENT "tools"/"notice" blocks into one `PanelItem`, in arrival
  * order — see this file's "Grouped tool/notice panels" contract above. */
 function groupBlocks(blocks: readonly Block[]): (PanelItem | HandoverItem | PlainItem)[] {
@@ -320,7 +338,7 @@ export const Reply = memo(function Reply({
   const profile = unresolved ? null : identity.profile;
   const running = turn.status === "running";
   const lastIndex = turn.blocks.length - 1;
-  const items = groupBlocks(turn.blocks);
+  const items = groupBlocks(replyBlocks(turn));
   return (
     <div className={running ? "reply reply-has-activity" : "reply"}>
       <Face size={36} presence={running} />
@@ -985,6 +1003,12 @@ export function Conversation({
                 workspaceId={workspaceId}
                 onOpenVault={onOpenVault}
               />
+            ) : turn.returned ? (
+              (renderHandovers ?? handoversAsText)(
+                returnedWait(turn),
+                turn,
+                view.provider ?? view.info?.provider ?? "claude",
+              )
             ) : null}
             {turn.blocks.length > 0 ? (
               <Reply

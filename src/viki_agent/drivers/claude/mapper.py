@@ -24,7 +24,7 @@ from viki_agent.conversations.artifacts import (
     classify_artifact,
     observe_result,
 )
-from viki_agent.conversations.handovers import handover_done, handover_start, split
+from viki_agent.conversations.handovers import handover_done, handover_start, returned, split
 from viki_agent.conversations.stream_state import MAX_TEXT_CHARS
 from viki_agent.drivers.claude.transport import FRAME_ERROR
 from viki_agent.drivers.tool_rows import ROW_LIMIT, command_detail, shell_row
@@ -951,6 +951,8 @@ class Mapper:
                     unavailable_attachments=unavailable,
                 )
             ]
+        if not has_entries and (back := returned(content)):
+            return [replace(back, at=at)]
         # Before the cut, which would take the tail that names the asking agent.
         content, from_agent = split(content)
         return [

@@ -3,8 +3,10 @@
 `GET /api/v2/handovers/{session_id}` answers the chat's asks, one entry a call with the newest last,
 and `asked_by`: the chat that handed this one its work, or null. `POST
 /api/v2/handovers/{session_id}/{handover}/stop` with `{}` is the owner's Stop on a card and answers
-that handover's entry. Both sit behind the Bearer token and the Origin check, a POST naming its
-Origin. Answers hold ids, times and codes; nothing is logged.
+that handover's entry. `POST /api/v2/handovers/{session_id}/give` with `{}` is the owner's Give to
+this chat: it sends the chat its results that wait (`held`) and answers `{"given": true}`. All sit
+behind the Bearer token and the Origin check, a POST naming its Origin. Answers hold ids, times and
+codes; nothing is logged.
 
 They are owner gates (`OWNER_GATES`): they answer only the window's own token, and no
 `viki-agent` command reaches them. An agent has tools of its own (`app/handover_tools.py`).
@@ -13,7 +15,7 @@ They are owner gates (`OWNER_GATES`): they answer only the window's own token, a
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable, Coroutine
 from typing import Any
 
 from starlette.requests import ClientDisconnect, Request
@@ -29,7 +31,10 @@ from viki_agent.storage import SessionStore, StateError
 
 _LIST = "/api/v2/handovers/{session_id}"
 _STOP = "/api/v2/handovers/{session_id}/{handover}/stop"
-OWNER_GATES: frozenset[tuple[str, str]] = frozenset({("GET", _LIST), ("POST", _STOP)})
+_GIVE = "/api/v2/handovers/{session_id}/give"
+OWNER_GATES: frozenset[tuple[str, str]] = frozenset(
+    {("GET", _LIST), ("POST", _STOP), ("POST", _GIVE)}
+)
 INVALID = "The handover request is invalid."
 UNAVAILABLE = "The handovers of this chat can't be read right now."
 MAX_BODY = 64
@@ -47,6 +52,7 @@ def _entry(view: HandoverView) -> dict[str, Any]:
         "done_at": view.done_at,
         "given_at": view.given_at,
         "resets_at": view.resets_at,
+        "held": view.held,
     }
 
 
@@ -99,29 +105,50 @@ def handover_routes(
             return failure("unavailable", UNAVAILABLE, 503)
         return json_response({"handovers": [_entry(view) for view in views], "asked_by": asking})
 
+    async def finish[T](work: Coroutine[Any, Any, T]) -> T:
+        """A window that goes away does not take its click back."""
+        task = asyncio.create_task(work)
+        workers.add(task)
+        task.add_done_callback(workers.discard)
+        return await asyncio.shield(task)
+
+    async def give(request: Request) -> Response:
+        if not await _empty_object(request):
+            return failure("invalid_input", INVALID, 400)
+        try:
+            await finish(handovers.give(request.path_params["session_id"]))
+        except HandoverRefused as exc:
+            if exc.code == "nothing_held":
+                return failure("not_found", "No result waits for this chat.", 404)
+            if exc.code == "busy":
+                return failure("busy", "This chat is working. Try again when it is done.", 409)
+            return failure("unavailable", "The result couldn't be given. Try again.", 503)
+        return json_response({"given": True})
+
     async def stop(request: Request) -> Response:
         number = parse_number(request.path_params["handover"])
         if number is None or not await _empty_object(request):
             return failure("invalid_input", INVALID, 400)
-        # A window that goes away does not take its Stop back.
-        task = asyncio.create_task(handovers.stop(request.path_params["session_id"], number))
-        workers.add(task)
-        task.add_done_callback(workers.discard)
         try:
-            return json_response(_entry(await asyncio.shield(task)))
+            stopped = await finish(handovers.stop(request.path_params["session_id"], number))
+            return json_response(_entry(stopped))
         except HandoverRefused as exc:
             if exc.code == "unknown_handover":
                 return failure("not_found", "This chat has no such handover.", 404)
             return failure("unavailable", "This work couldn't be stopped. Try again.", 503)
 
-    async def endpoint(request: Request) -> Response:
-        response = refused(request)
-        if response is None:
-            response = await (stop if request.method == "POST" else answer)(request)
-        response.headers["Cache-Control"] = "no-store"
-        return response
+    def guarded(
+        handle: Callable[[Request], Awaitable[Response]],
+    ) -> Callable[[Request], Awaitable[Response]]:
+        async def endpoint(request: Request) -> Response:
+            response = refused(request) or await handle(request)
+            response.headers["Cache-Control"] = "no-store"
+            return response
+
+        return endpoint
 
     return [
-        Route(_LIST, endpoint, methods=["GET"]),
-        Route(_STOP, endpoint, methods=["POST"]),
+        Route(_LIST, guarded(answer), methods=["GET"]),
+        Route(_STOP, guarded(stop), methods=["POST"]),
+        Route(_GIVE, guarded(give), methods=["POST"]),
     ]

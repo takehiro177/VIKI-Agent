@@ -1,7 +1,14 @@
+import { renderHook } from "@testing-library/react";
 import { expect, test, vi } from "vitest";
 import type { HandoverEntry, HandoversApi } from "../clients/conversations/handoversApi";
-import { cardFacts, childWork, createHandoversStore, recordKey } from "./handovers";
-import { chatState } from "./liveNow";
+import {
+  cardFacts,
+  childWork,
+  createHandoversStore,
+  recordKey,
+  useHandoverSync,
+} from "./handovers";
+import { chatState, finishedSinceShown } from "./liveNow";
 import { type Block, emptyView, type SessionView, type Turn } from "./view";
 
 const entry = (callId: string, state: HandoverEntry["state"] = "working"): HandoverEntry => ({
@@ -14,6 +21,7 @@ const entry = (callId: string, state: HandoverEntry["state"] = "working"): Hando
   doneAt: null,
   givenAt: null,
   resetsAt: null,
+  held: false,
 });
 
 const turn = (id: string, blocks: Block[], over: Partial<Turn> = {}): Turn => ({
@@ -124,7 +132,7 @@ test("reads made while one is out are one more read, with the way back", async (
         answer = resolve;
       }),
   );
-  const store = createHandoversStore({ list, stop: vi.fn() } as HandoversApi);
+  const store = createHandoversStore({ list, stop: vi.fn(), give: vi.fn() } as HandoversApi);
   const first = store.refresh("parent");
   void store.refresh("parent");
   void store.refresh("parent");
@@ -149,4 +157,48 @@ test("a chat that was handed its work is read once for who asked", () => {
   expect(recordKey(child, [], {})).toBe("asked");
   const own = view("own", [turn("1", [], { user: { text: "hi", command: "", at: "" } })]);
   expect(recordKey(own, [], {})).toBe("");
+});
+
+const returnedTurn = turn("r", [], {
+  user: null,
+  returned: [["h1", "finished"]],
+  returnedAt: "2026-01-01T00:00:00Z",
+  durationMs: 1000,
+});
+
+test("a turn the app opened reads the record, and ends like any reply", () => {
+  expect(recordKey(view("own", [returnedTurn]), [], {})).toContain("r:returned:success");
+  // Shown before it ended: it is news again.
+  expect(finishedSinceShown(view("own", [returnedTurn]), 0)).toBe(true);
+});
+
+test("an idle chat's record is read once more after an ask ended", async () => {
+  vi.useFakeTimers();
+  try {
+    const list = vi.fn(async () => ({ entries: [entry("t1", "finished")], askedBy: null }));
+    const store = createHandoversStore({ list, stop: vi.fn(), give: vi.fn() });
+    const call: Block = {
+      kind: "handover",
+      id: "t1",
+      agent: "codex",
+      title: "t",
+      model: "",
+      followUpTo: "",
+      handover: "h1",
+      childId: "",
+      status: "started",
+      refusal: "",
+    };
+    const sessions = { parent: view("parent", [turn("p", [call])]) };
+    const hook = renderHook(() => useHandoverSync(store, undefined, sessions));
+    await vi.advanceTimersByTimeAsync(2_900);
+    expect(list).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(200);
+    expect(list).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(10_000);
+    hook.rerender();
+    expect(list).toHaveBeenCalledTimes(2);
+  } finally {
+    vi.useRealTimers();
+  }
 });

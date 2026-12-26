@@ -1,13 +1,15 @@
-"""Handing a task to another agent: what the tool calls say, and the other chat's first message."""
+"""Handing a task to another agent: what the tool calls say, the other chat's first message, and
+the asking chat's message when the work has ended."""
 
 from __future__ import annotations
 
 import json
 import re
+from collections.abc import Sequence
 from typing import Any, get_args
 
 from viki_agent.drivers.provider import CHAT_AGENTS, AgentProvider
-from viki_agent.events import HandoverDone, HandoverStart, HandoverTool
+from viki_agent.events import HandoverDone, HandoverReturned, HandoverStart, HandoverTool
 
 MARKER = "\n\n[VIKI handover v1]\n"
 # Part of the v1 format: a stored message splits only while this text is unchanged.
@@ -16,6 +18,14 @@ GUIDANCE = (
     "Work only in this folder. Do not push, open pull requests or change anything on GitHub. "
     "If something is unclear, take the smallest safe reading and say so. Your last message goes "
     "back to that agent as the result: what you did, what you checked and what is left.\n"
+)
+
+RETURN_MARKER = "\n\n[VIKI handover return v1]\n"
+# Part of the v1 format, like GUIDANCE: around the list of ended work.
+_BACK_HEAD = "Work you handed over has ended: "
+_BACK_TAIL = (
+    ". The user did not type this. Read it with handover_result, then go on with what the user "
+    "asked for. If nothing is left to do, say in one or two sentences what came back."
 )
 
 _PREFIX = "mcp__viki__"
@@ -60,6 +70,37 @@ def shown_preview(text: str) -> str:
         if tail and (tail.startswith(guidance) or guidance.startswith(tail)):
             return task
     return text
+
+
+def _return_body(ended: Sequence[tuple[str, str]]) -> str:
+    return json.dumps({"ended": [list(item) for item in ended]}, separators=(",", ":"))
+
+
+def handed_back(ended: Sequence[tuple[str, str, str]]) -> str:
+    """The asking chat's message: `("h1", "Codex", "finished")` each, names as a user reads them."""
+    listed = ", ".join(f"{number} ({name}) {state}" for number, name, state in ended)
+    body = _return_body([(number, state) for number, _, state in ended])
+    return _BACK_HEAD + listed + _BACK_TAIL + RETURN_MARKER + body
+
+
+def returned(text: str) -> HandoverReturned | None:
+    """`handed_back` read again; None unless the whole of `text` is ours."""
+    head, marker, tail = text.rpartition(RETURN_MARKER)
+    if not marker:
+        return None
+    try:
+        body: Any = json.loads(tail)
+        ended = tuple((str(number), str(state)) for number, state in body["ended"])
+    except ValueError, TypeError, KeyError, RecursionError:
+        return None
+    if not 0 < len(ended) <= _MAX_STATES or tail != _return_body(ended):
+        return None
+    if not all(_NUMBER.fullmatch(number) and state in _STATES for number, state in ended):
+        return None
+    listed = ", ".join(rf"{number} \([^()\n]{{1,64}}\) {state}" for number, state in ended)
+    if not re.fullmatch(re.escape(_BACK_HEAD) + listed + re.escape(_BACK_TAIL), head):
+        return None
+    return HandoverReturned(ended=ended)
 
 
 def parse_number(value: object) -> int | None:

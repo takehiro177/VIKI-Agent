@@ -259,6 +259,12 @@ export interface UserMessageData {
   /** The agent that handed this task over; absent when a person wrote it. */
   from_agent?: string;
 }
+/** The app's own message that work handed over has ended; it takes user.message's place. */
+export interface HandoverReturnedData {
+  /** `["h1", "finished"]` each. */
+  ended: readonly (readonly [string, string])[];
+  at: string;
+}
 export interface TurnStartedData {
   turn_id: string;
 }
@@ -465,6 +471,7 @@ export interface EventMap {
   "session.blocked": SessionBlockedData;
   "session.closed": SessionClosedData;
   "user.message": UserMessageData;
+  "handover.returned": HandoverReturnedData;
   "turn.started": TurnStartedData;
   "text.delta": TextDeltaData;
   "text.done": TextDoneData;

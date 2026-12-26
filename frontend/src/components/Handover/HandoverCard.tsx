@@ -38,6 +38,8 @@ export interface HandoverCardProps {
   children?: ReactNode;
   onOpen?: () => void;
   onStop?: () => void;
+  /** The result waits: send it to the asking chat now. */
+  onGive?: () => void;
 }
 
 const MARK_ICON = {
@@ -84,6 +86,7 @@ export function HandoverCard({
   children,
   onOpen,
   onStop,
+  onGive,
 }: HandoverCardProps): ReactElement {
   const [open, setOpen] = useState(false);
   const [announcement, setAnnouncement] = useState("");
@@ -188,7 +191,7 @@ export function HandoverCard({
             {line || word}
           </div>
         )}
-        {!refused && (onOpen || (onStop && stoppable)) ? (
+        {!refused && (onOpen || onGive || (onStop && stoppable)) ? (
           <div className="handover-buttons">
             {onOpen ? (
               <button
@@ -199,6 +202,17 @@ export function HandoverCard({
                 onClick={onOpen}
               >
                 {t("handover.open")}
+              </button>
+            ) : null}
+            {onGive ? (
+              <button
+                type="button"
+                ref={trackFocus}
+                className="btn alt sm"
+                aria-label={tf("handover.give.label", { title })}
+                onClick={onGive}
+              >
+                {t("handover.give")}
               </button>
             ) : null}
             {onStop && stoppable ? (

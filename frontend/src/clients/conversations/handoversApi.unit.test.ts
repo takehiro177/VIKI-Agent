@@ -44,3 +44,22 @@ test("an answer without asked_by names no chat", async () => {
     Response.json({ handovers: [] })) as typeof fetch);
   expect(await api.list(SESSION)).toEqual({ entries: [], askedBy: null });
 });
+
+test("reads which results wait, and gives them with one post", async () => {
+  const fetchImpl = vi.fn(async (path: string) =>
+    Response.json(path.endsWith("/give") ? { given: true } : { handovers: [ENTRY] }),
+  );
+  const api = createHandoversApi("secret", fetchImpl as unknown as typeof fetch);
+  expect((await api.list(SESSION)).entries[0]?.held).toBe(false);
+  await api.give(SESSION);
+  expect(fetchImpl.mock.calls[1]).toMatchObject([
+    `/api/v2/handovers/${SESSION}/give`,
+    { method: "POST", body: "{}" },
+  ]);
+  const held = createHandoversApi("t", (async () =>
+    Response.json({ handovers: [{ ...ENTRY, held: true }] })) as typeof fetch);
+  expect((await held.list(SESSION)).entries[0]?.held).toBe(true);
+  const refused = createHandoversApi("t", (async () =>
+    Response.json({ error: { code: "busy" } }, { status: 409 })) as typeof fetch);
+  await expect(refused.give(SESSION)).rejects.toThrow();
+});

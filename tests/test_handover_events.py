@@ -8,18 +8,23 @@ from __future__ import annotations
 
 import json
 import re
+from dataclasses import replace
 from pathlib import Path
 from typing import Any, get_args
 
+from tests.conversations.test_session import setup, watch
 from viki_agent.app import handover_words as words
 from viki_agent.catalog import Catalog, project_dir
-from viki_agent.conversations.codex import _preview
+from viki_agent.conversations.codex import _Part, _preview, _turn_events
 from viki_agent.conversations.handovers import (
     GUIDANCE,
     MARKER,
+    RETURN_MARKER,
+    handed_back,
     handed_over,
     handover_done,
     handover_start,
+    returned,
     split,
 )
 from viki_agent.conversations.stream_state import StreamState
@@ -28,10 +33,16 @@ from viki_agent.drivers.codex.driver import history_events
 from viki_agent.events import (
     Event,
     HandoverDone,
+    HandoverReturned,
     HandoverStart,
+    TurnDone,
+    TurnStarted,
+    Usage,
     UserMessage,
     history_item,
 )
+
+from replay import SID, init_frame, out, result_frame, user_in
 
 FIXTURE = Path(__file__).parents[1] / "frontend" / "src" / "state" / "handover.fixture.json"
 AT = "2026-09-11T00:00:00.000Z"
@@ -91,6 +102,15 @@ SESSION: list[tuple[str, dict[str, Any]]] = [
 ]
 
 
+RETURN = handed_back([("h1", "Codex", "finished"), ("h2", "Claude Code", "failed")])
+# The turn the app starts when the work has ended: its message, then the asker's next read.
+BACK: list[tuple[str, Any]] = [
+    ("user", RETURN),
+    ("assistant", [_call("t6", "handover_result", {})]),
+    ("user", [_result("t6", _read(("h1", "finished"), ("h2", "failed")))]),
+]
+
+
 def _entries() -> list[dict[str, Any]]:
     entries: list[dict[str, Any]] = [
         {
@@ -102,7 +122,8 @@ def _entries() -> list[dict[str, Any]]:
             "message": {"role": "user", "content": "Share this work out."},
         }
     ]
-    for index, (role, block) in enumerate(SESSION, start=1):
+    turns = [(role, [block]) for role, block in SESSION] + BACK
+    for index, (role, content) in enumerate(turns, start=1):
         entries.append(
             {
                 "type": role,
@@ -110,7 +131,7 @@ def _entries() -> list[dict[str, Any]]:
                 "parentUuid": entries[-1]["uuid"],
                 "isSidechain": False,
                 "timestamp": AT,
-                "message": {"id": f"msg_{index}", "role": role, "content": [block]},
+                "message": {"id": f"msg_{index}", "role": role, "content": content},
             }
         )
     return entries
@@ -130,6 +151,8 @@ def _live() -> list[Event]:
     events: list[Event] = []
     for entry in _entries()[1:]:  # the session, not the mapper, echoes the owner's message
         frame = {"type": entry["type"], "message": entry["message"], "parent_tool_use_id": None}
+        if back := returned(str(entry["message"]["content"])):
+            events.append(replace(back, at=AT))  # the session echoes this one too
         events += mapper.frame(frame)
     return events
 
@@ -291,3 +314,95 @@ def test_a_claude_transcript_lists_and_searches_the_task_alone(tmp_path: Path) -
     assert (message.from_agent, message.text) == ("claude", task[:16_384])
     assert catalog.search("handed you the task") == []
     assert {hit.role for hit in catalog.search("Check the parser")} == {"title", "user"}
+
+
+def test_only_a_whole_return_message_is_the_apps() -> None:
+    assert RETURN == (
+        "Work you handed over has ended: h1 (Codex) finished, h2 (Claude Code) failed. The user "
+        "did not type this. Read it with handover_result, then go on with what the user asked "
+        "for. If nothing is left to do, say in one or two sentences what came back."
+        '\n\n[VIKI handover return v1]\n{"ended":[["h1","finished"],["h2","failed"]]}'
+    )
+    ended = (("h1", "finished"), ("h2", "failed"))
+    assert returned(RETURN) == HandoverReturned(ended=ended)
+    head = RETURN.split(RETURN_MARKER)[0]
+    for typed in (
+        head,
+        RETURN[:-1],
+        RETURN + " and more",
+        "Look: " + RETURN,
+        RETURN.replace("did not type", "did type"),
+        RETURN.replace('"failed"]', '"finished"]'),
+        head + RETURN_MARKER + '{"ended":[]}',
+        head + RETURN_MARKER + '{"ended":"h1"}',
+        head + RETURN_MARKER + "[" * 100_000,
+        f"Why is {RETURN_MARKER.strip()} in my file?",
+    ):
+        assert returned(typed) is None, typed[:80]
+
+
+async def test_the_session_sends_it_whole_and_emits_no_user_message(tmp_path: Path) -> None:
+    async def root(_session_id: str) -> None:
+        return None
+
+    async def context(_session_id: str) -> str:
+        return "Selected projects for this conversation:\nsynthetic"
+
+    script = [user_in(), out(init_frame()), out(result_frame())] * 2
+    manager, spawner = setup(tmp_path, script)
+    manager.bind_roots(root, context=context)
+    actor = manager.create(SID)
+    seen = watch(actor)
+    assert await actor.send("Share this work out.")
+    await seen.until("turn.done")
+    assert await actor.send(RETURN)
+    await seen.until("turn.done", count=2)
+
+    assert [e["type"] for e in seen if e["type"] in ("user.message", "handover.returned")] == [
+        "user.message",
+        "handover.returned",
+    ]
+    [event] = [e["data"] for e in seen if e["type"] == "handover.returned"]
+    assert [list(item) for item in event["ended"]] == [["h1", "finished"], ["h2", "failed"]]
+    assert event["at"]
+    replayer = spawner.children[0].process.replayer
+    first, second = [f["message"]["content"] for f in replayer.seen if f["type"] == "user"]
+    assert first.endswith("synthetic")  # the folder context still goes with a person's message
+    assert second == RETURN  # and the app's own message stays one that reads back
+    await manager.close_all()
+
+
+def test_a_codex_history_gives_the_event_before_its_turn() -> None:
+    turn = {
+        "id": "turn1",
+        "status": "completed",
+        "items": [{"type": "userMessage", "content": [{"type": "text", "text": RETURN}]}],
+    }
+    message, started = history_events([turn])[:2]
+    assert isinstance(message, HandoverReturned)
+    assert isinstance(started, TurnStarted)
+    done = TurnDone(status="success", usage=Usage(), context_percent=None, duration_ms=0)
+    paged = _turn_events([started, done], [_Part([message], 1, True)])
+    assert paged == [message, started, done]
+
+
+def test_a_return_turn_is_no_title_and_no_search_hit(tmp_path: Path) -> None:
+    vault, home = tmp_path / "vault", tmp_path / "home"
+    vault.mkdir()
+    session_id = "cccccccc-1111-4111-8111-111111111111"
+    first, *rest = _entries()
+    entries = [{**first, "entrypoint": "cli"}, *rest]
+    folder = project_dir(home, vault)
+    folder.mkdir(parents=True)
+    lines = "".join(json.dumps(entry) + "\n" for entry in entries)
+    (folder / f"{session_id}.jsonl").write_text(lines, encoding="utf-8")
+
+    catalog = Catalog(home, vault)
+    [row] = catalog.sessions()
+    assert (row.title, row.first_prompt) == ("Share this work out.", "Share this work out.")
+    assert catalog.search("Work you handed over") == []
+    events = catalog.history(session_id).events
+    assert [type(e) for e in events if isinstance(e, (UserMessage, HandoverReturned))] == [
+        UserMessage,
+        HandoverReturned,
+    ]

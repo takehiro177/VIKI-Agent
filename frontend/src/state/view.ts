@@ -128,6 +128,10 @@ export interface Turn {
   id: string;
   /** `fromAgent`: the agent that handed this task over, when no person wrote it. */
   user: (import("../protocol").UserMessageData & { fromAgent?: AgentProvider }) | null;
+  /** A turn the app opened because handed-over work ended (`user` is null): each handover and
+   * how it ended, and when. */
+  returned?: readonly (readonly [string, string])[];
+  returnedAt?: string;
   blocks: Block[];
   status: "running" | TurnStatus;
   usage: Usage | null;
@@ -153,6 +157,11 @@ export interface Turn {
   asked?: true;
   /** A history page's oldest turn only: how many tool steps the server left out of it. */
   omittedSteps?: number;
+}
+
+/** When the turn was asked for; undefined for one the CLI opened by itself. */
+export function turnStartedAt(turn: Turn): string | undefined {
+  return turn.user?.at ?? turn.returnedAt;
 }
 
 /** Rejoins a turn's user message the way the live path split it (`session.py`'s `_command`):

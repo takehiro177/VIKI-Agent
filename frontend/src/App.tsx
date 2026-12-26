@@ -620,6 +620,7 @@ import {
   rejoinPrompt,
   type SessionView,
   type Turn,
+  turnStartedAt,
 } from "./state/view";
 import { useSnapshot, type Viki } from "./state/viki";
 import { workWhy } from "./state/workWhy";
@@ -6006,7 +6007,9 @@ export function App({
       return {
         state: "active",
         label,
-        ...(lastTurn?.user ? { since: Date.parse(lastTurn.user.at) } : {}),
+        ...(lastTurn && turnStartedAt(lastTurn)
+          ? { since: Date.parse(turnStartedAt(lastTurn) ?? "") }
+          : {}),
       };
     }
     if (lastTurn?.status === "error") return { state: "error", label: "Reply failed" };

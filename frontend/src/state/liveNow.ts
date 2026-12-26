@@ -35,7 +35,14 @@ import { isChatAgent } from "./chatAgents";
 import { approvalLine, type RunRequests, toolLine } from "./runGroups";
 import type { AppSnapshot } from "./store";
 import { latestNote } from "./threadPosts";
-import { type Card, presence, type SessionView, type ToolRowView, type Turn } from "./view";
+import {
+  type Card,
+  presence,
+  type SessionView,
+  type ToolRowView,
+  type Turn,
+  turnStartedAt,
+} from "./view";
 
 export type LiveNowKind = "chat" | "bot" | "routine" | "terminal";
 export type LiveNowState = "needs" | "working" | "failed" | "done" | "ready";
@@ -232,8 +239,9 @@ export function finishedSinceShown(view: SessionView, lastShown: number | null):
 
 /** When a finished turn ended: its prompt's time plus its reported duration; null if unknown. */
 export function turnEnd(turn: Turn): number | null {
-  if (!turn.user || turn.durationMs <= 0) return null;
-  const started = Date.parse(turn.user.at);
+  const at = turnStartedAt(turn);
+  if (at === undefined || turn.durationMs <= 0) return null;
+  const started = Date.parse(at);
   return Number.isFinite(started) ? started + turn.durationMs : null;
 }
 
@@ -250,9 +258,10 @@ function sinceOf(
       .filter((at): at is number => at !== undefined);
     return times.length > 0 ? new Date(Math.min(...times)).toISOString() : null;
   }
-  if (!last?.user || last.history) return null;
+  const at = last && turnStartedAt(last);
+  if (!last || at === undefined || last.history) return null;
   // A turn that runs began at its prompt; background agents alone began when the turn ended.
-  if (state === "working" && last.status === "running") return last.user.at;
+  if (state === "working" && last.status === "running") return at;
   // A start or crash error says nothing about when it came; a finished turn ended at its start
   // plus its reported duration.
   if (state === "failed" && last.status !== "error") return null;

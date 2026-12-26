@@ -32,6 +32,7 @@ from viki_agent.app.agent_grants import ENV_KEY
 from viki_agent.app.codex_login import CodexLogin
 from viki_agent.app.settings import SettingsService
 from viki_agent.catalog import Catalog
+from viki_agent.code import handover_returns
 from viki_agent.config import Config
 from viki_agent.conversations.handovers import GUIDANCE
 from viki_agent.drivers.base import PermissionAnswer
@@ -692,6 +693,177 @@ def test_the_app_closing_midway_interrupts_and_a_follow_up_goes_on(
         assert "permission.requested" not in app.seen[ASKING].types
 
 
+# ---- work that ends after its reply -------------------------------------------------------------
+
+
+LATE = [*BEGIN, *hand_over(), says("Codex is on it."), END]
+NEXT = [user_in(), *read_result(), says("The tests pass.", "back"), END]
+LOOK = "Look around"  # Codex does it without asking
+
+
+@pytest.fixture
+def join(monkeypatch: pytest.MonkeyPatch) -> Callable[[float], None]:
+    monkeypatch.setattr(handover_returns, "JOIN_S", 0.05)
+    return lambda seconds: monkeypatch.setattr(handover_returns, "JOIN_S", seconds)
+
+
+def late(app: App, script: list[Entry]) -> str:
+    """The reply that asked has ended and Codex still waits for the owner; Codex' chat."""
+    app.ask(script)
+    app.allow_start()
+    app.event("turn.done")
+    return app.until("needs_user")["session_id"]
+
+
+@pytest.mark.usefixtures("join")
+def test_work_that_ends_after_the_reply_comes_back_by_itself(stage: Stage) -> None:
+    with stage.launch() as app:
+        child = late(app, [*LATE, *NEXT])
+        assert app.handovers()[0]["held"] is False
+        app.answer(child, allow=True)
+        app.event("turn.done", 2)
+        [entry] = json.loads(app.tool_answer(2))["handovers"]
+        assert (entry["state"], entry["result"]) == ("finished", "Codex used ask.")
+        [shown] = app.handovers()
+        assert shown["given_at"] is not None and shown["held"] is False
+
+        seen = app.seen[ASKING]
+        assert app.event("handover.returned")["ended"] == (("h1", "finished"),)
+        assert seen.types.count("user.message") == 1  # the owner's own
+        snapshot = app.on_loop(app.actor(ASKING).recovery, None, 0)
+        for told in (list(seen), snapshot, app.stored_text()):
+            assert "Work you handed over" not in json.dumps(told, default=str)
+        [asking] = [c for sid, c, _, _ in stage.children if sid == ASKING]
+        texts = [f for f in asking.process.replayer.seen if f.get("type") == "user"]
+        assert "h1 (Codex) finished" in json.dumps(texts[-1]) and len(texts) == 2
+
+
+def test_two_that_end_together_come_back_in_one_turn(
+    auto_stage: Stage, join: Callable[[float], None]
+) -> None:
+    join(1.5)
+    script = [
+        *BEGIN,
+        *hand_over(task=LOOK),
+        *hand_over(2, agent="claude"),
+        says("Two at work."),
+        END,
+    ]
+    with auto_stage.launch("auto") as app:
+        app.ask([*script, user_in(), *read_result(3), says("Both are done."), END])
+        app.event("turn.done", 2)
+        ended = app.event("handover.returned")["ended"]
+        read = json.loads(app.tool_answer(3))["handovers"]
+        assert [entry["state"] for entry in read] == ["finished"] * 2
+        assert ended == (("h1", "finished"), ("h2", "finished"))
+        assert app.seen[ASKING].types.count("handover.returned") == 1
+
+
+def give(app: App) -> Any:
+    return app.client.post(f"/api/v2/handovers/{ASKING}/give", headers=WINDOW, content="{}")
+
+
+def until_held(app: App) -> None:
+    deadline = time.monotonic() + HANG_GUARD_S
+    while not app.handovers()[-1]["held"]:
+        assert time.monotonic() < deadline
+        time.sleep(0.02)
+
+
+def stop_all(app: App) -> None:
+    headers = {**BEARER, "origin": ORIGIN}
+    assert app.client.post("/api/v2/decision/missions/stop", headers=headers).status_code == 200
+
+
+INTERVENTIONS: dict[str, Callable[[App], object]] = {
+    "off": lambda app: app.set_worker_mode("off"),
+    "stop": lambda app: app.on_loop(app.actor(ASKING).interrupt),
+    "stop all": stop_all,
+}
+
+
+@pytest.mark.parametrize("act", INTERVENTIONS.values(), ids=INTERVENTIONS)
+def test_what_the_owner_does_before_it_comes_back_leaves_it_to_the_button(
+    stage: Stage, join: Callable[[float], None], act: Callable[[App], object]
+) -> None:
+    join(1.0)
+    with stage.launch() as app:
+        child = late(app, [*LATE, *NEXT])
+        app.answer(child, allow=True)
+        app.until("finished")
+        act(app)
+        until_held(app)
+        assert "handover.returned" not in app.seen[ASKING].types
+        given = give(app)
+        assert (given.status_code, given.json()) == (200, {"given": True})
+        app.event("turn.done", 2)
+        assert json.loads(app.tool_answer(2))["handovers"][0]["state"] == "finished"
+        again = give(app)
+        assert (again.status_code, again.json()["error"]["code"]) == (404, "not_found")
+
+
+def test_a_chat_closed_before_it_comes_back_gets_it_when_open_again(
+    stage: Stage, join: Callable[[float], None]
+) -> None:
+    join(1.0)
+    with stage.launch() as app:
+        child = late(app, LATE)
+        app.answer(child, allow=True)
+        app.until("finished")
+        app.on_loop(app.manager.close, ASKING)
+        until_held(app)
+        refused = give(app)
+        assert (refused.status_code, refused.json()["error"]["code"]) == (503, "unavailable")
+        opened_and_given(app)
+
+
+def opened_and_given(app: App) -> None:
+    """The owner opens the asking chat again and clicks; its Claude Code starts for that."""
+    app.stage.scripts[ASKING] = [[*BEGIN, *read_result(1), says("It is back."), END]]
+    before = len(app.stage.children)
+
+    async def open_chat() -> None:
+        actor = app.manager.open(ASKING, profile=False, agent_cli=True)
+        app.seen[ASKING] = watch(actor)
+
+    app.on_loop(open_chat)
+    assert app.handovers()[0]["held"] is True and len(app.stage.children) == before
+    assert give(app).status_code == 200
+    app.event("turn.done")
+    assert json.loads(app.tool_answer(1))["handovers"][0]["handover"] == "h1"
+    assert app.seen[ASKING].types.count("handover.returned") == 1
+
+
+@pytest.mark.parametrize("ended", ["finished", "interrupted"])
+def test_after_a_restart_only_the_button_brings_it_back(
+    stage: Stage, join: Callable[[float], None], ended: str
+) -> None:
+    join(60.0)
+    with stage.launch() as app:
+        child = late(app, LATE)
+        if ended == "finished":  # the app ends before the message
+            app.answer(child, allow=True)
+            app.until("finished")
+    join(0.05)
+    with stage.launch() as app:
+        [entry] = app.handovers()
+        assert (entry["state"], entry["held"]) == (ended, True)
+        assert app.manager.live() == []
+        opened_and_given(app)
+
+
+@pytest.mark.usefixtures("join")
+def test_a_new_effort_starts_the_next_process_with_the_message(stage: Stage) -> None:
+    with stage.launch() as app:
+        child = late(app, LATE)
+        stage.scripts[ASKING] = [[*BEGIN, *read_result(1), says("It is back."), END]]
+        app.on_loop(app.actor(ASKING).set_effort, "high")
+        app.answer(child, allow=True)
+        app.event("turn.done", 2)
+        assert app.event("handover.returned")["ended"] == (("h1", "finished"),)
+        assert [sid for sid, _, _, _ in stage.children].count(ASKING) == 2
+
+
 # ---- the routes ---------------------------------------------------------------------------------
 
 
@@ -710,5 +882,11 @@ def test_the_routes_refuse_what_their_neighbours_refuse(stage: Stage) -> None:
         assert client.post(stop, headers=no_origin, content="{}").status_code == 403
         assert client.post(stop, headers=WINDOW, content='{"a":1}').status_code == 400
         assert client.post(f"{listed}/x1/stop", headers=WINDOW, content="{}").status_code == 400
+        gives = f"{listed}/give"
+        assert client.post(gives, content="{}").status_code == 401
+        assert client.post(gives, headers=no_origin, content="{}").status_code == 403
+        assert client.post(gives, headers=WINDOW, content="").status_code == 400
+        nothing = client.post(gives, headers=WINDOW, content="{}")
+        assert (nothing.status_code, nothing.json()["error"]["code"]) == (404, "not_found")
         unknown = client.post(stop, headers=WINDOW, content="{}")
         assert (unknown.status_code, unknown.json()["error"]["code"]) == (404, "not_found")

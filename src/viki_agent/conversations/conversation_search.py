@@ -20,7 +20,7 @@ from viki_agent.catalog import (
     _subagent_ids_before,
 )
 from viki_agent.drivers.claude.mapper import Mapper
-from viki_agent.events import TextDone, UserMessage, history_item
+from viki_agent.events import HandoverReturned, TextDone, UserMessage, history_item
 
 MAX_HITS = 100
 MAX_SEARCH_BYTES = 256 << 10
@@ -370,7 +370,8 @@ class ConversationSearch:
             for point, candidate in enumerate(entries):
                 budget.check()
                 if any(
-                    isinstance(event, UserMessage) for event in _map_entry(classifier, candidate)
+                    isinstance(event, (UserMessage, HandoverReturned))
+                    for event in _map_entry(classifier, candidate)
                 ):
                     starts.append(point)
             bounds = sorted({0, *starts, len(entries)})

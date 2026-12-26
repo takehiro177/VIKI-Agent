@@ -1,4 +1,5 @@
-/** The work a chat handed to other agents, as the server records it, and Stop for one of them. */
+/** The work a chat handed to other agents, as the server records it, Stop for one of them and
+ * Give for the results that wait. */
 import type { AgentProvider } from "../../protocol";
 import { isChatAgent } from "../../state/chatAgents";
 import { boundedJson } from "../boundedResponse";
@@ -26,6 +27,8 @@ export interface HandoverEntry {
   givenAt: string | null;
   /** Epoch seconds, only at a usage limit. */
   resetsAt: number | null;
+  /** Ended, unread, and nothing gives it to the chat by itself: the card offers to. */
+  held: boolean;
 }
 
 export interface Handovers {
@@ -38,6 +41,8 @@ export interface Handovers {
 export interface HandoversApi {
   list(sessionId: string): Promise<Handovers>;
   stop(sessionId: string, handover: string): Promise<HandoverEntry>;
+  /** Sends the chat every result that waits, now. */
+  give(sessionId: string): Promise<void>;
 }
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -80,6 +85,7 @@ function parseEntry(value: unknown): HandoverEntry | null {
     doneAt: done_at,
     givenAt: given_at,
     resetsAt: resets_at,
+    held: value.held === true,
   };
 }
 
@@ -116,6 +122,10 @@ export function createHandoversApi(token: string, fetchImpl: typeof fetch = fetc
       const entry = parseEntry(raw);
       if (!entry) throw new Error("invalid_response");
       return entry;
+    },
+    async give(sessionId) {
+      if (!UUID.test(sessionId)) throw new Error("invalid_input");
+      await request(`/api/v2/handovers/${sessionId}/give`, "POST");
     },
   };
 }

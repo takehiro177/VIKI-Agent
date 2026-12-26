@@ -7,7 +7,7 @@
  * and the caller measures the age.
  */
 import { chatLine, cutLine, turnEnd } from "./liveNow";
-import type { SessionView } from "./view";
+import { type SessionView, turnStartedAt } from "./view";
 
 export type ChatStatusState = "needs" | "working" | "failed" | "stopped" | "done" | "ready";
 
@@ -32,7 +32,7 @@ export function chatStatus(view: SessionView): ChatStatus {
     line: state === "ready" ? "" : cutLine(chatLine(view)),
     since: sinceOf(view, state),
     turn: holdsWholeHistory(view) ? view.turns.filter((t) => t.user).length : null,
-    askedAt: last?.asked ? (last.user?.at ?? null) : null,
+    askedAt: last?.asked ? (turnStartedAt(last) ?? null) : null,
   };
 }
 
@@ -60,9 +60,10 @@ function stateOf(view: SessionView): ChatStatusState {
 
 function sinceOf(view: SessionView, state: ChatStatusState): ChatStatus["since"] {
   const last = view.turns.at(-1);
-  if (!last?.user || last.history) return null;
+  const asked = last && turnStartedAt(last);
+  if (!last || asked === undefined || last.history) return null;
   if (state === "working") {
-    const at = Date.parse(last.user.at);
+    const at = Date.parse(asked);
     return last.status === "running" && Number.isFinite(at) ? { kind: "running", at } : null;
   }
   // A start or crash error says nothing about when it came.
