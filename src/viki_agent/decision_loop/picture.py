@@ -110,7 +110,6 @@ SOURCES = (
     _CHECK_SOURCE,
     _TASK_SOURCE,
 )
-_LIMIT_WINDOWS = ("five_hour", "seven_day")
 
 
 @dataclass(frozen=True)
@@ -478,35 +477,31 @@ def _terminal_lines(
 
 
 def _limit_lines(plan: Mapping[str, object] | None, wall: datetime) -> list[PictureLine]:
-    """One line per plan window at or over `LIMIT_FULL_PERCENT` with its reset still ahead."""
+    """A weekly limit line at or over `LIMIT_FULL_PERCENT` with its reset still ahead."""
     windows = plan.get("windows") if plan is not None else None
     if not isinstance(windows, Mapping):
         return []
-    lines: list[PictureLine] = []
-    for name in _LIMIT_WINDOWS:
-        part = windows.get(name)
-        reset = _holding_reset(part, LIMIT_FULL_PERCENT / 100, wall.timestamp())
-        if reset is None or not isinstance(part, Mapping):
-            continue
-        try:
-            until = _EPOCH + timedelta(seconds=reset)
-        except OverflowError:
-            until = None
-        percent = min(100, round(part["utilization"] * 100))
-        lines.append(
-            PictureLine(
-                "limit",
-                name,
-                "nearly_full",
-                "",
-                None,
-                _LIMIT_SOURCE,
-                None,
-                percent=percent,
-                until=until,
-            )
+    part = windows.get("seven_day")
+    reset = _holding_reset(part, LIMIT_FULL_PERCENT / 100, wall.timestamp())
+    if reset is None or not isinstance(part, Mapping):
+        return []
+    try:
+        until = _EPOCH + timedelta(seconds=reset)
+    except OverflowError:
+        until = None
+    return [
+        PictureLine(
+            "limit",
+            "seven_day",
+            "nearly_full",
+            "",
+            None,
+            _LIMIT_SOURCE,
+            None,
+            percent=min(100, round(part["utilization"] * 100)),
+            until=until,
         )
-    return lines
+    ]
 
 
 def _card_flag(status: str | None, facts: CardFacts | None) -> str:
