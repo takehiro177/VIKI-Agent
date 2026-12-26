@@ -1059,3 +1059,40 @@ test("clicking a chat opens it and closes", () => {
   expect(onOpen).toHaveBeenCalledWith("c3");
   expect(onClose).toHaveBeenCalled();
 });
+
+test("a handed-over chat's line ends with the chat that asked, and its hits have its own name", async () => {
+  const { search, pending } = scriptedSearch();
+  const { container } = render(
+    <SearchPalette
+      open
+      search={search}
+      onOpen={vi.fn()}
+      onClose={vi.fn()}
+      nowMs={NOW}
+      chats={CHATS}
+      askerOf={(id) => (id === "c1" || id === "s9" ? "Fix the settings page" : null)}
+      titleOf={(id, title) => (id === "s9" ? "Add settings tests" : title)}
+    />,
+  );
+  const line = (id: string) =>
+    container.querySelector(`[data-session-id="${id}"] .hit-snippet`)?.textContent;
+  expect(line("c1")).toBe("Wants to run tests · for Fix the settings page");
+  expect(line("c2")).toBe("Done");
+
+  type(container.querySelector("input") as HTMLInputElement, "tests");
+  const snippet = "write the tests first";
+  await answer(pending, [
+    { session_id: "s9", title: "Write tests for the…", role: "user", snippet, at: "" },
+    { session_id: "s8", title: "Another chat", role: "user", snippet, at: "" },
+    { session_id: "s9", title: "Write tests for the…", role: "title", snippet: "", at: "" },
+  ]);
+  const hits = [...container.querySelectorAll("[data-session-id]")].map((el) => [
+    el.querySelector(".hit-title")?.textContent,
+    el.querySelector(".hit-snippet")?.textContent,
+  ]);
+  expect(hits).toEqual([
+    ["Add settings tests", `${snippet} · for Fix the settings page`],
+    ["Another chat", snippet],
+    ["Add settings tests", "for Fix the settings page"],
+  ]);
+});

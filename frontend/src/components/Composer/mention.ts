@@ -20,8 +20,8 @@ export interface MentionAgent {
 
 /** What an `@` that names an agent does not follow: it is then part of an address, a path or a
  * package. After a Japanese word, which ends without a space, it names one. */
-export const NOT_AFTER = "(?<![\\w.+/@＠-])";
-const TYPED = new RegExp(`${NOT_AFTER}[@＠][^\\s@＠]*$`);
+export const NOT_AFTER = "(?<![\\w.+/@\\uFF20-])";
+const TYPED = new RegExp(`${NOT_AFTER}[@\\uFF20][^\\s@\\uFF20]*$`);
 
 /** The `@word` that ends at the caret; null inside a longer word. */
 export function mentionAt(text: string, caret: number): Mention | null {

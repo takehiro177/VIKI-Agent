@@ -50,7 +50,7 @@ const MARK_ICON = {
   refused: "close",
 } as const satisfies Partial<Record<HandoverState, IconName>>;
 
-function Mark({ state }: { state: HandoverState }): ReactElement {
+export function HandoverMark({ state }: { state: HandoverState }): ReactElement {
   if (state === "working" || state === "needs" || state === "failed") {
     return <StateMark state={state} />;
   }
@@ -176,7 +176,7 @@ export function HandoverCard({
             </span>
           ) : null}
           {time ? <span className="handover-time">{time}</span> : null}
-          <Mark state={state} />
+          <HandoverMark state={state} />
         </div>
       </div>
       <div className="handover-body">

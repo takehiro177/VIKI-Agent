@@ -60,6 +60,8 @@ export const catalog = defineCatalog({
     "handover.count.refused": "{count} not started",
     "handover.waiting": "Waiting for {agents}",
     "handover.waiting.unnamed": "Waiting for the other agent",
+    "handover.works_on": "{agent} works on {title}",
+    "handover.agents_at_work": "{count} agents at work",
     "handover.and": "{first} and {last}",
     "handover.result": "Result: {title}",
     "handover.outcome": "{state}: {title}",
@@ -72,6 +74,12 @@ export const catalog = defineCatalog({
     "handover.answer": "Result",
     "handover.from": "From {agent}",
     "handover.by": "Handed over by {agent}",
+    // Heard after "3 handed over" in the lists, where the row above and the logos say it.
+    "handover.group.by": "by {chat} to {agents}",
+    "handover.at_work": "{count} at work",
+    // Beside a handed-over chat, wherever it is listed.
+    "handover.for": "for {chat}",
+    "handover.by_chat": "Handed over by {chat}",
     "handover.back": "Back",
     "handover.back.label": "Back to the chat that handed this over",
   },

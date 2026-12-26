@@ -10,13 +10,13 @@ import "./Mentions.css";
 function pattern(names: readonly string[]): RegExp {
   return new RegExp(
     "```[\\s\\S]*?(?:```|$)|`[^`\\n]*`|" +
-      `${NOT_AFTER}[@＠](${names.join("|")})(?![\\w/-]|\\.\\w)`,
+      `${NOT_AFTER}[@\\uFF20](${names.join("|")})(?![\\w/-]|\\.\\w)`,
     "g",
   );
 }
 
 export function withMentions(text: string): ReactNode {
-  if (!/[@＠]/.test(text)) return text;
+  if (!/[@\uFF20]/.test(text)) return text;
   const agents = new Map(CHAT_AGENTS.map((agent) => [agentLabel(agent), agent]));
   const parts: ReactNode[] = [];
   let done = 0;

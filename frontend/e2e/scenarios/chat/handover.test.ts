@@ -104,6 +104,58 @@ test("hand over, allow on the card, open beside and back, result in the same rep
   await card(page).getByText("Codex used ask.").waitFor();
 });
 
+test("the work stands under the chat that asked, in Live now and in the list, by its card's title", async () => {
+  const ASKED = "Hand the tests to Codex";
+  const page = await open("handover");
+  // The scripted Claude Code keeps no transcript, so the chat that asked gets its row here.
+  await page.route("**/api/sessions", async (route) => {
+    const response = await route.fetch().catch(() => null);
+    // This page outlives its server.
+    if (!response) return route.abort();
+    const listing = await response.json();
+    const asker = listing.sessions.find((row: { asked_by?: string }) => row.asked_by)?.asked_by;
+    const modified = new Date().toISOString();
+    const row = { title: ASKED, first_prompt: ASKED, modified, entrypoint: "viki-agent" };
+    if (asker) listing.sessions.push({ ...row, session_id: asker, cli_version: "", other: false });
+    await route.fulfill({ response, json: listing });
+  });
+  const handover = await handOver(page, ASKED);
+  const rail = page.getByRole("navigation", { name: "Navigation and sessions" });
+  const row = (list: string) => rail.locator(`${list} .live-now-row`).filter({ hasText: TITLE });
+  const under = (list: string) => row(`${list} .handed-over`);
+
+  // It needs the user: a row of its own, which says whose work it is.
+  const needs = row('[data-group="needs"]');
+  await needs.getByText(`for ${ASKED}`).waitFor({ state: "attached" });
+  expect(await under(".live-now").count()).toBe(0);
+  await shot(page, "list-needs-you");
+  await button(needs, new RegExp(TITLE)).click();
+  await page.getByText("From Claude Code").waitFor();
+  await button(page, "Back to the chat that handed this over").click();
+
+  await allow(handover);
+  await reply(page).waitFor();
+  await under(".live-now").getByText("Finished").waitFor({ state: "attached" });
+  expect(await needs.count()).toBe(0);
+  await shot(page, "list-live");
+
+  await page.reload();
+  await under(".live-now").waitFor();
+  // Seen and left, the chat that asked goes to its date, and the work goes with it.
+  await newSidebarSession(page);
+  await under(".rail-sessions").waitFor();
+  expect(await under(".live-now").count()).toBe(0);
+  await shot(page, "list-dated");
+
+  await page.keyboard.press("Control+k");
+  await page.getByPlaceholder("Search sessions").fill("settings tests");
+  const hit = page.locator(".palette .hit").filter({ hasText: `for ${ASKED}` });
+  await hit.getByText(TITLE).waitFor();
+  await shot(page, "list-search");
+  await hit.click();
+  await page.getByText("From Claude Code").waitFor();
+});
+
 test("@ offers the agents, and the message goes as typed with the name's logo", async () => {
   const page = await open("handover");
   const box = page.getByRole("textbox", { name: "Message" });

@@ -447,6 +447,7 @@ function newTurn(id: string, user: UserMessageData | null): Turn {
           command: user.command,
           at: user.at,
           ...(user.from_agent ? { fromAgent: user.from_agent as AgentProvider } : {}),
+          ...(user.from_title ? { fromTitle: user.from_title } : {}),
           ...(user.attachments?.length
             ? { attachments: user.attachments.map((item) => ({ ...item })) }
             : {}),

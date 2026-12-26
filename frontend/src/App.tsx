@@ -253,6 +253,7 @@ import type { WakeResult } from "./components/Kanban/useCardAnswer";
 import { AgentsSection } from "./components/LeftRail/AgentsSection";
 import { ArchiveBar } from "./components/LeftRail/ArchiveBar";
 import { BotsSection, type ThreadRow } from "./components/LeftRail/BotsSection";
+import { HandedOver } from "./components/LeftRail/HandedOver";
 import { LeftRail, type RailDestination } from "./components/LeftRail/LeftRail";
 import { LiveNow } from "./components/LeftRail/LiveNow";
 import { elsewhereMap, rowState } from "./components/LeftRail/rowState";
@@ -416,6 +417,7 @@ import {
 import { en } from "./i18n";
 import { t, tf } from "./i18n/t";
 import { isMac, platformKind } from "./platform";
+import type { SessionRow } from "./protocol";
 import type { SessionHandoff } from "./sessionHandoff";
 import { claudeLimitedUntil, codexLimitedUntil } from "./state/agentLimit";
 import { createAnswerDrafts } from "./state/answerDrafts";
@@ -489,7 +491,14 @@ import {
 } from "./state/explorerViews";
 import * as forkDrafts from "./state/forkDrafts";
 import { observeGit } from "./state/git";
-import { createHandoversStore, handoverBlocks, useHandoverSync } from "./state/handovers";
+import { askingChats, handedFacts, placeHandedOver, withHandedOver } from "./state/handedOver";
+import {
+  createHandoversStore,
+  handoverBlocks,
+  isOpenEntry,
+  NO_RECORDS,
+  useHandoverSync,
+} from "./state/handovers";
 import { createLauncherItems, type LauncherItemsStore } from "./state/launcherItems";
 import { liveSessionIds, maxLiveFrom } from "./state/live";
 import {
@@ -499,6 +508,7 @@ import {
   type LiveNowLookups,
   type LiveNowPlaces,
   type LiveNowRow,
+  type LiveNowSession,
   type LiveNowState,
   type LiveNowWho,
   liveNowOf,
@@ -588,6 +598,7 @@ import {
   missingRecords,
   sessionLabel as nativeSessionLabel,
   organizedSessions,
+  taskTitle,
 } from "./state/sessionOrganization";
 import {
   codeFolderOf,
@@ -1789,6 +1800,7 @@ function runReviewIdentities(sessions: Readonly<Record<string, SessionView>>) {
   for (const [sessionId, view] of Object.entries(sessions)) {
     for (const turn of view.turns) {
       for (const block of turn.blocks) {
+        if (block.kind === "handover") identities.set(runKey(sessionId, block.id), block.id);
         if (block.kind !== "routing" || block.status === "running") continue;
         identities.set(
           runKey(sessionId, block.id),
@@ -2532,6 +2544,7 @@ export function App({
     viki.actions.observeHistorySession,
     appSnapshot.sessions,
   );
+  const handoverRecords = handovers?.snapshot() ?? NO_RECORDS;
   const runGroups = useMemo(
     () => groupRuns(appSnapshot.sessions, reviewedRuns, requests),
     [appSnapshot.sessions, reviewedRuns, requests],
@@ -2573,12 +2586,21 @@ export function App({
     });
     return { ...nativeSnapshot, sessions };
   }, [nativeSnapshot, continuations]);
-  const sessionLabel = useCallback<typeof nativeSessionLabel>(
-    (id, rows, labels) => {
+  const askers = useMemo(
+    () => askingChats(restSnapshot.sessions, handoverRecords),
+    [restSnapshot.sessions, handoverRecords],
+  );
+  const sessionLabel = useCallback(
+    (
+      id: string,
+      rows: readonly SessionRow[],
+      labels: readonly SessionMetadata[],
+      unnamed?: string,
+    ) => {
       const title = continuations.get(id)?.title;
       return title && !labels.some((item) => item.session_id === id && item.title)
         ? title
-        : nativeSessionLabel(id, rows, labels, appSnapshot.sessions[id]);
+        : nativeSessionLabel(id, rows, labels, appSnapshot.sessions[id], unnamed);
     },
     [continuations, appSnapshot.sessions],
   );
@@ -4056,7 +4078,7 @@ export function App({
       unlisted.delete(row.session_id);
       // A continuation keeps its source title, even if it looks like a placeholder.
       if (continuations.has(row.session_id)) return row;
-      const title = codexTaskTitle(row, appSnapshot.sessions[row.session_id]);
+      const title = taskTitle(row, appSnapshot.sessions[row.session_id]);
       return title ? { ...row, title } : row;
     });
   // A sent Codex chat can precede its first catalog row. Keep this display-only row
@@ -4069,7 +4091,7 @@ export function App({
     sidebarSessions.push({
       session_id: id,
       provider: "codex",
-      title: continuations.get(id)?.title || title,
+      title: continuations.get(id)?.title || taskTitle(undefined, held),
       first_prompt: title,
       modified: firstUserAt(held),
       entrypoint: "viki-agent",
@@ -4348,9 +4370,11 @@ export function App({
         return { ...row, title, ...stateMark(state, chatRowKey(id)) };
       }
       const chat = chatRunsOn(id);
+      const asker = askerOf(id);
       return {
         ...row,
         title,
+        ...(asker ? { asker } : {}),
         lead: node ? (
           <BotFace
             profileId={node.bot.profile_id}
@@ -5301,12 +5325,12 @@ export function App({
         ? paneGroups(panes.layout)
         : [focusedGroup(panes.layout)]
       : null;
-  const chatOnScreen =
-    nav.view === "chat" &&
-    !shellSnapshot.recovery &&
-    (panesOnScreen === null || panesOnScreen.some((group) => group.active === selectedId))
-      ? selectedId
-      : null;
+  const onScreen = new Set(
+    nav.view !== "chat" || shellSnapshot.recovery
+      ? []
+      : (panesOnScreen?.map((group) => group.active) ?? [selectedId]),
+  );
+  const chatOnScreen = onScreen.has(selectedId) ? selectedId : null;
   const lastShown = useRef<Map<string, number>>(new Map());
   // biome-ignore lint/correctness/useExhaustiveDependencies: selectedView is the trigger; every change to the chat on screen restamps it.
   useEffect(() => {
@@ -5422,6 +5446,11 @@ export function App({
     const row = projectRowOf(tree?.worktreeId ?? null);
     return row ? `${row.name} · ${stageLabel(row.stage)}` : null;
   };
+  /** The name of the chat that handed this one its work, null when it is not known here. */
+  const askerOf = (id: string): string | null => {
+    const asker = askers.get(id);
+    return (asker && sessionLabel(asker, restSnapshot.sessions, metadata.sessions, "")) || null;
+  };
   const lookups: LiveNowLookups = {
     titleOf: (id) => sessionLabel(id, restSnapshot.sessions, metadata.sessions),
     botOf: (id) => {
@@ -5441,6 +5470,16 @@ export function App({
     // A chat in a worktree is captioned with that worktree and its stage (text, not a link).
     ...(folderOf ? { folderOf: (id: string) => worktreeCaption(id) ?? folderOf(id) } : {}),
     ...seenLookups,
+    askerOf,
+    workOf: (id) =>
+      (handoverRecords.get(id) ?? []).filter(isOpenEntry).map(({ agent, sessionId, callId }) => {
+        const held = appSnapshot.sessions[id];
+        const card = held && handoverBlocks(held).find((block) => block.id === callId);
+        return {
+          agent,
+          title: sessionLabel(sessionId, restSnapshot.sessions, metadata.sessions, card?.title),
+        };
+      }),
     requests,
   };
   // The left rail's Bots section. Folds live in this window's memory only; a Bot's default
@@ -5735,41 +5774,30 @@ export function App({
   // What SessionList's own colour bar reads (`organization.colorOf`): none without organization.
   const colorOf = (sessionId: string) =>
     metadata.sessions.find((row) => row.session_id === sessionId)?.color ?? null;
+  const chatRow = (session: LiveNowSession): LiveNowRow => ({
+    key: chatRowKey(session.sessionId),
+    sessionId: session.sessionId,
+    kind: session.kind,
+    state: session.state,
+    title: session.title,
+    caption: session.caption,
+    line: session.line,
+    ...(session.kind === "chat" ? { who: chatWho(session.sessionId) } : {}),
+    ...(session.since ? { since: session.since } : {}),
+    color: organization ? colorOf(session.sessionId) : null,
+    selected: session.sessionId === selectedId,
+    onOpen: () => openSidebarSession(session.sessionId),
+    ...(session.stoppable ? { onStop: () => void viki.actions.interrupt(session.sessionId) } : {}),
+    onClose: () => requestClose(session.sessionId),
+  });
   // The chats' rows; the terminals' and what else waits join them in `liveNow`.
-  const chatLiveRows = liveNowSessions.map(
-    (session): LiveNowRow => ({
-      key: chatRowKey(session.sessionId),
-      sessionId: session.sessionId,
-      kind: session.kind,
-      state: session.state,
-      title: session.title,
-      caption: session.caption,
-      line: session.line,
-      ...(session.kind === "chat" ? { who: chatWho(session.sessionId) } : {}),
-      ...(session.since ? { since: session.since } : {}),
-      color: organization ? colorOf(session.sessionId) : null,
-      selected: session.sessionId === selectedId,
-      onOpen: () => openSidebarSession(session.sessionId),
-      ...(session.stoppable
-        ? { onStop: () => void viki.actions.interrupt(session.sessionId) }
-        : {}),
-      onClose: () => requestClose(session.sessionId),
-    }),
-  );
+  const chatLiveRows = liveNowSessions.map(chatRow);
   // The landing reads every listed chat; only the list itself leaves out Live now's sessions.
   const grouping = (rows: typeof sidebarSessions) =>
     organization
       ? organizedSessions(rows, metadata.sessions, now, showArchived)
       : groupSessions(rows, now);
   const allGrouped = grouping(sidebarSessions);
-  const listGrouped =
-    liveNowIds.size === 0 && earlierRows.size === 0
-      ? allGrouped
-      : grouping(
-          sidebarSessions.filter(
-            (row) => !liveNowIds.has(row.session_id) && !earlierRows.has(row.session_id),
-          ),
-        );
   // One object identity for as long as both clients live: `VaultBrowser` keys its listing,
   // bookmark and note reads on `api`, so a fresh object per render would re-read on every render.
   const vaultBrowserApi = useMemo(
@@ -11442,6 +11470,18 @@ export function App({
     Date.now(),
   );
   livePlaces.current = liveNow.places;
+  // Handed-over chats stand under the chat that asked, in either list. The places above stay
+  // those of every live row, so no row moves when one is taken out here or comes back.
+  const handedOver = placeHandedOver({
+    groups: liveNow.groups,
+    rows: sidebarSessions.filter((row) => !earlierRows.has(row.session_id)),
+    askers,
+    isPinned: (id) => metadata.sessions.some((row) => row.session_id === id && row.pinned),
+    isArchived: (id) => archivedIds.has(id),
+    archive: Boolean(organization) && showArchived,
+  });
+  const listGrouped =
+    handedOver.rows.length === sidebarSessions.length ? allGrouped : grouping(handedOver.rows);
   const needing = liveNow.groups.find((entry) => entry.group === "needs")?.rows ?? [];
   // What the launcher's own items would only repeat on the Decision page.
   const covered: Covered = {
@@ -11817,7 +11857,15 @@ export function App({
   const palette = paletteOpen ? (
     <SearchPalette
       open
-      search={(q, id) => rest.search(q, id)}
+      search={async (q, id) =>
+        withHandedOver(
+          await rest.search(q, id),
+          q,
+          sidebarSessions.flatMap(({ session_id }) =>
+            askers.has(session_id) ? { session_id, title: lookups.titleOf(session_id) } : [],
+          ),
+        )
+      }
       onOpen={(sessionId) => {
         if (navigate({ view: "chat" })) openSession(sessionId);
       }}
@@ -11831,6 +11879,10 @@ export function App({
             : [{ ...row, id: row.sessionId, group }],
         ),
       )}
+      askerOf={askerOf}
+      titleOf={(id, title) =>
+        askers.has(id) ? sessionLabel(id, restSnapshot.sessions, metadata.sessions, title) : title
+      }
       {...(terminalEntries
         ? {
             terminals: terminalsSnapshot.rows.map((row) => ({
@@ -12397,6 +12449,67 @@ export function App({
         },
       }
     : null;
+  const handedRow = (askerId: string, id: string): LiveNowRow => {
+    const { onClose, ...row } = chatRow(
+      liveNowSessions.find((session) => session.sessionId === id) ?? {
+        sessionId: id,
+        kind: "chat",
+        state: "ready",
+        title: lookups.titleOf(id),
+        caption: "",
+        line: "",
+        stoppable: false,
+      },
+    );
+    const { state, ...at } = handedFacts(
+      handoverRecords.get(askerId)?.findLast((entry) => entry.sessionId === id),
+      appSnapshot.sessions[id],
+      sidebarSessions.find((listed) => listed.session_id === id)?.modified,
+    );
+    return {
+      ...row,
+      ...at,
+      caption: tf("handover.by_chat", { chat: lookups.titleOf(askerId) }),
+      ...(onClose && heldIds.has(id) ? { onClose } : {}),
+      handed: { askerId, state, unread: lookups.unreadOf(id) },
+    };
+  };
+  /** A chat's whole ⋯ menu; null in a window that does not organize its chats. */
+  const chatMenu = (row: LiveNowRow): ReactNode => {
+    const { sessionId, kind, onStop, onClose } = row;
+    if (sessionId === undefined || !sessionActions) return null;
+    const testWait = row.handed ? undefined : liveTestWait(row);
+    return (
+      <SessionMenu
+        sessionId={sessionId}
+        {...sessionActions}
+        {...(testWait ? { testWait } : {})}
+        {...(onStop ? { onStop } : {})}
+        {...(onClose ? { onClose } : {})}
+        {...(kind === "chat" && onClose && CHAT_CAPABILITIES[chatRunsOn(sessionId).provider].fork
+          ? { onFork: () => sessionMenu.onFork(sessionId) }
+          : {})}
+      />
+    );
+  };
+  /** What stands under a chat's row in either list: the chats it handed work to. */
+  const handedOverOf = (askerId: string): ReactNode => {
+    const ids = handedOver.under.get(askerId);
+    if (!ids) return null;
+    const key = `handed:${askerId}`;
+    const open = foldOpen(folds, key, false);
+    return (
+      <HandedOver
+        askerId={askerId}
+        asker={lookups.titleOf(askerId)}
+        rows={ids.map((id) => handedRow(askerId, id))}
+        open={open || ids.some((id) => onScreen.has(id))}
+        nowMs={now}
+        onToggle={() => setFolds((previous) => new Map(previous).set(key, !open))}
+        menu={chatMenu}
+      />
+    );
+  };
   const leftRail = (
     <LeftRail
       utilities={standalone ? null : utilityMenu}
@@ -12433,25 +12546,10 @@ export function App({
             },
             live: (
               <LiveNow
-                groups={liveNow.groups}
+                groups={handedOver.groups}
                 nowMs={now}
-                chatMenu={(row) => {
-                  const { sessionId, kind, onStop, onClose } = row;
-                  if (sessionId === undefined || !sessionActions) return null;
-                  const testWait = liveTestWait(row);
-                  return (
-                    <SessionMenu
-                      sessionId={sessionId}
-                      {...sessionActions}
-                      {...(testWait ? { testWait } : {})}
-                      {...(onStop ? { onStop } : {})}
-                      {...(onClose ? { onClose } : {})}
-                      {...(kind === "chat" && CHAT_CAPABILITIES[chatRunsOn(sessionId).provider].fork
-                        ? { onFork: () => sessionMenu.onFork(sessionId) }
-                        : {})}
-                    />
-                  );
-                }}
+                chatMenu={chatMenu}
+                under={handedOverOf}
               />
             ),
             ...(railBotsOn
@@ -12563,6 +12661,7 @@ export function App({
         rowContext={rowContext}
         testWaitOf={testWaitOf}
         menu={sessionMenu}
+        under={handedOverOf}
         {...(sessionActions ?? {})}
       />
       {sessionActionNote ? (
@@ -13541,6 +13640,17 @@ export function App({
                     stops={stops}
                     requests={requests}
                     onDecide={decideRequest}
+                    handedOver={
+                      handovers
+                        ? {
+                            records: handoverRecords,
+                            titleOf: (id, card) =>
+                              sessionLabel(id, restSnapshot.sessions, metadata.sessions, card),
+                            onOpen: openHandover,
+                            onStop: handovers.stop,
+                          }
+                        : undefined
+                    }
                   />
                   <details className="agents-library">
                     <summary className="lbl">

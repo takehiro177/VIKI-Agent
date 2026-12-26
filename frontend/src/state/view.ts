@@ -126,8 +126,11 @@ export interface Turn {
   earlier?: import("./chatHandoff").EarlierMessages;
   /** turn.started's turn_id; for history turns and before turn.started, a local id. */
   id: string;
-  /** `fromAgent`: the agent that handed this task over, when no person wrote it. */
-  user: (import("../protocol").UserMessageData & { fromAgent?: AgentProvider }) | null;
+  /** `fromAgent`: the agent that handed this task over, when no person wrote it; `fromTitle`: the
+   * title it gave the work. */
+  user:
+    | (import("../protocol").UserMessageData & { fromAgent?: AgentProvider; fromTitle?: string })
+    | null;
   /** A turn the app opened because handed-over work ended (`user` is null): each handover and
    * how it ended, and when. */
   returned?: readonly (readonly [string, string])[];

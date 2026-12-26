@@ -219,7 +219,7 @@ function readBack(view: SessionView | undefined, number: string): HandoverState 
   return state === undefined ? null : cardStateOf(state);
 }
 
-const cardStateOf = (state: string): HandoverState =>
+export const cardStateOf = (state: string): HandoverState =>
   state === "needs_user" ? "needs" : (state as HandoverState);
 
 export interface CardFacts {
@@ -413,6 +413,6 @@ export function useHandoverSync(
   return (sessionId) => records.get(sessionId)?.some(isOpenEntry) ?? false;
 }
 
-const NO_RECORDS: ReadonlyMap<string, readonly HandoverEntry[]> = new Map();
+export const NO_RECORDS: ReadonlyMap<string, readonly HandoverEntry[]> = new Map();
 const noRecords = () => NO_RECORDS;
 const noSubscribe = () => () => {};

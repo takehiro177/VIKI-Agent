@@ -1,7 +1,7 @@
 import type { SessionColor, SessionMetadata } from "../clients/conversations/sessionMetadataApi";
 import type { SessionRow } from "../protocol";
-import { groupSessions, rowTitle } from "./rows";
-import { rejoinPrompt, type SessionView } from "./view";
+import { groupSessions, rowTitle, titleIsPrompt } from "./rows";
+import { rejoinPrompt, type SessionView, type Turn } from "./view";
 
 /** Pinned tabs first, then the rest; each group keeps its order in `ids`. */
 export function orderTabs(ids: readonly string[], pinned: Iterable<string>): string[] {
@@ -52,24 +52,32 @@ export function moveTabTo(
   return rest;
 }
 
+/** The chat's first message, null while this window cannot tell which one that is. */
+function firstMessage(view: SessionView | undefined): Turn["user"] {
+  // The first message of a tail page can be a follow-up. Wait for the actual start.
+  if (
+    !view ||
+    view.historyCursor ||
+    view.historyError ||
+    (view.historyCursor !== null && (view.truncated || view.info?.resumed))
+  )
+    return null;
+  const first = view.turns.find((turn) => turn.user?.text.trim() || turn.user?.command);
+  // History only covers turns before this actor. Its empty final page cannot
+  // recover earlier live turns already discarded from a truncated snapshot.
+  if (view.truncated && !first?.history) return null;
+  return first?.user ?? null;
+}
+
+const PLACEHOLDERS = new Set(["", "Codex chat", "Untitled session"]);
+const named = (row: SessionRow): boolean => !PLACEHOLDERS.has(row.title);
+
 /** A temporary display label while the native title is unavailable. Only read messages
  * the window already holds. Leave the catalog and presence report untouched. */
 export function codexTaskTitle(row: SessionRow | undefined, view: SessionView | undefined): string {
   if ((view?.provider ?? view?.info?.provider ?? row?.provider) !== "codex") return "";
-  if (row?.title && row.title !== "Codex chat" && row.title !== "Untitled session") return "";
-  // The first message of a tail page can be a follow-up. Wait for the actual start.
-  if (
-    !row?.first_prompt &&
-    (view?.historyCursor ||
-      view?.historyError ||
-      (view?.historyCursor !== null && (view?.truncated || view?.info?.resumed)))
-  )
-    return "";
-  const first = view?.turns.find((turn) => turn.user?.text.trim() || turn.user?.command);
-  // History only covers turns before this actor. Its empty final page cannot
-  // recover earlier live turns already discarded from a truncated snapshot.
-  if (!row?.first_prompt && view?.truncated && !first?.history) return "";
-  const user = first?.user;
+  if (row && named(row)) return "";
+  const user = row?.first_prompt ? null : firstMessage(view);
   const text = row?.first_prompt || (user ? rejoinPrompt(user) : "");
   // Mirror the catalog's one-line, 80-code-point prompt titles. Omit quoted context.
   const prompt =
@@ -83,15 +91,25 @@ export function codexTaskTitle(row: SessionRow | undefined, view: SessionView | 
   return points.length > 80 ? `${points.slice(0, 79).join("")}…` : points.join("");
 }
 
+/** What a chat is called while the list has no name of its own for it: a handed-over chat's card
+ * title, else its task. The list's name is that same title, or the one the user gave since. */
+export function taskTitle(row: SessionRow | undefined, view: SessionView | undefined): string {
+  const listed = row && named(row) && !titleIsPrompt(row);
+  const card = listed ? "" : firstMessage(view)?.fromTitle;
+  return card || codexTaskTitle(row, view);
+}
+
 export function sessionLabel(
   id: string,
   rows: readonly SessionRow[],
   metadata: readonly SessionMetadata[],
   view?: SessionView,
+  /** For a chat nothing here names: a handed-over one's card has its title. */
+  unnamed = "Untitled session",
 ): string {
   const title = metadata.find((item) => item.session_id === id)?.title;
   const row = rows.find((item) => item.session_id === id);
-  return title || codexTaskTitle(row, view) || (row ? rowTitle(row) : "Untitled session");
+  return title || taskTitle(row, view) || (row ? rowTitle(row) : unnamed);
 }
 
 /** A label this app still holds for a session the current listing no longer has. */
