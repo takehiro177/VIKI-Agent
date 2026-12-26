@@ -122,7 +122,9 @@ function UserTurnRow({
           />
         ) : null}
       </div>
-      <div className="user-at">{`${userLabel} · ${timeLabel(user.at, nowMs)}`}</div>
+      <div className="user-at">
+        {[userLabel, timeLabel(user.at, nowMs)].filter(Boolean).join(" · ")}
+      </div>
       {identity.userAvatarId ? (
         <Avatar
           name={userLabel}

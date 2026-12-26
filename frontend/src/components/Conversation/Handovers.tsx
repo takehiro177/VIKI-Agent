@@ -281,7 +281,7 @@ function Live({
         ? { children: <Unfolded work={work} openUrl={services.openUrl} /> }
         : {}),
       ...(childId ? { onOpen: () => services.open(parentId, childId) } : {}),
-      ...(entry?.held && !turn.part && !busy && give !== "sent"
+      ...(entry?.held && !busy && give !== "sent"
         ? {
             onGive: () => {
               setGives((current) => new Map(current).set(block.id, "sent"));

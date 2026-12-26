@@ -20,6 +20,8 @@ export const catalog = defineCatalog({
 
     "chat.agent.continue.unavailable": "VIKI couldn’t confirm this chat’s folder.",
     "chat.agent.wait": "Finish the current reply or answer its request before switching.",
+    "chat.agent.background":
+      "Agents of this chat still work in the background. Wait for them before switching.",
     "chat.agent.text_only":
       "Switch with a text message. Remove attached files and excerpts, and save slash commands for the next turn.",
     "chat.agent.mode_failed":
@@ -30,6 +32,9 @@ export const catalog = defineCatalog({
     "chat.agent.message": "Talk to {assistant}…",
     "chat.agent.next":
       "Your next message goes to {agent}, with the text of this chat it has not seen.",
+    "chat.agent.next_mode":
+      "Your next message goes to {agent} in {mode}, with the text of this chat it has not seen.",
+    "chat.agent.commands_end": "Commands that {agent} runs in the background stop then.",
     "chat.agent.changed": "{to} took over from {from}.",
     "chat.agent.changed_model": "{to}, with {model}, took over from {from}.",
     "chat.agent.earlier": "Earlier messages in this chat",

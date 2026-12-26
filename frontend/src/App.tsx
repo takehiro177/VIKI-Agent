@@ -204,7 +204,12 @@ import { ProposalInspector } from "./components/Decisions/ProposalInspector";
 import { QuestionProposalInspector } from "./components/Decisions/QuestionProposalInspector";
 import { SkillProposalInspector } from "./components/Decisions/SkillProposalInspector";
 import { ConfirmDialog } from "./components/Dialog/ConfirmDialog";
-import { HeaderTrail, type ModeChoice, type ToolsToggle } from "./components/Header/HeaderTrail";
+import {
+  HeaderTrail,
+  type ModeChoice,
+  modeName,
+  type ToolsToggle,
+} from "./components/Header/HeaderTrail";
 import { VaultBanner } from "./components/Header/VaultBanner";
 import { HelpCenter } from "./components/Help/HelpCenter";
 import { Icon } from "./components/Icon/Icon";
@@ -14055,16 +14060,15 @@ export function App({
         buttonRef: toolsButton,
       }
     : undefined;
-  /** Keep each pane's controls mounted as it gains focus. */
-  function headerTrail(id: string | null, draftKey: string, tools?: ToolsToggle): ReactNode {
-    const binding = id === null ? undefined : bindings.get(id);
+  /** The agent and mode of a chat's next message, or of a new chat's first. `draft`: no session
+   * holds the mode yet. */
+  function nextMode(id: string | null, draftKey: string) {
     const handoff = id === null ? undefined : nextAgents.get(id);
     const key = handoff?.key ?? id ?? draftKey;
     const modeId = handoff?.back ? key : id;
     const trailView = modeId === null ? undefined : appSnapshot.sessions[modeId];
     const agent = handoff?.agent ?? (id === null ? agentDrafts.agent(key) : chatAgentOf(id));
     const codex = agent === "codex";
-    const place = chatPlace(id ?? draftKey);
     const draft =
       handoff?.back === false ||
       (id === null && mintedRef.current.has(key) && (!codex || codexWorkspaceReady));
@@ -14073,6 +14077,22 @@ export function App({
       ? (agentDrafts.modes.get(key)?.[agent] ??
         (typeof preference === "string" ? preference : "default"))
       : (trailView?.mode ?? "");
+    return { key, modeId, trailView, agent, codex, draft, mode };
+  }
+  /** What another agent's name in the message box means for the next message. */
+  function switchNote(source: SessionView, draftKey: string): string {
+    const { agent, codex, mode } = nextMode(source.sessionId, draftKey);
+    const words = { agent: agentLabel(agent), mode: modeName(mode, codex) };
+    const goes = tf(mode ? "chat.agent.next_mode" : "chat.agent.next", words);
+    if (!source.backgroundShells?.length) return goes;
+    const from = agentLabel(chatAgentOf(source.sessionId));
+    return `${goes} ${tf("chat.agent.commands_end", { agent: from })}`;
+  }
+  /** Keep each pane's controls mounted as it gains focus. */
+  function headerTrail(id: string | null, draftKey: string, tools?: ToolsToggle): ReactNode {
+    const binding = id === null ? undefined : bindings.get(id);
+    const { key, modeId, trailView, agent, codex, draft, mode } = nextMode(id, draftKey);
+    const place = chatPlace(id ?? draftKey);
     const offline =
       appSnapshot.status !== "open" || (id !== null && (!trailView?.synced || trailView.closed));
     const running = trailView?.turns.at(-1)?.status === "running";
@@ -14720,9 +14740,9 @@ export function App({
             onOpen={(sessionId) => openSession(sessionId, true)}
           />
         ) : null}
-        {switchingTo && !switching.has(editorKey) && (
+        {switchingTo && selectedView && !switching.has(editorKey) && (
           <div className="agent-switch-note" role="status">
-            {switchBlockedReason ?? tf("chat.agent.next", { agent: agentLabel(switchingTo) })}
+            {switchBlockedReason ?? switchNote(selectedView, editorKey)}
           </div>
         )}
         <SessionMediaComposer

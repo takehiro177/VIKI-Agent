@@ -371,9 +371,14 @@ const done = (blocks: Block[], over: Partial<Turn> = {}) =>
   turn(blocks, { status: "success", ...over });
 const GIVE = { name: "Give to this chat: Check the parser" };
 
-test("a result that waits has one button, which gives it to this chat", async () => {
+// The work goes along when the chat's agent changes, so its result comes to the present one.
+const EARLIER = { part: { sessionId: "before", provider: "codex" } } as const;
+test.each([
+  ["", {}],
+  [" that an earlier part of the chat asked for", EARLIER],
+])("a result%s that waits has one button, which gives it to this chat", async (_, part) => {
   const give = vi.fn(async () => {});
-  mount(view(PARENT, [done([handover()])]), null, [ended({ held: true })], { give });
+  mount(view(PARENT, [done([handover()], part)]), null, [ended({ held: true })], { give });
   fireEvent.click(screen.getByRole("button", GIVE));
   await act(async () => {});
   expect(give).toHaveBeenCalledWith(PARENT);

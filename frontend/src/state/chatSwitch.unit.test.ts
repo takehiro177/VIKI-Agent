@@ -124,13 +124,14 @@ async function chat(
     },
   };
 }
-test("a chat with nothing to carry, or with a reply on its way, stays with its agent", async () => {
+test("a chat with nothing to carry, or with work on its way, stays with its agent", async () => {
   const { hook, durable, request } = await chat();
   const empty = { ...SOURCE, turns: [] };
   const running = { ...SOURCE, turns: [{ ...original, status: "running" as const }] };
   for (const [source, note] of [
     [empty, /^No completed exchange is available/],
     [running, /^Finish the current reply/],
+    [{ ...SOURCE, background: 1 }, /^Agents of this chat still work in the background/],
   ] as const) {
     expect(switchBlocked(source, { kind: "vault" })).toMatch(note);
     await act(async () => {

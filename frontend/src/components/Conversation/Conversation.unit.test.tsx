@@ -1290,6 +1290,20 @@ test("a chat whose agent changed says who took over, and names the agent of each
   ).toEqual(["ask a", "ask b", "ask c"]);
 });
 
+test("a message saved without a time has the name alone below it", () => {
+  const { container } = render(
+    <Conversation
+      view={{
+        ...emptyView("s"),
+        turns: [said("a", { user: { text: "hi", command: "", at: "" } })],
+      }}
+      nowMs={NOW}
+      onOpenUrl={vi.fn()}
+    />,
+  );
+  expect(container.querySelector(".user-at")?.textContent).toBe("You");
+});
+
 test("a chat of one agent names no agent beside its replies", () => {
   const { container } = render(
     <Conversation
