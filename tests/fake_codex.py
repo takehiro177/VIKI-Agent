@@ -19,6 +19,8 @@ PROJECT_CWD = Path("synthetic-project-cwd.txt")
 NO_ITEM_PAGES = Path("synthetic-no-item-pages")
 # What the account's usage is, as `account/rateLimits/read` answers it; refused without the file.
 LIMITS = Path("synthetic-limits.json")
+# The app's own tools the thread was started with, `[]` for none.
+TOOLS = Path("synthetic-tools.json")
 # How Codex writes out a command it asks to run: the shell, its options and the script, quoted.
 COMMAND = (
     r'"C:\\WINDOWS\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" -NoProfile -Command '
@@ -121,6 +123,10 @@ def turn(request: Frame, params: Frame, launched: Frame) -> None:
     prompt = params["input"][0]["text"].split("\n\n[VIKI handover v1]\n")[0]
     if prompt == "Reach the usage limit":
         reach_usage_limit(turn_id, params)
+        return
+    script = [line for line in prompt.splitlines() if line == "LATE" or line.startswith("CALL ")]
+    if script:
+        make_calls(turn_id, params, script)
         return
     if prompt == "Review publishing":
         assert params["approvalPolicy"] == "on-request" and params["approvalsReviewer"] == "user"
@@ -227,10 +233,73 @@ def turn(request: Frame, params: Frame, launched: Frame) -> None:
     finish(completed)
 
 
-def finish(ended: Frame) -> None:
+def finish(ended: Frame, **told: object) -> None:
+    """Keep the turn and tell its end, with `told` in place of what is kept."""
     with HISTORY.open("a", encoding="utf-8") as history:
         history.write(json.dumps(ended) + "\n")
-    send(method="turn/completed", params={"threadId": THREAD, "turn": ended})
+    send(method="turn/completed", params={"threadId": THREAD, "turn": {**ended, **told}})
+
+
+def make_calls(turn_id: str, params: Frame, script: list[str]) -> None:
+    """Call the app's tools in order (`CALL <tool> <json arguments>`), then say what the last one
+    answered. The turn ends early at `LATE`, with the call above it still waiting, or at a Stop.
+    As the real Codex does, it then ends that call's item as failed and never names its request."""
+
+    def tell(method: str, item: Frame) -> None:
+        send(method=method, params={"threadId": THREAD, "turnId": turn_id, "item": item})
+
+    def end(status: str) -> None:
+        finish({"id": turn_id, "status": status, "items": items}, items=[])
+
+    def say(text: str) -> None:
+        items.append({"type": "agentMessage", "id": str(uuid.uuid4()), "text": text})
+        tell("item/completed", items[-1])
+
+    items: list[Frame] = [{"type": "userMessage", "content": params["input"]}]
+    text = ""
+    for line, following in zip(script, [*script[1:], ""], strict=True):
+        _, tool, arguments = line.split(" ", 2)
+        call: Frame = {"tool": tool, "arguments": json.loads(arguments), "namespace": None}
+        item = {"type": "dynamicToolCall", "id": f"exec-{uuid.uuid4()}", **call}
+        failed = {**item, "status": "failed", "contentItems": [], "success": False}
+        tell("item/started", {**item, "status": "inProgress"})
+        ids = {"threadId": THREAD, "turnId": turn_id, "callId": item["id"]}
+        send(id=item["id"], method="item/tool/call", params={**ids, **call})
+        if following == "LATE":
+            say("I went on without the answer.")
+            items.append(failed)
+            end("completed")
+            tell("item/completed", failed)
+            return
+        reply = wait_for(item["id"], turn_id, items)
+        if reply is None:
+            return
+        if "method" in reply:
+            items.append(failed)
+            tell("item/completed", failed)
+            send(id=reply["id"], result={})
+            end("interrupted")
+            return
+        answer = reply["result"]
+        items.append({**item, "status": "completed" if answer["success"] else "failed", **answer})
+        tell("item/completed", items[-1])
+        text = answer["contentItems"][0]["text"]
+    say(text)
+    end("completed")
+
+
+def wait_for(request_id: str, turn_id: str, items: list[Frame]) -> Frame | None:
+    """The app's answer, or its Stop; None when it has gone. A message meanwhile joins the turn."""
+    for line in sys.stdin:
+        frame = json.loads(line)
+        if frame.get("method") == "turn/interrupt" or frame["id"] == request_id:
+            return frame
+        if frame.get("method") == "turn/steer":
+            items.append({"type": "userMessage", "content": frame["params"]["input"]})
+            send(id=frame["id"], result={"turnId": turn_id})
+        elif "method" in frame:
+            send(id=frame["id"], error={"code": -32601, "message": "Unknown method"})
+    return None
 
 
 def reach_usage_limit(turn_id: str, params: Frame) -> None:
@@ -251,14 +320,18 @@ def reach_usage_limit(turn_id: str, params: Frame) -> None:
 
 def main() -> None:
     launched: Frame = {}
+    experimental = False
     assert ROOT.parent.name == "viki-e2e" and ROOT.name.isdecimal()
     assert Path(os.environ["CODEX_HOME"]) == Path.cwd() / "codex"
     for line in sys.stdin:
         request = json.loads(line)
+        if "method" not in request:
+            continue  # an answer after its turn: Codex ignores it
         params = request.get("params", {})
         result: Frame
         match request["method"]:
             case "initialize":
+                experimental = params.get("capabilities", {}).get("experimentalApi") is True
                 result = {
                     "userAgent": "viki-agent/0.166.0 (synthetic)",
                     "codexHome": os.environ["CODEX_HOME"],
@@ -283,9 +356,15 @@ def main() -> None:
                         }
                     ]
                 }
+            case "thread/start" if "dynamicTools" in params and not experimental:
+                refusal = "thread/start.dynamicTools requires experimentalApi capability"
+                send(id=request["id"], error={"code": -32600, "message": refusal})
+                continue
             case "thread/start" | "thread/resume":
                 assert params.get("threadId", THREAD) == THREAD
                 launched = open_thread(params)
+                if request["method"] == "thread/start":
+                    TOOLS.write_text(json.dumps(params.get("dynamicTools", [])), encoding="utf-8")
                 result = launched
             case "mcpServerStatus/list":
                 assert params["threadId"] == THREAD

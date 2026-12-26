@@ -3,16 +3,20 @@ way through the server is `tests/test_handovers_server.py`."""
 
 from __future__ import annotations
 
+import asyncio
 import json
 import time
+from dataclasses import replace
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, cast
 
 import pytest
 
+from viki_agent.app import handover_tools
 from viki_agent.app.codex_login import CodexLimits, CodexLogin, CodexStatus, CodexWindow
 from viki_agent.app.handover_tools import (
+    AgentCheck,
     AgentFacts,
     HandoverTools,
     claude_limit,
@@ -23,6 +27,8 @@ from viki_agent.app.handover_tools import (
 from viki_agent.code.handovers import HandoverRefused, Handovers, HandoverView
 from viki_agent.conversations.handovers import split
 from viki_agent.drivers.app_tools import AppToolCall, AppToolCard
+from viki_agent.drivers.provider import CHAT_AGENTS, AgentProvider
+from viki_agent.drivers.roster import provider
 from viki_agent.events import CodexModelOption
 
 CHAT = "00000000-0000-4000-8000-000000000001"
@@ -244,19 +250,45 @@ async def test_a_wait_the_owner_ended_says_so(chat: Chat) -> None:
     assert chat.service.did == [((1,),)]
 
 
-async def test_no_tools_when_it_is_off_or_nobody_is_ready(chat: Chat) -> None:
+async def test_no_tools_when_it_is_off_or_nobody_is_ready(
+    chat: Chat, monkeypatch: pytest.MonkeyPatch
+) -> None:
     chat.setting = "off"
     await chat.app.refresh(CHAT)
     assert chat.app.for_chat(CHAT, "claude") is None and chat.checks == []
     chat.setting = "ask"
     chat.service.loaded.clear()
     await chat.app.refresh(CHAT)
-    assert chat.app.for_chat(CHAT, "claude") is not None and chat.checks == [False]
-    assert chat.service.loaded == []
-    assert chat.app.for_chat(CHAT, "codex") is None  # its driver takes no app tools
+    assert all(chat.app.for_chat(CHAT, agent) is not None for agent in CHAT_AGENTS)
+    assert chat.checks == [False] and chat.service.loaded == []
+    with monkeypatch.context() as other:  # an agent whose driver takes no app tools
+        without = replace(provider("codex"), app_tools=False)
+        other.setattr(handover_tools, "provider", lambda _agent: without)
+        assert chat.app.for_chat(CHAT, "codex") is None
     chat.facts = AgentFacts()
     await chat.app.refresh(CHAT)
     assert chat.app.for_chat(CHAT, "claude") is None
+
+
+async def test_a_chat_that_starts_keeps_its_tools_while_the_app_looks_for_another(
+    chat: Chat,
+) -> None:
+    """A Codex thread is given its tools once: without them now, it never has them."""
+    await chat.app.refresh(CHAT)
+    looking, answer = asyncio.Event(), asyncio.Event()
+
+    async def slow(_fresh: bool) -> AgentFacts:
+        looking.set()
+        await answer.wait()
+        return chat.facts
+
+    agents: dict[AgentProvider, AgentCheck] = {"codex": slow}
+    chat.app.agents = agents
+    other = asyncio.create_task(chat.app.refresh(CHILD))
+    await looking.wait()
+    assert chat.app.for_chat(CHAT, "codex") is not None
+    answer.set()
+    await other
 
 
 async def test_a_chat_still_reads_and_stops_what_it_handed_over_before(chat: Chat) -> None:

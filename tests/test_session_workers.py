@@ -4,12 +4,14 @@ answer refuses the spawn rather than starting a possible worker without its hook
 
 from __future__ import annotations
 
+import uuid
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
 import pytest
 
+from tests.conversations.test_codex_sessions import FakeCodex
 from tests.conversations.test_session import FORK, watch
 from tests.test_agent_grants import CRASH, TURN, Spawns
 from viki_agent import session as session_module
@@ -338,12 +340,14 @@ class Source:
 
     def __init__(self) -> None:
         self.asked: list[str] = []
+        self.agents: list[str] = []
 
     async def refresh(self, session_id: str) -> None:
         self.asked.append("refresh")
 
     def for_chat(self, session_id: str, agent: str) -> Source:
         self.asked.append(session_id)
+        self.agents.append(agent)
         return self
 
     async def call(self, call: AppToolCall, ask: Ask) -> AppToolAnswer:
@@ -373,3 +377,47 @@ async def test_only_an_ordinary_chat_gets_the_apps_own_tools(
         await seen.until("turn.done")
         await actor.close()
     assert source.asked == ["refresh", ordinary, "refresh", fork]
+    assert source.agents == ["claude", "claude"]
+
+
+async def test_a_codex_chat_gets_the_apps_own_tools_and_a_codex_worker_none(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    work = Worker(tmp_path, TURN, monkeypatch)
+    source = Source()
+    work.manager.bind_app_tools(source)
+    given: list[object] = []
+
+    class Codex(FakeCodex):
+        def __init__(self, _exe: Path, _cwd: Path, **params: Any) -> None:
+            given.append(params["app_tools"])
+            thread, save = str(uuid.uuid4()), params["save_thread"]
+            super().__init__(None, params["thread_id"], lambda _id: save(thread), params["emit"])
+
+        async def send(self, text: str, /, *, resolve_skills: bool = True) -> None:
+            await super().send(text)
+
+    async def root(_session_id: str) -> Path:
+        return work.tree
+
+    monkeypatch.setattr(session_module, "find_codex_cli", lambda: tmp_path / "codex.exe")
+    monkeypatch.setattr(session_module, "CodexDriver", Codex)
+    ordinary = "22222222-2222-4222-8222-222222222222"
+    store = work.manager.app_state.store
+    for session_id in (SID, ordinary):
+        binding = store.create_codex_session(session_id, "scope", None, "2000-01-01", mode="ask")
+        for _ in range(2):  # a new thread, then the same one in the chat's next process
+            actor = work.manager.open_codex(
+                binding,
+                root=root,
+                home=tmp_path / "codex",
+                mode="ask",
+                worker=session_id in work.rows,
+            )
+            seen = watch(actor)
+            assert await actor.send("hello")
+            await seen.until("turn.done")
+            await work.manager.close(session_id)
+    assert given == [None, None, source, source]
+    assert source.asked == ["refresh", ordinary] * 2
+    assert source.agents == ["codex", "codex"]

@@ -692,6 +692,60 @@ def test_removed_bot_cannot_send_on_a_live_codex_thread_but_keeps_history(
         assert len(spawner.children) == 1 and not rig.drivers
 
 
+@pytest.mark.parametrize("bot", [False, True], ids=["window", "bot"])
+def test_an_ordinary_codex_chat_gets_the_apps_tools_and_a_bot_none(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, bot: bool
+) -> None:
+    rig = Rig(tmp_path)
+    monkeypatch.setattr(session, "find_codex_cli", lambda: tmp_path / "codex.exe")
+    start = _start_result(rig.vault)
+    inventory = [
+        _call(5, "mcpServerStatus/list"),
+        _reply(5, {"data": [], "nextCursor": None}),
+    ]
+    turn = 6 if bot else 5
+    with _client(rig) as client, authed(client) as ws:
+        if bot:
+            bot_id = ident()
+            sid, request = _create_codex_bot(client, rig, bot_id)
+            made = client.post(f"/api/v2/bots/{bot_id}/chat", headers=WRITE, json=request)
+            assert made.status_code == 200, made.text
+            opened = _open(ws, sid, existing_only=True)
+        else:
+            opened = _open(ws, ident(), provider="codex")
+        spawner = _spawn(
+            monkeypatch,
+            [
+                *_setup(tmp_path),
+                _call(4, "thread/start"),
+                _reply(4, {**start, "approvalPolicy": "untrusted"} if bot else start),
+                *(inventory if bot else ()),
+                _call(turn, "turn/start"),
+                _notify(
+                    "turn/completed", threadId=NATIVE_ID, turn={"id": TURN, "status": "completed"}
+                ),
+                _reply(turn, {"turn": {"id": TURN}}),
+            ],
+            tmp_path,
+        )
+        sent = _mutate(ws, opened, "turn.send", text="Hand the tests over")
+        assert sent[-1]["data"]["status"] == "applied", sent
+    hello, thread = (
+        next(
+            frame["params"]
+            for frame in spawner.children[0].process.replayer.seen
+            if frame.get("method") == method
+        )
+        for method in ("initialize", "thread/start")
+    )
+    if bot:
+        assert "capabilities" not in hello and "dynamicTools" not in thread
+        return
+    assert hello["capabilities"] == {"experimentalApi": True}
+    named = [tool["name"] for tool in thread["dynamicTools"]]
+    assert named == ["hand_over", "handover_result", "stop_handover"]
+
+
 def test_bot_codex_model_and_effort_reach_the_thread_and_turn_after_restart(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -892,8 +946,9 @@ def test_window_selects_codex_and_reopens_the_same_thread(
         check_roots: object,
         worker: bool,
         bot_prompt: str | None,
+        app_tools: object,
     ) -> FakeCodex:
-        assert not worker and bot_prompt is None
+        assert not worker and bot_prompt is None and app_tools is not None
         assert exe == tmp_path / "codex.exe"
         assert cwd == rig.vault and home == rig.data / "codex"
         assert mode == "full_access"
@@ -1270,9 +1325,10 @@ def test_codex_effort_follows_the_model_and_reopens_with_the_saved_choice(
             _mutate(ws, opened, "session.set_effort", effort="high")[-1]["data"]["status"]
             == "applied"
         )
-    turns = [
+    turns = [  # each check of the account has a process of its own
         frame["params"]
-        for frame in first.children[0].process.replayer.seen
+        for child in first.children
+        for frame in child.process.replayer.seen
         if frame.get("method") == "turn/start"
     ]
     assert [(turn.get("model"), turn["effort"]) for turn in turns] == [

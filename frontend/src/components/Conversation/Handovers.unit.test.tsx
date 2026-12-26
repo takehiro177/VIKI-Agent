@@ -309,6 +309,33 @@ test("a wait says for whom, then brings the result", () => {
   expect(screen.getByText("Result: Check the parser · 4 min")).toBeTruthy();
 });
 
+test("in a Codex chat the cards, the wait and the results go between Codex and Claude Code", () => {
+  const work = [
+    handover({ agent: "claude" }),
+    handover({ id: "t2", agent: "claude", handover: "h2" }),
+  ];
+  const show = (done: boolean, entries: HandoverEntry[], turns: Turn[] = []) => {
+    const states = done ? ["h1", "h2"].map((id) => ({ handover: id, state: "finished" })) : [];
+    const wait: Block = { kind: "handback", id: "t9", done, states };
+    const parent = view(PARENT, [turn([...work, wait]), ...turns], { provider: "codex" });
+    mount(parent, null, entries);
+  };
+  const both = (over: Partial<HandoverEntry>) => [
+    entry({ agent: "claude", ...over }),
+    entry({ agent: "claude", handover: "h2", callId: "t2", ...over }),
+  ];
+  show(false, both({}));
+  const cards = { name: "Codex handed this to Claude Code: Check the parser" };
+  expect(screen.getByRole("group", { name: "2 handed over" })).toBeTruthy();
+  expect(screen.getAllByRole("group", cards)).toHaveLength(2);
+  expect(screen.getByText("Waiting for Claude Code")).toBeTruthy();
+  cleanup();
+
+  const back = turn([], { id: "turn-2", user: null, returned: [["h1", "finished"]] });
+  show(true, both({ state: "finished", doneAt: "2026-01-01T00:04:00Z" }), [back]);
+  expect(screen.getAllByText("Claude Code to Codex")).toHaveLength(3);
+});
+
 test("another agent's task is never the user's own message, nor theirs to retry", () => {
   const show = (stopped: Turn) =>
     render(

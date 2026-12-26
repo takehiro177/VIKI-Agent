@@ -246,6 +246,15 @@ async def test_a_refused_gate_leaves_the_result_to_the_button(
     assert chat.told == [(("h1", "finished"),)] and chat.on_button() == []
 
 
+@pytest.mark.parametrize("mode", ["ask", "auto_review"])
+async def test_the_plan_pause_does_not_hold_a_turn_that_codex_makes(chat: Asker, mode: str) -> None:
+    chat.now(agent="codex", mode=mode)
+    await chat.ended_late()
+    chat.plan_held = True
+    await chat.joined()
+    assert chat.told == [(("h1", "finished"),)]
+
+
 @pytest.mark.parametrize("status", ["error", "cancelled"])
 async def test_a_turn_that_did_not_end_well_leaves_it_to_the_button(
     chat: Asker, status: str

@@ -17,18 +17,19 @@ import mcp.types as types
 from claude_agent_sdk import McpSdkServerConfig
 from mcp.server.lowlevel import Server
 
-from viki_agent.drivers.app_tools import AppToolAnswer, AppToolCall, AppToolCard, AppTools
+from viki_agent.drivers.app_tools import (
+    MSG_FAILED,
+    MSG_NOT_OWN,
+    PREFIX,
+    AppToolAnswer,
+    AppToolCall,
+    AppToolCard,
+    AppTools,
+)
 from viki_agent.drivers.claude.transport import EXIT
 
 log = logging.getLogger(__name__)
 SERVER = "viki"
-PREFIX = f"mcp__{SERVER}__"
-
-MSG_NOT_OWN = (
-    "Not done: only this chat's main agent can use this tool, and this call could not be matched "
-    "to it. A subagent does its own part and reports back to the agent that started it."
-)
-MSG_FAILED = "Not answered: something went wrong in VIKI Agent. Tell the user."
 
 
 class AppServer:

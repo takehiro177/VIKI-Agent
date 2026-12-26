@@ -8,6 +8,7 @@ import re
 from collections.abc import Sequence
 from typing import Any, get_args
 
+from viki_agent.drivers.app_tools import PREFIX
 from viki_agent.drivers.provider import CHAT_AGENTS, AgentProvider
 from viki_agent.drivers.roster import PROVIDERS
 from viki_agent.events import HandoverDone, HandoverReturned, HandoverStart, HandoverTool
@@ -31,7 +32,6 @@ _BACK_TAIL = (
 # The agents' own names only: what the line hides holds no words of anyone else's.
 _BACK_NAMES = "|".join(re.escape(record.name) for record in PROVIDERS)
 
-_PREFIX = "mcp__viki__"
 _MAX_ANSWER_CHARS = 256 * 1024
 _MAX_STATES = 64
 _NUMBER = re.compile(r"h[1-9][0-9]{0,3}")
@@ -116,7 +116,7 @@ def _string(value: object, limit: int) -> str:
 
 
 def handover_start(tool_name: str, tool_input: object) -> HandoverStart | None:
-    bare = tool_name.removeprefix(_PREFIX)
+    bare = tool_name.removeprefix(PREFIX)
     name = next((tool for tool in get_args(HandoverTool) if tool == bare), None)
     if name is None:
         return None

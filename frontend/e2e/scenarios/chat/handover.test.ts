@@ -1,7 +1,8 @@
 /**
- * A Claude Code chat hands work to Codex: the card in the reply, the other chat behind it and the
- * way back. Both agents are scripted; the server's handover service is the real one. The three
- * cards of the last test come with scripted records, as only one Codex thread is scripted.
+ * A Claude Code chat hands work to Codex, and a Codex chat to Claude Code: the card in the reply,
+ * the other chat behind it and the way back. Both agents are scripted; the server's handover
+ * service is the real one. The three cards of the last test come with scripted records, as only
+ * one Codex thread is scripted.
  *
  * Set `VIKI_HANDOVER_SHOTS` to a folder to keep a picture of each state.
  */
@@ -58,11 +59,15 @@ async function allow(within: Page | Locator): Promise<void> {
 }
 
 /** Sends the prompt and allows the start: the default setting asks first. */
-async function handOver(page: Page, prompt = "Hand the tests to Codex"): Promise<Locator> {
+async function handOver(
+  page: Page,
+  prompt = "Hand the tests to Codex",
+  picture = "ask-to-start",
+): Promise<Locator> {
   await send(page, prompt);
   const handover = card(page);
   await handover.getByText(/^May I hand this work to /).waitFor();
-  await shot(page, "ask-to-start");
+  await shot(page, picture);
   // Strict: the question stands on that card and nowhere else.
   await allow(page);
   return handover;
@@ -138,6 +143,53 @@ test("a result that may not come back by itself waits on the card for your click
   await give.waitFor({ state: "detached" });
   expect(await page.locator(".user-at").count()).toBe(1);
   await shot(page, "given");
+});
+
+test("a Codex chat hands work to Claude Code, and the result is in its reply", async () => {
+  const page = await open("handover-work");
+  const mode = async (from: string, to: string) => {
+    await button(page, `Mode: ${from}. Change mode`).click();
+    await page.getByRole("menu").getByText(to, { exact: true }).click();
+    await button(page, `Mode: ${to}. Change mode`).waitFor();
+  };
+  await button(page, "Agent: Claude Code").click();
+  await page.getByRole("menuitemradio", { name: "Codex", exact: true }).click();
+  await mode("Full access", "Ask for approval");
+  const work = JSON.stringify({ agent: "claude", title: TITLE, task: "Run the tests" });
+  // The scripted Codex makes the call that a line names.
+  const ask = `Have Claude Code run the tests.\nCALL hand_over ${work}`;
+
+  const first = await handOver(page, `${ask}\nCALL handover_result {}`, "codex-ask-to-start");
+  await first.getByText("npm test -- settings").waitFor();
+  await page.getByText("Claude Code needs you").waitFor();
+  await page.getByText("Waiting for Claude Code").first().waitFor();
+  await shot(page, "codex-needs-you");
+  await allow(first);
+  const finished = async () => {
+    await card(page).getByText("Claude Code ran the tests.").waitFor();
+    await page.getByText(`Result: ${TITLE}`).waitFor();
+  };
+  await finished();
+  await shot(page, "codex-finished");
+  await page.reload();
+  await finished();
+  await shot(page, "codex-after-reload");
+
+  // Under Full access, a result that comes after the reply waits for the button.
+  await mode("Ask for approval", "Full access");
+  const second = card(page).last();
+  await send(page, ask);
+  await second.getByText(/^May I hand this work to /).waitFor();
+  await allow(page);
+  await second.getByText("npm test -- settings").waitFor();
+  await allow(second);
+  const give = button(second, `Give to this chat: ${TITLE}`);
+  await give.waitFor();
+  await shot(page, "codex-waits-for-you");
+  await give.click();
+  await page.getByText("Codex used full_access.").first().waitFor();
+  expect(await page.getByText(`Result: ${TITLE}`).count()).toBe(2);
+  await shot(page, "codex-given");
 });
 
 test("Deny starts nothing and the card says who said no", async () => {

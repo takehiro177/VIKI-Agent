@@ -52,6 +52,7 @@ class Chats(Rig):
         self.calls = 0
         self.asking: dict[str, AskingChat] = {}  # the asking chats that are open
         self.attended = True
+        self.plan_known = True
         self.mode("auto")
         self.restart()
 
@@ -72,7 +73,7 @@ class Chats(Rig):
 
         self.codex = CodexWorkers("scope", ready, attach)
         self.service: WorkerChats = self.make(codex=self.codex)
-        self.service.bind_hold(self.hold, lambda: self.stops)
+        self.service.bind_hold(self.hold, lambda: self.stops, lambda: self.plan_known)
         self.returns = HandoverReturns(
             chat=lambda session_id: self.asking.get(session_id),
             held=lambda plan: self.settings.worker_mode == "off" or self.hold(plan=plan),
@@ -95,6 +96,11 @@ class Chats(Rig):
                 "INSERT OR REPLACE INTO sessions (session_id,mode,effort,model) VALUES (?,?,?,?)",
                 (caller, mode, "medium", None),
             )
+
+    def in_codex(self, mode: str) -> str:
+        """An asking chat that runs in Codex."""
+        self.store.create_codex_session(OTHER, "scope", None, STAMP, mode=mode)
+        return OTHER
 
     async def ask(
         self,
@@ -238,6 +244,11 @@ async def test_another_claude_code_runs_on_the_asking_chats_account(chats: Chats
     made = [call for call in chats.host.calls if call[0] in ("account", "create")]
     assert made == [("account", one.child, f"account of {CALLER}"), ("create", one.child, False)]
     assert codex.child not in [call[1] for call in made]
+
+
+async def test_a_codex_chat_chooses_no_claude_account(chats: Chats) -> None:
+    child = (await chats.ask(caller=chats.in_codex("ask"))).child
+    assert ("account", child, None) in chats.host.calls  # the folder's pick, as in a new chat
 
 
 async def test_a_usage_limit_carries_its_reset(chats: Chats) -> None:
@@ -555,6 +566,32 @@ async def test_the_owner_agrees_to_a_start_unless_the_chat_itself_runs_in_auto(
     assert not chats.host.actors
 
 
+@pytest.mark.parametrize(
+    ("mode", "agent", "setting", "given", "asks"),
+    [
+        ("ask", "claude", "auto", "manual", True),
+        ("ask", "codex", "auto", "ask", True),
+        ("auto_review", "claude", "auto", "auto", False),
+        ("auto_review", "codex", "auto", "auto_review", False),
+        ("auto_review", "claude", "ask", "manual", True),
+        ("full_access", "claude", "auto", "auto", False),
+        ("full_access", "codex", "auto", "auto_review", False),
+        ("full_access", "codex", "ask", "ask", True),
+    ],
+)
+async def test_a_codex_chat_hands_on_no_more_than_its_own_mode(
+    chats: Chats, mode: str, agent: AgentProvider, setting: str, given: str, asks: bool
+) -> None:
+    chats.settings.worker_mode = setting
+    caller = chats.in_codex(mode)
+    assert await chats.handovers.check(caller, agent=agent, task="Look.") is asks
+    child = (await chats.ask(agent, caller=caller)).child
+    stored = chats.store.get(child)
+    assert (stored["mode"] if stored else chats.state.modes[child]) == given
+    chats.turn(child, "Done.")
+    assert await chats.wait(caller=caller) == [(1, "finished", "Done.")]
+
+
 async def test_a_start_that_finds_no_room_is_refused_before_the_owner_is_asked(
     chats: Chats,
 ) -> None:
@@ -582,9 +619,47 @@ async def test_the_plan_pause_holds_only_an_agent_whose_plan_it_measures(chats: 
     assert await chats.refusal(chats.follow_up()) == "held"
 
 
-async def test_a_handed_over_chat_hands_over_nothing(chats: Chats) -> None:
-    child = (await chats.ask()).child
+async def test_before_claude_code_reported_its_plan_a_codex_chat_asks_the_owner(
+    chats: Chats,
+) -> None:
+    caller = chats.in_codex("auto_review")
+    chats.plan_known, chats.plan_held = False, True  # no reading yet holds
+    assert await chats.handovers.check(caller, agent="claude", task="Look.")
+    assert not await chats.handovers.check(caller, agent="codex", task="Look.")
+    child = (await chats.ask(caller=caller)).child
+    chats.turn(child, "Done.")
+    await chats.settle()
+    assert (await chats.follow_up(caller=caller)).state == "working"
+    assert await chats.refusal(chats.ask()) == "held"  # a Claude Code chat brings the reading
+
+    chats.turn(child, "Done.")
+    await chats.settle()
+    chats.plan_known = True  # and it is over the pause
+    check = chats.handovers.check(caller, agent="claude", task="Look.")
+    assert await chats.refusal(check) == "held"
+    assert await chats.refusal(chats.ask(caller=caller)) == "held"
+    assert await chats.refusal(chats.follow_up(caller=caller)) == "held"
+    chats.plan_known, chats.held = False, True  # Stop all
+    assert await chats.refusal(chats.ask(caller=caller)) == "held"
+
+
+@pytest.mark.parametrize("agent", CHAT_AGENTS)
+async def test_a_handed_over_chat_hands_over_nothing(chats: Chats, agent: AgentProvider) -> None:
+    child = (await chats.ask(agent)).child
     assert await chats.refusal(chats.ask(caller=child)) == "not_allowed"
+
+
+async def test_a_worker_and_a_bots_chat_on_codex_hand_over_nothing(
+    chats: Chats, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    caller = chats.in_codex("auto_review")
+    with monkeypatch.context() as bot:
+        bot.setattr(chats.store, "session_origin", lambda _session_id: "profile")
+        assert await chats.refusal(chats.ask(caller=caller)) == "not_allowed"
+    insert(chats.store, 1, session_id=caller)
+    check = chats.handovers.check(caller, agent="claude", task="Look.")
+    assert await chats.refusal(check) == "not_allowed"
+    assert await chats.refusal(chats.ask(caller=caller)) == "not_allowed"
 
 
 async def test_a_task_that_makes_no_turn_is_refused(chats: Chats) -> None:
@@ -699,21 +774,43 @@ async def test_a_follow_up_is_held_to_the_asking_chats_mode_of_now(
     assert chats.actor(child).sent == ["Write the tests."]
 
 
+async def test_a_follow_up_is_held_to_a_codex_chats_mode_of_now(chats: Chats) -> None:
+    caller = chats.in_codex("full_access")
+    child = (await chats.ask(caller=caller)).child
+    chats.turn(child, "First.")
+    await chats.settle()
+    chats.store.save_codex_mode(caller, "ask")
+    assert await chats.refusal(chats.follow_up(caller=caller)) == "mode_changed"
+    chats.store.save_codex_mode(caller, "auto_review")
+    assert (await chats.follow_up(caller=caller)).state == "working"
+
+
 @pytest.mark.parametrize(
-    ("mode", "setting", "allowed"),
+    ("asking", "mode", "setting", "allowed"),
     [
-        ("auto", "auto", True),
-        ("manual", "auto", False),
-        ("plan", "auto", False),
-        ("auto", "ask", False),
-        ("auto", "off", False),
+        ("claude", "auto", "auto", True),
+        ("claude", "manual", "auto", False),
+        ("claude", "plan", "auto", False),
+        ("claude", "auto", "ask", False),
+        ("claude", "auto", "off", False),
+        ("codex", "auto_review", "auto", True),
+        ("codex", "full_access", "auto", True),
+        ("codex", "ask", "auto", False),
+        ("codex", "full_access", "ask", False),
     ],
 )
 async def test_a_later_start_works_without_questions_only_while_the_asking_chat_does(
-    chats: Chats, mode: str, setting: str, allowed: bool
+    chats: Chats, asking: str, mode: str, setting: str, allowed: bool
 ) -> None:
-    claude, codex = await chats.ask("claude"), await chats.ask("codex")
-    chats.mode(mode)
+    caller = CALLER if asking == "claude" else chats.in_codex("auto_review")
+    claude, codex = (
+        await chats.ask("claude", caller=caller),
+        await chats.ask("codex", caller=caller),
+    )
+    if caller == CALLER:
+        chats.mode(mode)
+    else:
+        chats.store.save_codex_mode(caller, mode)
     chats.settings.worker_mode, chats.settings.default_mode = setting, "auto"
     launch = chats.service.spawn_guard(claude.child)
     assert launch is not None and launch.auto_allowed is allowed

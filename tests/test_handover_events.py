@@ -163,6 +163,44 @@ def test_the_transcript_and_the_live_frames_give_the_fixture() -> None:
     assert _wire(_live()) == fixture[1:]
 
 
+def test_a_codex_thread_gives_the_window_the_same_events() -> None:
+    """SESSION as a Codex thread keeps it: one item per call, with its arguments and its answer."""
+    answers = {block["tool_use_id"]: block for role, block in SESSION if role == "user"}
+    items = []
+    for call in (block for role, block in SESSION if role == "assistant"):
+        answer = answers.get(call["id"], {"content": [], "is_error": True})
+        ok = not answer.get("is_error")
+        items.append(
+            {
+                "type": "dynamicToolCall",
+                "id": call["id"],
+                "namespace": None,
+                "tool": call["name"].removeprefix("mcp__viki__"),
+                "arguments": call["input"],
+                "status": "completed" if ok else "failed",
+                "contentItems": [
+                    {"type": "inputText", "text": part["text"]} for part in answer["content"]
+                ],
+                "success": ok,
+            }
+        )
+    events = history_events([{"id": "turn1", "status": "completed", "items": items}])
+    codex = {(e["type"], e["data"].get("block_id")): e["data"] for e in _wire(events)}
+    fixture = json.loads(FIXTURE.read_text(encoding="utf-8"))
+    rows = [item for item in fixture if item["type"] in ("tool.started", "tool.done")]
+    asked = [item["data"] for item in rows if item["data"]["block_id"] != "t6"]  # a later turn's
+    assert len(asked) == 9
+    for data in asked:
+        if "tool" in data:
+            assert codex["tool.started", data["block_id"]] == data
+        else:
+            done = codex["tool.done", data["block_id"]]
+            assert (done["is_error"], done["handover"]) == (data["is_error"], data["handover"])
+            assert done["preview"][:2000] == data["preview"][:2000]
+    unanswered = codex["tool.done", "t5"]
+    assert unanswered["is_error"] and not any(unanswered["handover"].values())
+
+
 def test_replay_and_snapshot_keep_the_handover_fields() -> None:
     state = StreamState()
     events = [UserMessage(text="Share this work out.", at=AT), *_live()]

@@ -118,6 +118,8 @@ class Stage:
         spaces = service_at(self.root, self.state().store)
         vault, _ = spaces.register_existing(str(uuid.uuid4()), str(self.vault))
         spaces.select(str(uuid.uuid4()), vault.workspace_id)
+        self.vault_id = vault.workspace_id
+        self.picks: dict[str, str] = {}  # the Claude account of a folder's new chats
         # `scripts` by session: what Claude Code does in the next processes of that chat.
         self.scripts: dict[str, list[list[Entry]]] = {}
         self.children: list[tuple[str, FakeChild, Path, dict[str, str]]] = []
@@ -218,7 +220,7 @@ class App:
             data_dir=stage.data,
         )
         work = {"id": WORK, "label": "Work", "folder": str(stage.work)}
-        accounts = ClaudeAccounts(stage.home, [work])
+        accounts = ClaudeAccounts(stage.home, [work], picks=lambda: stage.picks)
         self.starlette = server.create_app(
             config=config,
             token=TOKEN,
