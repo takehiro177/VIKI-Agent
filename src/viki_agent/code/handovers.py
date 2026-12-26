@@ -108,6 +108,13 @@ class HandoverView:
     moved: int | None = None
 
 
+def asking_chats(store: SessionStore) -> dict[str, str]:
+    """Each handed-over chat's asking chat, by session id. Blocks."""
+    with store._connection() as connection:
+        rows = connection.execute("SELECT child_session,parent_session FROM handovers").fetchall()
+    return {child: parent for child, parent in rows}
+
+
 class HandoverRefused(RuntimeError):
     """A refused call; `code` names why."""
 

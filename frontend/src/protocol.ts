@@ -95,6 +95,8 @@ export interface SessionRow {
   bot_id?: string | null;
   bot_role?: BotRole | null;
   parts?: readonly ChatPart[];
+  /** The chat that handed this work over; null for every other chat. */
+  asked_by?: string | null;
 }
 
 /** One search result (REST). `at` is "" for a title match. */
@@ -283,6 +285,8 @@ export interface UserMessageData {
   /** The agent that handed this task over; absent when a person wrote it. */
   from_agent?: string;
   earlier?: EarlierMessages;
+  /** The title that agent gave the work; absent when it gave none. */
+  from_title?: string;
 }
 /** The app's own message that work handed over has ended; it takes user.message's place. */
 export interface HandoverReturnedData {

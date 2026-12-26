@@ -1,7 +1,8 @@
 /**
- * AgentRuns: the right rail's run list — every subagent run of the open chats, grouped by what
- * it needs from the user right now (state/runGroups.ts computes the groups and words each row;
- * this component only renders them). Needs you, Working and Ready for review show only while
+ * AgentRuns: the right rail's run list — every subagent run of the open chats, grouped by where
+ * it stands (state/runGroups.ts computes the groups and words each row; this component only
+ * renders them). A run that waits for the user comes first under Working and says so: its chat is
+ * the one row under Needs you. Working and Ready for review show only while
  * they hold a row; Done folds under a `<details>` whose open state this component holds (closed
  * by default), newest first within each chat, chats in the reverse of the order this window
  * first added them — so the fold survives Peek replacing and then restoring the groups.
@@ -27,32 +28,38 @@
  *
  * Stop and answers: a running row (needs or working, never an `ended` one) shows its own
  * `RunStop` after Jump once `runs` is given, keyed by `useRunStops` with `row.key` — the caller's
- * own `RunStops`, via the optional `stops` prop (App shares one over all groups with
- * Needs you too, so a run Stopped from either keeps its phase in the other), when given, else
+ * own `RunStops`, via the optional `stops` prop (App's own outlives this list), when given, else
  * this component's own hook, so it also works on its own. Peek gets the same
  * control after "Jump to chat", plus a `requests` section offering Allow once/Deny for its own
  * run's pending tool requests once `onDecide` is given; either prop left out keeps the matching
  * control out of both places. An `ended` row is never treated as running here or in Peek: its
  * face, Peek's own polling loop and Peek's Result section all share one check.
+ *
+ * Handed-over chats (`handedOver`, HandedOverRun.tsx) stand in the same groups and counts, grouped
+ * by their cards' state (state/handedOver.ts `handedOverRuns`): the ones that need the user above
+ * every run, the others after the runs. They have no Peek; Open reviews a finished one, as Jump
+ * does.
  */
 import { type ReactElement, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import type { RunsApi } from "../../clients/conversations/runsApi";
 import type { SubagentsApi } from "../../clients/conversations/subagentsApi";
-import type { PermissionRequestedData } from "../../protocol";
 import type { ShellRow } from "../../state/backgroundShells";
+import { type HandedOverRun, type HandoverRecords, handedOverRuns } from "../../state/handedOver";
+import { NO_RECORDS } from "../../state/handovers";
 import {
   groupRuns,
   type RunRequests,
   type RunRow,
   runCounts,
   runLine,
-  type SessionNeed,
 } from "../../state/runGroups";
 import { shortAge } from "../../state/shortAge";
 import type { SessionView } from "../../state/view";
 import { visibleLine } from "../Cards/visibleText";
 import { AgentFace } from "../Face/AgentFace";
+import { isRunning } from "../Handover/words";
 import { Icon } from "../Icon/Icon";
+import { HandedOverRunRow } from "./HandedOverRun";
 import type { AnswerOutcome } from "./RequestActions";
 import { RunPeek } from "./RunPeek";
 import { RunStop, type RunStops, useRunStops } from "./RunStop";
@@ -68,11 +75,9 @@ export interface AgentRunsProps {
   onReviewed: (keys: readonly string[]) => void;
   onJump: (sessionId: string, blockId: string | null) => boolean;
   api?: SubagentsApi | undefined;
-  hideNeeds?: boolean;
   runs?: RunsApi | undefined;
-  /** The caller's own `useRunStops`, shared with another list of the same runs — Needs
-   * you, in App's own wiring — so a run Stopped from one keeps its phase in the other. Omitted:
-   * this component builds its own, over its own running rows. */
+  /** The caller's own `useRunStops`, so a stop under way outlives this list. Omitted: this
+   * component builds its own, over its own running rows. */
   stops?: RunStops | undefined;
   requests?: RunRequests | undefined;
   onDecide?(sessionId: string, toolUseId: string, allow: boolean): Promise<AnswerOutcome>;
@@ -80,15 +85,18 @@ export interface AgentRunsProps {
    * Working, counted there and in the empty check, with Jump only — no Stop, no Peek. Omitted:
    * the list renders as before. */
   shells?: readonly ShellRow[] | undefined;
-}
-
-/** The sole agent name a chat-level need's requests name, unless they disagree or it is only
- * ever the generic "subagent" fallback — neither tells the user anything a real run name would. */
-function needAgent(requests: readonly PermissionRequestedData[]): string | null {
-  const names = new Set(requests.map((request) => request.agent));
-  if (names.size !== 1) return null;
-  const [name] = names;
-  return name !== undefined && name !== "subagent" ? name : null;
+  /** What the open chats handed over. Omitted: none is listed. */
+  handedOver?:
+    | {
+        /** The open chats, each once and whole. */
+        chats: Readonly<Record<string, SessionView>>;
+        records: HandoverRecords;
+        /** A chat's name; `card` is what its card calls it, for one the list does not have. */
+        titleOf(sessionId: string, card: string): string;
+        onOpen(parentId: string, childId: string): void;
+        onStop(parentId: string, handover: string): Promise<void>;
+      }
+    | undefined;
 }
 
 export function AgentRuns({
@@ -100,19 +108,31 @@ export function AgentRuns({
   onReviewed,
   onJump,
   api,
-  hideNeeds,
   runs,
   stops,
   requests,
   onDecide,
   shells = [],
+  handedOver,
 }: AgentRunsProps): ReactElement {
   const groups = useMemo(
     () => groupRuns(sessions, reviewed, requests),
     [sessions, reviewed, requests],
   );
+  const chats = handedOver?.chats ?? sessions;
+  const records = handedOver?.records ?? NO_RECORDS;
+  const handed = useMemo(
+    () => handedOverRuns(chats, records, reviewed),
+    [chats, records, reviewed],
+  );
   const [tick, setTick] = useState<number>(() => Date.now());
-  const active = groups.needs.length > 0 || groups.working.length > 0 || shells.length > 0;
+  const workingCount =
+    groups.needs.length +
+    groups.working.length +
+    handed.needs.length +
+    handed.working.length +
+    shells.length;
+  const active = workingCount > 0;
 
   useEffect(() => {
     if (!active) return;
@@ -254,6 +274,25 @@ export function AgentRuns({
     );
   }
 
+  function renderHanded(run: HandedOverRun): ReactNode {
+    if (!handedOver) return null;
+    const { parentId, childId, handover, facts } = run;
+    return (
+      <HandedOverRunRow
+        key={run.key}
+        run={run}
+        title={handedOver.titleOf(childId, run.title)}
+        chat={chatLabel(parentId)}
+        nowMs={now}
+        onOpen={() => {
+          handedOver.onOpen(parentId, childId);
+          if (facts.state === null || !isRunning(facts.state)) onReviewed([run.key]);
+        }}
+        onStop={() => handedOver.onStop(parentId, handover)}
+      />
+    );
+  }
+
   // The command and chat title are text nodes only; the command's full text is its `title`
   // because the row truncates it at the rail's narrowest width.
   function renderShell(shell: ShellRow): ReactElement {
@@ -281,22 +320,6 @@ export function AgentRuns({
           aria-label={`Jump to ${shell.command} in ${chat}`}
           onClick={() => onJump(shell.sessionId, null)}
         >
-          Jump
-        </button>
-      </div>
-    );
-  }
-
-  function renderNeed(need: SessionNeed): ReactElement {
-    const agent = needAgent(need.requests);
-    const message = `A subagent is waiting for approval${agent ? ` · ${agent}` : ""}`;
-    return (
-      <div className="run run-need" key={`need:${need.sessionId}`}>
-        <span className="run-body">
-          <span className="run-line">{chatLabel(need.sessionId)}</span>
-          <span className="run-line">{message}</span>
-        </span>
-        <button type="button" className="run-jump" onClick={() => onJump(need.sessionId, null)}>
           Jump
         </button>
       </div>
@@ -339,13 +362,9 @@ export function AgentRuns({
     );
   }
 
-  const needCount = groups.needs.length + groups.unattributed.length;
-  const empty =
-    needCount === 0 &&
-    groups.working.length === 0 &&
-    shells.length === 0 &&
-    groups.review.length === 0 &&
-    groups.done.length === 0;
+  const reviewCount = groups.review.length + handed.review.length;
+  const doneCount = groups.done.length + handed.done.length;
+  const empty = workingCount + reviewCount + doneCount === 0;
 
   return (
     <div className="agent-runs">
@@ -353,56 +372,50 @@ export function AgentRuns({
         <p className="runs-empty">No agent runs in open chats.</p>
       ) : (
         <>
-          {needCount > 0 && !hideNeeds ? (
-            <div className="run-group" data-group="needs">
-              <div className="run-group-head">
-                <span className="lbl">
-                  Needs you <span className="run-group-count">{needCount}</span>
-                </span>
-              </div>
-              {groups.needs.map(renderRun)}
-              {groups.unattributed.map(renderNeed)}
-            </div>
-          ) : null}
-          {groups.working.length + shells.length > 0 ? (
+          {workingCount > 0 ? (
             <div className="run-group">
               <div className="run-group-head">
                 <span className="lbl">
-                  Working{" "}
-                  <span className="run-group-count">{groups.working.length + shells.length}</span>
+                  Working <span className="run-group-count">{workingCount}</span>
                 </span>
               </div>
-              {groups.working.map(renderRun)}
+              {handed.needs.map(renderHanded)}
+              {runningRows.map(renderRun)}
+              {handed.working.map(renderHanded)}
               {shells.map(renderShell)}
             </div>
           ) : null}
-          {groups.review.length > 0 ? (
+          {reviewCount > 0 ? (
             <div className="run-group">
               <div className="run-group-head">
                 <span className="lbl">
-                  Ready for review <span className="run-group-count">{groups.review.length}</span>
+                  Ready for review <span className="run-group-count">{reviewCount}</span>
                 </span>
                 <button
                   type="button"
                   className="run-mark"
-                  onClick={() => onReviewed(groups.review.map((row) => row.key))}
+                  onClick={() =>
+                    onReviewed([...groups.review, ...handed.review].map((row) => row.key))
+                  }
                 >
                   Mark reviewed
                 </button>
               </div>
               {groups.review.map(renderRun)}
+              {handed.review.map(renderHanded)}
             </div>
           ) : null}
-          {groups.done.length > 0 ? (
+          {doneCount > 0 ? (
             <details
               className="run-done"
               open={doneOpen}
               onToggle={(event) => setDoneOpen(event.currentTarget.open)}
             >
               <summary className="lbl">
-                Done <span className="run-group-count">{groups.done.length}</span>
+                Done <span className="run-group-count">{doneCount}</span>
               </summary>
               {groups.done.map(renderRun)}
+              {handed.done.map(renderHanded)}
             </details>
           ) : null}
         </>

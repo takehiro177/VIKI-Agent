@@ -1,0 +1,13 @@
+.menu.mention-menu .mention-name {
+  flex: none;
+  white-space: nowrap;
+}
+
+.menu.mention-menu .mi[aria-disabled="true"] {
+  cursor: default;
+  color: var(--t3);
+}
+
+.menu.mention-menu .mi[aria-disabled="true"] img {
+  opacity: 0.45;
+}

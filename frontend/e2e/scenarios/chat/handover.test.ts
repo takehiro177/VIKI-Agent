@@ -130,6 +130,125 @@ test("hand over, allow on the card, open beside and back, result in the same rep
   await card(page).getByText("Codex used ask.").waitFor();
 });
 
+test("the work stands under the chat that asked, in Live now and in the list, by its card's title", async () => {
+  const ASKED = "Hand the tests to Codex";
+  const page = await open("handover");
+  // The scripted Claude Code keeps no transcript, so the chat that asked gets its row here.
+  await page.route("**/api/sessions", async (route) => {
+    const response = await route.fetch().catch(() => null);
+    // This page outlives its server.
+    if (!response) return route.abort();
+    const listing = await response.json();
+    const asker = listing.sessions.find((row: { asked_by?: string }) => row.asked_by)?.asked_by;
+    const modified = new Date().toISOString();
+    const row = { title: ASKED, first_prompt: ASKED, modified, entrypoint: "viki-agent" };
+    if (asker) listing.sessions.push({ ...row, session_id: asker, cli_version: "", other: false });
+    await route.fulfill({ response, json: listing });
+  });
+  const handover = await handOver(page, ASKED);
+  const rail = page.getByRole("navigation", { name: "Navigation and sessions" });
+  const row = (list: string) => rail.locator(`${list} .live-now-row`).filter({ hasText: TITLE });
+  const under = (list: string) => row(`${list} .handed-over`);
+
+  // It needs the user: a row of its own, which says whose work it is.
+  const needs = row('[data-group="needs"]');
+  await needs.getByText(`for ${ASKED}`).waitFor({ state: "attached" });
+  expect(await under(".live-now").count()).toBe(0);
+  await shot(page, "list-needs-you");
+  await button(needs, new RegExp(TITLE)).click();
+  await page.getByText("From Claude Code").waitFor();
+  await button(page, "Back to the chat that handed this over").click();
+
+  await allow(handover);
+  await reply(page).waitFor();
+  await under(".live-now").getByText("Finished").waitFor({ state: "attached" });
+  expect(await needs.count()).toBe(0);
+  await shot(page, "list-live");
+
+  await page.reload();
+  await under(".live-now").waitFor();
+  // Seen and left, the chat that asked goes to its date, and the work goes with it.
+  await newSidebarSession(page);
+  await under(".rail-sessions").waitFor();
+  expect(await under(".live-now").count()).toBe(0);
+  await shot(page, "list-dated");
+
+  await page.keyboard.press("Control+k");
+  await page.getByPlaceholder("Search sessions").fill("settings tests");
+  const hit = page.locator(".palette .hit").filter({ hasText: `for ${ASKED}` });
+  await hit.getByText(TITLE).waitFor();
+  await shot(page, "list-search");
+  await hit.click();
+  await page.getByText("From Claude Code").waitFor();
+});
+
+test("@ offers the agents, and the message goes as typed with the name's logo", async () => {
+  const page = await open("handover");
+  const box = page.getByRole("textbox", { name: "Message" });
+  await box.click();
+  await box.pressSequentially("@");
+  const menu = page.getByRole("listbox", { name: "Agents to hand work to" });
+  await menu.getByRole("option", { name: /another Claude Code/ }).waitFor();
+  const codex = menu.getByRole("option", { name: /Hand a part to Codex/ });
+  await codex.waitFor();
+  expect(await menu.getByRole("option").count()).toBe(2);
+  await layouts(page, menu, "mention-menu");
+  await codex.click();
+  expect(await box.inputValue()).toBe("@Codex ");
+  // One undo takes the pick back, and does not open the menu again.
+  await box.press("Control+z");
+  expect(await box.inputValue()).toBe("@");
+  expect(await menu.count()).toBe(0);
+  await box.press("Control+y");
+  await box.pressSequentially("write the tests");
+  expect(await box.inputValue()).toBe("@Codex write the tests");
+  // What leaves the window: the message to the server is the words as typed.
+  const sent: string[] = [];
+  page.on("request", (request) => sent.push(request.postData() ?? ""));
+  await box.press("Enter");
+
+  const handover = card(page);
+  await handover.getByText(/^May I hand this work to /).waitFor();
+  await allow(page);
+  await handover.getByText("npm test -- settings").waitFor();
+  const name = page.locator(".user-turn .mention");
+  await name.locator("img:visible").waitFor();
+  expect(await name.textContent()).toBe("@Codex");
+  expect(await page.locator(".user-turn").textContent()).toBe("@Codex write the tests");
+  expect(sent.filter((body) => body.includes('"@Codex write the tests"'))).not.toEqual([]);
+  await layouts(page, name, "mention-sent");
+
+  // The chat that took the work over cannot hand it on.
+  await button(handover, `Open: ${TITLE}`).click();
+  await page.getByText("Handed over by Claude Code").waitFor();
+  const beside = page.getByRole("textbox", { name: "Message" }).last();
+  await beside.click();
+  await beside.pressSequentially("@");
+  expect(await menu.count()).toBe(0);
+});
+
+/** With shots on, one picture at each width and theme; the element stays inside the window. */
+async function layouts(page: Page, within: Locator, name: string): Promise<void> {
+  if (!process.env.VIKI_HANDOVER_SHOTS) return;
+  const size = page.viewportSize();
+  for (const width of [1440, 700, 320]) {
+    await page.setViewportSize({ width, height: 900 });
+    for (const theme of ["dark", "light"]) {
+      await page.evaluate((value) => {
+        document.documentElement.dataset.theme = value;
+      }, theme);
+      await within.scrollIntoViewIfNeeded();
+      const rect = await within.boundingBox();
+      expect(rect && rect.x >= 0 && rect.x + rect.width <= width + 1).toBe(true);
+      await shot(page, `${name}-${width}-${theme}`);
+    }
+  }
+  await page.evaluate(() => {
+    delete document.documentElement.dataset.theme;
+  });
+  if (size) await page.setViewportSize(size);
+}
+
 test("work that ends after the reply comes back by itself, with no message of yours", async () => {
   const page = await open("handover-return");
   const handover = await handOver(page);

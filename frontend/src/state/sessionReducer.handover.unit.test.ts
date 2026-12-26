@@ -234,3 +234,14 @@ test("a check's call makes a block that says it reads a copy", () => {
   expect(found[0]).toMatchObject({ kind: "handover", review: true });
   expect(found[1]).not.toHaveProperty("review");
 });
+
+test("a handed-over prompt brings the title of the work, live and from history", () => {
+  const data = { text: "Check it.", command: "", at: "", from_agent: "claude" };
+  const titled = { type: "user.message", data: { ...data, from_title: "Check the parser" } };
+  expect(live([titled]).turns[0]?.user).toMatchObject({ fromTitle: "Check the parser" });
+  expect(live([{ type: "user.message", data }]).turns[0]?.user).not.toHaveProperty("fromTitle");
+  const page = { events: [titled], next_before_uuid: null } as unknown as HistoryPage["data"];
+  expect(applyHistoryPage(emptyView("s1"), page).turns[0]?.user).toMatchObject({
+    fromTitle: "Check the parser",
+  });
+});

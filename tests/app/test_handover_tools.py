@@ -143,7 +143,7 @@ async def test_the_task_the_model_and_the_effort_reach_the_other_agent(chat: Cha
     assert ok and json.loads(text)["chat"] == CHILD
     [(call_id, asked)] = chat.service.did
     assert call_id == "toolu_9"
-    assert split(asked.pop("task")) == ("Write it.", "claude")
+    assert split(asked.pop("task")) == ("Write it.", "claude", "Docs")
     assert asked == {"agent": "codex", "model": "gpt-x", "effort": "high", "role": "work"}
     [card] = chat.cards
     assert (card.question, card.label) == ("May I hand this work to Codex?", "Hand over")
@@ -211,6 +211,13 @@ async def test_only_a_card_limits_the_length_of_a_task(chat: Chat) -> None:
     chat.service.must_ask = False
     _, ok = await chat.call(task="x" * 16_000)
     assert ok and chat.cards == []
+
+
+async def test_a_follow_up_carries_no_second_title(chat: Chat) -> None:
+    chat.service.now = view(state="finished")
+    await chat.call(follow_up_to="h1", task="And the docs", title="Docs too")
+    [(_call_id, _number, task)] = chat.service.did
+    assert split(task) == ("And the docs", "claude", "")
 
 
 @pytest.mark.parametrize("state", ["working", "needs_user"])
@@ -410,7 +417,7 @@ async def test_a_review_is_asked_for_as_one(chat: Chat) -> None:
     assert chat.service.checked == ["review"]
     [(_, asked)] = chat.service.did
     assert asked["role"] == "review"
-    assert split(asked["task"]) == ("Check parser.py.", "claude")
+    assert split(asked["task"]) == ("Check parser.py.", "claude", "Docs")
     assert REVIEW_GUIDANCE in asked["task"]
     [card] = chat.cards
     assert (card.question, card.label) == ("May I ask Codex to check this?", "Ask for a check")

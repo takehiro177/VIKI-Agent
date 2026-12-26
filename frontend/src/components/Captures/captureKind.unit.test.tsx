@@ -5,9 +5,9 @@
  * `rails.counts.inbox`; its only control opens the triage. It contributes no `/api/v2/decisions`
  * item, no badge count and no Approve, Reject or Later action — `approvalKinds.ts` is untouched.
  *
- * Approvals opens only from Needs you's own Open Approvals button now, and that button renders
- * only while Needs you has a row. Every mount here arranges one background tool permission
- * (`arrangeWaitingRow`) purely to give Needs you that row; none of this file's own assertions are
+ * Approvals is opened as a user does: Decide under Needs you, then Open Approvals on the Decision
+ * page, and Decide renders only while something waits. Every mount here arranges one background
+ * tool permission (`arrangeWaitingRow`) purely for that; none of this file's own assertions are
  * about the permission itself.
  */
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
@@ -21,6 +21,8 @@ import {
   GENERATION,
   REQUEST,
 } from "../../accept/m3b/fakes";
+import { openApprovals } from "../../app-tests/openApprovals";
+import { createFakeDecisionLoopApi } from "../../clients/decisionLoop/fake";
 import type { CaptureListing, CapturesApi } from "../../clients/vaults/capturesApi";
 import type { Envelope } from "../../protocol";
 import { fakeDurable } from "../../testDurable";
@@ -64,7 +66,7 @@ function fakeCapturesApi(): CapturesApi {
 const SCAFFOLD_SESSION = "s-scaffold";
 const SCAFFOLD_REQUEST = "99999999-9999-4999-8999-999999999999";
 
-/** One background tool permission, so Needs you has a row and its Open Approvals button exists. */
+/** One background tool permission, so Needs you shows its Decide button. */
 async function arrangeWaitingRow(
   viki: ReturnType<typeof fakeViki>["viki"],
   socket: ReturnType<typeof fakeViki>["socket"],
@@ -131,6 +133,7 @@ async function mount(
       viki={viki}
       rest={rest}
       durable={fakeDurable()}
+      decisionApi={createFakeDecisionLoopApi()}
       {...(opts.shell ? { shell: opts.shell } : {})}
       {...(opts.capturesApi ? { capturesApi: opts.capturesApi } : {})}
     />,
@@ -140,13 +143,6 @@ async function mount(
   });
   await arrangeWaitingRow(viki, socket);
   return { ...utils, socket };
-}
-
-async function openApprovals(): Promise<HTMLElement> {
-  await act(async () => {
-    fireEvent.click(screen.getByRole("button", { name: "Open Approvals" }));
-  });
-  return await screen.findByRole("dialog", { name: "Approvals" });
 }
 
 function findCaptureRow(scope: HTMLElement): HTMLElement {

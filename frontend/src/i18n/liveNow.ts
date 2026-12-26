@@ -48,6 +48,7 @@ export const catalog = defineCatalog({
     "live_now.line.writing": "Writing",
     "live_now.line.background.one": "1 background agent running",
     "live_now.line.background.many": "{count} background agents running",
+    "live_now.unread": "Unread",
     "live_now.actions_label": "Actions for {title}",
     "live_now.stop": "Stop",
     "live_now.close": "Close session",

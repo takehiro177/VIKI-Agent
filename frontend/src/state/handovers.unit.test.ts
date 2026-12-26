@@ -229,7 +229,12 @@ test("the record is read again when the other chat's turn ends", () => {
   const before = recordKey(parent, [], { child: running });
   expect(recordKey(parent, [], { child: running })).toBe(before);
   expect(recordKey(parent, [], { child: view("child", [turn("1", [])]) })).not.toBe(before);
-  expect(recordKey(view("plain", [turn("p", [], { user: null })]), [], {})).toBe("");
+  const plain = view("plain", [turn("p", [], { user: null })]);
+  expect(recordKey(plain, [], {})).toBe("");
+  // The list says that it handed work over, though no card of it is loaded.
+  const asks = recordKey(plain, [], {}, true);
+  expect(asks).not.toBe("");
+  expect(recordKey(plain, [entry("t1")], { child: running }, true)).not.toBe(asks);
 });
 
 test("reads made while one is out are one more read, with the way back", async () => {

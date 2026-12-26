@@ -228,7 +228,7 @@ function isAscii(text: string): boolean {
  * server answers a refused query with the same empty `hits` as a real zero-result search, so
  * only this mirror can tell the user which of the two they are looking at.
  */
-function belowSearchFloor(query: string): boolean {
+export function belowSearchFloor(query: string): boolean {
   const normalized = query.normalize("NFKC").trim();
   return normalized.length < (isAscii(normalized) ? 2 : 1);
 }

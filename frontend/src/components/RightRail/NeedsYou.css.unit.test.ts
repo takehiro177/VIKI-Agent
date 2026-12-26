@@ -73,7 +73,7 @@ test("urgent and proposal-only bands have distinct count styling", () => {
   expect(css).toMatch(/\.needs-you-band--subdued[^{}]*\.rail-section-count--dim/);
 });
 
-test("urgent Open Approvals keeps on-or as the winning normal and hover color", () => {
+test("urgent Decide keeps on-or as the winning normal and hover color", () => {
   expect(winningValue("color")).toBe("var(--on-or)");
   expect(winningValue("color", true)).toBe("var(--on-or)");
 });

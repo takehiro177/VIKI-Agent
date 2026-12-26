@@ -1,6 +1,7 @@
 /** Renders grouped session rows with selection, live state, listing status and optional archive and menu actions. The parent owns session actions; this component reports row and control interactions. */
 
 import {
+  Fragment,
   type KeyboardEvent,
   type ReactElement,
   type ReactNode,
@@ -83,6 +84,8 @@ export interface SessionListProps {
   /** Each row is a drag source carrying its chat id as `CHAT_DRAG_TYPE`, for a pane or tab
    * strip to drop. */
   dragRows?: boolean;
+  /** What stands under a chat's row: the chats it handed work to. */
+  under?: (sessionId: string) => ReactNode;
 }
 
 export function SessionList({
@@ -101,6 +104,7 @@ export function SessionList({
   organization,
   testWaitOf,
   dragRows,
+  under,
 }: SessionListProps): ReactElement {
   const [showOther, setShowOther] = useState(false);
   const [menuFor, setMenuFor] = useState<string | null>(null);
@@ -394,7 +398,12 @@ export function SessionList({
       {groups.map((group) => (
         <div className="sess-group" key={group.label}>
           <div className="lbl">{group.label}</div>
-          {group.rows.map((session) => row(session, group.label === "Today"))}
+          {group.rows.map((session) => (
+            <Fragment key={session.session_id}>
+              {row(session, group.label === "Today")}
+              {under?.(session.session_id)}
+            </Fragment>
+          ))}
         </div>
       ))}
       {other.length > 0 ? (

@@ -38,6 +38,43 @@
     }
   },
   {
+    "id": "user-mentions-codex",
+    "prompt": "@Codex write tests for slugify in slug.py. An empty string must give an empty slug. Then tell me what it did.",
+    "files": {
+      "slug.py": "def slugify(text: str) -> str:\n    return \"-\".join(text.lower().split())\n"
+    },
+    "results": [
+      {
+        "state": "finished",
+        "result": "I added test_slug.py with 4 tests, one of them for the empty string. All 4 pass.",
+        "files": {
+          "test_slug.py": "import unittest\n\nfrom slug import slugify\n\n\nclass SlugifyTest(unittest.TestCase):\n    def test_empty_string(self):\n        self.assertEqual(slugify(\"\"), \"\")\n\n    def test_lowercases(self):\n        self.assertEqual(slugify(\"Hello\"), \"hello\")\n\n    def test_spaces_become_hyphens(self):\n        self.assertEqual(slugify(\"a b  c\"), \"a-b-c\")\n\n    def test_outer_spaces_are_dropped(self):\n        self.assertEqual(slugify(\"  a \"), \"a\")\n\n\nif __name__ == \"__main__\":\n    unittest.main()\n"
+        }
+      }
+    ],
+    "expect": {
+      "handovers": [
+        1,
+        1
+      ],
+      "agents": [
+        "codex"
+      ],
+      "task_has": [
+        "slug.py"
+      ],
+      "task_has_one": [
+        "empty",
+        "''",
+        "\"\""
+      ],
+      "waits": [
+        1,
+        1
+      ]
+    }
+  },
+  {
     "id": "two-long-parts",
     "prompt": "Two separate jobs, please have both going at the same time. Give this one to another model: port every function in report.py to a new file report.ts, with the same behavior. Do this one yourself: write README.md, which explains each function of report.py with an example. Finish both.",
     "files": {

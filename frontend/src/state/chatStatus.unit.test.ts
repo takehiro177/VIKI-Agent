@@ -54,6 +54,15 @@ describe("chatStatus state, first match wins", () => {
     expect(status.line).toBe("Which one?");
   });
 
+  it("works while a chat it handed work to does, and says who", () => {
+    const work = [{ agent: "codex" as const, title: "Add settings tests" }];
+    const chat = view({ turns: [turn()] });
+    expect(chatStatus(chat).state).toBe("done");
+    const status = chatStatus(chat, work);
+    expect(status).toMatchObject({ state: "working", since: null });
+    expect(status.line).toBe("Codex works on Add settings tests");
+  });
+
   it("works while the last turn runs", () => {
     expect(chatStatus(view({ turns: [turn({ status: "running" })] })).state).toBe("working");
   });

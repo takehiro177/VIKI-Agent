@@ -5,13 +5,14 @@
  * wires on top of that groups.
  */
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, expect, test, vi } from "vitest";
+import { afterEach, describe, expect, test, vi } from "vitest";
+import type { HandoverEntry } from "../../clients/conversations/handoversApi";
 import type { RunsApi } from "../../clients/conversations/runsApi";
 import type { RunTranscript, SubagentsApi } from "../../clients/conversations/subagentsApi";
 import type { PermissionRequestedData } from "../../protocol";
 import type { ShellRow } from "../../state/backgroundShells";
 import type { RunRequests } from "../../state/runGroups";
-import type { Card, RoutingBlock, SessionView, Turn } from "../../state/view";
+import type { Card, HandoverBlock, RoutingBlock, SessionView, Turn } from "../../state/view";
 import { emptyView } from "../../state/view";
 import { readCss, ruleIn } from "../../testing/css";
 import { AgentRuns, type AgentRunsProps } from "./AgentRuns";
@@ -36,7 +37,7 @@ function routing(id: string, overrides: Partial<RoutingBlock> = {}): RoutingBloc
   };
 }
 
-function turn(id: string, blocks: RoutingBlock[], overrides: Partial<Turn> = {}): Turn {
+function turn(id: string, blocks: Turn["blocks"], overrides: Partial<Turn> = {}): Turn {
   return {
     id,
     user: null,
@@ -126,20 +127,16 @@ test("renders only the non-empty groups, in order, each counted; an empty one is
   const sessions = {
     s1: view("s1", {
       turns: [turn("t0", [routing("r1"), routing("r2", { status: "completed" })])],
-      cards: [permissionCard("req-1", "researcher")],
     }),
     s2: view("s2", {
       turns: [turn("t0", [routing("r3", { status: "completed" })], { history: true })],
     }),
   };
-  // r1 (running, claimed by the card) -> needs; r2 (completed, live, unreviewed) -> review;
-  // r3 (completed, from history) -> done. Nothing is left running without a request, so
-  // Working has no rows at all and must not render its heading.
-  const { container } = render(<AgentRuns {...baseProps({ sessions })} />);
+  // r2 (completed, live, unreviewed) -> review; r3 (completed, from history) -> done.
+  const { container, rerender } = render(<AgentRuns {...baseProps({ sessions })} />);
 
   const headings = [...container.querySelectorAll(".run-group .lbl")].map((el) => el.textContent);
-  expect(headings).toEqual(["Needs you 1", "Ready for review 1"]);
-  expect(screen.queryByText(/^Working/)).toBeNull();
+  expect(headings).toEqual(["Working 1", "Ready for review 1"]);
   expect(container.querySelector(".run-done summary")?.textContent).toBe("Done 1");
   // The count is its own span so CSS can colour it, as "LABEL n" in Bot Home's group heads.
   expect(container.querySelector(".run-group .lbl .run-group-count")?.textContent).toBe("1");
@@ -147,31 +144,26 @@ test("renders only the non-empty groups, in order, each counted; an empty one is
   expect(container.querySelector('[data-run-key="s1:r1"]')).toBeTruthy();
   expect(container.querySelector('[data-run-key="s1:r2"]')).toBeTruthy();
   expect(container.querySelector('[data-run-key="s2:r3"]')).toBeTruthy();
+
+  rerender(<AgentRuns {...baseProps({ sessions: { s2: sessions.s2 } })} />);
+  expect(container.querySelector(".run-group")).toBeNull();
 });
 
-test("a chat-level need names the sole agent its requests agree on, never the generic fallback", () => {
-  const named = {
+test("a run that waits for the user comes first under Working, says what it asks and can stop", () => {
+  const sessions = {
     s1: view("s1", {
-      turns: [turn("t0", [routing("r1", { agent: "researcher" })])],
-      cards: [permissionCard("req-1", "connector")], // no running "connector" row -> chat level
+      turns: [turn("t0", [routing("r1"), routing("r2", { agent: "connector" })])],
+      cards: [permissionCard("req-1", "connector", { tool: "Bash", summary: "git push" })],
     }),
   };
-  const onJump = vi.fn();
-  const { container } = render(<AgentRuns {...baseProps({ sessions: named, onJump })} />);
-  expect(screen.getByText("A subagent is waiting for approval · connector")).toBeTruthy();
-  const need = container.querySelector(".run-need") as HTMLElement;
-  fireEvent.click(need.querySelector(".run-jump") as HTMLElement);
-  expect(onJump).toHaveBeenCalledWith("s1", null);
-  cleanup();
-
-  const fallback = {
-    s1: view("s1", {
-      turns: [turn("t0", [routing("r1", { agent: "researcher" })])],
-      cards: [permissionCard("req-1", "subagent")],
-    }),
-  };
-  render(<AgentRuns {...baseProps({ sessions: fallback })} />);
-  expect(screen.getByText("A subagent is waiting for approval")).toBeTruthy();
+  const { container } = render(<AgentRuns {...baseProps({ sessions, runs: fakeRunsApi() })} />);
+  // Its chat is the one row under Needs you, so the words and their count are not said again.
+  expect(screen.queryByText(/^Needs you/)).toBeNull();
+  expect(container.querySelector(".run-group .lbl")?.textContent).toBe("Working 2");
+  const rows = [...container.querySelectorAll<HTMLElement>("[data-run-key]")];
+  expect(rows.map((row) => row.dataset.runKey)).toEqual(["s1:r2", "s1:r1"]);
+  expect(rows[0]?.textContent).toContain("git push");
+  expect(rows[0]?.querySelector(".run-stop")).toBeTruthy();
 });
 
 test("a running row's counters tick once a second once a fake api reports its stats", async () => {
@@ -458,16 +450,18 @@ test("markup in a tool's rest, a finished summary, and the chat label renders as
   expect(screen.getAllByText((text) => text.includes(hostile)).length).toBeGreaterThan(0);
 });
 
-test("a need row's card agent and chat label render as literal text, never an element", () => {
+test("a waiting run's agent, chat label and request render as literal text, never an element", () => {
   const hostile = "<img src=x onerror=alert(1)>";
   const sessions = {
-    s1: view("s1", { cards: [permissionCard("req-1", hostile)] }),
+    s1: view("s1", {
+      turns: [turn("t0", [routing("r1", { agent: hostile })])],
+      cards: [permissionCard("req-1", hostile, { tool: "Bash", summary: hostile })],
+    }),
   };
-  render(<AgentRuns {...baseProps({ sessions, labelOf: () => hostile })} />);
+  const { container } = render(<AgentRuns {...baseProps({ sessions, labelOf: () => hostile })} />);
 
   expect(document.querySelector("img")).toBeNull();
-  expect(screen.getByText(hostile)).toBeTruthy();
-  expect(screen.getByText(`A subagent is waiting for approval · ${hostile}`)).toBeTruthy();
+  expect(container.querySelector(".run")?.textContent?.split(hostile)).toHaveLength(4);
 });
 
 test("a finished row is never read for its stats; only needs and working rows are", async () => {
@@ -557,39 +551,6 @@ test("a Done fold the user opened stays open after Peek on a row outside Done, t
   expect((container.querySelector(".run-done") as HTMLDetailsElement).open).toBe(true);
 });
 
-test("hideNeeds hides the needs group and unattributed needs but shows other groups", () => {
-  const sessions = {
-    s1: view("s1", {
-      turns: [turn("t0", [routing("r1"), routing("r2", { status: "completed" })])],
-      cards: [permissionCard("req-1", "researcher")],
-    }),
-  };
-  const { container } = render(<AgentRuns {...baseProps({ sessions, hideNeeds: true })} />);
-
-  // Needs group should not be rendered
-  expect(screen.queryByText(/^Needs you/)).toBeNull();
-  // Ready for review should still render
-  expect(screen.getByText(/^Ready for review/)).toBeTruthy();
-  // Empty message should not show because there are still rows
-  expect(screen.queryByText("No agent runs in open chats.")).toBeNull();
-  expect(container.querySelector('[data-run-key="s1:r2"]')).toBeTruthy();
-});
-
-test("hideNeeds hides the needs group and shows empty only when truly no rows exist", () => {
-  const sessions = {
-    s1: view("s1", {
-      cards: [permissionCard("req-1", "researcher")],
-    }),
-  };
-  const { container } = render(<AgentRuns {...baseProps({ sessions, hideNeeds: true })} />);
-
-  // Only needs rows exist, and needs are hidden; no other groups, so render empty div
-  // but NOT the empty message because rows do exist (needs)
-  expect(screen.queryByText("No agent runs in open chats.")).toBeNull();
-  expect(container.querySelector(".run-group")).toBeNull();
-  expect(container.querySelector("[data-run-key]")).toBeNull();
-});
-
 // --- runs / Stop -------------------------------------------------------------------------------
 
 test("a running row shows RunStop after Jump once runs is set, not otherwise", () => {
@@ -628,7 +589,7 @@ test("an ended row (session closed, block still running) shows no Stop even with
 });
 
 test.each(["idle", "sending"] as const)(
-  "a row moving to Needs you after %s leaves focus on an input outside the panel",
+  "a row that starts to wait after %s leaves focus on an input outside the panel",
   (phase) => {
     const sessions = { s1: view("s1", { turns: [turn("t0", [routing("r1")])] }) };
     // Never resolves: the test only needs the row to reach and hold idle/sending, never sent.
@@ -647,13 +608,13 @@ test.each(["idle", "sending"] as const)(
     composer.focus();
     expect(document.activeElement).toBe(composer);
 
-    // The run raises a request: its row leaves Working for Needs you — a different parent, so
-    // its RunStop remounts. The user's own typing target must keep focus regardless.
-    const needsYou = { s1: { ...sessions.s1, cards: [permissionCard("req-1", "researcher")] } };
+    // The run raises a request, so its row moves up in the list. The user's own typing target
+    // must keep focus regardless.
+    const waiting = { s1: { ...sessions.s1, cards: [permissionCard("req-1", "researcher")] } };
     rerender(
       <div>
         <input aria-label="composer" />
-        <AgentRuns {...baseProps({ sessions: needsYou, runs })} />
+        <AgentRuns {...baseProps({ sessions: waiting, runs })} />
       </div>,
     );
     expect(document.activeElement).toBe(composer);
@@ -909,14 +870,160 @@ test("CSS: the shell icon box is 18px, as wide as the subagent face, glyph centr
   expect(icon).toMatch(/justify-content:\s*center/);
 });
 
-test("CSS: a group's count is dim, the Needs you count takes the accent, rows sit on the 7px text edge", () => {
+test("CSS: a group's count is dim, rows sit on the 7px text edge", () => {
   const css = readCss(import.meta.url, "AgentRuns.css");
   expect(ruleIn(css, ".run-group-count")).toMatch(/color:\s*var\(--t3\)/);
-  expect(ruleIn(css, '.run-group[data-group="needs"] .run-group-count')).toMatch(
-    /color:\s*var\(--run-count-needs\)/,
-  );
-  expect(css).toMatch(/--run-count-needs:\s*var\(--or\)/);
   // Heads and the fold sit on edge 0; a row paints a hover fill, so its text keeps edge 7.
   expect(ruleIn(css, ".run-group-head")).toMatch(/margin:\s*0 0 4px/);
   expect(ruleIn(css, ".run")).toMatch(/padding:\s*8px calc\(1px \+ 6px\)/);
+});
+
+/** A call of chat `s1` that handed work to `child`, and its place in the record. */
+const handoverBlock = (id: string, childId: string): HandoverBlock => ({
+  kind: "handover",
+  id,
+  status: "started",
+  agent: "codex",
+  title: `Card ${id}`,
+  model: "",
+  followUpTo: "",
+  handover: `h-${id}`,
+  childId,
+  refusal: "",
+});
+const entry = (id: string, childId: string, over: Partial<HandoverEntry> = {}): HandoverEntry => ({
+  handover: `h-${id}`,
+  callId: id,
+  sessionId: childId,
+  agent: "codex",
+  state: "working",
+  askedAt: "2026-12-26T09:00:00Z",
+  doneAt: null,
+  givenAt: null,
+  resetsAt: null,
+  held: false,
+  ...over,
+});
+const LATER = Date.parse("2026-12-26T09:02:10Z");
+
+describe("the chats an open chat handed work to", () => {
+  const ENDED = { state: "finished", doneAt: "2026-12-26T09:04:00Z" } as const;
+  const asks = view("c-asks", {
+    cards: [permissionCard("q", "")],
+    turns: [turn("t0", [], { status: "running" })],
+  });
+  const sessions = {
+    s1: view("s1", {
+      turns: [
+        turn("t0", [handoverBlock("old", "c-old")], { history: true }),
+        turn("t1", [
+          routing("r1"),
+          routing("r2", { status: "completed" }),
+          handoverBlock("goes", "c-goes"),
+          handoverBlock("asks", "c-asks"),
+          handoverBlock("done", "c-done"),
+        ]),
+      ],
+    }),
+    "c-asks": asks,
+  };
+  const mount = (over: Partial<AgentRunsProps> = {}) => {
+    const handedOver = {
+      chats: over.sessions ?? sessions,
+      records: new Map([
+        [
+          "s1",
+          [
+            entry("old", "c-old", ENDED),
+            entry("goes", "c-goes"),
+            entry("asks", "c-asks"),
+            entry("done", "c-done", ENDED),
+          ],
+        ],
+      ]),
+      titleOf: (id: string, card: string) => (id === "c-goes" ? "Add settings tests" : card),
+      onOpen: vi.fn(),
+      onStop: vi.fn(() => new Promise<void>(() => {})),
+    };
+    const props = baseProps({ sessions, nowMs: LATER, handedOver, ...over });
+    return { ...render(<AgentRuns {...props} />), handedOver, onReviewed: props.onReviewed };
+  };
+  const rowOf = (key: string) => document.querySelector(`[data-run-key="${key}"]`) as HTMLElement;
+  const words = (key: string) =>
+    [...rowOf(key).querySelectorAll(".run-line")].map((el) => el.textContent);
+
+  test("stand beside its subagents in the same groups, first the one that needs the user", () => {
+    vi.useFakeTimers({ now: LATER });
+    const { container } = mount();
+    const keys = (group: string) =>
+      [...container.querySelectorAll(`${group} [data-run-key]`)].map((el) =>
+        el.getAttribute("data-run-key"),
+      );
+    expect(keys(".run-group:nth-child(1)")).toEqual(["asks", "s1:r1", "goes"]);
+    expect(keys(".run-group:nth-child(2)")).toEqual(["s1:r2", "done"]);
+    expect(keys(".run-done")).toEqual(["old"]);
+    expect([...container.querySelectorAll(".lbl")].map((el) => el.textContent)).toEqual([
+      "Working 3",
+      "Ready for review 2",
+      "Done 1",
+    ]);
+    vi.useRealTimers();
+  });
+
+  test("each says its logo, name, state, time and chat, in the card's words", () => {
+    vi.useFakeTimers({ now: LATER });
+    mount({ selectedId: "s1" });
+    expect(rowOf("goes").querySelector('img[src="/logos/agents/codex.svg"]')).not.toBeNull();
+    expect(words("goes")).toEqual(["Add settings tests", "Working · 2:10 · this chat"]);
+    expect(words("asks")).toEqual(["Card asks", "Needs you · 2:10 · this chat"]);
+    expect(words("done")).toEqual(["Card done", "Finished · 4 min · this chat"]);
+    vi.useRealTimers();
+  });
+
+  test("Open shows the chat; a finished one counts as reviewed then, one at work does not", () => {
+    const { handedOver, onReviewed } = mount();
+    fireEvent.click(screen.getByRole("button", { name: "Open: Add settings tests" }));
+    expect(handedOver.onOpen).toHaveBeenLastCalledWith("s1", "c-goes");
+    expect(onReviewed).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Open: Card done" }));
+    expect(handedOver.onOpen).toHaveBeenLastCalledWith("s1", "c-done");
+    expect(onReviewed).toHaveBeenCalledWith(["done"]);
+  });
+
+  test("Mark reviewed takes them along", () => {
+    const { onReviewed } = mount();
+    fireEvent.click(screen.getByRole("button", { name: "Mark reviewed" }));
+    expect(onReviewed).toHaveBeenCalledWith(["s1:r2", "done"]);
+  });
+
+  test("Stop is the card's: one click, only while it works, and it says when it failed", async () => {
+    const { handedOver } = mount();
+    expect(screen.queryByRole("button", { name: "Stop: Card done" })).toBeNull();
+    const stop = screen.getByRole("button", { name: "Stop: Add settings tests" });
+    fireEvent.click(stop);
+    fireEvent.click(stop);
+    expect(handedOver.onStop.mock.calls).toEqual([["s1", "h-goes"]]);
+    expect(words("goes").at(-1)).toBe("Stopping…");
+    cleanup();
+
+    const failing = mount();
+    failing.handedOver.onStop.mockRejectedValueOnce(new Error("refused"));
+    fireEvent.click(screen.getByRole("button", { name: "Stop: Add settings tests" }));
+    await flush();
+    expect(words("goes").at(-1)).toBe("Could not stop it. Try again.");
+  });
+
+  test("alone, they are the list; without any, nothing changes", () => {
+    const alone = { s1: view("s1", { turns: [turn("t0", [handoverBlock("goes", "c-goes")])] }) };
+    const { container, unmount, handedOver } = mount({ sessions: alone });
+    expect(container.querySelector(".runs-empty")).toBeNull();
+    expect(rowOf("goes")).not.toBeNull();
+    unmount();
+    const plain = { s1: view("s1", { turns: [turn("t0", [routing("r1")])] }) };
+    const before = render(<AgentRuns {...baseProps({ sessions: plain })} />).container.innerHTML;
+    cleanup();
+    const none = { ...handedOver, chats: plain, records: new Map() };
+    const { innerHTML } = mount({ sessions: plain, nowMs: 0, handedOver: none }).container;
+    expect(innerHTML).toBe(before);
+  });
 });

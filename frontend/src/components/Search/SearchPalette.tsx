@@ -34,6 +34,8 @@
  *   "title" for a listed chat is left out. While nothing was chosen and a chat is listed, the
  *   first chat is highlighted and Enter opens it; a chosen chat that leaves the list behaves as a
  *   chosen terminal does. Without the prop nothing changes.
+ * - A handed-over chat's line, in either list, ends with "for" and the chat that asked
+ *   (`askerOf`), and its hits have the name it has everywhere else (`titleOf`).
  * - ArrowDown / ArrowUp move the highlight (`.hit-active`, wrapping at the ends); Enter opens
  *   the highlighted hit, or the first before selection: onOpen(session_id) then
  *   onClose(). Clicking a hit does the same. These three keys are scoped to the input alone
@@ -68,7 +70,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { t } from "../../i18n/t";
+import { t, tf } from "../../i18n/t";
 import type { SearchHit, SearchResult } from "../../protocol";
 import { observeSearch, SEARCH_FAILED, SEARCHING, searchNote } from "../../state/catalog";
 import type { LiveNowGroup, LiveNowState } from "../../state/liveNow";
@@ -92,6 +94,10 @@ export interface SearchPaletteProps {
   onOpenTerminal?: (id: string) => void;
   /** The open chats, in the order to show. */
   chats?: readonly PaletteChat[];
+  /** The name of the chat that handed this one its work, or null. */
+  askerOf?: (sessionId: string) => string | null;
+  /** What a hit is called, given the search's own title for it. */
+  titleOf?: (sessionId: string, title: string) => string;
 }
 
 export interface PaletteChat {
@@ -130,6 +136,22 @@ function roleChip(role: SearchHit["role"], assistantName: string): string | null
   return null;
 }
 
+/** A hit's second line. The words give way to the name of the chat that asked. */
+function HitLine({ words, asker }: { words: string; asker: string | null }): ReactElement {
+  if (!asker) return <span className="hit-snippet">{words}</span>;
+  return (
+    <span className="hit-snippet hit-handed">
+      {words ? (
+        <>
+          <span className="hit-words">{words}</span>
+          <span className="hit-sep"> · </span>
+        </>
+      ) : null}
+      <span className="hit-for">{tf("handover.for", { chat: asker })}</span>
+    </span>
+  );
+}
+
 /** The complete-and-empty answer's note, as `searchNote` words it (state/catalog.ts). */
 const NO_MATCHES = "no matches";
 
@@ -148,6 +170,8 @@ export function SearchPalette({
   terminals,
   onOpenTerminal,
   chats,
+  askerOf,
+  titleOf,
 }: SearchPaletteProps): ReactElement | null {
   const { assistantName } = useIdentity();
   const [query, setQuery] = useState("");
@@ -411,7 +435,7 @@ export function SearchPalette({
                     <StateMark state={x.state} />
                     <span className="hit-title jp">{x.title}</span>
                     <span className="hit-at mono">{howLong(x.since, nowMs)}</span>
-                    <span className="hit-snippet">{x.line}</span>
+                    <HitLine words={x.line} asker={askerOf?.(x.id) ?? null} />
                   </button>
                 </li>
               </Fragment>
@@ -461,7 +485,9 @@ export function SearchPalette({
                   onClick={() => openHit(hit.session_id)}
                 >
                   <span className="hit-heading">
-                    <span className="hit-title jp">{hit.title}</span>
+                    <span className="hit-title jp">
+                      {titleOf?.(hit.session_id, hit.title) ?? hit.title}
+                    </span>
                     {archived?.(hit.session_id) ? (
                       <span className="hit-badge">Archived</span>
                     ) : null}
@@ -472,7 +498,7 @@ export function SearchPalette({
                       <span className="hit-at mono">{timeLabel(hit.at, nowMs)}</span>
                     ) : null}
                   </span>
-                  <span className="hit-snippet">{hit.snippet}</span>
+                  <HitLine words={hit.snippet} asker={askerOf?.(hit.session_id) ?? null} />
                 </button>
               </li>
             );

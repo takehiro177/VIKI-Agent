@@ -52,6 +52,18 @@ def test_the_agent_can_pass_only_an_agent_the_text_lists() -> None:
     assert hand_over.description.endswith("; effort minimal, low, medium, high, xhigh")
 
 
+def test_the_text_says_that_an_at_name_names_an_agent() -> None:
+    assert '"@Codex ' in words.HAND_OVER
+    # One case for each asking agent: with Codex asking, the same words name Claude Code.
+    mention = CASES["user-mentions-codex"]
+    assert mention.prompt.startswith("@Codex write tests for slugify")
+    assert mention.expect["handovers"] == [1, 1]
+    raw = json.loads(text_eval.CASES.read_text(encoding="utf-8"))
+    for case in text_eval.load(text_eval.for_codex(raw)):
+        if case.case_id == mention.case_id:
+            assert case.prompt.startswith("@Claude Code write tests for slugify")
+
+
 @pytest.mark.parametrize("code", get_args(words.RefusalCode))
 def test_every_refusal_says_what_did_not_happen_and_leaves_no_gap(code: words.RefusalCode) -> None:
     bare = words.refusal(code, "start")

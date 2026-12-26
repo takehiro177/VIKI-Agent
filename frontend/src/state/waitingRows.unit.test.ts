@@ -43,7 +43,6 @@ const card = (ref: string, why: CardNeed["why"], sessionId?: string): CardNeed =
 const proposal = { kind: "vault_proposal", title: "Proposal P", created_at: AT } as ProposalNeed;
 
 const needs: NeedRow[] = [
-  { kind: "native", key: "native:n1", item: {} as never, agent: null, blockId: null },
   {
     kind: "thread",
     key: "thread:th-1",
@@ -109,6 +108,14 @@ it("leaves a card or a routine to its chat's row while that chat is listed, what
     ...kinds.map((why) => `card:${why}`),
     "routine:failed",
   ]);
+});
+
+it("says a blocked card's own question, and fixed words until the card is read", () => {
+  const line = (need: CardNeed) =>
+    waitingRows({ ...sources(), needs: [], routines: [], cards: [need] })[0]?.line;
+  const blocked = card("a", "blocked");
+  expect(line(blocked)).toBe("Blocked: waiting for your answer");
+  expect(line({ ...blocked, question: "Keep the old rows?" })).toBe("Keep the old rows?");
 });
 
 it("opens each row's own place", () => {

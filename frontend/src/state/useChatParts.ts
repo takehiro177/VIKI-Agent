@@ -112,6 +112,15 @@ export function useChatParts(
     [sessions, whole],
   );
 
+  /** The same, without the sessions that belong to a chat which another one stands for. */
+  const each = useMemo(
+    () =>
+      earlier.size
+        ? Object.fromEntries(Object.entries(views).filter(([id]) => !earlier.has(id)))
+        : views,
+    [views, earlier],
+  );
+
   // An earlier part stays open for reading as long as its chat is open here.
   const inUse = leased.filter((id) => earlier.has(id) && sessions[newestOf(id)]);
   useChildLeases(viki.actions.observeHistorySession, inUse, sessions);
@@ -212,6 +221,7 @@ export function useChatParts(
     listing,
     labelled,
     views,
+    each,
     partsOf: (id: string) => chats.get(id),
     newestOf,
     /** Sessions that belong to a chat which another one stands for. */

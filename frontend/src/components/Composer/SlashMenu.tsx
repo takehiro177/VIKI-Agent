@@ -24,7 +24,7 @@
  * - This component owns those keys from a `window` listener in the CAPTURE phase — ahead of
  *   Composer's own React handler in the event order, so Composer never has to know the menu is
  *   open (see Composer.tsx's docstring) — but ONLY while the composer has focus (see
- *   focusIsElsewhere below). Window capture is the first step of the DOM's dispatch, so a
+ *   focusIsElsewhere in menuKeys.ts). Window capture is the first step of the DOM's dispatch, so a
  *   `stopPropagation()` here ends the event for the entire app: every other keyboard-owning
  *   surface (SearchPalette, SessionLimitToast, HeaderMenu, SessionList's row menu)
  *   listens for Escape on `window` in the BUBBLE phase, and React delivers the palette's own
@@ -51,7 +51,7 @@ import {
   useState,
 } from "react";
 import type { Command } from "../../protocol";
-import { isComposingKeydown } from "./ime";
+import { useMenuKeys } from "./menuKeys";
 import "./SlashMenu.css";
 
 export interface SlashMenuProps {
@@ -105,26 +105,6 @@ function renderName(name: string, query: string): ReactNode {
   );
 }
 
-/** True when something outside the composer holds focus, in which case none of these keys are
- * this menu's to take. The menu's open state is derived from the composer's TEXT alone, so a
- * half-typed `/wr` left in the box keeps it mounted while the user opens the search palette or
- * a close confirmation on top of it — and a capture-phase stopPropagation() at `window` would
- * then swallow that surface's Escape, arrows and Enter outright.
- *
- * Every such surface takes focus when it opens, or is opened by a click that does, so focus is
- * the honest test. `document.body` (and null) counts as the composer's: clicking the app's own
- * non-focusable chrome blurs there while the menu is legitimately still up, and no overlay in
- * this app leaves focus there — that is also the case the frozen accept test fires from, which
- * dispatches on a bare `window` with nothing focused. Only this menu and its message textarea
- * own command keys; other controls nested in `.composer-wrap` keep their own keyboard input. */
-function focusIsElsewhere(menu: HTMLDivElement | null): boolean {
-  const focused = document.activeElement;
-  const message = menu?.closest(".composer-wrap")?.querySelector("textarea.composer-box");
-  return (
-    focused !== null && focused !== document.body && focused !== message && !menu?.contains(focused)
-  );
-}
-
 export function SlashMenu({
   commands,
   skillStatus,
@@ -153,44 +133,16 @@ export function SlashMenu({
   // biome-ignore lint/correctness/useExhaustiveDependencies: the reset is keyed on query changing, not on any value the body reads.
   useEffect(() => setOnIndex(0), [query, skillStatus]);
 
-  useEffect(() => {
-    function handleKeyDown(event: KeyboardEvent): void {
-      if (document.querySelector('[aria-modal="true"]')) return;
-      // The IME's own Enter (closing a candidate window) is never this menu's to read — leave it
-      // unconsumed for Composer, which already knows to ignore it too.
-      if (isComposingKeydown(event)) return;
-      if (focusIsElsewhere(menuRef.current)) return;
-      if (event.key === "ArrowDown") {
-        event.preventDefault();
-        event.stopPropagation();
-        if (rows.length > 0) setOnIndex((i) => (i + 1) % rows.length);
-      } else if (event.key === "ArrowUp") {
-        event.preventDefault();
-        event.stopPropagation();
-        if (rows.length > 0) setOnIndex((i) => (i - 1 + rows.length) % rows.length);
-      } else if (event.key === "Enter" && !event.shiftKey) {
-        // Shift+Enter is the user writing a newline, not picking a row — leave it
-        // unconsumed so it falls through to the textarea's own default handling.
-        const picked = rows[onIndex];
-        // No highlighted row (the query matched nothing): this Enter isn't the menu's to take —
-        // leave it for Composer to send the user's text exactly as typed.
-        if (!picked && skillStatus !== "loading") return;
-        event.preventDefault();
-        event.stopPropagation();
-        if (picked) onPick(picked);
-      } else if (event.key === "Escape") {
-        event.preventDefault();
-        event.stopPropagation();
-        onClose();
-      }
-    }
-    // CAPTURE phase: runs before Composer's own React keydown handler in the event order (see
-    // this file's and Composer.tsx's docstrings). stopPropagation() on a key this menu consumes
-    // then keeps it from ever reaching Composer, rather than relying on Composer to recognise the
-    // menu is open and step aside on its own.
-    window.addEventListener("keydown", handleKeyDown, true);
-    return () => window.removeEventListener("keydown", handleKeyDown, true);
-  }, [rows, onIndex, onPick, onClose, skillStatus]);
+  const picked = rows[onIndex];
+  useMenuKeys({
+    menuRef,
+    onMove: (step) => {
+      if (rows.length > 0) setOnIndex((i) => (i + step + rows.length) % rows.length);
+    },
+    onPick: picked ? () => onPick(picked) : undefined,
+    onClose,
+    holdEnter: skillStatus === "loading",
+  });
 
   function row(command: Command, index: number): ReactElement {
     // A real <button>, not a div with an onClick, so a mouse and a keyboard both reach it — the

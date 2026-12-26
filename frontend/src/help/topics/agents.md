@@ -5,7 +5,7 @@ See your agent profiles, what they're running, the Skills and tools available, a
 ## Bots and capabilities
 Open **Bot settings** on the Bots page (**Manage Bots** under **Add or manage Bots** in the left sidebar) to create or edit a Bot's profile. **Team** shows the Bots in your vault. **Usage** counts their Claude Code calls. Choose **Last 7 days**, **Last 30 days** or **Last 90 days**, then **Trace** or **Open** a conversation.
 Open **Capabilities**, then choose **Subagents** or **Skills** to browse the native helpers available to your chats.
-The right sidebar shows running subagents for the loaded chat.
+The right sidebar shows running subagents for the loaded chat, and the chats that your open chats handed work to.
 Under **Subagents**, **Running work** lists chats open in VIKI, including idle ones. You can **Open** a chat while it syncs. Once it’s ready, **Close** ends the session and **Stop** interrupts a busy chat. Work shown as **Running elsewhere** is read-only.
 
 ## Choose Claude Code or Codex for a Bot

@@ -268,6 +268,10 @@ and uses the result in the same reply. It can also decide to hand over a long pa
 files. The work can go to the other agent or to a second chat of the same one, whichever is
 installed and signed in when the chat's process starts.
 
+Type `@` in the message box to pick the agent from a list. One that can't take work now says why.
+The name goes into your message as plain text, such as "@Codex write the tests for the parser",
+and shows with the agent's logo once sent. The chat's agent still decides what to hand over.
+
 After you sign in to the other agent or turn the setting on, close a Claude Code chat and open it
 again. In Codex, start a new chat: a Codex chat keeps the tools it began with, so one from before
 can't hand work over.
@@ -286,6 +290,9 @@ step. It shows the model too when the chat's agent chose one.
 - **Give to this chat:** starts a reply that reads a result which still waits (below).
 - **Several at once:** the cards stand together under a line with the counts. **Show more** lists
   the ones past the third.
+
+The other agent's chat has the card's title. In the left sidebar it stands right under the chat
+that asked, and on the right panel's **Home** tab beside the subagents, with **Open** and **Stop**.
 
 While the chat's agent waits, the chat reads "Waiting for Codex" or "Waiting for Claude Code". If
 you write in the chat then, the wait ends and the agent reads your message first. The other agent
@@ -402,7 +409,8 @@ The top of the left sidebar lists your live work in groups, what needs you first
   - a change VIKI proposes
 - **Finished:** a chat whose last reply finished since you last opened it in this window, or that is
   marked unread, and a terminal that ended without an error.
-- **Working:** a chat with a reply or background agents running, and a terminal that works.
+- **Working:** a chat with a reply or background agents running, or whose handed-over work goes on,
+  and a terminal that works.
 - **Terminals:** a terminal at its prompt.
 
 A group shows only while it has rows, with their number. While the chat of a Kanban card or a
@@ -443,6 +451,12 @@ terminal**.
 The number under **Needs you** is the one count of what waits for you. The right sidebar's
 **Needs you** shows the same number, and so does a sidebar's button in the top bar when the window
 is too narrow to dock it (`frontend/src/state/liveNow.ts` `placeLiveNow`).
+
+A chat that was [handed work](#hand-work-to-another-agent) stands right under the chat that asked,
+here and in the dated list, and goes with it into the archive. Several fold behind a line such as
+"3 handed over · 2 at work": select it to see them. One that needs you is a row under **Needs you**,
+where the second line names the chat that asked. One that you pinned stays in **Pinned**. Search and
+the tabs' **All** list name the asking chat too.
 
 In the dated list, **Awaiting result** means the chat has yet to receive a command result.
 **Using tool…** means a different tool has a request open. After a reply ends, the row shows
@@ -645,27 +659,29 @@ it and send it yourself.
 
 ### Needs you and Approvals
 
-In a chat, **Needs you** stays at the top of the right sidebar, above its tabs, and shows the same number of waiting items as [the live list](#the-live-list).
+In a chat, **Needs you** stays at the top of the right sidebar, above its tabs: one line with how
+many items wait, the same number as in [the live list](#the-live-list). Select **Decide** to answer
+them one after the other on [the Decision page](#what-waits-for-you).
 
-A tool permission from a chat that's off screen can be answered in the list with **Allow once** or **Deny**. The row shows the whole command beside the buttons, on the lines it was written on. A long command scrolls, and a line under it says when part of it is out of view. For half a second after the buttons appear or move, a mouse click on **Allow once** or **Deny** is ignored and the buttons look dimmed; the keyboard still works. An agent run opened from the VIKI panel lists its waiting tool requests the same way, with the same buttons. Other tool permissions, plans and questions open their chat; selecting a plan or question focuses its exact card. New requests are announced once per batch: a single request gets a short description, while several get a count.
+When the window is too narrow to dock the right panel, the **VIKI panel** toggle shows a dot when
+something needs you. Its accessible description and tooltip give the same number. New requests are
+announced once per batch: a single request gets a short description, while several get a count.
 
-When the window is too narrow to dock the right panel, the **VIKI panel** toggle shows a dot when something needs you. Its accessible description and tooltip give the same number.
+The **Turn on desktop notices** button under **Needs you** enables the same notification setting
+used for routine notices. VIKI Agent offers desktop notices only while it is in the background.
+Browser notification permission and quiet hours still apply.
 
-The **Turn on desktop notices** button in **Needs you** enables the same notification setting used for routine notices. VIKI Agent offers desktop notices only while it is in the background. Browser notification permission and quiet hours still apply.
+An agent run that waits for a tool permission comes first under **Working** in the VIKI panel's
+agent list, with what it wants to do and how long it has waited. Open the run to answer with
+**Allow once** or **Deny**, or stop it with **Stop**. The run shows the whole command beside the
+buttons, on the lines it was written on; a long one scrolls, and a line under it says when part of
+it is out of view. For half a second after the buttons appear or move, a mouse click on them is
+ignored and they look dimmed; the keyboard still works.
 
-The list shows:
-
-- tool requests, plans and questions from your chats
-- stopped chats, terminals, Kanban cards and routines that need you
-- shared Bot threads that wait for you
-- the note and skill changes VIKI proposes
-
-From that list:
-
-- **Open Approvals:** in the list's heading, opens **Approvals**, the review screen. It lets
-  you answer eligible tool requests and open any request in its chat.
-- **A waiting proposal:** selecting it opens Approvals on it.
-- Open the conversation to answer plans, questions and Codex approval requests.
+**Approvals** is the review screen for all waiting requests and for the note and skill changes VIKI
+proposes. **Open Approvals** on the Decision page opens it, and so does a proposal in the live list.
+You can answer eligible tool requests there and open any request in its chat, where you answer
+plans, questions and Codex approval requests.
 
 **Conversation requests** lists waiting tool permissions, plans and questions. Read the action
 and target before choosing **Allow once** or **Deny**. Check the conversation for the result.
@@ -2442,7 +2458,8 @@ Choose **Running chat skills** and select a chat to search the skills that its a
 **Tools** to see the tool names it reports. Select **Refresh inventory** to check for changes.
 
 **Capabilities › Subagents** lists Claude Code subagents. Running subagents
-appear on the right panel's **Home** tab. In a chat that is not a Bot's or a thread's, so do
+appear on the right panel's **Home** tab, and with them the chats that your open chats handed work
+to, each with its agent's logo, its state and its time. In a chat that is not a Bot's or a thread's, so do
 background commands, while they run, but only those that Claude Code reports; a command it does
 not report does not show.
 
@@ -2513,9 +2530,35 @@ after a process restart. The Codex ring updates when Codex reports context use.
 
 ## Decision
 
-**Decision** is the page of VIKI's Decision Engine, which works out what should happen next and
-why. Use it to choose when VIKI suggests a step, asks first or acts on its own. For example, you can let VIKI prepare plans for stalled projects and ask before it
-runs your saved checks. Open the launcher to see what VIKI suggests and why.
+**Decision** is where you answer what waits for you, and where you set VIKI's Decision Engine,
+which works out what should happen next and why. Choose when VIKI suggests a step, asks first or
+acts on its own. For example, you can let VIKI prepare plans for stalled projects and ask before it
+runs your saved checks.
+
+### What waits for you
+
+With many chats at work, answer them one after the other in one place. Select **Decide** in the
+right sidebar, or the **Decision** icon in the left sidebar. **Waiting for you** lists everything
+that needs you, the longest wait first, beside the one you are answering:
+
+- **A question, a plan or a permission:** read the chat's last message and answer on its own card,
+  a Bot's chat too. The next one opens once the answer is taken. An answer that could not be saved
+  stays, with a note.
+- **Anything else:** the row says why it waits, and its button opens the place where you answer it:
+  the stopped chat, the terminal, the Bot thread, the Kanban card, the routine or **Approvals**. A
+  Kanban card also shows what you decided before about it, when VIKI's Decision Engine found it.
+- **When you have time:** what VIKI suggests, with the same buttons as in
+  [its panel](#panel-menu-and-items). A suggestion counts as seen once it was on screen.
+
+Your picks and typed text stay with a question while you look at another one or at its chat, until
+you answer it or the window reloads. For half a second after an entry opens or its chat asks for
+something else, its buttons take no click and no key, so a double click never answers the next one.
+When a request ends somewhere else while you work on it, the page says so and waits for you to go
+on.
+
+From the keyboard, `j` and `k` move through the list, `1` to `9` choose an option and `Enter`
+submits. On a button you reached with `Tab`, `Enter` presses that button. **Open Approvals** opens
+[the review screen](#needs-you-and-approvals).
 
 ### VIKI's launcher and panel
 
@@ -2563,12 +2606,12 @@ available, **Hands-free** lets you ask out loud.
 
 ### Decision settings
 
-Open **Decision** in the left sidebar for the full settings. Decision checks for proactive work only
-while all of these hold:
+Open **Decision** in the left sidebar and choose **How VIKI decides** for the full settings.
+Decision checks for proactive work only while all of these hold:
 
-- **Proactive VIKI** is enabled. The **Proactive VIKI** card at the top of the page says VIKI
-  checks nothing until you turn it on; **How VIKI works** under it says what VIKI watches and
-  what would leave this computer.
+- **Proactive VIKI** is enabled. The **Proactive VIKI** card at the top says VIKI checks nothing
+  until you turn it on; **How VIKI works** under it says what VIKI watches and what would leave
+  this computer.
 - Proactivity is unpaused.
 - An app window is open.
 

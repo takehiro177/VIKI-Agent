@@ -32,7 +32,7 @@ from viki_agent.app.agent_grants import ENV_KEY
 from viki_agent.app.codex_login import CodexLogin
 from viki_agent.app.diagnostics import Readiness
 from viki_agent.app.settings import SettingsService
-from viki_agent.catalog import Catalog
+from viki_agent.catalog import Catalog, project_dir
 from viki_agent.code import handover_returns
 from viki_agent.config import Config
 from viki_agent.conversations.handovers import GUIDANCE
@@ -40,6 +40,7 @@ from viki_agent.drivers.base import PermissionAnswer
 from viki_agent.drivers.claude.driver import DriverConfig
 from viki_agent.session import SessionActor, SessionManager, now_iso
 from viki_agent.state import AppState, Prefs
+from viki_agent.storage import StateError
 
 from replay import SID, Entry, FakeChild, init_frame, out, result_frame, user_in
 
@@ -478,6 +479,94 @@ def test_a_follow_up_goes_on_without_another_card(stage: Stage) -> None:
         assert app.seen[ASKING].types.count("permission.requested") == 1
         first, second = app.handovers()
         assert (first["call_id"], second["call_id"]) == ("toolu_1", "toolu_3")
+
+
+# ---- the sessions list --------------------------------------------------------------------------
+
+
+def listed(app: App) -> dict[str, dict[str, Any]]:
+    found = app.client.get("/api/sessions", headers=BEARER)
+    assert found.status_code == 200, found.text
+    return {row["session_id"]: row for row in found.json()["sessions"]}
+
+
+def names_given(stage: Stage) -> list[str]:
+    return (stage.data / "synthetic-names.txt").read_text(encoding="utf-8").splitlines()
+
+
+def keep_transcript(stage: Stage, session_id: str, first_message: str) -> None:
+    """The transcript Claude Code would have written; the scripted one writes none."""
+    folder = project_dir(stage.home, stage.vault)
+    folder.mkdir(parents=True, exist_ok=True)
+    message = {"role": "user", "content": first_message}
+    entry = {"type": "user", "uuid": str(uuid.uuid4()), "parentUuid": None, "message": message}
+    entry |= {"sessionId": session_id, "entrypoint": "cli", "timestamp": now_iso()}
+    (folder / f"{session_id}.jsonl").write_text(json.dumps(entry) + "\n", encoding="utf-8")
+
+
+def test_the_list_says_who_asked_and_names_each_chat_by_its_title(stage: Stage) -> None:
+    script = [
+        *BEGIN,
+        *hand_over(),
+        *read_result(),
+        *hand_over(3, agent="claude"),
+        *read_result(4),
+        *hand_over(5, task="Look around", follow_up_to="h1"),
+        *read_result(6),
+        *hand_over(7, task="Look again", follow_up_to="h1"),
+        *read_result(8),
+        END,
+    ]
+    with stage.launch() as app:
+        app.ask(script)
+        app.allow_start()
+        app.answer(app.until("needs_user")["session_id"], allow=True)
+        app.tool_answer(2)
+        second = app.event("permission.requested", 2)
+        assert second["question"].startswith("May I hand this work to ")
+        app.answer(ASKING, allow=True)
+        app.tool_answer(8)
+        codex, claude, *again = (entry["session_id"] for entry in app.handovers())
+        assert again == [codex, codex]
+        [process] = [c for sid, c, _, _ in stage.children if sid == claude]
+        [sent] = [f for f in process.process.replayer.seen if f.get("type") == "user"]
+        keep_transcript(stage, claude, sent["message"]["content"])
+
+    with stage.launch() as app:  # a restart: both come from what is on disk
+        rows = listed(app)
+        # The asking chat has no transcript here, and both of its chats still name it.
+        assert ASKING not in rows
+        for child in (codex, claude):
+            assert (rows[child]["asked_by"], rows[child]["title"]) == (ASKING, TITLE)
+        keep_transcript(stage, ASKING, "Hand this on.")
+        assert listed(app)[ASKING]["asked_by"] is None
+    assert names_given(stage) == [TITLE]  # the follow-up gave no second name
+
+
+def test_the_list_says_when_it_cannot_read_who_asked(
+    stage: Stage, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def unreadable(_store: object) -> dict[str, str]:
+        raise StateError("unavailable")
+
+    monkeypatch.setattr(server, "asking_chats", unreadable)
+    with stage.launch() as app:
+        found = app.client.get("/api/sessions", headers=BEARER).json()
+        assert (found["state"], found["reason"]) == ("error", "read_failed")
+
+
+def test_a_codex_thread_that_cannot_be_named_works_as_before(
+    stage: Stage, caplog: pytest.LogCaptureFixture
+) -> None:
+    (stage.data / "synthetic-no-names").touch()
+    with stage.launch() as app:
+        app.ask(FULL_TURN)
+        app.allow_start()
+        app.answer(app.until("needs_user")["session_id"], allow=True)
+        assert json.loads(app.tool_answer(2))["handovers"][0]["state"] == "finished"
+    [logged] = [r.getMessage() for r in caplog.records if "name the handed-over" in r.getMessage()]
+    assert logged == "Codex did not name the handed-over chat: CodexRPCError"
+    assert TITLE not in caplog.text
 
 
 # ---- refusals ----------------------------------------------------------------------------------

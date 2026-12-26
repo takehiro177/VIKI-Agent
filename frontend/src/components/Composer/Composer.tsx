@@ -12,12 +12,13 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useId,
   useLayoutEffect,
   useRef,
   useState,
 } from "react";
 import type { Command, ModelOption } from "../../protocol";
-import type { ChatAgent } from "../../state/chatAgents";
+import { agentLabel, type ChatAgent } from "../../state/chatAgents";
 import { trimTrailingNewlines } from "../../state/editors";
 import type { ExcerptApi, VaultExcerptPart } from "../../state/excerptApi";
 import { DictationStrip, MicButton } from "../../voice/DictationControls";
@@ -33,7 +34,9 @@ import type { McpStart } from "../Mcp/McpSetup";
 import { ComposerBeam } from "./ComposerBeam";
 import { ExcerptChips } from "./ExcerptChips";
 import { isComposingKeydown } from "./ime";
+import { MentionMenu } from "./MentionMenu";
 import { ModelChip } from "./ModelChip";
+import { type Mention, type MentionAgent, mentionAt, mentionMatches } from "./mention";
 import type { ChipNote } from "./modelChoice";
 import { SlashMenu } from "./SlashMenu";
 import { type SkillSource, useSlashSkills } from "./useSlashSkills";
@@ -113,6 +116,15 @@ export interface ComposerProps {
   /** Filtered CLI commands or a provider-specific skill lookup for the slash menu. */
   commands?: readonly Command[];
   skillSource?: SkillSource | undefined;
+  /** The agents `@` offers, in a chat that can hand work over; `onMenu` says whether the menu is
+   * up, so the caller can read an account only then. */
+  handOver?:
+    | {
+        own: ChatAgent;
+        agents: readonly MentionAgent[];
+        onMenu?: (open: boolean) => void;
+      }
+    | undefined;
   /** Rendered first inside `.composer-actions`, ahead of `mcpControl`. Omitted, nothing renders
    * here. */
   recipient?: ReactNode;
@@ -262,6 +274,7 @@ export function Composer({
   lastPrompt,
   commands,
   skillSource,
+  handOver,
   recipient,
   suggestions,
   agentControl,
@@ -318,6 +331,13 @@ export function Composer({
   // Set right before a programmatic setText (draft or recall) so the layout effect below
   // knows to focus the box and move the caret once the new value has committed to the DOM.
   const caretToEndRef = useRef(false);
+  const pendingCaretRef = useRef<number | null>(null);
+  useLayoutEffect(() => {
+    const caret = pendingCaretRef.current;
+    if (caret === null) return;
+    pendingCaretRef.current = null;
+    textareaRef.current?.setSelectionRange(caret, caret);
+  });
 
   // Dictation runs only under the provider; without one the hook idles and the inert
   // glyph stays. It edits the draft through setText alone, so it cannot send a turn.
@@ -502,6 +522,29 @@ export function Composer({
   const skills = useSlashSkills(skillSource, slashMenuOpen);
   const loadingSkills = slashMenuOpen && Boolean(skillSource) && skills === undefined;
   const hasModels = Boolean(models && models.length > 0);
+
+  // Only typing opens the `@` menu: not a paste, an undo, a restored draft or a moved caret.
+  const [mention, setMention] = useState<(Mention & { editor: string | undefined }) | null>(null);
+  const [activeMention, setActiveMention] = useState<string>();
+  const mentionMenuId = useId();
+  const mentionRows =
+    focused &&
+    handOver &&
+    mention &&
+    mention.editor === editorKey &&
+    text.slice(mention.start, mention.end) === mention.typed
+      ? handOver.agents.filter((row) => mentionMatches(agentLabel(row.agent), mention.typed))
+      : [];
+  const mentionOpen = mentionRows.length > 0;
+  const onMentionMenuRef = useRef(handOver?.onMenu);
+  onMentionMenuRef.current = handOver?.onMenu;
+  // What was typed, not what matches: the account read can be what brings a row in.
+  const mentioning = Boolean(focused && handOver && mention);
+  useEffect(() => {
+    if (!mentioning) return;
+    onMentionMenuRef.current?.(true);
+    return () => onMentionMenuRef.current?.(false);
+  }, [mentioning]);
 
   // Send waits for every chip to be `fresh`, and a command cannot carry an excerpt.
   const [chipsFresh, setChipsFresh] = useState(false);
@@ -807,7 +850,7 @@ export function Composer({
 
   useLayoutEffect(() => {
     const el = textareaRef.current;
-    if (!slashMenuOpen || !el) return;
+    if (!(slashMenuOpen || mentionOpen) || !el) return;
     const input = el.closest<HTMLElement>(".composer");
     const slot = el.closest<HTMLElement>(".composer-slot");
     const conversation = slot?.closest<HTMLElement>(".conversation");
@@ -851,7 +894,7 @@ export function Composer({
       slot.removeEventListener("scroll", position);
       conversation.removeEventListener("scroll", position);
     };
-  }, [slashMenuOpen]);
+  }, [slashMenuOpen, mentionOpen]);
 
   // One line for each cause, in the order attemptSend checks them; sending.current alone (the
   // in-flight `pending` note) gets no notice of its own — that note already shows.
@@ -893,7 +936,31 @@ export function Composer({
   function handleChange(event: ChangeEvent<HTMLTextAreaElement>): void {
     editSerial.current += 1;
     setClosedSlashText(null);
-    setText(event.target.value, event.target.selectionStart, event.target.selectionEnd);
+    const { value: next, selectionStart, selectionEnd } = event.target;
+    const { inputType } = event.nativeEvent as InputEvent;
+    const found = /^(insertFrom|history)/.test(inputType ?? "")
+      ? null
+      : mentionAt(next, selectionStart);
+    setMention(found && { ...found, editor: editorKey });
+    setText(next, selectionStart, selectionEnd);
+  }
+
+  // The picked name takes the place of what was typed, as typing would, so that one undo takes it
+  // back. Without `insertText` (no browser engine) the text is set.
+  function handleMentionPick(agent: ChatAgent): void {
+    const el = textareaRef.current;
+    if (!el || !mention) return;
+    const spaced = text[mention.end] === " ";
+    const insert = `@${agentLabel(agent)}${spaced ? "" : " "}`;
+    const caret = mention.start + insert.length + (spaced ? 1 : 0);
+    setMention(null);
+    el.focus();
+    el.setSelectionRange(mention.start, mention.end);
+    if (!document.execCommand?.("insertText", false, insert)) {
+      editSerial.current += 1;
+      setText(text.slice(0, mention.start) + insert + text.slice(mention.end), caret);
+      pendingCaretRef.current = caret;
+    } else if (spaced) el.setSelectionRange(caret, caret);
   }
 
   // The only rewrite of the user's own words: the prefix and the token they were filtering on
@@ -1016,6 +1083,16 @@ export function Composer({
           onClose={handleSlashClose}
         />
       )}
+      {mentionOpen && (
+        <MentionMenu
+          id={mentionMenuId}
+          own={handOver?.own}
+          agents={mentionRows}
+          onPick={handleMentionPick}
+          onClose={() => setMention(null)}
+          onActive={setActiveMention}
+        />
+      )}
       {blockedNotice ? (
         <div className="composer-blocked jp" role="status">
           {blockedNotice}
@@ -1089,9 +1166,9 @@ export function Composer({
           )}
           <textarea
             ref={textareaRef}
-            aria-autocomplete={suggestions ? "list" : undefined}
-            aria-controls={suggestions?.id}
-            aria-activedescendant={suggestions?.activeId}
+            aria-autocomplete={mentionOpen || suggestions ? "list" : undefined}
+            aria-controls={mentionOpen ? mentionMenuId : suggestions?.id}
+            aria-activedescendant={mentionOpen ? activeMention : suggestions?.activeId}
             className={`composer-box jp${sendingText !== undefined && trimTrailingNewlines(text) === sendingText ? " sending" : ""}`}
             rows={1}
             maxLength={maxLength}
@@ -1105,9 +1182,14 @@ export function Composer({
               event.preventDefault();
               onFiles(Array.from(event.clipboardData.files), "paste");
             }}
-            onSelect={(event) =>
-              onSelection?.(event.currentTarget.selectionStart, event.currentTarget.selectionEnd)
-            }
+            onSelect={(event) => {
+              const { selectionStart, selectionEnd } = event.currentTarget;
+              // A caret that leaves the word closes the menu.
+              setMention((now) =>
+                now && (selectionStart !== now.end || selectionEnd !== now.end) ? null : now,
+              );
+              onSelection?.(selectionStart, selectionEnd);
+            }}
             onKeyDown={handleKeyDown}
             onCompositionStart={() => {
               composingRef.current = true;

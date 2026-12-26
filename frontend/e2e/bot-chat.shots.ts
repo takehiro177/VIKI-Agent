@@ -161,7 +161,7 @@ async function expectPanelIntersection(page: Page): Promise<void> {
       const details = drawer.querySelector<HTMLElement>(".right-rail-details");
       const targets = [
         ["Needs you", needs?.querySelector(".rail-section-head .lbl")],
-        ["waiting card", needs?.querySelector(".rail-section-body .need")],
+        ["Decide", needs?.querySelector(".need-open")],
         ["Bot activity", activity?.querySelector(".bot-home-header-name")],
         [
           "Morning brief",

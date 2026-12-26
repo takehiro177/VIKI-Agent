@@ -106,13 +106,14 @@ async function stageCards(page: Page): Promise<void> {
 
 async function verifyNeedsYou(page: Page): Promise<void> {
   await waitForText(page, ".right-rail-pinned .needs-you-band--urgent .attention-count", "3");
-  await waitForText(page, ".needs-you-native-group .request-actions", "Allow once");
+  await waitForText(page, ".needs-you .need-open", "Decide");
   await waitForText(page, ".needs-you-footer", "Turn on desktop notices");
 }
 
 async function captureTarget(page: Page, name: string, drawer?: Locator): Promise<void> {
-  await page.locator(".needs-you-native-group .need").first().click();
+  await page.locator(".needs-you .need-open").click();
   await drawer?.waitFor({ state: "detached" });
+  await page.getByRole("button", { name: "Open chat", exact: true }).click();
   const target = page.locator(".card.card-target");
   await target.waitFor({ timeout: 15_000 });
   await target.evaluate(async (element) => {

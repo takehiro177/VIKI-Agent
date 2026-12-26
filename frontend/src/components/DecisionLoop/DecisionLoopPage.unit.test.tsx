@@ -76,7 +76,7 @@ const ROW_BODY_IDS = [
 ];
 const GROUP_NAMES = [
   "What VIKI notices",
-  "How VIKI decides",
+  "What VIKI decides with",
   "How VIKI tells you",
   "Work VIKI can start",
   "History and learning",
@@ -88,9 +88,9 @@ async function openAllRows(): Promise<void> {
   }
 }
 
-test("shows the loading kit while the first page is in flight, then the heading and rows", async () => {
+test("shows the loading kit while the first page is in flight, then the card and rows", async () => {
   render(<DecisionLoopPage {...baseProps()} />);
-  expect(screen.getByRole("heading", { name: "Decision" })).toBeTruthy();
+  expect(screen.queryByRole("heading", { level: 1 })).toBeNull(); // the page draws the head
   expect(screen.getByText("Loading Decision…")).toBeTruthy();
   await waitFor(() => expect(screen.queryByText("Loading Decision…")).toBeNull());
   expect(screen.getByRole("region", { name: "Proactive VIKI" })).toBeTruthy();
@@ -134,7 +134,6 @@ test("a failed page load shows 'Decision is unavailable right now.' with Retry; 
   await screen.findByText("Decision is unavailable right now.");
   expect(screen.getByRole("alert").textContent).toBe("Decision is unavailable right now.");
   expect(screen.queryByRole("region", { name: "Proactive VIKI" })).toBeNull();
-  expect(screen.getByRole("heading", { level: 1, name: "Decision" })).toBeTruthy();
 
   await click(screen.getByRole("button", { name: "Retry" }));
   await waitFor(() => expect(screen.getByRole("region", { name: "Proactive VIKI" })).toBeTruthy());
@@ -167,12 +166,10 @@ test("the How VIKI works strip is a region while off and a closed details while 
   expect(screen.queryByRole("region", { name: "How VIKI works" })).toBeNull();
 });
 
-test("the page head, the card and the strip come first, then five groups in order", async () => {
+test("the card and the strip come first with no head of their own, then five groups in order", async () => {
   const { container } = render(<DecisionLoopPage {...baseProps()} />);
   const card = await screen.findByRole("region", { name: "Proactive VIKI" });
-  const head = container.querySelector("header.page-head");
-  expect(head?.querySelector("h1.page-title")?.textContent).toBe("Decision");
-  expect(head?.querySelector("p.page-intro")).toBeNull();
+  expect(container.querySelector("header.page-head")).toBeNull();
 
   const groups = Array.from(container.querySelectorAll<HTMLElement>("section.dloop-group"));
   const titles = groups.map((group) => group.querySelector("h2.dloop-group-title"));
@@ -207,7 +204,6 @@ test("the page head, the card and the strip come first, then five groups in orde
     ["How VIKI is doing", "Learning", "Data"],
   ]);
   const strip = container.querySelector<HTMLElement>(".dloop-how");
-  expect(head?.compareDocumentPosition(card)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
   expect(card.compareDocumentPosition(strip as HTMLElement)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
   expect(strip?.compareDocumentPosition(groups[0] as HTMLElement)).toBe(
     Node.DOCUMENT_POSITION_FOLLOWING,

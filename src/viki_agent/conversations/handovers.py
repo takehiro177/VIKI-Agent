@@ -45,6 +45,7 @@ _BACK_TAIL = (
 # The agents' own names only: what the line hides holds no words of anyone else's.
 _BACK_NAMES = "|".join(re.escape(record.name) for record in PROVIDERS)
 
+_MAX_TITLE_CHARS = 200
 _MAX_ANSWER_CHARS = 256 * 1024
 _MAX_STATES = 64
 _NUMBER = re.compile(r"h[1-9][0-9]{0,3}")
@@ -56,29 +57,47 @@ _STATES = frozenset(
 )
 
 
-def handed_over(task: str, from_agent: AgentProvider, *, review: bool = False) -> str:
-    """The other chat's message: the task, then who asked and what to do with the answer."""
-    body = json.dumps({"from": from_agent}, separators=(",", ":"))
-    return task + MARKER + (REVIEW_GUIDANCE if review else GUIDANCE) + body
+def _title_line(title: str) -> str:
+    return " ".join(title.split())[:_MAX_TITLE_CHARS].rstrip()
 
 
-def split(text: str) -> tuple[str, AgentProvider | None]:
-    """The task and the asking agent; `text` as it is unless the whole tail is ours."""
+def handed_over(
+    task: str, from_agent: AgentProvider, title: str = "", *, review: bool = False
+) -> str:
+    """The other chat's message: the task, then who asked, under which title and what to do with
+    the answer."""
+    head = {"from": from_agent}
+    if line := _title_line(title):
+        head["title"] = line
+    guidance = REVIEW_GUIDANCE if review else GUIDANCE
+    return task + MARKER + guidance + json.dumps(head, separators=(",", ":"))
+
+
+def split(text: str) -> tuple[str, AgentProvider | None, str]:
+    """The task, the asking agent and the work's title, "" when it has none; `text` as it is
+    unless the whole tail is ours."""
     task, marker, tail = text.rpartition(MARKER)
     guidance = next((words for words in _GUIDANCES if tail.startswith(words)), "")
     if marker and guidance:
         try:
             body = json.loads(tail[len(guidance) :])
         except ValueError, RecursionError:
-            return text, None
-        if isinstance(body, dict) and set(body) == {"from"} and body["from"] in CHAT_AGENTS:
-            return task, body["from"]
-    return text, None
+            return text, None, ""
+        if (
+            isinstance(body, dict)
+            and body.keys() - {"title"} == {"from"}
+            and body["from"] in CHAT_AGENTS
+        ):
+            title = body.get("title", "")
+            written = isinstance(title, str) and title == _title_line(title)
+            if written and bool(title) == ("title" in body):
+                return task, body["from"], title
+    return text, None, ""
 
 
 def shown_preview(text: str) -> str:
     """`split` for a native preview, which may be flattened to one line or cut inside the tail."""
-    task, agent = split(text)
+    task, agent, _ = split(text)
     if agent:
         return task
     task, marker, tail = text.rpartition(MARKER.strip())

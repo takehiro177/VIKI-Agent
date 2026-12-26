@@ -42,6 +42,7 @@ import { AttachmentImages } from "./AttachmentImages";
 import { ExcerptText } from "./ExcerptText";
 import { handoversAsText, type RenderHandovers } from "./Handovers";
 import { Markdown } from "./Markdown";
+import { withMentions } from "./Mentions";
 
 /** What the name row over a sent message says when no display name is configured. */
 const DEFAULT_USER_LABEL = "You";
@@ -111,9 +112,10 @@ function UserTurnRow({
             api={excerptApi}
             workspaceId={workspaceId}
             onOpenVault={onOpenVault}
+            renderText={withMentions}
           />
         ) : (
-          text
+          withMentions(text)
         )}
         {user.attachments?.length || user.unavailable_attachments?.length ? (
           <AttachmentImages

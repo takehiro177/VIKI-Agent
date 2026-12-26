@@ -7,7 +7,7 @@
  * "Compare with the current note" reads the note again, once per click, and compares digests; it
  * writes and navigates nothing.
  */
-import { type ReactElement, useEffect, useRef, useState } from "react";
+import { Fragment, type ReactElement, type ReactNode, useEffect, useRef, useState } from "react";
 import { type ExcerptSegment, splitExcerpts } from "../../context/excerptBlocks";
 import type { ExcerptApi } from "../../state/excerptApi";
 import "./ExcerptText.css";
@@ -26,6 +26,8 @@ export interface ExcerptTextProps {
   workspaceId: string;
   /** Opens the cited note in the vault browser; the button is absent without it. */
   onOpenVault?: ((ref: string, start: number) => void) | undefined;
+  /** Draws the words around the citations. */
+  renderText?: (text: string) => ReactNode;
 }
 
 interface CitationProps {
@@ -85,12 +87,14 @@ export function ExcerptText({
   api,
   workspaceId,
   onOpenVault,
+  renderText = (words) => words,
 }: ExcerptTextProps): ReactElement {
   return (
     <>
       {splitExcerpts(text).map((segment, index) =>
         segment.kind === "text" ? (
-          segment.text
+          // biome-ignore lint/suspicious/noArrayIndexKey: see below
+          <Fragment key={index}>{renderText(segment.text)}</Fragment>
         ) : (
           <Citation
             // A turn's segments never reorder, so the position is the identity.

@@ -802,7 +802,7 @@ A chain pauses:
 - when Checker fails the same work three times in one send.
 
 Review the log before continuing. A thread paused for your answer, after its repair message, or
-after Checker's third FAIL also shows a row under the right sidebar's **Needs you**, naming the Bot
+after Checker's third FAIL also shows a row under **Needs you** in the left sidebar, naming the Bot
 when it can, until the window reloads (pause notes are not saved); select it to open the thread's
 tab.
 

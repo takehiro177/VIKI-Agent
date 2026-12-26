@@ -2,7 +2,7 @@
  * Every tab of a strip in one menu, for a strip too crowded to read. Tabs with a state come in the
  * left rail's groups and order (`placeLiveNow`); the rest follow in the strip's order. The last
  * item closes the tabs with nothing new: never the tab in view, a pinned one, one with a state or
- * one `closable` leaves out.
+ * one `closable` leaves out. A handed-over chat's row says which chat asked.
  */
 import * as Dropdown from "@radix-ui/react-dropdown-menu";
 import {
@@ -27,6 +27,8 @@ export interface TabListRow {
   state?: LiveNowState;
   /** When the tab entered its state, as an ISO time. */
   since?: string;
+  /** The name of the chat that handed this one its work. */
+  asker?: string;
 }
 
 // The buttons of a tab are siblings of the tab button, so nothing but App's window listener sees
@@ -197,6 +199,9 @@ function TabListItems({
                 </span>
                 {row.lead ? <span className="tab-list-lead">{row.lead}</span> : null}
                 <span className="tab-list-title">{row.title}</span>
+                {row.asker ? (
+                  <span className="tab-list-for">{tf("handover.for", { chat: row.asker })}</span>
+                ) : null}
                 {age === null ? null : <span className="tab-list-time mono">{age}</span>}
               </Dropdown.Item>
             );

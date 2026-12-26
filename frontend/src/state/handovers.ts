@@ -130,10 +130,12 @@ export function recordKey(
   view: SessionView,
   entries: readonly HandoverEntry[],
   sessions: Readonly<Record<string, SessionView | undefined>>,
+  /** The chat handed work over, whether or not a card of it is loaded. */
+  asks = false,
 ): string {
   const parts = view.turns.flatMap(turnKey);
   // A chat that was handed its work is read once, for the way back.
-  if (parts.length === 0) return view.turns[0]?.user?.fromAgent ? "asked" : "";
+  if (parts.length === 0 && !asks) return view.turns[0]?.user?.fromAgent ? "asked" : "";
   // A message sent into a reply splits it: the part that ends may hold no handover.
   parts.push(`${view.turns.at(-1)?.status}`);
   const children = new Set([
@@ -224,7 +226,7 @@ function readBack(view: SessionView | undefined, number: string): HandoverState 
   return state === undefined ? null : cardStateOf(state);
 }
 
-const cardStateOf = (state: string): HandoverState =>
+export const cardStateOf = (state: string): HandoverState =>
   state === "needs_user" ? "needs" : (state as HandoverState);
 
 export interface CardFacts {
@@ -377,6 +379,8 @@ export function useHandoverSync(
   store: HandoversStore | null,
   observe: Actions["observeHistorySession"],
   sessions: Readonly<Record<string, SessionView | undefined>>,
+  /** Each handed-over chat's asking chat. */
+  askers: ReadonlyMap<string, string> = NOBODY,
 ): (sessionId: string) => boolean {
   const records = useSyncExternalStore(
     store?.subscribe ?? noSubscribe,
@@ -385,14 +389,17 @@ export function useHandoverSync(
   const keys = useRef(new Map<string, string>());
   useEffect(() => {
     if (!store) return;
+    const asks = new Set(askers.values());
     for (const view of Object.values(sessions)) {
       if (!view?.synced) continue;
-      const key = recordKey(view, records.get(view.sessionId) ?? [], sessions);
+      const { sessionId } = view;
+      const own = records.get(sessionId) ?? [];
+      const key = recordKey(view, own, sessions, asks.has(sessionId));
       if (key === "" || keys.current.get(view.sessionId) === key) continue;
       keys.current.set(view.sessionId, key);
       void store.refresh(view.sessionId);
     }
-  }, [store, records, sessions]);
+  }, [store, records, sessions, askers]);
   const open = [...records].flatMap(([parent, entries]) =>
     sessions[parent] && !sessions[parent]?.closed ? entries.filter(isOpenEntry) : [],
   );
@@ -418,6 +425,7 @@ export function useHandoverSync(
   return (sessionId) => records.get(sessionId)?.some(isOpenEntry) ?? false;
 }
 
-const NO_RECORDS: ReadonlyMap<string, readonly HandoverEntry[]> = new Map();
+export const NO_RECORDS: ReadonlyMap<string, readonly HandoverEntry[]> = new Map();
+const NOBODY: ReadonlyMap<string, string> = new Map();
 const noRecords = () => NO_RECORDS;
 const noSubscribe = () => () => {};

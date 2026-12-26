@@ -53,5 +53,11 @@ export const catalog = defineCatalog({
       "An export of this chat holds the messages since {agent} took over. Earlier ones can’t be selected.",
     "chat.agent.earlier_more_one": "1 more message is not shown here.",
     "chat.agent.earlier_more": "{count} more messages are not shown here.",
+    "chat.agent.mention.label": "Agents to hand work to",
+    "chat.agent.mention.hand": "Hand a part to {agent}",
+    "chat.agent.mention.hand_same": "Hand a part to another {agent}",
+    "chat.agent.mention.missing": "Not installed",
+    "chat.agent.mention.signed_out": "Not signed in",
+    "chat.agent.mention.not_ready": "Not ready. Check Providers in Settings.",
   },
 });
