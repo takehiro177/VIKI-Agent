@@ -554,6 +554,33 @@ test("a live chat's menu is the one its row in the list has, with Stop while a r
   expect(groupOf(A)).toBe("working");
 });
 
+test("a finished chat marked as waiting for tests stands in the dated list until it works again", async () => {
+  const { socket } = mount({
+    organization: { list: async () => [], patch: vi.fn(), remove: async () => true },
+  });
+  await settled();
+  makeLive(socket, [A]);
+  started(socket, A, 1);
+  run(socket, A, 2);
+  openChatMenu(A);
+  expect((await screen.findAllByRole("menuitem"))[0]?.textContent).toBe("Stop");
+  expect(screen.queryByRole("menuitem", { name: "Mark as waiting for tests" })).toBeNull();
+  fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
+
+  finish(socket, A, 3);
+  expect(groupOf(A)).toBe("done");
+  openChatMenu(A);
+  const mark = await screen.findByRole("menuitem", { name: "Mark as waiting for tests" });
+  await act(async () => {
+    fireEvent.click(mark);
+  });
+  expect(liveRow(A)).toBeNull();
+  expect(listRow(A)?.textContent).toContain("Test queue");
+
+  run(socket, A, 5);
+  expect(groupOf(A)).toBe("working");
+});
+
 test("in a narrow window both drawer buttons show the one count of what needs the user", async () => {
   stubViewport(400);
   const { socket } = mount();

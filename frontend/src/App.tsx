@@ -242,7 +242,7 @@ import { ArchiveBar } from "./components/LeftRail/ArchiveBar";
 import { BotsSection, type ThreadRow } from "./components/LeftRail/BotsSection";
 import { LeftRail, type RailDestination } from "./components/LeftRail/LeftRail";
 import { LiveNow } from "./components/LeftRail/LiveNow";
-import { elsewhereMap } from "./components/LeftRail/rowState";
+import { elsewhereMap, rowState } from "./components/LeftRail/rowState";
 import { SessionList } from "./components/LeftRail/SessionList";
 import { SessionMenu } from "./components/LeftRail/SessionMenu";
 import { StateMark } from "./components/LeftRail/StateMark";
@@ -5609,8 +5609,23 @@ export function App({
   if (chatOnScreen === null) livePin.current = null;
   else if (livePin.current?.sessionId !== chatOnScreen || !livePin.current.live)
     livePin.current = { sessionId: chatOnScreen, live: lastLiveNowIds.current.has(chatOnScreen) };
+  const rowContext = { app: appSnapshot, elsewhere: elsewhereMap(appSnapshot) };
+  /** The test wait of a chat in Live now that has finished, by the dated list's rule for its rows. */
+  const liveTestWait = ({
+    sessionId,
+    kind,
+    state,
+  }: Pick<LiveNowRow, "sessionId" | "kind" | "state">) =>
+    sessionId !== undefined &&
+    kind === "chat" &&
+    (state === "done" || state === "ready") &&
+    !archivedIds.has(sessionId) &&
+    rowState({ session_id: sessionId }, rowContext) === "live"
+      ? testWaitOf(sessionId)
+      : undefined;
+  // A chat marked as waiting for tests stands in the dated list, which shows the mark.
   const liveNowSessions = liveNowOf(appSnapshot, lookups, livePin.current).filter(
-    (row) => !earlierRows.has(row.sessionId),
+    (row) => !earlierRows.has(row.sessionId) && !liveTestWait(row)?.marked,
   );
   const liveNowIds = new Set(liveNowSessions.map((session) => session.sessionId));
   lastLiveNowIds.current = liveNowIds;
@@ -12134,19 +12149,23 @@ export function App({
               <LiveNow
                 groups={liveNow.groups}
                 nowMs={now}
-                chatMenu={({ sessionId, kind, onStop, onClose }) =>
-                  sessionId === undefined || !sessionActions ? null : (
+                chatMenu={(row) => {
+                  const { sessionId, kind, onStop, onClose } = row;
+                  if (sessionId === undefined || !sessionActions) return null;
+                  const testWait = liveTestWait(row);
+                  return (
                     <SessionMenu
                       sessionId={sessionId}
                       {...sessionActions}
+                      {...(testWait ? { testWait } : {})}
                       {...(onStop ? { onStop } : {})}
                       {...(onClose ? { onClose } : {})}
                       {...(kind === "chat" && CHAT_CAPABILITIES[chatRunsOn(sessionId).provider].fork
                         ? { onFork: () => sessionMenu.onFork(sessionId) }
                         : {})}
                     />
-                  )
-                }
+                  );
+                }}
               />
             ),
             ...(railBotsOn
@@ -12255,7 +12274,7 @@ export function App({
         startedByViki={(sessionId) => vikiStartedIds.has(sessionId)}
         onOpen={openSidebarSession}
         dragRows={Boolean(organization)}
-        rowContext={{ app: appSnapshot, elsewhere: elsewhereMap(appSnapshot) }}
+        rowContext={rowContext}
         testWaitOf={testWaitOf}
         menu={sessionMenu}
         {...(sessionActions ?? {})}
