@@ -37,6 +37,10 @@ export const DATA_FLOWS: readonly DataFlow[] = [
     fact: "The installed app asks GitHub whether a newer VIKI Agent release exists, a minute after it starts and every 6 hours while Check for updates automatically is on, and when you choose Check now. GitHub counts each check as a download of the release's update file. Download opens the release page in your web browser; the app downloads and installs nothing itself.",
   },
   {
+    label: "Agent updates",
+    fact: "When you open Settings > Providers while Check for updates automatically is on, VIKI Agent asks the npm registry for the newest Claude Code and Codex releases, at most once an hour. Update all runs each CLI's own updater, which contacts its vendor or your package registry.",
+  },
+  {
     label: "Speech",
     fact: "Dictation, read aloud with system voices, and your own Voicebox app run on this computer. Installing dictation in Settings downloads pinned files from Hugging Face. The browser's online voices are not used.",
   },

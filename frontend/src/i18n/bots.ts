@@ -218,7 +218,7 @@ export const catalog = defineCatalog({
     "bots.home.openKanban": "Open Kanban",
     "bots.home.answerInKanban": "Answer this card in Kanban.",
     "bots.home.usage.label": "Usage",
-    "bots.home.usage.plan": "{percent}% of the 5-hour limit",
+    "bots.home.usage.plan": "{percent}% of the weekly limit",
     "bots.home.usage.planTitle":
       "Your Claude plan's limit, shared by every chat. Reported by Claude Code at {time}.",
     "bots.home.usage.paused": "Paused until {time}",

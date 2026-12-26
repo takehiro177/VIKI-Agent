@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { expect, test } from "vitest";
 import { rootRefusal } from "../../components/Workbench/rootRefusal";
 import type { CheckRunJson } from "./checksApi";

@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * chatOutline.ts: one row per turn with a prompt, cached per finished turn so a streamed token
  * only rescans the running turn (AC-11).

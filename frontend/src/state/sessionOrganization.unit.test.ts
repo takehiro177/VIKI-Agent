@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { expect, test } from "vitest";
 import type { SessionMetadata } from "../clients/conversations/sessionMetadataApi";
 import type { SessionRow } from "../protocol";

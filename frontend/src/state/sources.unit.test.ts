@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * Unit tests for state/sources.ts: the gating rule shared by every kind (done, not an error, no
  * errored artifact), the vault gate on note/search vs. an any-session web fetch, noteLabel's

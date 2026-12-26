@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { expect, test } from "vitest";
 import { withSpokenAnswerRequest } from "../voice/spokenAnswer";
 import { chatHandoff, fitContinuation, splitContinuation } from "./chatHandoff";

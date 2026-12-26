@@ -43,6 +43,9 @@ NETWORK_MODULES = (
 # the hosts. A new path here must also update `frontend/src/productFacts.ts`'s `DATA_FLOWS` and
 # the Help topics that repeat those facts — not just this allowlist.
 ALLOWED: dict[str, str] = {
+    "viki_agent/app/cli_updates.py": (
+        "The npm registry's latest Claude Code and Codex versions, https only."
+    ),
     "viki_agent/llm/gateway.py": "User-selected model endpoint, bounded HTTPS or loopback HTTP.",
     "viki_agent/llm/magpie.py": "Authenticated readiness check of bundled Magpie on loopback HTTP.",
     "viki_agent/messaging/mattermost_http.py": (

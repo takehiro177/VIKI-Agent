@@ -1119,6 +1119,87 @@ def test_permission_denied_falls_back_to_message_when_no_decision_reason() -> No
     assert denied.reason == "Permission denied by classifier"
 
 
+REFUSAL = (
+    "Permission for this action was denied by the Claude Code auto mode classifier. Reason: "
+    "[Undermining Oversight]. If you have other tasks that don't depend on this action, "
+    "continue working on those."
+)
+
+
+def refused_call(text: str, *, is_error: bool = True) -> tuple[dict[str, Any], dict[str, Any]]:
+    use = {"type": "tool_use", "id": "t1", "name": "Bash", "input": {"command": "python x.py"}}
+    result = {"type": "tool_result", "tool_use_id": "t1", "content": text, "is_error": is_error}
+    return use, {"type": "user", "message": {"role": "user", "content": [result]}}
+
+
+def judged(events: list[Any]) -> list[bool]:
+    return [e.judged for e in events if isinstance(e, PermissionDenied)]
+
+
+def denials(events: list[Any]) -> list[tuple[str, str]]:
+    return [(e.tool, e.reason) for e in events if isinstance(e, PermissionDenied)]
+
+
+def test_a_past_chat_shows_an_auto_mode_refusal_again() -> None:
+    use, result = refused_call(REFUSAL)
+    mapper = make_mapper()
+    mapper.entry(assistant("m1", use))
+    events = mapper.entry(result)
+    assert [type(e) for e in events] == [ToolDone, PermissionDenied]
+    assert denials(events) == [("Bash", "[Undermining Oversight]")]
+    assert judged(events) == [True]
+
+
+@pytest.mark.parametrize("frame_first", [True, False])
+def test_a_live_refusal_shows_once_whichever_frame_comes_first(frame_first: bool) -> None:
+    use, result = refused_call(REFUSAL)
+    system = {
+        "type": "system",
+        "subtype": "permission_denied",
+        "tool_name": "Bash",
+        "tool_use_id": "t1",
+        "message": REFUSAL,
+    }
+    mapper = make_mapper()
+    mapper.frame(assistant("m1", use))
+    frames = [system, result] if frame_first else [result, system]
+    events = [event for frame in frames for event in mapper.frame(frame)]
+    assert denials(events) == [("Bash", "[Undermining Oversight]")]
+    assert judged(events) == [True]
+
+
+def test_a_refusal_with_no_verdict_is_not_called_judged() -> None:
+    message = "The server-side auto mode classifier gave no verdict for Bash. Try it again."
+    frame = {
+        "type": "system",
+        "subtype": "permission_denied",
+        "tool_name": "Bash",
+        "tool_use_id": "t1",
+        "message": message,
+    }
+    events = make_mapper().frame(frame)
+    assert judged(events) == [False]
+    assert "judged" not in events[0].data()
+
+
+def test_a_refusal_with_no_reason_keeps_its_line() -> None:
+    use, result = refused_call(REFUSAL.split(" Reason:")[0])
+    mapper = make_mapper()
+    mapper.entry(assistant("m1", use))
+    assert denials(mapper.entry(result)) == [("Bash", "")]
+
+
+@pytest.mark.parametrize(
+    ("text", "is_error"),
+    [("Exit code 1", True), (REFUSAL, False), (f"log says: {REFUSAL}", True)],
+)
+def test_other_results_are_not_read_as_refusals(text: str, is_error: bool) -> None:
+    use, result = refused_call(text, is_error=is_error)
+    mapper = make_mapper()
+    mapper.entry(assistant("m1", use))
+    assert denials(mapper.entry(result)) == []
+
+
 def test_compaction_without_a_boundary_clears_the_compacting_flag() -> None:
     mapper = make_mapper()
     started = mapper.frame({"type": "system", "subtype": "status", "status": "compacting"})

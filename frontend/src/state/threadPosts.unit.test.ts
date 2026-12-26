@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import { isStepLabel, latestNote, NOTE_CHARS, noteLine, threadPost } from "./threadPosts";
 import type { Block, NoticeBlock, TextBlock, Turn } from "./view";

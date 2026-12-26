@@ -389,7 +389,8 @@ def _cli(env: Mapping[str, str]) -> tuple[Path | None, ProviderProblem | None, C
     copy; the product path (every compiled app a user runs) is exercised by unit tests here,
     never by a developer's own source run. Everywhere else, including a source checkout whose
     bundled copy is somehow missing, the user's own installation is what runs
-    (`installed_cli`): a user's app never bundles or modifies Claude Code.
+    (`installed_cli`): a user's app never bundles Claude Code, and changes it only on the
+    user's Update all click (`update_target`).
     """
     override = env.get("VIKI_CLAUDE_CLI")
     if override:
@@ -409,6 +410,30 @@ def _cli(env: Mapping[str, str]) -> tuple[Path | None, ProviderProblem | None, C
     if found is not None:
         return found, None, "installed"
     return None, "not_found", ""
+
+
+def update_target(env: Mapping[str, str]) -> Path | None:
+    """The Claude Code that Update all updates, never the Agent SDK's copy: VIKI_CLAUDE_CLI
+    unless it names that copy, else the user's own installation. An unusable override gives
+    None rather than another install."""
+    override = env.get("VIKI_CLAUDE_CLI")
+    if override:
+        try:
+            exe = winproc.resolve_exe(override).absolute()
+        except ValueError, OSError:
+            return None
+        if not _is_bundled(exe):
+            return exe
+    found = installed_cli(sys.platform, env)
+    return None if found is None or _is_bundled(found) else found
+
+
+def _is_bundled(exe: Path) -> bool:
+    """Whether `exe` is the SDK's copy under any spelling or link."""
+    try:
+        return exe.samefile(BUNDLED_CLI)
+    except OSError:  # either file is missing
+        return False
 
 
 def billing_problems(cfg: Config, env: Mapping[str, str] | None = None) -> list[str]:

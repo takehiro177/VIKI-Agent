@@ -3039,7 +3039,7 @@ def example_views() -> dict[str, dict[str, Any]]:
             ),
             PictureLine(
                 "limit",
-                "five_hour",
+                "seven_day",
                 "nearly_full",
                 "",
                 None,

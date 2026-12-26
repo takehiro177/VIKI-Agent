@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { expect, test } from "vitest";
 import type { ChangeEntry, ChangeStatus, CodeChanges } from "../clients/code/codeApi";
 import {

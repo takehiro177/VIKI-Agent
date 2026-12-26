@@ -64,7 +64,7 @@ test("renders nothing when the reading carries no window or reset data", async (
   expect(container.firstChild).toBeNull();
 });
 
-test("shows the 5-hour window's percentage and a future reset time", async () => {
+test("omits a reading with only five-hour usage", async () => {
   const api = fakeApi(
     vi.fn().mockResolvedValue(
       reading({
@@ -74,26 +74,28 @@ test("shows the 5-hour window's percentage and a future reset time", async () =>
   );
   const { container } = render(<PlanLimitMeter api={api} nowMs={NOW} />);
   await flush();
-  expect(windows(container)[0]).toEqual({ label: "5h", used: "42% used", reset: "resets 18:00" });
+  expect(container.firstChild).toBeNull();
 });
 
-test("falls back to the top-level reading when windows.five_hour is absent", async () => {
+test("falls back to the top-level weekly reading when windows.seven_day is absent", async () => {
   const api = fakeApi(
     vi.fn().mockResolvedValue(
       reading({
-        limiting: "five_hour",
+        limiting: "seven_day",
         utilization: 0.1,
-        resets_at: FUTURE_FIVE,
+        resets_at: FUTURE_WEEK,
         windows: { five_hour: null, seven_day: null },
       }),
     ),
   );
   const { container } = render(<PlanLimitMeter api={api} nowMs={NOW} />);
   await flush();
-  expect(windows(container)[0]).toEqual({ label: "5h", used: "10% used", reset: "resets 18:00" });
+  expect(windows(container)).toEqual([
+    { label: "Weekly", used: "10% used", reset: "resets Mon 09:00" },
+  ]);
 });
 
-test("shows the weekly window when there is no five-hour data", async () => {
+test("shows the weekly window when it is the only data", async () => {
   const api = fakeApi(
     vi.fn().mockResolvedValue(
       reading({
@@ -104,10 +106,8 @@ test("shows the weekly window when there is no five-hour data", async () => {
   const { container } = render(<PlanLimitMeter api={api} nowMs={NOW} />);
   await flush();
   expect(windows(container)).toEqual([
-    { label: "5h", used: null, reset: null },
     { label: "Weekly", used: "50% used", reset: "resets Mon 09:00" },
   ]);
-  expect(container.querySelector('[title="Usage unavailable"]')).toBeTruthy();
 });
 
 test("falls back to a bare plan-limit line when neither window matches what is limiting", async () => {
@@ -127,21 +127,24 @@ test("falls back to a bare plan-limit line when neither window matches what is l
 
 test("drops the percentage and switches to past tense once the reset has passed", async () => {
   const api = fakeApi(
-    vi
-      .fn()
-      .mockResolvedValue(
-        reading({ windows: { five_hour: { utilization: 0.9, resets_at: PAST }, seven_day: null } }),
-      ),
+    vi.fn().mockResolvedValue(
+      reading({
+        windows: { five_hour: null, seven_day: { utilization: 0.9, resets_at: PAST } },
+      }),
+    ),
   );
   const { container } = render(<PlanLimitMeter api={api} nowMs={NOW} />);
   await flush();
-  expect(windows(container)[0]).toEqual({ label: "5h", used: null, reset: "reset at 09:00" });
+  expect(windows(container)).toEqual([{ label: "Weekly", used: null, reset: "reset at 09:00" }]);
 });
 
-test("appends the weekly percentage when the weekly reset is also in the future", async () => {
+test("shows only weekly usage when a five-hour warning is also reported", async () => {
   const api = fakeApi(
     vi.fn().mockResolvedValue(
       reading({
+        status: "allowed_warning",
+        limiting: "five_hour",
+        resets_at: FUTURE_FIVE,
         windows: {
           five_hour: { utilization: 0.3, resets_at: FUTURE_FIVE },
           seven_day: { utilization: 0.2, resets_at: FUTURE_WEEK },
@@ -152,12 +155,12 @@ test("appends the weekly percentage when the weekly reset is also in the future"
   const { container } = render(<PlanLimitMeter api={api} nowMs={NOW} />);
   await flush();
   expect(windows(container)).toEqual([
-    { label: "5h", used: "30% used", reset: "resets 18:00" },
     { label: "Weekly", used: "20% used", reset: "resets Mon 09:00" },
   ]);
+  expect(limit(container)?.getAttribute("data-status")).toBeNull();
 });
 
-test("expires only the weekly percentage once its reset has passed", async () => {
+test("expires the weekly percentage even with a future five-hour reset", async () => {
   const api = fakeApi(
     vi.fn().mockResolvedValue(
       reading({
@@ -171,7 +174,6 @@ test("expires only the weekly percentage once its reset has passed", async () =>
   const { container } = render(<PlanLimitMeter api={api} nowMs={NOW} />);
   await flush();
   expect(windows(container)).toEqual([
-    { label: "5h", used: "30% used", reset: "resets 18:00" },
     { label: "Weekly", used: null, reset: "reset at 09:00" },
   ]);
 });
@@ -192,24 +194,24 @@ test("refetches and aborts the fetch in flight when refreshKey changes, and agai
 
 test("a failed refresh keeps the last reading", async () => {
   const good = reading({
-    windows: { five_hour: { utilization: 0.5, resets_at: FUTURE_FIVE }, seven_day: null },
+    windows: { five_hour: null, seven_day: { utilization: 0.5, resets_at: FUTURE_WEEK } },
   });
   const get = vi.fn().mockResolvedValueOnce(good).mockRejectedValueOnce(new Error("network"));
   const api = fakeApi(get);
   const view = render(<PlanLimitMeter api={api} refreshKey={0} nowMs={NOW} />);
   await flush();
   expect(windows(view.container)[0]).toEqual({
-    label: "5h",
+    label: "Weekly",
     used: "50% used",
-    reset: "resets 18:00",
+    reset: "resets Mon 09:00",
   });
 
   view.rerender(<PlanLimitMeter api={api} refreshKey={1} nowMs={NOW} />);
   await flush();
   expect(windows(view.container)[0]).toEqual({
-    label: "5h",
+    label: "Weekly",
     used: "50% used",
-    reset: "resets 18:00",
+    reset: "resets Mon 09:00",
   });
 });
 
@@ -218,7 +220,8 @@ test("data-status carries the reading's status, and a warning title suffix", asy
     vi.fn().mockResolvedValue(
       reading({
         status: "allowed_warning",
-        windows: { five_hour: { utilization: 0.9, resets_at: FUTURE_FIVE }, seven_day: null },
+        limiting: "seven_day",
+        windows: { five_hour: null, seven_day: { utilization: 0.9, resets_at: FUTURE_WEEK } },
       }),
     ),
   );
@@ -234,7 +237,8 @@ test("a rejected status gets its own title suffix", async () => {
     vi.fn().mockResolvedValue(
       reading({
         status: "rejected",
-        windows: { five_hour: { utilization: 1, resets_at: FUTURE_FIVE }, seven_day: null },
+        limiting: "seven_day",
+        windows: { five_hour: null, seven_day: { utilization: 1, resets_at: FUTURE_WEEK } },
       }),
     ),
   );
@@ -252,7 +256,8 @@ test("an allowed status carries no title suffix", async () => {
     vi.fn().mockResolvedValue(
       reading({
         status: "allowed",
-        windows: { five_hour: { utilization: 0.1, resets_at: FUTURE_FIVE }, seven_day: null },
+        limiting: "seven_day",
+        windows: { five_hour: null, seven_day: { utilization: 0.1, resets_at: FUTURE_WEEK } },
       }),
     ),
   );
@@ -263,25 +268,24 @@ test("an allowed status carries no title suffix", async () => {
   expect(span?.getAttribute("title")).toBe("Reported by Claude Code at 10:00");
 });
 
-test("expires the 5h reading while idle and preserves a reported zero without a reset", async () => {
+test("expires weekly usage while idle", async () => {
   vi.useFakeTimers();
   try {
     vi.setSystemTime(NOW);
     const api = fakeApi(async () =>
       reading({
         windows: {
-          five_hour: { utilization: 0.7, resets_at: NOW / 1000 + 60 },
-          seven_day: { utilization: 0, resets_at: null },
+          five_hour: null,
+          seven_day: { utilization: 0, resets_at: NOW / 1000 + 60 },
         },
       }),
     );
     const { container } = render(<PlanLimitMeter api={api} />);
     await flush();
-    expect(windows(container)[0]?.used).toBe("70% used");
+    expect(windows(container)[0]?.used).toBe("0% used");
     act(() => vi.advanceTimersByTime(60000));
     expect(windows(container)).toEqual([
-      { label: "5h", used: null, reset: "reset at 10:01" },
-      { label: "Weekly", used: "0% used", reset: null },
+      { label: "Weekly", used: null, reset: "reset at 10:01" },
     ]);
   } finally {
     vi.useRealTimers();
@@ -301,6 +305,6 @@ test("a bad reset cannot invalidate its percentage or revive an expired warning"
   );
   const { container } = render(<PlanLimitMeter api={api} nowMs={NOW} />);
   await flush();
-  expect(windows(container)[1]).toEqual({ label: "Weekly", used: "14% used", reset: null });
+  expect(windows(container)).toEqual([{ label: "Weekly", used: "14% used", reset: null }]);
   expect(limit(container)?.getAttribute("data-status")).toBeNull();
 });

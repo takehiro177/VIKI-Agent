@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * needsYou.ts: the merge rules in the module's own header comment — attribution, proposal
  * filtering, order and keys.

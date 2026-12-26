@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { expect, test, vi } from "vitest";
 import { armFork, disarm, type ForkState, prune, sent, showSource } from "./forkDrafts";
 

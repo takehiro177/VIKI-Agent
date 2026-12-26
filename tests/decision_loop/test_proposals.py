@@ -10,7 +10,6 @@ import sqlite3
 import uuid
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
 from typing import Any
 
 import pytest
@@ -22,7 +21,6 @@ from viki_agent.decision_loop import playbook
 from viki_agent.decision_loop import proposals as module
 from viki_agent.decision_loop.contracts import DecisionLoopError, canonical_json, sha256_hex
 from viki_agent.decision_loop.proposals import MAX_PROPOSALS, ProposalRecord, QuestionProposals
-from viki_agent.state import AppState, Prefs
 from viki_agent.storage import SessionStore, StateError
 
 NOW = datetime(2026, 10, 22, 9, 0, tzinfo=UTC)
@@ -30,11 +28,6 @@ SCOPE = "00000000-0000-4000-8000-0000000000a1"
 OTHER = "00000000-0000-4000-8000-0000000000b2"
 CONTEXT = b"VIKI decision proposal v1\x00"
 MARKER = "Marker 5d1e"
-
-
-@pytest.fixture
-def store(tmp_path: Path) -> SessionStore:
-    return AppState(tmp_path / "state.json", Prefs()).store
 
 
 @pytest.fixture

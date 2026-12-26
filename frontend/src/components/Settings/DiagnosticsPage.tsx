@@ -34,8 +34,8 @@ export interface DiagnosticsPageProps {
         attention: number | null;
       }
     | undefined;
-  /** Present only when the window hosts an update check (`capabilities.features.updates`);
-   * absent, the Updates card does not render at all. */
+  /** Absent, the Updates card does not render. Its `onCheckNow` is there only when the window
+   * hosts a release check (`capabilities.features.updates`). */
   updates?: UpdatesCardProps | undefined;
 }
 

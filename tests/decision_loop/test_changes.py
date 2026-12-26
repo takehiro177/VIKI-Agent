@@ -43,7 +43,6 @@ from viki_agent.decision_loop.contracts import (
 from viki_agent.decision_loop.missions import _day
 from viki_agent.decision_loop.proposals import ACTIONS, MAX_PROPOSALS, QuestionProposals
 from viki_agent.decision_loop.vault_guard import writable
-from viki_agent.state import AppState, Prefs
 from viki_agent.storage import SessionStore, StateError
 
 NOW = datetime(2026, 10, 22, 12, 0).astimezone()  # local noon: hours either way stay in DAY
@@ -100,11 +99,6 @@ TITLE = {
     "note_superseded": "Mark Permission notes 2025 as replaced by Permission notes",
     "tasks_ticked": "Archive ticked tasks in viki-agent",
 }
-
-
-@pytest.fixture
-def store(tmp_path: Path) -> SessionStore:
-    return AppState(tmp_path / "state.json", Prefs()).store
 
 
 @pytest.fixture

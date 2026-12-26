@@ -3,7 +3,7 @@
 import type { PlanLimitReading } from "../../clients/conversations/limitsApi";
 import { tf } from "../../i18n/t";
 import { whenLabel } from "../../state/routines";
-import { formatT, pct, planWindows } from "../StatusBar/PlanLimitMeter";
+import { formatT, pct, weeklyPlanWindow } from "../StatusBar/PlanLimitMeter";
 
 export interface UsageLine {
   bar: number | null;
@@ -28,19 +28,18 @@ function resetWord(ms: number, nowMs: number): string {
   return `${new Date(ms).toLocaleDateString("en-US", { weekday: "short" })} ${word}`;
 }
 
-/** The plan part: the five-hour window's use, or the pause while the plan refuses. The reading is
+/** The plan part: weekly usage or the pause while the plan refuses. The reading is
  * the account's, so its title says whose limit it is. */
 function planPart(reading: PlanLimitReading | null | undefined, nowMs: number): Plan | null {
   if (!reading) return null;
-  const five = planWindows(reading).five;
+  const week = weeklyPlanWindow(reading);
   const observed = reading.observed_at !== null ? Date.parse(reading.observed_at) : Number.NaN;
   const title = tf("bots.home.usage.planTitle", {
     time: formatT(Number.isNaN(observed) ? nowMs : observed, nowMs),
   });
   if (reading.status === "rejected") {
-    // The reading's own reset belongs to the limiting window (a weekly refusal outlasts today's
-    // five-hour reset); the five-hour reset is only the fallback.
-    const resets = reading.resets_at ?? five?.resets_at ?? null;
+    const resets =
+      reading.resets_at ?? (reading.limiting === "seven_day" ? week?.resets_at : null) ?? null;
     if (resets === null || resets * 1000 <= nowMs) return null;
     return {
       bar: null,
@@ -48,9 +47,9 @@ function planPart(reading: PlanLimitReading | null | undefined, nowMs: number): 
       title,
     };
   }
-  if (five === null || five.resets_at === null || five.resets_at * 1000 <= nowMs) return null;
-  if (five.utilization === null) return null;
-  const percent = pct(five.utilization);
+  if (week === null || week.resets_at === null || week.resets_at * 1000 <= nowMs) return null;
+  if (week.utilization === null) return null;
+  const percent = pct(week.utilization);
   return { bar: percent, text: tf("bots.home.usage.plan", { percent }), title };
 }
 

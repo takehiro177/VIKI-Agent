@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, test } from "vitest";
 import type { PullCheckJson, PullJson, PullStatusJson } from "../clients/code/pullsApi";
 import { prFacts, prFactsOfRefusal } from "./pullFacts";

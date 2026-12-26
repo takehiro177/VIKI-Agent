@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { expect, test } from "vitest";
 import type { GitChip } from "../protocol";
 import { observeGit } from "./git";

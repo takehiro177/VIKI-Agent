@@ -60,7 +60,6 @@ from viki_agent.decision_loop.stats import (
     label_of,
     week_start,
 )
-from viki_agent.state import AppState, Prefs
 from viki_agent.storage import SessionStore
 
 JST = timezone(timedelta(hours=9))
@@ -71,11 +70,6 @@ SCOPE = "00000000-0000-4000-8000-0000000000a1"
 OTHER = "00000000-0000-4000-8000-0000000000b2"
 
 _ZERO_FEEDBACK = {"useful": 0, "wrong": 0, "later": 0, "mute": 0, "missed": 0, "right_to_hold": 0}
-
-
-@pytest.fixture
-def store(tmp_path: Path) -> SessionStore:
-    return AppState(tmp_path / "state.json", Prefs()).store
 
 
 @pytest.fixture

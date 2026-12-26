@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it, vi } from "vitest";
 import type { BotRow } from "../clients/messaging/botsApi";
 import { blankProfileDocument } from "../clients/profiles/profileApi";

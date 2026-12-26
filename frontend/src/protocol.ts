@@ -375,6 +375,8 @@ export interface RequestAnsweredData {
 export interface PermissionDeniedData {
   tool: string;
   reason: string;
+  /** Absent when auto mode's classifier gave no verdict on the call. */
+  judged?: boolean;
 }
 export interface HookData {
   name: string;

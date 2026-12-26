@@ -7,7 +7,6 @@ when it has one, else the vault. Every chat is a `FakeHost`/`FakeActor`."""
 from __future__ import annotations
 
 from dataclasses import replace
-from pathlib import Path
 
 import pytest
 
@@ -22,7 +21,6 @@ from tests.decision_loop.test_missions import (
 from viki_agent.decision_loop import contracts, templates
 from viki_agent.decision_loop.contracts import Candidate, Evidence, ItemRecord, Outcome
 from viki_agent.decision_loop.missions import brief
-from viki_agent.state import AppState, Prefs
 from viki_agent.storage import SessionStore
 
 IDEA = "act_idea"
@@ -31,11 +29,6 @@ NOTE_MARKER = "Marker 7f1d"  # only in the idea's note
 EXCERPT_MARKER = "Marker 2c8b"  # only in the candidate's evidence excerpt
 SENTENCE = "A chat has been waiting for your answer for a while."
 CITED = ["The chat has waited for your answer.", "It has a chat."]
-
-
-@pytest.fixture
-def store(tmp_path: Path) -> SessionStore:
-    return AppState(tmp_path / "state.json", Prefs()).store
 
 
 @pytest.fixture

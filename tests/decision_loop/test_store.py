@@ -42,7 +42,6 @@ from viki_agent.decision_loop.contracts import (
 )
 from viki_agent.decision_loop.rules import POLICY_VERSION, evidence_key
 from viki_agent.decision_loop.store import DecisionLoopStore, EpisodeInput, Recorded, Usage
-from viki_agent.state import AppState, Prefs
 from viki_agent.storage import SessionStore, StateError
 
 JST = timezone(timedelta(hours=9))
@@ -116,11 +115,6 @@ NUDGE = EpisodeInput(  # a model decision with every optional column set
     cost_micro_usd=76,
     mission_id=MISSION,
 )
-
-
-@pytest.fixture
-def store(tmp_path: Path) -> SessionStore:
-    return AppState(tmp_path / "state.json", Prefs()).store
 
 
 @pytest.fixture

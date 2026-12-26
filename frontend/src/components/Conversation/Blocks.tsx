@@ -410,6 +410,12 @@ export function NoticeRow({ block }: NoticeRowProps): ReactElement {
         {head}
         {tail ? <span className="notice-tail">{` · ${tail}`}</span> : null}
       </span>
+      {block.tone === "denied" && block.judged ? (
+        <span className="notice-next">
+          To try again, name the action in your next message, or do it yourself. Auto mode may block
+          it again.
+        </span>
+      ) : null}
     </div>
   );
 }

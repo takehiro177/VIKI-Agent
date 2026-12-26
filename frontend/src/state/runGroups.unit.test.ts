@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * runGroups.ts: grouping, attribution and wording for the right rail's run groups. One test per
  * rule in the module's own header comment.

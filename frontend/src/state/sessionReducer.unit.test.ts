@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * Unit tests pinning sessionReducer.ts rules that sessionReducer.accept.test.ts leaves implicit:
  * done-without-delta, deltas after done, cross-turn lookups, unknown ids, empty-turn drops,

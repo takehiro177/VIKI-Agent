@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * splitTasks: turning a chat draft that is one plain Markdown list into its separate task
  * messages, and the shapes that are not "one plain top-level list" and answer `null` instead.

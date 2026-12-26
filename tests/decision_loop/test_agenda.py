@@ -7,7 +7,6 @@ import sqlite3
 from collections.abc import Callable
 from dataclasses import asdict, replace
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
 from typing import Any, cast
 
 import pytest
@@ -40,7 +39,6 @@ from viki_agent.decision_loop.contracts import (
     sha256_hex,
 )
 from viki_agent.decision_loop.store import DecisionLoopStore
-from viki_agent.state import AppState, Prefs
 from viki_agent.storage import SessionStore, StateError
 
 NOW = datetime(2026, 10, 21, 9, 0, tzinfo=UTC)
@@ -54,11 +52,6 @@ WHAT = "Marker 2c4e: three tasks are due today"
 STATE_TEXT = "Marker 91bd: the state the model saw"
 ITEM_CONTEXT = b"VIKI decision item v1\x00"
 CALL_CONTEXT = b"VIKI decision call v1\x00"
-
-
-@pytest.fixture
-def store(tmp_path: Path) -> SessionStore:
-    return AppState(tmp_path / "state.json", Prefs()).store
 
 
 @pytest.fixture

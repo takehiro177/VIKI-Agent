@@ -302,11 +302,6 @@ class GatedHost(FakeHost):
 
 
 @pytest.fixture
-def store(tmp_path: Path) -> SessionStore:
-    return AppState(tmp_path / "state.json", Prefs()).store
-
-
-@pytest.fixture
 def rig(store: SessionStore) -> Rig:
     return Rig(store)
 

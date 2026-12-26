@@ -301,17 +301,17 @@ test("opening the context ring fetches once, and Open shows the Context & loadou
   viki.client.close();
 });
 
-test("a limits reading shows the plan meter", async () => {
+test("a limits reading shows weekly usage in the plan meter", async () => {
   const resetsAt = Math.floor(Date.now() / 1000) + 3600;
   const reading: PlanLimitReading = {
     observed_at: "2026-10-09T02:00:00.000Z",
     status: "allowed_warning",
-    limiting: "five_hour",
+    limiting: "seven_day",
     utilization: 0.42,
     resets_at: resetsAt,
     windows: {
-      five_hour: { utilization: 0.42, resets_at: resetsAt },
-      seven_day: null,
+      five_hour: null,
+      seven_day: { utilization: 0.42, resets_at: resetsAt },
     },
   };
   const limitsApi: LimitsApi = { get: vi.fn().mockResolvedValue(reading) };

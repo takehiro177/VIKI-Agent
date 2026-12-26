@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * Unit tests for liveSessionIds: what makes a session count against the three-session cap, and
  * the two ways a slot is given back. They drive a real AppStore rather than hand-built snapshots,

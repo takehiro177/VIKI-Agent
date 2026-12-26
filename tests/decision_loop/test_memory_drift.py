@@ -8,14 +8,12 @@ from __future__ import annotations
 
 import uuid
 from dataclasses import dataclass, field
-from pathlib import Path
 from typing import Any, cast
 
 import pytest
 
 from viki_agent.automation.routines import parse_stamp
 from viki_agent.decision_loop.memory_drift import MAX_MEMORY_READS, Seen, memory_drift
-from viki_agent.state import AppState, Prefs
 from viki_agent.storage import SessionStore
 from viki_agent.vaults.memory_record import (
     MAX_RECORD_BYTES,
@@ -76,11 +74,6 @@ class Vault:
     @property
     def reader(self) -> VaultService:
         return cast(VaultService, self)
-
-
-@pytest.fixture
-def store(tmp_path: Path) -> SessionStore:
-    return AppState(tmp_path / "state.json", Prefs()).store
 
 
 @pytest.fixture

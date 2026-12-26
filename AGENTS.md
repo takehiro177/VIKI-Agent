@@ -138,8 +138,14 @@ implemented one.
   so in the pull request: an assertion change needs the Project Owner's word before the
   implementation it affects, and nobody weakens one merely to make a failing check pass.
 - Claude Code is the user's own installation (`config._cli`: `VIKI_CLAUDE_CLI`, then in a source
-  checkout the Agent SDK's copy, then `config.installed_cli`), the app does not install or modify
-  it, and only the SDK's copy runs with `DISABLE_AUTOUPDATER=1` (`winproc.child_env`).
+  checkout the Agent SDK's copy, then `config.installed_cli`), and only the SDK's copy runs with
+  `DISABLE_AUTOUPDATER=1` (`winproc.child_env`). The app installs neither Claude Code nor Codex and
+  changes neither, with one exception: on the user's **Update all** click in Settings › Providers,
+  `app/cli_updates.py` runs the installed CLI's own updater (`claude update`, `codex update`) in a
+  `winproc.spawn` Job, one at a time. It never updates the SDK's copy, never runs a package manager
+  itself, never starts on its own or on a schedule, and never ends a chat or another program to
+  free a locked file. An install that WinGet, Homebrew or the system owns gets its command to copy.
+  Updater output goes only to the window, never to a log.
 - **Terminals:** `code/terminals.py` starts a terminal only on a window's `terminal.start`, through
   `winproc.start_pty`, in a trusted (`ordinary`), persistent code folder at its registered root or
   one of its ready worktrees (`code_checks.trusted_root`); a vault is refused. The terminal runs
@@ -343,6 +349,10 @@ route or control only once it is implemented and tested. The read and wire contr
    app `--mcp-config` (ADR-081), with the memory folder outside the session's working
    folder (ADR-083), with and without `claudeMdExcludes` in throwaway vault folders
    (ADR-085), and with auto memory off and the write fence's hooks (ADR-087, ADR-089).
+   The sixth: `control.update_argv`, `<cli> update`, with no flag, started only by
+   `POST /api/v2/cli-updates` on the user's **Update all** click. While `updates.check` is on,
+   `app/cli_updates.py` also asks the npm registry for the two packages' latest versions when the
+   window reads the update status.
    Explicit model connections add no flags: the existing `--model` carries the native model ID.
    Only the gateway's process-scoped capability and loopback URL enter that Claude process's
    environment; the upstream API key remains in the server. An ordinary chat opened through the
@@ -536,7 +546,7 @@ route or control only once it is implemented and tested. The read and wire contr
   `@xterm/addon-unicode11` 0.9.0, pinned exactly in `frontend/package.json`, locked in
   `frontend/package-lock.json` and imported only under `frontend/src/components/Terminals/`, for
   the terminal tabs.
-- **Claude CLI flags:** only those in `build_argv`, plus `login_argv`. No `--append-system-prompt`,
+- **Claude CLI flags:** only those in `build_argv`, plus `login_argv` and `update_argv`. No `--append-system-prompt`,
   `--allowedTools`, `--disallowedTools`, `--strict-mcp-config`, `--max-turns`, `--bare`,
   `--setting-sources`, `--system-prompt`, `--agent`, `--agents`, and no permission-bypass
   flags. `--mcp-config` only as hard rule 4 allows; `--strict-mcp-config` only under hard rule 4's
@@ -549,9 +559,10 @@ route or control only once it is implemented and tested. The read and wire contr
   keys as Scope allows), no remote assets (no Google Fonts link).
 - **Product scope:** VIKI adds no telemetry or tray; Magpie's external services follow its
   bundled scope above. Electron is only the desktop app in `desktop/`
-  (ADR-053); its installers are built only as `desktop/`'s electron-builder targets, and an update
-  check runs only through `desktop/updates.mjs`, asked by the server while `updates.check` is on
-  or on **Check now**, which shows a notice and opens the releases page; self-install waits for
+  (ADR-053); its installers are built only as `desktop/`'s electron-builder targets, and the app's
+  own release check runs only through `desktop/updates.mjs`, asked by the server while `updates.check` is on
+  or on **Check now**, which shows a notice and opens the releases page; the one other version
+  lookup is `app/cli_updates.py`'s npm registry read; self-install waits for
   signed builds per OS (ADR-055). No automatic respawn of `claude` or of a terminal and no
   automatic turn retries (a Kanban card's one retry and an Ops delivery are fresh card starts, as
   an automatic first start is, and neither follows a run its owner stopped; the browser

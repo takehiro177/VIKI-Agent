@@ -2,6 +2,7 @@
  * CLI setup offers copyable commands and a guide. The optional Magpie dashboard starts
  * its own supervised process when opened or used for inference. */
 import { useState } from "react";
+import type { CliUpdatesApi } from "../../clients/app/cliUpdatesApi";
 import type { CheckName, CheckResult, ProviderReadiness } from "../../clients/app/shellApi";
 import { ShellApiError } from "../../clients/app/shellApi";
 import type { CommandState } from "../../commands";
@@ -15,6 +16,7 @@ import { AgentIcon } from "../AgentMark/AgentMark";
 import { GitMark } from "../Brand/GitMark";
 import { CopyButton } from "../Conversation/Copy";
 import { CLAUDE_SETUP_URL } from "../Onboarding/setupSteps";
+import { CliUpdatesCard } from "./CliUpdatesCard";
 import { CodexAccountCard } from "./CodexAccount";
 import { ModelConnectionsPanel } from "./ModelConnectionsPanel";
 import { SettingRow } from "./SettingRow";
@@ -29,6 +31,8 @@ export interface ProvidersPageProps {
   snapshot: ShellSnapshot;
   onOpenUrl: (url: string) => void;
   codexAccount?: CodexAccount | undefined;
+  /** Without it there is no Update all card (the recovery page). */
+  cliUpdatesApi?: CliUpdatesApi | undefined;
 }
 
 function ReasonHint({ id, state }: { id: string; state: CommandState }) {
@@ -143,14 +147,20 @@ function MissingSetup({ onOpenUrl }: { onOpenUrl: (url: string) => void }) {
  * nothing here, just the version row's own note); one row per `UPDATE` command for this OS. */
 function OlderSetup({
   provider,
+  oneClick,
   onOpenUrl,
 }: {
   provider: ProviderReadiness;
+  oneClick: boolean;
   onOpenUrl: (url: string) => void;
 }) {
   return (
     <>
-      <p>{tf("providers.setup.update", { min: provider.tested[0] })}</p>
+      <p>
+        {tf(oneClick ? "providers.setup.update" : "providers.setup.update_manual", {
+          min: provider.tested[0],
+        })}
+      </p>
       {UPDATE[platformKind()].map((command) => (
         <CommandRow key={command.method} command={command} />
       ))}
@@ -176,7 +186,13 @@ function cliSetupCase(
 const NO_RESULTS: Record<CheckName, CheckResult | null> = { provider_cli: null, git: null };
 const NO_ERRORS: Record<CheckName, ShellApiError | null> = { provider_cli: null, git: null };
 
-export function ProvidersPage({ store, snapshot, onOpenUrl, codexAccount }: ProvidersPageProps) {
+export function ProvidersPage({
+  store,
+  snapshot,
+  onOpenUrl,
+  codexAccount,
+  cliUpdatesApi,
+}: ProvidersPageProps) {
   const [results, setResults] = useState<Record<CheckName, CheckResult | null>>(NO_RESULTS);
   const [errors, setErrors] = useState<Record<CheckName, ShellApiError | null>>(NO_ERRORS);
 
@@ -187,6 +203,8 @@ export function ProvidersPage({ store, snapshot, onOpenUrl, codexAccount }: Prov
   const agentSpec = settings?.keys[agentKey];
   const provider = snapshot.capabilities?.provider.claude ?? null;
   const git = snapshot.capabilities?.git ?? null;
+  // Update all changes the user's own install, never the SDK's copy.
+  const oneClick = cliUpdatesApi !== undefined && provider?.source !== "bundled";
 
   async function run(check: CheckName): Promise<void> {
     const state = commandFor("diagnostics.check", snapshot, undefined, { check });
@@ -351,10 +369,12 @@ export function ProvidersPage({ store, snapshot, onOpenUrl, codexAccount }: Prov
             {providerCase === "config_dir" ? <p>{t("workspaces.setup.config_dir")}</p> : null}
             {providerCase === "login" ? <p>{t("workspaces.setup.login")}</p> : null}
             {provider.version_status === "older" ? (
-              <OlderSetup provider={provider} onOpenUrl={onOpenUrl} />
+              <OlderSetup provider={provider} oneClick={oneClick} onOpenUrl={onOpenUrl} />
             ) : null}
             {provider.billing === "blocked" ? <p>{t("workspaces.setup.billing")}</p> : null}
-            <p>{t("workspaces.setup.terminal_note")}</p>
+            {oneClick && providerCase === null && provider.billing !== "blocked" ? null : (
+              <p>{t("workspaces.setup.terminal_note")}</p>
+            )}
           </section>
         ) : null}
       </section>
@@ -398,6 +418,14 @@ export function ProvidersPage({ store, snapshot, onOpenUrl, codexAccount }: Prov
         {checkCard("provider_cli")}
         {codexAccount && <CodexAccountCard account={codexAccount} onOpenUrl={onOpenUrl} />}
       </div>
+      {cliUpdatesApi && (
+        <CliUpdatesCard
+          api={cliUpdatesApi}
+          store={store}
+          provider={provider}
+          codexAccount={codexAccount}
+        />
+      )}
       <ModelConnectionsPanel store={store} snapshot={snapshot} />
       {checkCard("git")}
     </section>

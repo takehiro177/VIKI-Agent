@@ -16,7 +16,7 @@ function reading(over: Partial<PlanLimitReading> = {}): PlanLimitReading {
     limiting: null,
     utilization: null,
     resets_at: null,
-    windows: { five_hour: { utilization: 0.38, resets_at: at(14) / 1000 }, seven_day: null },
+    windows: { five_hour: null, seven_day: { utilization: 0.38, resets_at: at(14) / 1000 } },
     ...over,
   };
 }
@@ -39,9 +39,9 @@ describe("usageLine plan part", () => {
     expect(usageLine({ ...base, reading: reading({ status: "allowed_warning" }) })?.bar).toBe(38);
   });
 
-  it("falls back to the limiting five-hour reading like the status bar", () => {
+  it("falls back to the limiting weekly reading like the status bar", () => {
     const r = reading({
-      limiting: "five_hour",
+      limiting: "seven_day",
       utilization: 0.5,
       resets_at: at(13) / 1000,
       windows: { five_hour: null, seven_day: null },
@@ -52,7 +52,8 @@ describe("usageLine plan part", () => {
   it("says paused for a rejected reading with a future reset, with no bar", () => {
     const r = reading({
       status: "rejected",
-      windows: { five_hour: { utilization: 1, resets_at: at(14) / 1000 }, seven_day: null },
+      limiting: "seven_day",
+      windows: { five_hour: null, seven_day: { utilization: 1, resets_at: at(14) / 1000 } },
     });
     const line = usageLine({ ...base, reading: r });
     expect(line?.bar).toBeNull();
@@ -115,13 +116,16 @@ describe("usageLine plan part", () => {
   it("leaves out the plan part when the reset is in the past", () => {
     const r = reading({
       status: "rejected",
-      windows: { five_hour: { utilization: 1, resets_at: at(8) / 1000 }, seven_day: null },
+      limiting: "seven_day",
+      windows: { five_hour: null, seven_day: { utilization: 1, resets_at: at(8) / 1000 } },
     });
     expect(usageLine({ ...base, reading: r })).toBeNull();
   });
 
-  it("leaves out the plan part without a five-hour window", () => {
-    const r = reading({ windows: { five_hour: null, seven_day: null } });
+  it("leaves out the plan part when only five-hour usage is available", () => {
+    const r = reading({
+      windows: { five_hour: { utilization: 0.38, resets_at: at(14) / 1000 }, seven_day: null },
+    });
     expect(usageLine({ ...base, reading: r })).toBeNull();
   });
 });

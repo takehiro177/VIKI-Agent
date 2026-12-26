@@ -45,7 +45,6 @@ export const catalog = defineCatalog({
     "decision_page.sees.kind.limit": "Plan",
     "decision_page.sees.kind.pull": "Pull request",
     "decision_page.sees.kind.worktree": "Worktree",
-    "decision_page.sees.limit.five_hour": "5-hour window",
     "decision_page.sees.limit.seven_day": "Weekly window",
     "decision_page.sees.flag.waiting": "Waiting on you for {for}",
     "decision_page.sees.flag.waiting_now": "Waiting on you",

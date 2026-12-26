@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * Unit tests for state/turnCues.ts: `replyLanded` moves once when a live reply lands and never at
  * a turn's start or when an older history page is prepended; `liveTurn` is "running" only while

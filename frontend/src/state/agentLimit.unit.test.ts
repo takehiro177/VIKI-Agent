@@ -1,3 +1,4 @@
+// @vitest-environment node
 /** Whether the other agent's plan reading says it is at its own limit, and until when. */
 import { expect, test } from "vitest";
 import type { PlanLimitReading } from "../clients/conversations/limitsApi";

@@ -84,6 +84,24 @@ test("the head and its tail share one span, so a long reason wraps as one senten
   expect(text.querySelector(".notice-tail")).not.toBeNull();
 });
 
+test("only a judged refusal says what to do next", () => {
+  const denied: NoticeBlock = {
+    kind: "notice",
+    id: "d-2",
+    tone: "denied",
+    subject: "Bash",
+    detail: "[Undermining Oversight]",
+    judged: true,
+  };
+  const { container, rerender } = render(<NoticeRow block={denied} />);
+  expect(container.querySelector(".notice-next")?.textContent).toBe(
+    "To try again, name the action in your next message, or do it yourself. " +
+      "Auto mode may block it again.",
+  );
+  rerender(<NoticeRow block={{ ...denied, judged: false }} />);
+  expect(container.querySelector(".notice-next")).toBeNull();
+});
+
 test("a compacted notice with no tail shows no dangling separator", () => {
   const block: NoticeBlock = {
     kind: "notice",

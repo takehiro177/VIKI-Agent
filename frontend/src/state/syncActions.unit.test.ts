@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { expect, test, vi } from "vitest";
 import type { ReviewApi } from "../clients/code/reviewApi";
 import { ReviewApiError } from "../clients/code/reviewApi";

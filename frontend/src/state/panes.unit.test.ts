@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { expect, test } from "vitest";
 import { parseLayout, serializeLayout } from "./paneFormat";
 import type { PaneGroup, PaneLayout, PaneSplit, TabKind } from "./panes";
