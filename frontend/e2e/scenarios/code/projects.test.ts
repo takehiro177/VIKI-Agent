@@ -707,12 +707,18 @@ test("Codex starts a named task in a private worktree and Work follows the new c
     const picker = page.getByRole("combobox", { name: "Work in" });
     async function expectPickerAligned() {
       await picker.waitFor();
-      const row = await page.locator(".draft-project").boundingBox();
-      const composer = await page.locator(".composer-wrap").boundingBox();
-      if (!row || !composer) throw new Error("Missing draft controls");
-      expect(row.x).toBeCloseTo(composer.x, 0);
-      expect(row.width).toBeCloseTo(composer.width, 0);
-      expect(row.y + row.height).toBeLessThanOrEqual(composer.y);
+      // Both boxes in one read, polled: the layout still moves right after a resize.
+      await page.waitForFunction(() => {
+        const row = document.querySelector(".draft-project")?.getBoundingClientRect();
+        const composer = document.querySelector(".composer-wrap")?.getBoundingClientRect();
+        return (
+          row &&
+          composer &&
+          Math.abs(row.x - composer.x) < 0.5 &&
+          Math.abs(row.width - composer.width) < 0.5 &&
+          row.bottom <= composer.top
+        );
+      });
     }
     await expectPickerAligned();
     await picker.selectOption({ label: "code · New worktree" });
