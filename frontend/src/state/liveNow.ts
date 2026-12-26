@@ -59,10 +59,17 @@ export type LiveNowState = "needs" | "working" | "failed" | "done" | "ready";
 
 /** Who does the work, for the mark in a row's kind slot: a terminal's agent (a roster id or
  * "shell"; `label` names a letter tile) or a chat's model (`connection` is the saved connection's
- * name when the caller has it). Data only: it changes neither order nor attention. */
+ * name when the caller has it; `before` the other agents that wrote a part of it). Data only: it
+ * changes neither order nor attention. */
 export type LiveNowWho =
   | { kind: "agent"; agent: string; label?: string }
-  | { kind: "chat"; model: string | null; connection?: string | null; provider?: AgentProvider };
+  | {
+      kind: "chat";
+      model: string | null;
+      connection?: string | null;
+      provider?: AgentProvider;
+      before?: readonly AgentProvider[];
+    };
 
 /** Handed-over work that goes on: whose, what its chat is called, and whether it waits for the
  * user. */

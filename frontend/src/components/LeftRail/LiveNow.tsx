@@ -28,9 +28,11 @@ import {
   type LiveNowWho,
   type PlacedLiveNow,
 } from "../../state/liveNow";
+import { agentsWords } from "../../state/rowAgents";
 import { timeLabel } from "../../state/rows";
 import { howLong } from "../../state/shortAge";
 import { AgentIcon, ChatMark } from "../AgentMark/AgentMark";
+import { RowAgents } from "../AgentMark/RowAgents";
 import { HandoverMark } from "../Handover/HandoverCard";
 import { Icon, type IconName } from "../Icon/Icon";
 import { StateMark } from "./StateMark";
@@ -199,6 +201,12 @@ export function LiveNowItem({ row, nowMs, waiting, menu }: LiveNowItemProps): Re
   const [menuOpen, setMenuOpen] = useState(false);
   const mark = KIND_MARK[row.kind];
   const { handed, onStop, onClose } = row;
+  // A handed-over chat's row keeps its one logo.
+  const chat = !handed && row.who?.kind === "chat" ? row.who : null;
+  const before = chat?.before ?? [];
+  const agentWords = before.length
+    ? agentsWords([chat?.provider ?? "claude", ...before])
+    : undefined;
   const hasMenu = onStop !== undefined || onClose !== undefined;
   const detail = [row.caption, row.line].filter(Boolean).join(" · ");
   const tooltip = handed ? `${row.title}\n${detail}` : detail;
@@ -240,13 +248,16 @@ export function LiveNowItem({ row, nowMs, waiting, menu }: LiveNowItemProps): Re
             <span className="live-now-unknown" />
           )}
           {mark.icon || row.who ? (
-            <span className="live-now-kind">
-              {row.who ? (
+            <span className="live-now-kind" title={agentWords}>
+              {row.who && before.length ? (
+                <RowAgents now={<WhoMark who={row.who} />} before={before} />
+              ) : row.who ? (
                 <WhoMark who={row.who} />
               ) : mark.icon ? (
                 <Icon name={mark.icon} size={14} />
               ) : null}
               {mark.word ? <span className="sr-only">{mark.word}</span> : null}
+              {agentWords ? <span className="sr-only">{agentWords}</span> : null}
             </span>
           ) : null}
           <span className="live-now-title">{row.title}</span>

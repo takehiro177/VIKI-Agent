@@ -472,3 +472,31 @@ test("rowState.css gives the archive button a forced-colors outline", () => {
     /outline:\s*2px solid Highlight/,
   );
 });
+
+const logos = (node: Element | null) =>
+  [...(node?.querySelectorAll("img") ?? [])].map((img) => img.getAttribute("src"));
+const WAS_CLAUDE = [
+  { session_id: "s0", provider: "claude" as const, model: null },
+  { session_id: "s1", provider: "codex" as const, model: null },
+];
+
+test("a chat two agents wrote shows both logos, the present one first, and says so", () => {
+  const { container } = mount({
+    groups: [{ label: "Today", rows: [row({ provider: "codex", parts: WAS_CLAUDE })] }],
+  });
+  const slot = container.querySelector(".session-provider");
+  expect(logos(slot)).toEqual(["/logos/agents/codex.svg", "/logos/agents/claude.svg"]);
+  expect(slot?.getAttribute("title")).toBe("Codex now, Claude Code before");
+  expect(slot?.getAttribute("aria-hidden")).toBe("true");
+  expect(container.querySelector(".sess")?.getAttribute("aria-description")).toBe(
+    "Codex now, Claude Code before",
+  );
+});
+
+test("a chat of one agent keeps its one logo in the slot, with nothing around it", () => {
+  const { container } = mount();
+  const slot = container.querySelector(".session-provider");
+  expect(logos(slot)).toEqual(["/logos/agents/claude.svg"]);
+  expect(slot?.getAttribute("title")).toBe("Claude Code");
+  expect(slot?.querySelector(".row-agents")).toBeNull();
+});

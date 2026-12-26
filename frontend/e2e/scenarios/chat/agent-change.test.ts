@@ -211,6 +211,19 @@ test("Claude Code, Codex and back twice stay one chat, and a reload shows the sa
       "answered by Claude Code",
     ];
     expect(await shown(page)).toEqual(three);
+    // The row has both logos, the present agent first.
+    const slot = page.locator(".live-now-kind");
+    await expect
+      .poll(async () => ({
+        words: await slot.getAttribute("title"),
+        logos: await slot
+          .locator("img")
+          .evaluateAll((images) => images.map((image) => image.getAttribute("src"))),
+      }))
+      .toEqual({
+        words: "Claude Code now, Codex before",
+        logos: [LOGOS["Claude Code"], LOGOS.Codex],
+      });
     const told: Quoted = {
       agent: "codex",
       user: "Second question",

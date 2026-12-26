@@ -71,12 +71,14 @@ import {
   useState,
 } from "react";
 import { t, tf } from "../../i18n/t";
-import type { SearchHit, SearchResult } from "../../protocol";
+import type { AgentProvider, SearchHit, SearchResult } from "../../protocol";
 import { observeSearch, SEARCH_FAILED, SEARCHING, searchNote } from "../../state/catalog";
 import type { LiveNowGroup, LiveNowState } from "../../state/liveNow";
+import { agentsWords } from "../../state/rowAgents";
 import { timeLabel } from "../../state/rows";
 import { howLong } from "../../state/shortAge";
 import { AgentIcon } from "../AgentMark/AgentMark";
+import { RowAgents } from "../AgentMark/RowAgents";
 import { useIdentity } from "../Avatar/identity";
 import { useModalFocus } from "../Dialog/useModalFocus";
 import { StateMark } from "../LeftRail/StateMark";
@@ -96,6 +98,9 @@ export interface SearchPaletteProps {
   chats?: readonly PaletteChat[];
   /** The name of the chat that handed this one its work, or null. */
   askerOf?: (sessionId: string) => string | null;
+  /** The agents of a chat whose agent changed, the present one first. A hit of one agent shows
+   * no logo. */
+  agentsOf?: (sessionId: string) => readonly AgentProvider[];
   /** What a hit is called, given the search's own title for it. */
   titleOf?: (sessionId: string, title: string) => string;
 }
@@ -152,6 +157,18 @@ function HitLine({ words, asker }: { words: string; asker: string | null }): Rea
   );
 }
 
+function HitAgents({ agents }: { agents: readonly AgentProvider[] }): ReactElement | null {
+  const [now, ...before] = agents;
+  if (!now || !before.length) return null;
+  const words = agentsWords(agents);
+  return (
+    <span className="hit-agents" title={words}>
+      <RowAgents now={<AgentIcon agent={now} size={14} />} before={before} />
+      <span className="sr-only">{words}</span>
+    </span>
+  );
+}
+
 /** The complete-and-empty answer's note, as `searchNote` words it (state/catalog.ts). */
 const NO_MATCHES = "no matches";
 
@@ -171,6 +188,7 @@ export function SearchPalette({
   onOpenTerminal,
   chats,
   askerOf,
+  agentsOf,
   titleOf,
 }: SearchPaletteProps): ReactElement | null {
   const { assistantName } = useIdentity();
@@ -433,6 +451,7 @@ export function SearchPalette({
                     onClick={() => openChat(x.id)}
                   >
                     <StateMark state={x.state} />
+                    <HitAgents agents={agentsOf?.(x.id) ?? []} />
                     <span className="hit-title jp">{x.title}</span>
                     <span className="hit-at mono">{howLong(x.since, nowMs)}</span>
                     <HitLine words={x.line} asker={askerOf?.(x.id) ?? null} />
@@ -485,6 +504,7 @@ export function SearchPalette({
                   onClick={() => openHit(hit.session_id)}
                 >
                   <span className="hit-heading">
+                    <HitAgents agents={agentsOf?.(hit.session_id) ?? []} />
                     <span className="hit-title jp">
                       {titleOf?.(hit.session_id, hit.title) ?? hit.title}
                     </span>

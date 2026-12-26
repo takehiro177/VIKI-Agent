@@ -14,9 +14,11 @@ import type { SessionColor } from "../../clients/conversations/sessionMetadataAp
 import type { SessionRow } from "../../protocol";
 import { SESSION_COLOR_LABELS } from "../../state/accentLabels";
 import { agentLabel, CHAT_CAPABILITIES } from "../../state/chatAgents";
+import { agentsWords, rowAgents } from "../../state/rowAgents";
 import type { SessionGroup } from "../../state/rows";
 import { rowTitle, timeLabel } from "../../state/rows";
 import { AgentIcon } from "../AgentMark/AgentMark";
+import { RowAgents } from "../AgentMark/RowAgents";
 import { Icon } from "../Icon/Icon";
 import { CHAT_DRAG_TYPE } from "../Panes/paneDrop";
 import { RootLabel } from "../RootLabel/RootLabel";
@@ -248,6 +250,11 @@ export function SessionList({
     const testWait = state === "live" && organized && !archived ? testWaitOf?.(id) : undefined;
     const hasMenu = !organized && menu !== undefined && live;
     const folder = folderOf?.(id) ?? null;
+    const provider = session.provider ?? "claude";
+    const agents = rowAgents(provider, session.parts);
+    const before = agents.slice(1);
+    const agentWords = before.length ? agentsWords(agents) : agentLabel(provider);
+    const mark = <AgentIcon agent={provider} size={14} />;
     const meta =
       (rowContext
         ? stateMeta(session, rowContext, testWait?.marked ? "testQueue" : state)
@@ -265,7 +272,7 @@ export function SessionList({
         tabIndex={0}
         data-session-id={id}
         title={rowTitle(session)}
-        aria-description={agentLabel(session.provider ?? "claude")}
+        aria-description={agentWords}
         data-unread={unread || undefined}
         draggable={dragRows || undefined}
         onDragStart={
@@ -291,12 +298,8 @@ export function SessionList({
             aria-label={`${SESSION_COLOR_LABELS[color]} color label`}
           />
         ) : null}
-        <span
-          className="session-provider"
-          aria-hidden="true"
-          title={agentLabel(session.provider ?? "claude")}
-        >
-          <AgentIcon agent={session.provider ?? "claude"} size={14} />
+        <span className="session-provider" aria-hidden="true" title={agentWords}>
+          {before.length ? <RowAgents now={mark} before={before} /> : mark}
         </span>
         {started ? (
           <span className="t jp sess-title-chip">

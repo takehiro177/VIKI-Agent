@@ -5,6 +5,7 @@ export const catalog = defineCatalog({
     "chat.agent.claude": "Claude Code",
     "chat.agent.codex": "Codex",
     "chat.agent.label": "Agent: {agent}",
+    "chat.agent.row": "{now} now, {before} before",
     "chat.agent.choose": "Choose an agent",
     "chat.agent.continue.claude": "Continue with Claude Code",
     "chat.agent.continue.codex": "Continue with Codex",

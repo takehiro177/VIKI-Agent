@@ -583,6 +583,7 @@ import { pullSummary } from "./state/pullSummary";
 import { createRestStore } from "./state/rest";
 import { browserNotifier, useRoutineNotifications } from "./state/routineNotifications";
 import { createRoutinesStore, type RoutinesSnapshot } from "./state/routines";
+import { rowAgents } from "./state/rowAgents";
 import {
   groupSessions,
   hereNowLabel,
@@ -3541,7 +3542,8 @@ export function App({
   };
   const chatWho = (id: string): LiveNowWho => {
     const { model, connection, provider } = chatRunsOn(id);
-    return { kind: "chat", model, connection, provider };
+    const before = rowAgents(provider, chats.partsOf(id)).slice(1);
+    return { kind: "chat", model, connection, provider, ...(before.length ? { before } : {}) };
   };
   const [cardTarget, setCardTarget] = useState<{
     sessionId: string;
@@ -11915,6 +11917,11 @@ export function App({
         ),
       )}
       askerOf={askerOf}
+      agentsOf={(id) => {
+        const parts = chats.partsOf(id);
+        const newest = parts?.at(-1);
+        return newest ? rowAgents(newest.provider, parts) : [];
+      }}
       titleOf={(id, title) =>
         askers.has(id) ? sessionLabel(id, restSnapshot.sessions, metadata.sessions, title) : title
       }

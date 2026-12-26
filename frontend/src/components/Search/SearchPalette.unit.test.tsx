@@ -1096,3 +1096,41 @@ test("a handed-over chat's line ends with the chat that asked, and its hits have
     ["Add settings tests", "for Fix the settings page"],
   ]);
 });
+
+test("an open chat and a hit of a chat two agents wrote show both logos; others show none", async () => {
+  const chat = (id: string): PaletteChat => ({
+    id,
+    title: `milk ${id}`,
+    group: "working",
+    state: "working",
+    line: "",
+  });
+  const { search, pending } = scriptedSearch();
+  const { container } = render(
+    <SearchPalette
+      open
+      search={search}
+      onOpen={vi.fn()}
+      onClose={vi.fn()}
+      nowMs={NOW}
+      chats={[chat("two"), chat("one")]}
+      agentsOf={(id) => (id === "one" ? [] : ["codex", "claude"])}
+    />,
+  );
+  const shown = (selector: string) =>
+    [...container.querySelectorAll(selector)].map((hit) => ({
+      logos: [...hit.querySelectorAll("img")].map((img) => img.getAttribute("src")),
+      words: hit.querySelector(".hit-agents")?.getAttribute("title") ?? null,
+    }));
+  const both = {
+    logos: ["/logos/agents/codex.svg", "/logos/agents/claude.svg"],
+    words: "Codex now, Claude Code before",
+  };
+  expect(shown(".hit-chat")).toEqual([both, { logos: [], words: null }]);
+  type(container.querySelector("input") as HTMLInputElement, "milk");
+  act(() => void vi.advanceTimersByTime(250));
+  await act(async () => {
+    pending[0]?.resolve([{ session_id: "old", title: "Old", role: "user", snippet: "s", at: "" }]);
+  });
+  expect(shown(".palette-hits:not(.palette-chats) .hit")).toEqual([both]);
+});

@@ -186,6 +186,16 @@
   grid-column: 2 / -1;
 }
 
+/* A chat two agents wrote: its logos stand between the state mark and the title. */
+.hit-chat:has(> .hit-agents) {
+  grid-template-columns: 16px auto minmax(0, 1fr) auto;
+}
+
+.hit-agents {
+  flex: none;
+  display: inline-flex;
+}
+
 @media (forced-colors: active) {
   .palette-input:focus {
     outline: 2px solid Highlight;
