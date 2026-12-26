@@ -21,6 +21,11 @@ ending with `OUTSIDE_SENTENCE`; `questions_for()` builds one request's questions
 wording in use; and `version()` names the questions a wording asks, `PLAYBOOK_VERSION` for the
 playbook's own.
 
+A request whose state carries `owner.decisions` ends its guide with `DECISIONS_GUIDE` and asks two
+questions more (`decision_questions`): which of those decisions settles the item, and whether the
+item goes against one. They gate nothing and cannot be reworded, and `DECISIONS_VERSION` names
+their text, so a change to it asks again only the items sent with decisions.
+
 Pure: no I/O, no clock reads. The only user-facing text is `LABELS`; the guide, the questions,
 their criteria and their focus are written for the model.
 """
@@ -31,7 +36,7 @@ import contextlib
 import json
 import math
 import unicodedata
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 
 from viki_agent.decision_loop.contracts import (
     Answer,
@@ -77,6 +82,19 @@ GUIDE: tuple[str, ...] = (
     "`not_for` names a near miss that does not earn a yes.",
 )
 
+# The guide's last line and the version of a request that carries decisions, and the words that name
+# them there, one for each of `contracts.MAX_DECISIONS_SENT`.
+DECISIONS_VERSION = "1"
+DECISIONS_GUIDE = (
+    "`owner.decisions` holds what the owner's team has already decided, by title alone. A decision "
+    "settles only what its title says, and work it settles may still need doing: never answer "
+    "another question lower because a decision exists."
+)
+DECISION_WORDS = ("first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth")
+COVERED_BY = "covered_by"
+GOES_AGAINST = "goes_against"
+NO_DECISION = "none"  # the option of `COVERED_BY` that names no decision
+
 # What every focus the playbook writes says before its last sentence: the questions' own pointer
 # to `GUIDE`, so the model reads the guide as instructions rather than as part of the item.
 GUIDE_SENTENCE = "Follow `guide`."
@@ -111,6 +129,8 @@ LABELS: Mapping[str, str] = {
     "worth_skill": "Worth a skill?",
     "should_link": "Worth linking?",
     "superseded": "Replaced by a newer note?",
+    COVERED_BY: "Settled by a decision?",
+    GOES_AGAINST: "Against a decision?",
 }
 
 # The bounds of a proposed wording (`check_question`): the characters of each string and of each
@@ -346,6 +366,40 @@ def own_questions(candidate_type: str) -> dict[str, dict[str, object]]:
     return {name: built[name] for name in OWN.get(candidate_type, {})}
 
 
+def decision_questions(sent: Collection[str]) -> dict[str, dict[str, object]]:
+    """The two questions of a request that carries the decisions named `sent` (`DECISION_WORDS`);
+    none for a request without. Every call builds fresh objects."""
+    if not sent:
+        return {}
+    return {
+        COVERED_BY: _question(
+            "choice",
+            "Which entry of `owner.decisions` says how `candidate` must be done or answered?",
+            {
+                NO_DECISION: (
+                    "No listed decision says what to do here; a shared word or topic is not enough"
+                ),
+                **{word: f"`owner.decisions.{word}` does" for word in sent},
+            },
+            focus="what the decision's title rules, not a shared topic",
+        ),
+        GOES_AGAINST: _question(
+            "noul",
+            "Would doing `candidate` as its title says break an entry of `owner.decisions`?",
+            {
+                "true": {"what": "Its title says to do what a listed decision rules out"},
+                "false": {
+                    "what": "It follows the decisions, or no decision is about it",
+                    "not_for": (
+                        "A question, or a task that a decision is about but does not rule out"
+                    ),
+                },
+            },
+            focus="what the title says would be done",
+        ),
+    }
+
+
 def _accepted(wording: Mapping[str, object]) -> dict[str, dict[str, object]]:
     """The entries of `wording` named in `TUNABLE` that `check_question` accepts, in
     `TUNABLE`'s order, each copied fresh by the check: the same set `questions_for` asks in the
@@ -360,13 +414,19 @@ def _accepted(wording: Mapping[str, object]) -> dict[str, dict[str, object]]:
 
 
 def questions_for(
-    candidate_type: str, wording: Mapping[str, object]
+    candidate_type: str, wording: Mapping[str, object], decisions: Collection[str] = ()
 ) -> dict[str, dict[str, object]]:
     """The questions one request about an item of `candidate_type` asks: the playbook's ten in
     its order, each of `TUNABLE` in `wording`'s words when `check_question` accepts its entry
     there (else in the playbook's: an entry the check refuses, or for any other name, is not
-    asked), then the type's own questions. Every call builds fresh objects."""
-    return questions() | _accepted(wording) | own_questions(candidate_type)
+    asked), then the type's own questions, then the two about the `decisions` its state carries
+    (`decision_questions`). Every call builds fresh objects."""
+    return (
+        questions()
+        | _accepted(wording)
+        | own_questions(candidate_type)
+        | decision_questions(decisions)
+    )
 
 
 def version(wording: Mapping[str, object]) -> str:

@@ -127,6 +127,8 @@ export const catalog = defineCatalog({
     "decision_page.watch.dep.inbox": "Off also stops inbox suggestions.",
     "decision_page.watch.dep.vault_changes":
       "Off also stops Note links and Superseded notes proposals, which need the Decision model.",
+    "decision_page.watch.dep.decisions":
+      "With the Decision model, a due task or a card also names the accepted decision that settles it. For that, VIKI sends the titles of up to eight accepted decisions. Off stops this.",
     "decision_page.reach.description": "How loud VIKI may be, and when it must stay quiet.",
     "decision_page.reach.nudges.none": "No nudges",
     "decision_page.reach.nudges.one": "1 nudge an hour",
@@ -170,7 +172,7 @@ export const catalog = defineCatalog({
     "decision_page.model.version.latest": "Follows TypeSafe's latest stable version.",
     "decision_page.model.version.preview": "Follows TypeSafe's preview version.",
     "decision_page.privacy.intro":
-      "The model receives titles, paths and facts. Chat messages stay out. An excerpt can include a whole short note.",
+      "The model receives titles, paths and facts. Chat messages stay out. An excerpt can include a whole short note. A due task or a card also carries the titles of up to eight accepted decisions while Decisions is on in What VIKI watches.",
     "decision_page.privacy.never_hint": "Exclude a folder like Private/ or a tag like #personal.",
     "decision_page.privacy.remove": "Remove {entry}",
     "decision_page.privacy.unusable":

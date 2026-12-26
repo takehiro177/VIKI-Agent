@@ -186,6 +186,7 @@ from viki_agent.decision_loop.contracts import (
     CardStops,
     CheckFolder,
     CheckHost,
+    ChoiceAnswer,
     DecisionLoopError,
     DecisionSettings,
     InboxHost,
@@ -1430,7 +1431,8 @@ def _places(item: ItemRecord) -> set[Opened]:
 def _questions(body: CallBody) -> list[tuple[str, str, str]]:
     """The call's answers as (name, label, answer text) in the playbook's order, own questions
     last; none when the call has none or they do not read back. An answer whose shape its
-    question cannot word is left out."""
+    question cannot word is left out. The answer about the decisions names the one it chose
+    (`_decisions_sent`), by its word when the call's state does not read back."""
     if body.answers_json is None:
         return []
     try:
@@ -1442,6 +1444,9 @@ def _questions(body: CallBody) -> list[tuple[str, str, str]]:
         answer = answers.get(name)
         if answer is None:
             continue
+        if name == playbook.COVERED_BY and isinstance(answer, ChoiceAnswer):
+            titles = {playbook.NO_DECISION: "None", **_decisions_sent(body)}
+            answer = replace(answer, choice=titles.get(answer.choice, answer.choice))
         try:
             shown.append((name, label, playbook.answer_text(name, answer)))
         except TypeError, KeyError:
@@ -1449,6 +1454,20 @@ def _questions(body: CallBody) -> list[tuple[str, str, str]]:
             # since the playbook's ten hold no entry to read its levels from.
             continue
     return shown
+
+
+def _decisions_sent(body: CallBody) -> dict[str, str]:
+    """The titles of the decisions the call's state carried, by their words; none when it carried
+    none or does not read back."""
+    try:
+        state = json.loads(body.state_text)
+    except ValueError, RecursionError:
+        return {}
+    owner = state.get("owner") if isinstance(state, dict) else None
+    titles = owner.get("decisions") if isinstance(owner, dict) else None
+    if not isinstance(titles, dict):
+        return {}
+    return {word: title for word, title in titles.items() if isinstance(title, str)}
 
 
 def _largest_question(body: CallBody) -> int:

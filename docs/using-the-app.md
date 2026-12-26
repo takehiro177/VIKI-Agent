@@ -1023,6 +1023,9 @@ words, the reason, the options you turned down and what would reopen the questio
   page becomes a proposed note for you to accept.
 - **While one waits:** VIKI [lists it](decision-engine.md#decisions) in its launcher once it has
   waited a day, and an accepted one again when its `revisit` date has come.
+- **On your work:** with the optional Decision model, a due task or a card
+  [names the decision that settles it](decision-engine.md#decisions), and says when it goes against
+  one.
 - **What it permits:** nothing by itself. Sending, deleting, pushing and paying still need your word
   each time.
 
@@ -1035,8 +1038,9 @@ earlier starter gets the template and `/decide` as a **Starter update** (see
 [Choose or create a vault](#choose-or-create-a-vault)).
 
 A decision note names people, quotes them and says in its title what was decided. With the optional
-Decision model on, VIKI's requests can include a changed note's title, path and opening. To hold
-these notes back, add `decisions/` under
+Decision model on, VIKI's requests can include a changed note's title, path and opening, and a
+request about a due task or a card carries the file names of up to eight accepted decisions. To
+hold these notes back, add `decisions/` under
 [**Never send**](decision-engine.md#what-leaves-this-computer).
 
 ### The Vault view
@@ -2466,6 +2470,8 @@ More settings:
 Within **What VIKI watches**:
 
 - **Kanban:** lists Kanban cards that need you and the cards that stopped moving.
+- **Decisions:** lists the decisions that wait for you. With the Decision model, a due task or a card
+  also names [the decision that settles it](decision-engine.md#decisions).
 - **Vault health** and **Messaging** list stopped saves, deleted notes about to expire, memories
   whose cited notes changed, and messaging bridges that stopped.
 
