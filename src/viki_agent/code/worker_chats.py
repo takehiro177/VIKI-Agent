@@ -530,20 +530,18 @@ class WorkerChats:
         if session is not None and session.busy:
             raise WorkerError("chat_busy")
         reopened = False
-
-        def placeless() -> bool:
-            held = self._manager.get(session_id)
-            return held is None or (row.worktree_id is None and not held.live)
-
-        if placeless():
+        beside = row.worktree_id is None  # the window may hold it, without a process, to show it
+        if session is None or (beside and not session.live):
             async with self._lock:
                 current = await self._read(self._row, session_id)
                 if current is None:
                     raise WorkerError("unknown_chat")
                 self._refuse_ended(current)  # a stop or an end while the lock was waited for
-                if placeless() and await self._full(but=session_id):
-                    raise WorkerError("workers_full")
                 session = self._manager.get(session_id)
+                if session is None or (beside and not session.live):
+                    if await self._full(but=session_id):
+                        raise WorkerError("workers_full")
+                    session = self._manager.get(session_id)
                 if session is None:
                     if binding is None and not await asyncio.to_thread(self._exists, session_id):
                         raise WorkerError("chat_missing")
