@@ -123,6 +123,41 @@ def fetch_base(git: CodeGit, folder: Path, remote: str, branch: str) -> str:
     return oid
 
 
+def pull_holds(
+    git: CodeGit, folder: Path, remote: str, number: int, merged: str, proven: str
+) -> bool:
+    """Whether commit `merged`, the head pull request `number` merged at, is `proven` or has it as
+    an ancestor. Read from the commits themselves, fetched when they are not here. An answer Git
+    cannot give for certain is `git_failed`."""
+
+    def present(oid: str) -> bool:
+        return git.answer(folder, "cat-file", "-e", f"{oid}^{{commit}}") is not None
+
+    if merged == proven:
+        return True
+    if not present(merged):
+        with hooks_off(True) as hooks:
+            git.output(
+                folder,
+                *hooks,
+                "fetch",
+                "--no-tags",
+                "--no-recurse-submodules",
+                "--no-write-fetch-head",
+                remote,
+                f"refs/pull/{number}/head",
+                timeout=60,
+            )
+    if not present(merged) or not present(proven):
+        raise CodeError("git_failed")
+    if git.answer(folder, "merge-base", "--is-ancestor", proven, merged) is not None:
+        return True
+    # A shallow clone does not know every ancestor.
+    if git.output(folder, "rev-parse", "--is-shallow-repository").strip() != "false":
+        raise CodeError("git_failed")
+    return False
+
+
 def merged_tree(git: CodeGit, folder: Path, base: str, head: str) -> str:
     """Git's proposed tree for both the test checkout and later recovery."""
     with hooks_off(True) as hooks:

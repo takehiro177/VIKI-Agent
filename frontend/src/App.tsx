@@ -9423,10 +9423,11 @@ export function App({
 
   function copyFacts(row: ProjectRow): CardCopyFacts {
     const pr = row.facts.pr;
-    const state = pr?.read === "ok" ? pr.pull?.state : undefined;
+    const pull = pr?.read === "ok" ? pr.pull : null;
     return {
-      openPr: state === "open",
-      merged: state === "merged",
+      openPr: pull?.state === "open",
+      merged: pull?.state === "merged",
+      ...(pull?.state === "merged" ? { mergedHead: pull.headOid } : {}),
       ...(pr?.read === "ok" ? {} : { unread: true }),
       lands: landingIds.has(row.workspaceId),
     };

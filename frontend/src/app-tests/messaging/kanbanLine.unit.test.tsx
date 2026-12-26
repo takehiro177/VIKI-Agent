@@ -671,6 +671,7 @@ test.each([
   ["no", null, "Publish"],
   ["an open", "OPEN", "Approve"],
   ["a merged", "MERGED", "Approve"],
+  ["an earlier merged", "MERGED", "Send back"],
 ] as const)(
   "a proven card the server will not land, with %s pull request, offers only its route",
   async (_, state, route) => {
@@ -684,7 +685,10 @@ test.each([
       bots: [engineer, verifier([proven])],
       proofCommands: "{}",
       over: {
-        pullsApi: fakePullsApi(WORKTREE_ID, state && pullJson(HEAD, { state })).api,
+        pullsApi: fakePullsApi(
+          WORKTREE_ID,
+          state && pullJson(route === "Send back" ? "d".repeat(40) : HEAD, { state }),
+        ).api,
       },
     });
     await openKanban();
@@ -696,6 +700,19 @@ test.each([
       await settled();
       expect(approve()).toHaveLength(0);
       expect(badge(1)).toBeNull();
+      return;
+    }
+    if (route === "Send back") {
+      await waitFor(() =>
+        expect(
+          tileOf(REVIEW_REF).getByText(`Proven · ${t("kanban.landing.branch_merged")}`),
+        ).toBeTruthy(),
+      );
+      await waitFor(() => expect(badge(1)).toBeTruthy());
+      expect(screen.getAllByRole("button", { name: /^Send back/ })).toHaveLength(1);
+      expect(approve()).toHaveLength(0);
+      expect(publish()).toHaveLength(0);
+      expect(screen.queryByText(t("kanban.card.merged_approve"))).toBeNull();
       return;
     }
     await waitFor(() => expect(approve()).toHaveLength(1));

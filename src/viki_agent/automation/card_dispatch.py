@@ -171,8 +171,8 @@ def choose(
             if check.get("landing") == "reverted":
                 what = {
                     REPLACED: "Other work replaced part of the merged change on the base branch",
-                    BRANCH_MERGED: "The pull request of this branch merged before this commit, so "
-                    "the commit needs a new branch",
+                    BRANCH_MERGED: "The pull request of this branch merged without this commit, "
+                    "so the commit needs a new branch",
                 }.get(check.get("landing_detail") or "", "The merged change was rolled back")
                 issue += (
                     f". {what}. Inspect commit {check['head_oid']} "

@@ -75,6 +75,7 @@ export const LANDING_LINES: Readonly<Record<string, Line>> = {
   card_busy: RETRYING,
   card_landing: RETRYING,
   gh_failed: RETRYING,
+  git_failed: RETRYING,
   gh_invalid_output: RETRYING,
   merge_unconfirmed: RETRYING,
   not_pushed: RETRYING,

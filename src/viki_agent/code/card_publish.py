@@ -310,7 +310,7 @@ class CardPublish:
                 base,
                 before_create=still_proven,
             )
-            await asyncio.to_thread(self._mark_published, card, noted, auto=auto)
+            await asyncio.to_thread(self._mark_published, card, noted, created.number, auto=auto)
         finally:
             self._publishing.discard(card)
         return Published(head_oid, created.number, created.url)
@@ -337,7 +337,7 @@ class CardPublish:
             raise CodeError(unproven) from None
         if checked.ref != ref or checked.worktree_id != worktree_id:
             raise CodeError(unproven)
-        if checked.landing in {"published", "merged"}:
+        if checked.landing in {"published", "merged", "merged_other"}:
             raise CodeError("auto_done")
         if checked.landing in LANDING:
             raise CodeError("card_landing")
@@ -353,13 +353,19 @@ class CardPublish:
         return checked
 
     def _mark_published(
-        self, card: tuple[str, str], noted: ProvenCheck | None, *, auto: bool
+        self,
+        card: tuple[str, str],
+        noted: ProvenCheck | None,
+        number: int | None,
+        *,
+        auto: bool,
     ) -> None:
         if noted is not None:
             with self._store._connection(write=True) as connection:
                 connection.execute(
-                    "UPDATE card_runs SET landing='published' WHERE run_id=? AND verdict='PROVEN'",
-                    (noted.run_id,),
+                    "UPDATE card_runs SET landing='published',landing_pr=? "
+                    "WHERE run_id=? AND verdict='PROVEN'",
+                    (number, noted.run_id),
                 )
         with self._lock:
             if auto:

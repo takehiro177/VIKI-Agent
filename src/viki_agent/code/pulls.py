@@ -291,6 +291,29 @@ class PullReader:
             comments=read,
         )
 
+    def merged_pulls(self, target: GhTarget) -> list[tuple[int, str]]:
+        """The number and head commit of each merged pull request of the target's branch, none
+        while one is open. An answer that may lack one is `gh_invalid_output`. Holds no slot, as
+        `status_of`."""
+        args = ["pr", "list", "--repo", "/".join(target.repo), "--head", target.branch]
+        args += ["--state", "all", "--limit", str(MAX_PULLS), "--json", LIST_FIELDS]
+        found = self._gh.read(target.root, args, MAX_OUTPUT_CHARS, git_dir=target.git_dir)
+        if not isinstance(found, list) or len(found) >= MAX_PULLS:
+            raise CodeError("gh_invalid_output")
+        merged = []
+        for item in found:
+            parsed = _pull(item, target.repo)
+            if parsed is None:
+                raise CodeError("gh_invalid_output")
+            pull, cross = parsed
+            if cross or pull.head_ref_name != target.branch:
+                continue
+            if pull.state == "OPEN":
+                return []
+            if pull.state == "MERGED":
+                merged.append((pull.number, pull.head_ref_oid))
+        return merged
+
     def merge_queued(self, target: GhTarget, number: int, head: str) -> bool:
         """Whether GitHub will still merge open pull request `number` at `head` by itself: it is in
         a merge queue or has auto-merge on. Any other answer than a plain one is `pr_changed`.

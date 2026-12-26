@@ -1818,7 +1818,7 @@ that need you show on the card at once and appear in **Needs you** after 24 hour
 | --- | --- | --- |
 | Waiting for GitHub's checks | The pull request's checks haven't finished, or none has appeared yet | VIKI Agent continues by itself. |
 | GitHub ran no checks on this pull request | None appeared within 10 minutes, and VIKI Agent can't tell that none should run | Look at the pull request, then choose Let it land to merge without them. |
-| This branch was merged before, so the work needs a new one | The card was worked on again after its pull request was merged | VIKI Agent gives the card back to a Bot by itself. |
+| This branch was merged before, so the work needs a new one | The branch's pull request was merged without the work Verifier proved, for example when the card was worked on again after the merge | VIKI Agent gives the card back to a Bot by itself. If the card shows **Send back**, choose it and ask for a new branch. |
 | Merged on GitHub with changes Verifier hasn't checked | The pull request was merged at a commit Verifier didn't prove, for example after **Update branch**. The card doesn't count as proven and shows in **Needs you** at once | Check the main branch, then choose Approve to finish, or send the card back. |
 | Merged. Checking the project's main branch | Your command is running on the merged branch, or the branch can't be read yet and VIKI Agent tries again | VIKI Agent continues by itself. |
 | GitHub refused the merge | GitHub did not run the merge. VIKI Agent tries at most three times | Fix the reason on GitHub or in the project, then choose Let it land. You can also merge it on GitHub. |

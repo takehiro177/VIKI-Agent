@@ -2814,7 +2814,12 @@ describe("KanbanView card line: Start, Publish and release (C3)", () => {
         };
         await one();
         expect(tileOf().getByText(/^Merge it on GitHub, then choose Approve\./)).toBeTruthy();
-        const merged = () => ({ openPr: false, merged: true, lands: false });
+        const merged = () => ({
+          openPr: false,
+          merged: true,
+          mergedHead: HEAD_OID,
+          lands: false,
+        });
         view.rerender(<KanbanView {...view.props} {...h.props} cardCopy={merged} write={write} />);
         await waitFor(() =>
           expect(tileOf().getByText(t("kanban.card.merged_approve"))).toBeTruthy(),
@@ -2855,7 +2860,12 @@ describe("KanbanView card line: Start, Publish and release (C3)", () => {
             ? {}
             : { landing, ...(landing === "merged" ? { closing: true } : {}) },
         );
-        const cardCopy = () => ({ openPr: false, merged: true, lands: true });
+        const cardCopy = () => ({
+          openPr: false,
+          merged: true,
+          mergedHead: HEAD_OID,
+          lands: true,
+        });
         setup(api, { botsApi, ...handlers().props, cardCopy, write: writeOf(saveNote) });
         await waitFor(() => expect(tileOf().getByText(/^Proven/)).toBeTruthy());
         const approve = { name: t("kanban.needs.approve") };

@@ -29,7 +29,7 @@ from tests.workspace_code.test_issues import Done
 from tests.workspace_code.test_pulls import _out, _pr
 from tests.workspace_code.test_roots_api import _empty_git_environment  # noqa: F401
 from viki_agent.automation.card_runner import CardRunner
-from viki_agent.automation.routines import parse_stamp, stamp
+from viki_agent.automation.routines import stamp
 from viki_agent.code import card_landing, card_revert, issues, proof_command
 from viki_agent.code.card_landing import CardLanding, Target
 from viki_agent.code.card_publish import CardPublish
@@ -932,8 +932,10 @@ async def test_the_owner_publishes_a_proven_card_without_a_proof_command(
     assert project.remote_branch().strip() == project.head
     # Published once. The server's own landing leaves it alone from now on.
     assert await project.refused() == "auto_done"
-    assert project.publisher.pending(VAULT) == []
+    pushed = len(project.pushes)
     assert await project.publisher.land(run_id) == "published"
+    assert project.publisher.pending(VAULT) == [] and len(project.pushes) == pushed
+    assert _row(project, "landing_pr") == (41,)
 
 
 @pytest.mark.parametrize(
@@ -1393,7 +1395,7 @@ class Forge:
                     "headRefOid": pull["head"],
                     "isCrossRepository": False,
                     "mergeCommit": {"oid": pull["head"]} if merged else None,
-                    "mergedAt": pull.get("merged_at"),
+                    "mergedAt": "2099-01-01T00:00:00Z" if merged else None,
                 }
             )
         return Done()
@@ -1978,40 +1980,188 @@ async def test_the_missing_check_rule_is_asked_again_right_before_the_merge(
     assert await publisher.land(run_id) == "no_checks" and not forge.merges()
 
 
-@pytest.mark.parametrize("merged", ["before", "after", "unknown"])
-async def test_an_older_merge_on_the_branch_says_nothing_about_new_work(
-    project: Rig, merged: str
+def _merged_at(project: Rig, forge: Forge, head: str) -> None:
+    """The owner merged pull request 41 on GitHub while its head was `head`."""
+    forge.pulls[41] |= {"head": head, "state": "MERGED"}
+
+
+def _worked_again(project: Rig, first: str, landing: str, number: int | None) -> str:
+    """The first check's landing ended so, and a new commit in the same copy is proven."""
+    with project.code.store._connection(write=True) as db:
+        db.execute(
+            "UPDATE card_runs SET landing=?,landing_pr=? WHERE run_id=?", (landing, number, first)
+        )
+    project.head = project.commit("more work", "more.txt")
+    return project.check(session_id=NEXT)
+
+
+def _ended(project: Rig, run_id: str) -> tuple[Any, ...]:
+    with project.code.store._connection() as db:
+        return tuple(
+            db.execute(
+                "SELECT landing,verdict,landing_detail,restored_oid FROM card_runs WHERE run_id=?",
+                (run_id,),
+            ).fetchone()
+        )
+
+
+@pytest.mark.parametrize(
+    "landing,number",
+    [("merged", 41), ("published", 41), ("published", None), ("waiting", 41)],
+    ids=["merged", "published", "published-by-an-older-build", "still-open-when-proven"],
+)
+async def test_a_merge_without_the_proven_commit_never_closes_its_card(
+    project: Rig, landing: str, number: int | None
+) -> None:
+    """Whenever the owner merged it: the new work is in no merge, so it moves to a new branch."""
+    publisher, first, forge = _opened(project)
+    old = project.head
+    second = _worked_again(project, first, landing, number)
+    _merged_at(project, forge, old)
+    base = _git(project.bare, "rev-parse", "refs/heads/main").strip()
+    assert await publisher.land(second) == "reverted"
+    assert _ended(project, second) == ("reverted", "NOT PROVEN", "branch_merged", base)
+    assert not project.pushes and not forge.merges() and 42 not in forge.pulls
+    with project.code.store._connection() as db:
+        assert db.execute("SELECT state FROM bot_code_copies").fetchone()[0] == "former"
+    assert project.path.is_dir()
+
+
+@pytest.mark.parametrize("submitted", [False, True])
+async def test_a_merge_that_holds_the_proven_commit_is_read_from_github(
+    project: Rig, submitted: bool
+) -> None:
+    """The owner clicked Update branch: only GitHub has the commit the pull request merged at."""
+    publisher, run_id, forge = _submitted(project) if submitted else _opened(project)
+    tree = _git(project.bare, "rev-parse", f"{project.head}^{{tree}}").strip()
+    identity = ("-c", "user.name=Test", "-c", "user.email=test@example.com")
+    updated = _git(
+        project.bare, *identity, "commit-tree", tree, "-p", project.head, "-m", "Update branch"
+    ).strip()
+    _merged_at(project, forge, updated)
+    # Its commit cannot be read yet. The card stays held and never offers to close.
+    held = await publisher.land(run_id)
+    assert held == ("merging" if submitted else "git_failed")
+    assert _row(project, "landing") == (("merging",) if submitted else ("failed",))
+    assert publisher.pending(VAULT) == [run_id]
+    _git(project.bare, "update-ref", "refs/pull/41/head", updated)
+    assert await publisher.land(run_id) == "merged_other"
+    assert publisher.pending(VAULT) == [] and publisher._landing._in_flight(run_id) is None
+    assert _row(project, "landing_pr") == (41,)
+
+
+async def test_a_submitted_merge_of_other_work_goes_back(project: Rig) -> None:
+    publisher, run_id, forge = _submitted(project)
+    _merged_at(project, forge, _git(project.path, "rev-parse", "HEAD~1").strip())
+    assert await publisher.land(run_id) == "reverted"
+    assert _ended(project, run_id)[:3] == ("reverted", "NOT PROVEN", "branch_merged")
+
+
+async def test_a_shallow_clone_never_answers_no(
+    project: Rig, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     publisher, first, forge = _opened(project)
     old = project.head
+    second = _worked_again(project, first, "merged", 41)
+    _merged_at(project, forge, old)
+    output = project.code.git.output
+
+    def shallow(root: Path, *args: str, **options: Any) -> str:
+        if "--is-shallow-repository" in args:
+            return "true\n"
+        return output(root, *args, **options)
+
+    monkeypatch.setattr(project.code.git, "output", shallow)
+    assert await publisher.land(second) == "git_failed"
+    assert _ended(project, second)[:2] == ("failed", "PROVEN")
+
+
+READS = {"pr": {"list", "view"}, "api": {"graphql"}}
+GIT_WRITES = {"push", "commit", "commit-tree", "update-ref", "merge", "merge-tree", "worktree"}
+
+
+def _only_reads(project: Rig, forge: Forge, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Any write from here on fails the test: on GitHub, by Git, or the project's own command."""
+
+    def gh(argv: list[str]) -> None:
+        assert argv[2] in READS[argv[1]], argv
+        forge(argv)
+
+    def refused(*_args: Any, **_kwargs: Any) -> None:
+        raise AssertionError("a pass with landing off acted")
+
+    git = project.code.git.git
+
+    def reads(root: Path, *args: str, **options: Any) -> str:
+        assert not GIT_WRITES.intersection(args), args
+        return git(root, *args, **options)
+
+    project.run.during = gh
+    monkeypatch.setattr(project.code.git, "git", reads)
+    monkeypatch.setattr(card_landing, "prove", refused)
+    monkeypatch.setattr(card_landing, "revert_squash", refused)
+    monkeypatch.setattr(project.integration, "push", refused)
+
+
+def _looks(project: Rig) -> int:
+    return len([a for a in project.argvs() if a[:2] == ["pr", "list"]])
+
+
+@pytest.mark.parametrize(
+    "off", ["auto_off", "no_proof_command", "unguarded", "workflows", "published"]
+)
+@pytest.mark.parametrize("became", ["contained", "without", "exact", "open", "unread"])
+async def test_an_owners_merge_is_recorded_while_landing_is_off(
+    project: Rig, monkeypatch: pytest.MonkeyPatch, off: str, became: str
+) -> None:
+    if off == "workflows":  # the project's workflows were never allowed
+        project.on_base({".github/workflows/ci.yml": PULL_CI + JOBS})
+        project.head = _git(project.path, "rev-parse", "HEAD").strip()
+    publisher, run_id, forge = _opened(project)
+    proven = project.head
+    if off == "published":
+        with project.code.store._connection(write=True) as db:
+            db.execute("UPDATE card_runs SET landing='published'")
+    elif off != "workflows":
+        project.gate_code = off
+    if became == "contained":  # Update branch: only GitHub has its commit
+        tree = _git(project.bare, "rev-parse", f"{proven}^{{tree}}").strip()
+        identity = ("-c", "user.name=Test", "-c", "user.email=test@example.com")
+        made = _git(project.bare, *identity, "commit-tree", tree, "-p", proven, "-m", "Update")
+        _git(project.bare, "update-ref", "refs/pull/41/head", made.strip())
+        _merged_at(project, forge, made.strip())
+    elif became == "without":
+        _merged_at(project, forge, _git(project.path, "rev-parse", "HEAD~1").strip())
+    elif became == "exact":
+        _merged_at(project, forge, proven)
+    elif became == "unread":
+        _merged_at(project, forge, "d" * 40)
+    _only_reads(project, forge, monkeypatch)
+    assert publisher.pending(VAULT) == [run_id]
+    result = await publisher.land(run_id)
+    expected = {"contained": "merged_other", "without": "reverted"}.get(became, off)
+    assert result == expected and _landing(project) == expected
+    assert publisher._landing._in_flight(run_id) is None
+    detail = _row(project, "landing_detail")[0]
+    assert detail == ("branch_merged" if became == "without" else None)
+    # The next passes ask GitHub nothing until the interval is over.
+    asked = _looks(project)
+    assert asked == 1
+    for _ in range(3):
+        await publisher.land(run_id)
+    assert _looks(project) == asked
+    if expected == off:
+        publisher._landing._looked = {run_id: time.monotonic() - card_landing.LOOK_S}
+        assert publisher.pending(VAULT) == [run_id]
+        assert await publisher.land(run_id) == off and _looks(project) == asked + 1
+
+
+async def test_a_closed_card_is_not_looked_at_again(project: Rig) -> None:
+    publisher, run_id, forge = _opened(project)
     with project.code.store._connection(write=True) as db:
-        db.execute("UPDATE card_runs SET landing='merged' WHERE run_id=?", (first,))
-    # The card is worked again in its kept copy.
-    project.head = project.commit("more work", "more.txt")
-    second = project.check(session_id=NEXT)
-    with project.code.store._connection() as db:
-        ended = db.execute("SELECT ended_at FROM card_runs WHERE run_id=?", (second,)).fetchone()[0]
-    shift = {"before": -1, "after": 1}.get(merged)
-    at = parse_stamp(ended) + timedelta(minutes=shift or 0)
-    forge.pulls[41] |= {
-        "state": "MERGED",
-        "head": old,
-        "merged_at": at.strftime("%Y-%m-%dT%H:%M:%SZ") if shift else None,
-    }
-    result = await publisher.land(second)
-    assert not project.pushes and not forge.merges() and 42 not in forge.pulls
-    with project.code.store._connection() as db:
-        row = db.execute(
-            "SELECT landing,verdict,reasons,landing_detail,restored_oid FROM card_runs "
-            "WHERE run_id=?",
-            (second,),
-        ).fetchone()
-        copy = db.execute("SELECT state FROM bot_code_copies").fetchone()[0]
-    if merged == "after":
-        assert result == "merged_other" and row[:2] == ("merged_other", "PROVEN")
-        return
-    # The new work goes to a new copy and branch. Approve cannot close the card without it.
-    base = _git(project.bare, "rev-parse", "refs/heads/main").strip()
-    assert result == "reverted"
-    assert row == ("reverted", "NOT PROVEN", "base_changed", "branch_merged", base)
-    assert copy == "former" and project.path.is_dir()
+        db.execute("UPDATE card_runs SET landing='published'")
+    _merged_at(project, forge, _git(project.path, "rev-parse", "HEAD~1").strip())
+    note = project.vault / REF
+    write(note, note.read_text(encoding="utf-8").replace("status: review", "status: done"))
+    assert await publisher.land(run_id) == "published"
+    assert _looks(project) == 0 and _row(project, "verdict") == ("PROVEN",)

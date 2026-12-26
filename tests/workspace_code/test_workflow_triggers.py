@@ -268,6 +268,9 @@ def test_starts_elsewhere_takes_what_safe_triggers_takes(text: str, proven: bool
         ("  push:\n    branches-ignore: [main]\n", False),
         ("  push:\n    branches: [main]\n    branches-ignore: [x]\n", False),
         ("  push:\n    paths: ['src/**']\n", False),
+        ("  push:\n    tags: ['v*']\n    paths: ['src/**']\n", False),
+        ("  push:\n    paths: ['src/**']\n    tags: ['v*']\n", False),
+        ("  push:\n    paths: ['src/**']\n    branches: [main]\n    tags: ['v*']\n", True),
         ("  push:\n    paths-ignore:\n      - docs\n", False),
         ("  push:\n", False),
         # Another event beside it.

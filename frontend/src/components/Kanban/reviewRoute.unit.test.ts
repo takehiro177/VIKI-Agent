@@ -88,7 +88,9 @@ function team(landing: Partial<BotCardRun>, seated: boolean): BotRow[] {
 const pulls = {
   none: { openPr: false, merged: false },
   open: { openPr: true, merged: false },
-  merged: { openPr: false, merged: true },
+  merged: { openPr: false, merged: true, mergedHead: "c".repeat(40) },
+  otherHead: { openPr: false, merged: true, mergedHead: "d".repeat(40) },
+  unknownHead: { openPr: false, merged: true },
 } as const;
 type Pull = keyof typeof pulls;
 const states = [
@@ -124,16 +126,25 @@ describe("reviewRoute", () => {
             ? /^VIKI Agent .+ by itself/
             : /^(Add|Allow|Check|Connect|Fix|Open|Point|Turn) /,
         );
-        expect(line?.next).not.toMatch(/choose (Approve|Publish|Let it land)/i);
+        expect(line?.next).not.toMatch(/choose (Approve|Publish|Let it land|Send back)/i);
       }
       // The words name the action on offer and no other.
       if (closes !== "no_verifier" && action !== null) {
-        const named = { approve: "Approve", publish: "Publish", release: "Let it land" };
+        const named = {
+          approve: "Approve",
+          publish: "Publish",
+          release: "Let it land",
+          send_back: "Send back",
+        };
         for (const [key, label] of Object.entries(named))
           expect(new RegExp(`choose ${label}`, "i").test(line?.next ?? "")).toBe(key === action);
       }
       if (flying && (seated || LISTED.has(landing))) expect(action).toBeNull();
       if (pull !== "none") expect(action).not.toBe("publish");
+      // Only the server's own answer closes a card whose proven commit may not be in the merge.
+      const answered = ["merged", "merged_other", "nothing_to_publish"].includes(landing ?? "");
+      if (seated && !answered && (pull === "otherHead" || pull === "unknownHead"))
+        expect(action).not.toBe("approve");
       if (lands && !["workflows", "unguarded"].includes(landing ?? ""))
         expect(action).not.toBe("publish");
     },
@@ -155,6 +166,41 @@ describe("reviewRoute", () => {
       "Merge it on GitHub, then choose Approve. Or turn automatic merging back on in Project settings.",
     );
     expect(of("merged")).toMatchObject({ action: "approve", closes: "merged" });
+    expect(of("otherHead")).toMatchObject({ action: "send_back", closes: null });
+    expect(of("unknownHead")).toMatchObject({ action: null, line: { by: "app" } });
+  });
+
+  it.each(["published", "auto_off", "no_verifier"])(
+    "compares the merged commit with the proven one before it offers Approve (%s)",
+    (state) => {
+      const check = proof(state === "no_verifier" ? {} : { landing: state });
+      const verifier = row(VERIFIER_PROFILE, [check]);
+      if (state === "no_verifier" && verifier.profile) verifier.profile.archived = true;
+      const bots = [row(ENGINEER_PROFILE, [task]), verifier];
+      const of = (pull: Pull) =>
+        reviewRoute(entry, bots, WORKSPACE, { ...pulls[pull], lands: false });
+      expect(of("merged")).toMatchObject({ action: "approve", closes: "merged" });
+      expect(of("otherHead")).toMatchObject({
+        action: "send_back",
+        closes: null,
+        line: {
+          text: "This branch was merged before, so the work needs a new one",
+          next: "Choose Send back and ask for a new branch.",
+        },
+      });
+      expect(of("unknownHead")).toMatchObject({
+        action: null,
+        line: { text: "Reading this card's pull request", by: "app" },
+      });
+    },
+  );
+
+  it("lets the server's answer and the owner's own judgement stand over the merged commit", () => {
+    for (const landing of ["merged", "merged_other"])
+      for (const pull of ["otherHead", "unknownHead"] as const)
+        expect(routed(landing, pulls[pull]).closes).toBe(landing);
+    const bots = [row(ENGINEER_PROFILE, [task])];
+    expect(reviewRoute(entry, bots, WORKSPACE, pulls.otherHead).closes).toBe("no_verifier");
   });
 
   it("words the holds an owner's setting keeps while the project still lands", () => {
@@ -232,6 +278,17 @@ describe("reviewRoute", () => {
     expect(places({ landing: "queued" }, null, 1).server.has(REF)).toBe(true);
     expect(places({ landing: "queued" }, null, 25).server.has(REF)).toBe(false);
     expect(places({ landing: "merged", closing: true }, null, 25).server.has(REF)).toBe(true);
+    const seated = team({ landing: "auto_off", landing_at: at }, true);
+    const sent = reviewPlaces(
+      [card],
+      new Map([[REF, read]]),
+      new Map([[REF, MODIFIED_S]]),
+      seated,
+      WORKSPACE,
+      Date.parse(at),
+      () => pulls.otherHead,
+    );
+    expect(sent.owner.has(REF)).toBe(true);
     for (const landing of ["merged", "merged_other"])
       expect(places({ landing }, null, 0).owner.has(REF)).toBe(true);
   });

@@ -24,7 +24,7 @@ MAX_BYTES = 262_144
 
 _ON_EVENTS = frozenset({"workflow_dispatch", "schedule", "release", "push"})
 _PUSH_KEYS = frozenset({"tags", "tags-ignore"})
-# These only narrow a push that names its branches or tags.
+# These only narrow a push that names its branches.
 _PATHS = frozenset({"paths", "paths-ignore"})
 # A `branches` item that means itself: no pattern character, no `!`, one spelling per quote.
 _LITERAL = r"[A-Za-z0-9_][A-Za-z0-9_./-]*"
@@ -168,6 +168,7 @@ def _reads(text: str, branch: str | None) -> bool:
     scalar_parent: int | None = None
     level1 = level2 = None
     push_key = ""
+    push_keys: set[str] = set()
     in_push = push_filled = level1_list = level2_list = False
     tags_open = False  # the push's last key has no value on its line and no item yet
     for raw in text.split("\n"):
@@ -223,6 +224,7 @@ def _reads(text: str, branch: str | None) -> bool:
                         return False
                     level2 = None
                     push_filled = level2_list = tags_open = False
+                    push_keys = set()
             elif in_push:
                 if level2 is None:
                     level2 = indent
@@ -236,7 +238,8 @@ def _reads(text: str, branch: str | None) -> bool:
                     if not key[1] and not named(push_key, _value(stripped)):
                         return False
                     level2_list = tags_open = key[1]
-                    push_filled = push_filled or push_key not in _PATHS
+                    push_keys.add(push_key)
+                    push_filled = "branches" in push_keys or not push_keys & _PATHS
                 # Past the keys' column, or a `-` at it: only an item of a key's block list.
                 elif (
                     not level2_list

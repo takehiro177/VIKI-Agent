@@ -20,6 +20,8 @@ import { type LandingLine, landingLine } from "./landingLines";
 export interface CardCopyFacts {
   openPr: boolean;
   merged?: boolean;
+  /** The merged pull request's head commit, once known. */
+  mergedHead?: string;
   /** Its pull request is not read, so `openPr` and `merged` say nothing. */
   unread?: boolean;
   /** The server publishes and merges this project's proven cards itself. */
@@ -37,7 +39,7 @@ export type OwnerCloses =
   | "no_verifier";
 
 export interface ReviewRoute {
-  action: "approve" | "publish" | "release" | null;
+  action: "approve" | "publish" | "release" | "send_back" | null;
   /** Set exactly when `action` is `approve`. */
   closes: OwnerCloses | null;
   /** The check whose landing the card shows. */
@@ -103,23 +105,51 @@ export function reviewRoute(
     next: t("kanban.landing.next.approve"),
     by: "owner",
   };
+  // The branch can have merged before this work: only a merge of the proven commit holds it. The
+  // server publishes no commit but the proven one, so the owner's way on is a new branch.
+  const afterMerge = (check: BotCardRun): ReviewRoute => {
+    if (copy?.mergedHead === undefined)
+      return {
+        ...NO_ROUTE,
+        check,
+        line: {
+          text: t("kanban.landing.reading_pull"),
+          next: t("kanban.landing.next.app"),
+          by: "app",
+        },
+      };
+    if (copy.mergedHead === check.head_oid) return approve("merged", check, merged);
+    return {
+      action: "send_back",
+      closes: null,
+      check,
+      line: {
+        text: t("kanban.landing.branch_merged"),
+        next: t("kanban.landing.next.send_back"),
+        by: "owner",
+      },
+    };
+  };
   if (!shown || !isProven(entry, bots, workspaceId)) {
     if (verifierUsable(bots, workspaceId)) return { ...NO_ROUTE, check: shown, line: words(shown) };
-    return copy?.merged && checked?.verdict === "PROVEN"
-      ? approve("merged", null, merged)
+    return copy?.merged && checked?.verdict === "PROVEN" && checked.head_oid
+      ? afterMerge(checked)
       : approve("no_verifier", null, null);
   }
   if (!shown.head_oid) return { ...NO_ROUTE, check: shown, line: words(shown) };
 
   const line = words(shown);
-  if (landing === "published" || landing === "nothing_to_publish")
-    return copy?.merged ? approve("merged", shown, merged) : approve(landing, shown);
+  const holdsProof = copy?.merged === true && copy.mergedHead === shown.head_oid;
+  // The server found nothing in the proven commit that the main branch lacks.
+  if (landing === "nothing_to_publish")
+    return holdsProof ? afterMerge(shown) : approve(landing, shown);
+  if (landing === "published") return copy?.merged ? afterMerge(shown) : approve(landing, shown);
   // A Bot has the card next, whatever the settings say.
   if (landing === "reverted" || landing === "sent_back") return { ...NO_ROUTE, check: shown, line };
   const switchedOff = copy ? !copy.lands : SWITCHED_OFF.has(landing ?? "");
   const settingLine = SWITCHED_OFF.has(landing ?? "") || SETTING_HOLDS.has(landing ?? "");
   if (switchedOff || SETTING_HOLDS.has(landing ?? "")) {
-    if (copy?.merged) return approve("merged", shown, merged);
+    if (copy?.merged) return afterMerge(shown);
     // The server records the pull request it opened, also while Projects has not read it.
     const open =
       copy?.openPr === true || (shown.landing_pr !== undefined && (!copy || copy.unread === true));
@@ -150,7 +180,7 @@ export function reviewRoute(
 
   // The server lands this project's cards and comes back to this one by itself.
   const soon: LandingLine = {
-    text: t(copy?.merged ? "kanban.landing.merged" : "kanban.landing.retrying"),
+    text: t(holdsProof ? "kanban.landing.merged" : "kanban.landing.retrying"),
     next: t("kanban.landing.next.app"),
     by: "app",
   };
@@ -182,7 +212,7 @@ export function reviewPlaces(
     const entry = { card, read, modifiedS: modified.get(card.ref), key: read?.reviewKey ?? null };
     const route = reviewRoute(entry, bots, workspaceId, copyOf?.(card.ref));
     const { landing, landing_at: since, closing } = route.check ?? {};
-    if (route.action === "approve") owner.add(card.ref);
+    if (route.action === "approve" || route.action === "send_back") owner.add(card.ref);
     else if (
       closing === true ||
       (landing !== undefined &&

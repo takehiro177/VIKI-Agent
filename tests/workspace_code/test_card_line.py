@@ -615,6 +615,40 @@ async def test_a_card_with_only_former_copies_starts_fresh(copies: Copies, line:
     assert found is not None and found["worktree_id"] == second["worktree_id"]
 
 
+async def test_a_card_whose_branch_merged_without_its_work_starts_on_a_new_copy(
+    copies: Copies, line: Line
+) -> None:
+    from tests.messaging.test_card_runs import _seed  # it imports this module
+
+    line.switch(on=False)  # landing is off, so the owner starts it again
+    first = await line.start()
+    line.end_runs()
+    with copies.store._connection(write=True) as db:
+        run = _seed(
+            db,
+            workspace_id=copies.wid,
+            bot_id=copies.bot_id,
+            card_key=line.key,
+            ref=REF,
+            kind="check",
+            review_key="e" * 64,
+            state="ended",
+            ended_at=now_iso(),
+            verdict="NOT PROVEN",
+            reasons="base_changed",
+            check_worktree_id=first["worktree_id"],
+            landing="reverted",
+            landing_detail="branch_merged",
+            landing_project=copies.folder,
+            restored_oid="a" * 40,
+        )
+        copies.store.retire_reverted_copy(db, run["run_id"], live=lambda _: False)
+    line.card("todo")  # Send back
+    second = await line.start()
+    assert second["made"] is True
+    assert second["worktree_id"] != first["worktree_id"] and second["branch"] != first["branch"]
+
+
 @pytest.mark.parametrize("auto", [False, True])
 async def test_a_card_whose_pull_request_merged_elsewhere_gets_a_new_copy(
     copies: Copies, line: Line, auto: bool

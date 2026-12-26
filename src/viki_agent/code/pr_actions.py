@@ -149,9 +149,10 @@ class MergeNotSubmitted(CodeError):
 class MergedElsewhere(CodeError):
     """The pull request merged at another commit or into another base (`merged_other`)."""
 
-    def __init__(self, merged_at: str | None) -> None:
+    def __init__(self, number: int, head: str) -> None:
         super().__init__("merged_other")
-        self.merged_at = merged_at
+        self.number = number
+        self.head = head
 
 
 @dataclass(frozen=True)
@@ -254,6 +255,17 @@ class PullActions:
             if self._base(workspace_id, target) != base:
                 raise CodeError("no_base")
             return status.pull
+
+    def merged_pulls(
+        self, workspace_id: str, worktree_id: str, branch: str, head_oid: str
+    ) -> list[tuple[int, str]]:
+        """The number and head commit of each merged pull request of the worktree's branch, none
+        while one is open."""
+        with self._gh.slot(wait=GH_TIMEOUT_S):
+            target = self._gh.target(workspace_id, worktree_id)
+            if target.branch != branch or target.head_oid != head_oid:
+                raise CodeError("stale_review")
+            return self._reader.merged_pulls(target)
 
     async def refuse_open_pull(self, workspace_id: str, worktree_id: str, head_oid: str) -> None:
         """Before `CardPublish` pushes: the worktree's branch at `head_oid` (`stale_review`), the
@@ -504,8 +516,7 @@ class PullActions:
                     str(number),
                     f"--repo={'/'.join(target.repo)}",
                     "--json",
-                    "state,baseRefName,headRefName,headRefOid,isCrossRepository,mergeCommit,"
-                    "mergedAt",
+                    "state,baseRefName,headRefName,headRefOid,isCrossRepository,mergeCommit",
                 ],
                 MAX_OUTPUT_CHARS,
                 git_dir=target.git_dir,
@@ -523,8 +534,7 @@ class PullActions:
             raise CodeError("pr_changed")
         if item["headRefOid"] != head or item["baseRefName"] != base:
             if item["state"] == "MERGED":
-                at = item.get("mergedAt")
-                raise MergedElsewhere(at if isinstance(at, str) else None)
+                raise MergedElsewhere(number, item["headRefOid"])
             raise CodeError("pr_moved")
         merge = item.get("mergeCommit")
         oid = merge.get("oid") if isinstance(merge, dict) else None

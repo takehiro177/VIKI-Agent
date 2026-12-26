@@ -62,6 +62,7 @@ export const catalog = defineCatalog({
     "kanban.landing.auto_held": "Automatic work is paused",
     "kanban.landing.merged": "Merged",
     "kanban.landing.unproven_base": "Merged, but the main branch wasn't checked after it",
+    "kanban.landing.reading_pull": "Reading this card's pull request",
     "kanban.landing.merged_other": "Merged on GitHub with changes Verifier hasn't checked",
     "kanban.landing.reverted": "The merge was undone",
     "kanban.landing.replaced": "Someone changed the main branch after the merge",
@@ -96,6 +97,7 @@ export const catalog = defineCatalog({
     "kanban.landing.next.unproven_base": "Check the main branch, then choose Approve to finish.",
     "kanban.landing.next.merged_other":
       "Check the main branch, then choose Approve to finish, or send the card back.",
+    "kanban.landing.next.send_back": "Choose Send back and ask for a new branch.",
     "kanban.landing.next.published": "Merge it on GitHub, then choose Approve.",
     "kanban.landing.next.nothing_to_publish": "Choose Approve to close it.",
     "kanban.landing.next.merge_refused":
