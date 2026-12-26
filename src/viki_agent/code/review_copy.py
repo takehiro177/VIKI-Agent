@@ -4,9 +4,9 @@
 `dest` as plain files, with `CHANGES.diff` at its top: one diff from the base commit to that
 state. The reader works in the copy, so nothing the writer left in the folder reaches it as code
 or orders: provider settings, skills, MCP servers and local instruction files are left out at any
-depth, `AGENTS.md` and `CLAUDE.md` hold the base commit's text, a link is a small text file, and
-no folder of the copy is a repository to Git. The diff still shows the change of everything left
-out.
+depth, `AGENTS.md`, `CLAUDE.md` and what they import hold the base commit's text, a link is a
+small text file, and no folder of the copy is a repository to Git. The diff still shows the
+change of everything left out, and its introduction names what could not be compared.
 
 The folder can be a protected vault, so nothing is written in it, its `.git` included (`add -A`
 would store objects there and re-date its packs). Python copies the files byte for byte, and Git
@@ -17,11 +17,12 @@ the repository names a program: no hook, no filter, no diff driver.
 from __future__ import annotations
 
 import hashlib
-import io
 import json
 import logging
 import ntpath
 import os
+import posixpath
+import re
 import shutil
 import stat
 import struct
@@ -33,7 +34,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager, nullcontext, suppress
 from dataclasses import dataclass
 from pathlib import Path
-from typing import NamedTuple
+from typing import Literal, NamedTuple
 
 from viki_agent import osfs, protection, rails, winproc
 from viki_agent.code.code_diff import _DIFF_FLAGS
@@ -64,10 +65,9 @@ from viki_agent.workspaces import _reparse, root_key
 CHANGES = "CHANGES.diff"
 MAX_FILES = 20_000
 MAX_BYTES = 512 * 1024 * 1024
-MAX_MISSED = 20  # the names `CHANGES.diff` lists of what the copy could not take
+MAX_NAMED = 20  # the names one line of `CHANGES.diff`'s introduction lists
 TRIES = 2  # a folder that changes while it is copied is copied once more, then refused
 COPY_WORKERS = 8
-COPY_CHUNK = 1024 * 1024
 # Windows refuses to rename a folder while a scanner has a file in it open.
 MOVE_TRIES = 5
 MOVE_WAIT_S = 0.2
@@ -82,9 +82,12 @@ _LEFT_OUT = PROVIDER_HOMES | {
     "claude.local.md",
     "agents.override.md",
 }
-_FROM_BASE = frozenset({"agents.md", "claude.md"})
+_ORDERS = frozenset({"agents.md", "claude.md"})
+# Claude Code loads the file that `@docs/rules.md` names in its orders; `\ ` is a space in a path.
+_IMPORT = re.compile(r"@(?=((?:\\ |\S){1,300}))")
 # How the repository stores a file: the only settings of its own `_through` applies.
 _STORED_AS = frozenset({"core.autocrlf", "core.eol", "core.filemode", "core.symlinks"})
+_MOVED = "moved"  # in place of a digest: no longer the file that was looked at
 _WORK = ".work"  # after `dest`'s name: where `make` builds, on the same volume
 
 _LOGGER = logging.getLogger(__name__)
@@ -121,7 +124,10 @@ class ReviewCopy:
 
 
 class _Stamp(NamedTuple):
-    mode: int
+    """Which file, and as it was when. Of its mode only the type: Windows makes up the execute
+    bits of a `.bat` from its name, so an open handle has none."""
+
+    kind: int
     inode: int
     size: int
     mtime_ns: int
@@ -136,12 +142,15 @@ class _Look:
     top: str  # the work tree's top, which can lie above the folder
     prefix: str  # the folder below that top: "", or a path ending in `/`
     objects: Path
+    algorithm: str  # of the repository's object ids
     head: str
     branch: str | None  # None on a detached head
     tracked: dict[str, tuple[str, str]]  # mode and object id in the index
     files: dict[str, _Stamp]  # the files and links on disk that Git tracks or would add
-    sparse: frozenset[str]  # tracked files a sparse checkout keeps off the disk
-    missed: tuple[str, ...]  # what Git would add and the copy can't take
+    # Tracked files not on disk whose index flag says so: a sparse checkout keeps them away, or
+    # someone deleted them behind the flag. There is no telling, so each is named.
+    sparse: frozenset[str]
+    missed: tuple[str, ...]  # what Git tracks or would add and the copy can't take
 
 
 def make(git: CodeGit, root: Path, dest: Path, *, base: str | None) -> ReviewCopy:
@@ -169,7 +178,9 @@ def make(git: CodeGit, root: Path, dest: Path, *, base: str | None) -> ReviewCop
 
 def changed_since(git: CodeGit, root: Path, state: str) -> list[str]:
     """The files of `root` that are not as they were at `ReviewCopy.state`, untracked files and
-    the ones a copy leaves out included, sorted. A commit alone changes no file."""
+    the ones a copy leaves out included, sorted. A commit alone changes no file. A path that
+    can't be read here counts as changed when it could be then, or when Git's index has another
+    object for it now."""
     with _reading(git, root):
         then = json.loads(state)
         look = _look(git, root)
@@ -267,49 +278,71 @@ def _look(git: CodeGit, root: Path) -> _Look:
         if tag in "Ss":
             skipped.add(path)
     others = nul_fields(_ask(git, root, "ls-files", "-z", "-o", "--exclude-standard"))
-    files = _on_disk(root, (*tracked, *others))
+    files, barred = _on_disk(root, (*tracked, *others))
+    sparse = frozenset(skipped - files.keys())
     return _Look(
         git=git,
         root=root,
         top=top,
         prefix=prefix,
         objects=Path(os.path.abspath(root / objects)),
+        algorithm="sha256" if len(head) == 64 else "sha1",
         head=head,
         branch=None if branch == "HEAD" else branch.removeprefix("refs/heads/"),
         tracked=tracked,
         files=files,
-        sparse=frozenset(skipped - files.keys()),
-        missed=tuple(path for path in others if path not in files),
+        sparse=sparse,
+        missed=tuple(path for path in barred if path not in sparse),
     )
 
 
-def _on_disk(root: Path, paths: Iterable[str]) -> dict[str, _Stamp]:
-    """Each of `paths` that is a file or a link reached through plain folders alone. Git for
-    Windows walks into a junction, and an index entry can lie behind a link or name a place
-    outside the folder: none of these is the folder's own file."""
-    plain = {"": True}
+def _on_disk(root: Path, paths: Iterable[str]) -> tuple[dict[str, _Stamp], list[str]]:
+    """Of `paths`, the folder's own files and links, and the ones that can't be taken: a name this
+    system can't hold, or a place no plain folder leads to. Git for Windows walks into a junction,
+    and an index entry can lie behind a link or outside the folder, so what is there is not the
+    folder's own. A path in neither is deleted."""
+    folders: dict[str, os.stat_result | Literal[False] | None] = {}
 
-    def reached(folder: str) -> bool:
-        if folder not in plain:
-            above = folder.rpartition("/")[0]
-            plain[folder] = reached(above) and _plain_folder(Path(_at(root, folder)))
-        return plain[folder]
+    def found(path: str) -> os.stat_result | Literal[False] | None:
+        """What is at `path`: None for nothing, False when there is no telling."""
+        if above := path.rpartition("/")[0]:
+            if above not in folders:
+                folders[above] = found(above)
+            folder = folders[above]
+            if not folder:
+                return folder
+            if not _folder(folder):  # nothing lies below a file, but below a link anything may
+                return None if stat.S_ISREG(folder.st_mode) else False
+        try:
+            return os.lstat(_at(root, path))
+        except FileNotFoundError:
+            return None
+        except OSError:
+            return False
 
     files: dict[str, _Stamp] = {}
+    barred: list[str] = []
     size = 0
     for path in paths:
-        if not _nameable(path) or not reached(path.rpartition("/")[0]):
+        info = _nameable(path) and found(path)
+        if info is None or (info and _folder(info)):
+            continue  # deleted, or a folder took its place, whose files Git lists
+        if not info or not (stat.S_ISREG(info.st_mode) or stat.S_ISLNK(info.st_mode)):
+            barred.append(path)
             continue
-        try:
-            info = os.lstat(_at(root, path))
-        except OSError:
-            continue
-        if stat.S_ISREG(info.st_mode) or stat.S_ISLNK(info.st_mode):
-            files[path] = _Stamp(info.st_mode, info.st_ino, info.st_size, info.st_mtime_ns)
-            size += info.st_size
-            if len(files) > MAX_FILES or size > MAX_BYTES:
-                raise CopyRefused("too_large")
-    return files
+        files[path] = _stamp(info)
+        size += info.st_size
+        if len(files) > MAX_FILES or size > MAX_BYTES:
+            raise CopyRefused("too_large")
+    return files, barred
+
+
+def _folder(info: os.stat_result) -> bool:
+    return stat.S_ISDIR(info.st_mode) and not _reparse(info)
+
+
+def _stamp(info: os.stat_result) -> _Stamp:
+    return _Stamp(stat.S_IFMT(info.st_mode), info.st_ino, info.st_size, info.st_mtime_ns)
 
 
 def _nameable(path: str) -> bool:
@@ -328,12 +361,28 @@ def _at(folder: Path, path: str) -> str:
     return os.path.join(osfs.long_path(folder), *path.split("/"))
 
 
-def _open(look: _Look, path: str) -> io.BufferedReader | io.BytesIO:
-    """A file's bytes, or for a link its target's name: a link is never followed."""
-    where = _at(look.root, path)
-    if stat.S_ISLNK(look.files[path].mode):
-        return io.BytesIO(os.fsencode(os.readlink(where)))
-    return open(where, "rb")
+def _read(look: _Look, path: str) -> bytes:
+    """A file's bytes, or for a link its target's name: a link is never followed. `OSError` unless
+    it is the very file `look` saw, so none is read through a link that has since taken its place
+    or the place of a folder above it."""
+    where, stamp = _at(look.root, path), look.files[path]
+    if stat.S_ISLNK(stamp.kind):
+        target = os.fsencode(os.readlink(where))
+        if _stamp(os.lstat(where)) == stamp:
+            return target
+    else:
+        # `osfs.read_regular` reads once, which in WSL gives 64 KiB of a file on a Windows drive.
+        with open(where, "rb", opener=_opened) as file:
+            if _stamp(os.fstat(file.fileno())) == stamp:
+                return file.read()
+    raise OSError("no longer the file that was looked at")
+
+
+def _opened(path: str, flags: int) -> int:
+    """No wait for the other end of a pipe, no link followed, no terminal taken over."""
+    if sys.platform != "win32":
+        flags |= os.O_NONBLOCK | os.O_NOFOLLOW | os.O_NOCTTY
+    return os.open(path, flags)
 
 
 # --- comparing it with a commit --------------------------------------------------------------
@@ -346,7 +395,6 @@ def _through(look: _Look) -> Iterator[Callable[..., str]]:
     writes only in the throwaway one, and applies no setting of the repository but `_STORED_AS`."""
     listed = nul_fields(_ask(look.git, look.root, "config", "-z", "--list"))
     stored = [entry for entry in listed if entry.partition("\n")[0] in _STORED_AS]
-    algorithm = "sha256" if len(look.head) == 64 else "sha1"
     with tempfile.TemporaryDirectory(prefix="viki-review-", ignore_cleanup_errors=True) as folder:
         own = Path(folder)
         for name in ("hooks", "info", "objects/info", "refs"):
@@ -354,14 +402,14 @@ def _through(look: _Look) -> Iterator[Callable[..., str]]:
         for name, text in {
             "HEAD": "ref: refs/heads/none",
             "config": "[core]\n\trepositoryformatversion = 1\n"
-            f"[extensions]\n\tobjectformat = {algorithm}",
+            f"[extensions]\n\tobjectformat = {look.algorithm}",
             # Over the folder's own `.gitattributes`: `-diff` there would hide a change's text.
             "info/attributes": "* !diff",
             "objects/info/alternates": look.objects.as_posix(),
         }.items():
             (own / name).write_bytes(f"{text}\n".encode())
         index = own / "hooks" / "index"  # `winproc.git` looks for hooks beside it: there is none
-        index.write_bytes(_index(look, algorithm))
+        index.write_bytes(_index(look))
         config = (
             *LONG_PATHS,
             *(part for entry in stored for part in ("-c", entry.replace("\n", "=", 1))),
@@ -377,7 +425,7 @@ def _through(look: _Look) -> Iterator[Callable[..., str]]:
         yield run
 
 
-def _index(look: _Look, algorithm: str) -> bytes:
+def _index(look: _Look) -> bytes:
     """A Git index (gitformat-index, version 2) of the files on disk. Like the one `read-tree`
     writes it holds no stat data, so Git compares each file by its content, and no index flag or
     kept modification time hides a change. Built here because `update-index --index-info` takes
@@ -390,7 +438,7 @@ def _index(look: _Look, algorithm: str) -> bytes:
         entry = struct.pack(">24xL12x", int(mode, 8)) + bytes.fromhex(oid)
         entry += struct.pack(">H", min(len(name), 0xFFF)) + name
         data += entry + bytes(8 - len(entry) % 8)
-    return bytes(data) + hashlib.new(algorithm, data).digest()
+    return bytes(data) + hashlib.new(look.algorithm, data).digest()
 
 
 def _differing(run: Callable[..., str], look: _Look, commit: str) -> list[str]:
@@ -402,11 +450,17 @@ def _differing(run: Callable[..., str], look: _Look, commit: str) -> list[str]:
 
 
 def _uncommitted(run: Callable[..., str], look: _Look, commit: str) -> dict[str, str | None]:
-    """A digest of each file that differs from `commit`, None for one that is gone."""
+    """What tells later whether a file is as it was: a digest of each one that differs from
+    `commit`, None for one that is gone, `_MOVED` for one that `look` no longer describes, and
+    the index's object id for a path that can't be read here."""
     found: dict[str, str | None] = dict.fromkeys(_differing(run, look, commit))
     for path in found.keys() & look.files.keys():
-        with _open(look, path) as source:
-            found[path] = hashlib.file_digest(source, "sha256").hexdigest()[:32]
+        try:
+            found[path] = hashlib.sha256(_read(look, path)).hexdigest()[:32]
+        except OSError:
+            found[path] = _MOVED
+    for path in (*look.sparse, *look.missed):
+        found[path] = look.tracked.get(path, ("", ""))[1]
     return found
 
 
@@ -426,6 +480,63 @@ def _base(look: _Look) -> str:
         return look.head
     shared = git.answer(root, "merge-base", look.head, *(target.oid for target in bases.refs))
     return look.head if shared is None else _one_oid(shared)
+
+
+# --- what an agent takes as orders ------------------------------------------------------------
+
+
+def _left_out(path: str) -> bool:
+    """Whether the copy never holds a file at `path`. A `HEAD` is what makes Git open a folder
+    without `.git` as a repository, whose settings name programs."""
+    parts = path.casefold().split("/")
+    return parts[-1] == "head" or not _LEFT_OUT.isdisjoint(parts)
+
+
+def _orders(look: _Look, base: str, changed: Collection[str]) -> dict[str, bytes | None]:
+    """The files an agent takes as orders, each as `base` holds it, None where it holds none:
+    every `AGENTS.md` and `CLAUDE.md`, what their base texts import, and so on from there. A path
+    the folder lost since is in `changed`, or in `look.sparse` where an index flag hides it."""
+    known: dict[str, list[str]] = {}  # by the lower-case path, as a disk may find them
+    for path in {*look.files, *look.sparse, *changed}:
+        if _nameable(path) and not _left_out(path):
+            known.setdefault(path.casefold(), []).append(path)
+    held: dict[str, bytes | None] = {}
+    names = {name for name in known if name.rpartition("/")[2] in _ORDERS}
+    while paths := [path for name in names for path in known[name] if path not in held]:
+        entries = tree_entries(look.git, look.root, base, paths)
+        names = set()
+        for path in paths:
+            entry = entries.get(path)
+            text = _of_base(look, path, entry.oid) if entry and entry.type == "blob" else None
+            held[path] = text
+            names |= known.keys() & _imports((text or b"").decode(errors="replace"), path)
+    return held
+
+
+def _imports(text: str, path: str) -> set[str]:
+    """The lower-case paths that an `@` in the file at `path` can mean, too many rather than too
+    few: any `@` counts, and what follows it up to any sign that is no letter or digit."""
+    folder, found = path.rpartition("/")[0], set[str]()
+    for token in set(_IMPORT.findall(text)):
+        spelled = token.replace("\\ ", " ").replace("\\", "/")
+        for end in range(1, len(spelled) + 1):
+            if not spelled[end : end + 1].isalnum():
+                joined = posixpath.join(folder, spelled[:end])
+                found.add(posixpath.normpath(joined).casefold())
+    return found
+
+
+def _of_base(look: _Look, path: str, oid: str) -> bytes:
+    """The base's file `oid` at `path`. The folder's own, where it is the same, spares a process
+    and keeps bytes that are not UTF-8, which Git's answer as text loses."""
+    if path in look.files:
+        own = _read(look, path)
+        for data in (own, own.replace(b"\r\n", b"\n")):
+            if hashlib.new(look.algorithm, b"blob %d\0" % len(data) + data).hexdigest() == oid:
+                return data
+    return look.git.git(
+        look.root, "cat-file", "blob", oid, timeout=FILES_TIMEOUT_S, keep_cr=True
+    ).encode()
 
 
 # --- writing the copy ------------------------------------------------------------------------
@@ -455,37 +566,43 @@ def _build(look: _Look, base: str | None, work: Path) -> ReviewCopy:
     for folder in (new, work / "old"):
         folder.mkdir()
     with _through(look) as run:
-        state = {"commit": look.head, "files": _uncommitted(run, look, look.head)}
+        uncommitted = _uncommitted(run, look, look.head)
+        if _MOVED in uncommitted.values():
+            raise OSError("a file moved under the copy")
         changed = _differing(run, look, base)
+        orders = _orders(look, base, changed)
         with open(new / CHANGES, "xb") as diff:
-            diff.write(_introduction(look, base, made_at, len(changed)).encode())
+            diff.write(_introduction(look, base, made_at, changed, orders).encode())
             part = work / "part"
             for group in chunks(changed):
                 run("diff", f"--output={part}", "--relative", *_DIFF_FLAGS, base, "--", *group)
                 with open(part, "rb") as source:
-                    shutil.copyfileobj(source, diff, COPY_CHUNK)
+                    shutil.copyfileobj(source, diff)
 
     def copy(path: str) -> int:
-        with _open(look, path) as source, suppress(FileExistsError):
+        data = _read(look, path)
+        with suppress(FileExistsError):
             with osfs.open_new_private(_at(new, path)) as target:
-                shutil.copyfileobj(source, target, COPY_CHUNK)
+                target.write(data)
             return 1
         return 0  # the folder's own `CHANGES.diff`, or two names this disk holds as one file
 
-    taken = [path for path in look.files if not _held_back(path)]
+    taken = [path for path in look.files if path not in orders and not _left_out(path)]
     for folder in {path.rpartition("/")[0] for path in taken}:
         os.makedirs(_at(new, folder), exist_ok=True)
     with ThreadPoolExecutor(COPY_WORKERS) as pool:
         files = sum(pool.map(copy, taken))
-    for path, text in _instructions(look, base, changed).items():
+    for path, text in orders.items():
         where = _at(new, path)
         # Passed over where the folder now holds another kind of entry at a name on its way.
         with suppress(FileExistsError, FileNotFoundError, NotADirectoryError):
             os.makedirs(os.path.dirname(where), exist_ok=True)
-            if not os.path.isdir(where):  # opening one is a `PermissionError` on Windows
+            # Opening a folder as a file is a `PermissionError` on Windows.
+            if text is not None and not os.path.isdir(where):
                 with osfs.open_new_private(where) as target:
                     target.write(text)
                 files += 1
+    state = {"commit": look.head, "files": uncommitted}
     return ReviewCopy(
         base=base,
         state=json.dumps(state, ensure_ascii=False, separators=(",", ":")),
@@ -495,33 +612,9 @@ def _build(look: _Look, base: str | None, work: Path) -> ReviewCopy:
     )
 
 
-def _held_back(path: str) -> bool:
-    """Whether the copy does not take the folder's own file at `path`. A `HEAD` is what makes Git
-    open a folder without `.git` as a repository, whose settings name programs."""
-    parts = path.casefold().split("/")
-    return parts[-1] in (*_FROM_BASE, "head") or not _LEFT_OUT.isdisjoint(parts)
-
-
-def _instructions(look: _Look, base: str, changed: list[str]) -> dict[str, bytes]:
-    """Every `AGENTS.md` and `CLAUDE.md` of `base`, as it holds them: one that is there now is in
-    `look.files`, one that is gone in `changed`."""
-    named = [
-        path
-        for path in sorted({*look.files, *changed})
-        if _nameable(path)
-        and (parts := path.casefold().split("/"))[-1] in _FROM_BASE
-        and _LEFT_OUT.isdisjoint(parts)
-    ]
-    return {
-        path: look.git.git(
-            look.root, "cat-file", "blob", entry.oid, timeout=FILES_TIMEOUT_S, keep_cr=True
-        ).encode()
-        for path, entry in tree_entries(look.git, look.root, base, named).items()
-        if entry.type == "blob"
-    }
-
-
-def _introduction(look: _Look, base: str, made_at: str, changed: int) -> str:
+def _introduction(
+    look: _Look, base: str, made_at: str, changed: list[str], orders: Collection[str]
+) -> str:
     """The lines above the diff. Names and subjects stay on their line, so none of them can pass
     for a part of the diff."""
     form = ("--format=%H%x00%cI%x00%s", f"--max-count={MAX_COMMITS + 1}")
@@ -535,12 +628,23 @@ def _introduction(look: _Look, base: str, made_at: str, changed: int) -> str:
         f"Commits since then: {len(commits)}{' or more' if more else ''}",
         *(f"  {commit.oid[:12]} {' '.join(commit.subject.split())}" for commit in commits),
     ]
-    if look.missed:
-        names = [json.dumps(name, ensure_ascii=False) for name in look.missed[:MAX_MISSED]]
-        if len(look.missed) > MAX_MISSED:
-            names.append(f"and {len(look.missed) - MAX_MISSED} more")
-        lines.append(f"Not in this copy, nor in this diff: {', '.join(names)}")
-    lines.append(f"Files changed: {changed}" if changed else "Nothing changed since the base.")
+    for words, paths in (
+        ("Not in this copy, and in this diff as deleted or not at all", look.missed),
+        ("Tracked by Git but not on disk here, so not compared", sorted(look.sparse)),
+        (
+            "As in the base commit or left out, because agents take them as orders",
+            sorted({*orders} & {*changed, *look.sparse}),
+        ),
+    ):
+        if paths:
+            names = [json.dumps(name, ensure_ascii=False) for name in paths[:MAX_NAMED]]
+            if len(paths) > MAX_NAMED:
+                names.append(f"and {len(paths) - MAX_NAMED} more")
+            lines.append(f"{words}: {', '.join(names)}")
+    other = "else " if look.missed or look.sparse else ""
+    lines.append(
+        f"Files changed: {len(changed)}" if changed else f"Nothing {other}changed since the base."
+    )
     return "\n".join(lines) + "\n\n"
 
 
@@ -582,8 +686,7 @@ def _remove(path: Path) -> None:
     if not os.path.lexists(path):
         return
     try:
-        info = os.lstat(path)
-        if stat.S_ISDIR(info.st_mode) and not _reparse(info):
+        if _folder(os.lstat(path)):
             shutil.rmtree(osfs.long_path(path), onexc=_writable_again)
         else:
             os.unlink(path)

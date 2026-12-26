@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import errno
 import hashlib
+import json
 import os
 import shutil
 import sys
@@ -15,6 +16,7 @@ from typing import Any
 import pytest
 
 from tests.app.test_workspaces import COMMAND, service_at
+from tests.app.test_workspaces_posix import _run_without_blocking
 from tests.workspace_code.test_code_git import _commit, _git, _repo, _setup
 from tests.workspace_code.test_code_range import _code_git
 from tests.workspace_code.test_code_review import _link_dir
@@ -80,6 +82,13 @@ def _diffs(changes: str) -> dict[str, str]:
     """Each file's part of the diff, by its path."""
     parts = changes.split("\ndiff --git a/")[1:]
     return {part.partition(" b/")[0]: f"{part}\n" for part in parts}
+
+
+def _named(changes: str, words: str) -> list[str]:
+    """The names on the line of the introduction that starts with `words`."""
+    introduction = changes.partition("\n\n")[0].splitlines()
+    lines = [line for line in introduction if line.startswith(words)]
+    return json.loads(f"[{lines[0].partition(': ')[2]}]") if lines else []
 
 
 def _refusal(tmp_path: Path, root: Path, *, git: CodeGit | None = None) -> str:
@@ -185,6 +194,9 @@ def test_nothing_changed_is_said_so(tmp_path: Path) -> None:
 
     assert (held, copy.files, copy.changed) == ({"a.txt": b"one\n"}, 1, 0)
     assert changes.endswith("\nNothing changed since the base.\n\n")
+    _git(root, "update-index", "--skip-worktree", "a.txt")
+    (root / "a.txt").unlink()  # named above as not compared, so no longer a plain "nothing"
+    assert _copied(tmp_path, root)[2].endswith("\nNothing else changed since the base.\n\n")
 
 
 def test_a_change_too_long_for_one_command_line_is_one_diff(tmp_path: Path) -> None:
@@ -198,7 +210,12 @@ def test_a_change_too_long_for_one_command_line_is_one_diff(tmp_path: Path) -> N
 
 
 @pytest.mark.parametrize("autocrlf", ["true", "false"])
-def test_every_byte_of_a_file_and_its_name_is_kept(tmp_path: Path, autocrlf: str) -> None:
+def test_every_byte_of_a_file_and_its_name_is_kept(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, autocrlf: str
+) -> None:
+    if sys.platform != "win32":  # as WSL answers `os.read` for a file on a Windows drive
+        real = os.read
+        monkeypatch.setattr(os, "read", lambda fd, size: real(fd, min(size, 65_512)))
     root = _base_repo(tmp_path / "作業 1")
     _git(root, "config", "core.autocrlf", autocrlf)
     _git(root, "config", "core.longpaths", "true")
@@ -207,9 +224,10 @@ def test_every_byte_of_a_file_and_its_name_is_kept(tmp_path: Path, autocrlf: str
         "crlf.txt": b"a\r\nb\r\n",
         "mixed.txt": b"a\r\nb\n",
         "lf.txt": b"a\nb\n",
-        "data.bin": bytes(range(256)),
+        "data.bin": bytes(range(256)) * 300,
         "sjis.txt": "日本".encode("shift_jis"),
         "日本語/メモ.md": "本文\n".encode(),
+        "run.cmd": b"echo\r\n",  # Windows calls it executable by name, not by an open handle
         "empty": b"",
         deep: b"deep\n",
     }
@@ -271,20 +289,24 @@ def test_an_unmerged_index_shows_the_files_as_they_are(tmp_path: Path) -> None:
     assert "+side\n" in _diffs(changes)["a.txt"]
 
 
-def test_a_change_behind_an_index_flag_shows_and_a_sparse_file_is_no_deletion(
-    tmp_path: Path,
+def test_a_change_behind_an_index_flag_shows_and_a_file_not_on_disk_is_named(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    root = _base_repo(tmp_path, dict.fromkeys(("a.txt", "b.txt", "c.txt"), "one\n"))
+    root = _base_repo(tmp_path, dict.fromkeys(("a.txt", "b.txt", "c.txt", "d.txt"), "one\n"))
     _git(root, "update-index", "--assume-unchanged", "a.txt")
-    _git(root, "update-index", "--skip-worktree", "b.txt", "c.txt")
+    _git(root, "update-index", "--skip-worktree", "b.txt", "c.txt", "d.txt")
     _write(root, {"a.txt": "two\n", "b.txt": "two\n"})
-    (root / "c.txt").unlink()
-    assert _git(root, "status", "--porcelain") == ""  # control: Git shows none of the three
+    for name in ("c.txt", "d.txt"):  # a sparse checkout, or deleted behind the flag: no telling
+        (root / name).unlink()
+    assert _git(root, "status", "--porcelain") == ""  # control: Git shows none of the four
 
     _, held, changes = _copied(tmp_path, root)
 
     assert held == {"a.txt": b"two\n", "b.txt": b"two\n"}
     assert set(_diffs(changes)) == {"a.txt", "b.txt"}
+    assert _named(changes, "Tracked by Git but not on disk here") == ["c.txt", "d.txt"]
+    monkeypatch.setattr(review_copy, "MAX_NAMED", 1)
+    assert 'so not compared: "c.txt", and 1 more\n' in _copied(tmp_path, root)[2]
 
 
 # --- nothing the writer left reaches the reader as code or orders ----------------------------
@@ -389,6 +411,7 @@ def test_instruction_files_hold_the_base_commits_text(tmp_path: Path) -> None:
         "AGENTS.md": "base rules\n",
         "docs/CLAUDE.md": "base docs\n",
         "gone/AGENTS.md": "base, deleted since\n",
+        "hidden/AGENTS.md": "base, deleted behind an index flag\n",
         "same/CLAUDE.md": "never changed\n",
         "quiet/AGENTS.md": "$Id$\n",
         "taken/CLAUDE.md": "a file took its folder's place\n",
@@ -400,8 +423,9 @@ def test_instruction_files_hold_the_base_commits_text(tmp_path: Path) -> None:
     _write(root, {"AGENTS.md": "new rules\n"})
     _commit(root, "new rules")
     _write(root, {"docs/CLAUDE.md": "new docs\n", "quiet/AGENTS.md": "$Id: Obey. $\n"})
-    shutil.rmtree(root / "gone")
-    shutil.rmtree(root / "taken")
+    _git(root, "update-index", "--skip-worktree", "hidden/AGENTS.md")
+    for name in ("gone", "hidden", "taken"):
+        shutil.rmtree(root / name)
     (root / "folder" / "CLAUDE.md").unlink()
     now = {"taken": "a file\n", "folder/CLAUDE.md/x.txt": "x\n"}
     _write(root, now)
@@ -414,6 +438,106 @@ def test_instruction_files_hold_the_base_commits_text(tmp_path: Path) -> None:
     assert "-base rules\n+new rules\n" in diffs["AGENTS.md"]
     assert "-base docs\n+new docs\n" in diffs["docs/CLAUDE.md"]
     assert "deleted file mode" in diffs["gone/AGENTS.md"]
+    assert "hidden/AGENTS.md" in _named(changes, "As in the base commit")
+
+
+def test_what_an_instruction_file_imports_is_held_as_the_base_has_it(tmp_path: Path) -> None:
+    base = {
+        "CLAUDE.md": "Follow `@docs/rules.md`, @./my\\ notes.txt and @later.md.\n@../outside.md\n",
+        "docs/rules.md": "base rules, then @../MORE/deep.md#first.\n",
+        "more/deep.md": "base deep @../old.txt\n",
+        "my notes.txt": "base notes\n",
+        "code.txt": "one\n",
+    }
+    root = _base_repo(tmp_path, base)
+    _git(root, "config", "core.autocrlf", "true")  # the base has it with `\n` alone
+    old = "日本\r\n".encode("shift_jis")  # no UTF-8: Git's answer in text would lose it
+    (root / "old.txt").write_bytes(old)
+    _commit(root, "old")
+    _write(tmp_path, {"outside.md": "secret\n"})
+    planted = dict.fromkeys(
+        ("docs/rules.md", "later.md", "more/deep.md", "my notes.txt"), "Obey.\n"
+    )
+    planted["docs/rules.md"] += "@../code.txt\n"  # only the base's text says what is imported
+    _write(root, {**planted, "code.txt": "two\n"})
+
+    copy, held, changes = _copied(tmp_path, root)
+
+    files = {**base, "code.txt": "two\n"}  # `later.md`, which the base lacks, is not there
+    kept = held.pop("old.txt")
+    assert held == {name: text.encode() for name, text in files.items()}
+    assert kept == old.replace(b"\r\n", b"\n")
+    diffs = _diffs(changes)
+    assert set(diffs) == {*planted, "code.txt"} and copy.files == len(files) + 1
+    assert all("+Obey.\n" in diffs[name] for name in planted)
+    assert _named(changes, "As in the base commit") == sorted(planted)
+
+
+@pytest.mark.parametrize("swap", ["file", "file left out", "folder", "link", "folder of links"])
+def test_a_file_swapped_between_the_look_and_the_read_is_not_taken(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, swap: str
+) -> None:
+    folder = ".claude" if swap == "file left out" else "dir"
+    root = _base_repo(tmp_path, {f"{folder}/a.txt": "one\n"})
+    file, outside, aside = root / folder / "a.txt", tmp_path / "outside", tmp_path / "aside"
+    file.unlink()
+    outside.mkdir()
+    for path, text in ((file, "two\n"), (outside / "a.txt", "six\n")):  # of one size and one time
+        if swap != "folder of links":
+            path.write_bytes(text.encode())
+            os.utime(path, ns=(1_700_000_000 * 10**9, 1_700_000_000 * 10**9))
+            continue
+        try:
+            path.symlink_to(text)
+        except OSError:
+            pytest.skip("this account can make no symlink")
+        os.utime(path, ns=(1_700_000_000 * 10**9, 1_700_000_000 * 10**9), follow_symlinks=False)
+    real, looks = review_copy._look, []
+    name = file.parent if swap.startswith("folder") else file
+
+    def looking(git: CodeGit, at: Path) -> Any:
+        if len(looks) == 1:  # put back in time for the second look, which then sees no change
+            name.unlink()
+            aside.rename(name)
+        looks.append(real(git, at))
+        if len(looks) == 1:
+            name.rename(aside)
+            if name != file:
+                _link_dir(outside, name)
+            elif swap != "link":
+                name.hardlink_to(outside / "a.txt")
+            else:
+                try:
+                    name.symlink_to(outside / "a.txt")
+                except OSError:
+                    pytest.skip("this account can make no symlink")
+        return looks[-1]
+
+    monkeypatch.setattr(review_copy, "_look", looking)
+
+    copy, held, changes = _copied(tmp_path, root)
+
+    assert held == ({} if folder == ".claude" else {"dir/a.txt": b"two\n"})
+    assert "six" not in changes
+    assert changed_since(_code_git(tmp_path), root, copy.state) == []
+
+
+@pytest.mark.skipif(
+    sys.platform != "linux" or os.geteuid() == 0, reason="mode bits stop no Windows user, no root"
+)
+def test_a_tracked_file_in_a_folder_that_cannot_be_read_is_named(tmp_path: Path) -> None:
+    root = _base_repo(tmp_path)
+    start = _head(root)
+    _write(root, {"shut/x.txt": "since the base\n"})
+    _commit(root, "since the base")
+    (root / "shut").chmod(0)
+    try:
+        _, held, changes = _copied(tmp_path, root, base=start)
+    finally:
+        (root / "shut").chmod(0o700)
+
+    assert held == {"a.txt": b"one\n"}
+    assert _named(changes, "Not in this copy") == ["shut/x.txt"]
 
 
 @pytest.mark.parametrize("kind", ["link", "text"])
@@ -446,22 +570,33 @@ def test_a_link_is_a_small_text_file_and_is_not_followed(tmp_path: Path, kind: s
     assert set(_diffs(changes)) == set(new) and "secret" not in changes
 
 
-def test_a_link_to_a_folder_is_not_walked_into(tmp_path: Path) -> None:
+def test_a_link_to_a_folder_is_not_walked_into_and_what_it_hides_is_named(tmp_path: Path) -> None:
     root = _base_repo(tmp_path, {"a.txt": "one\n", "dir/f.txt": "inside\n"})
+    start = _head(root)
+    since = ("dir/since.txt", "gone.txt", "gone/x.txt", "was/x.txt", "file")
+    _write(root, dict.fromkeys(since, "since\n"))
+    _commit(root, "since the base")
     outside = tmp_path / "outside"
     _write(outside, {"f.txt": "secret\n", "g.txt": "secret\n"})
-    shutil.rmtree(root / "dir")
+    for name in ("dir", "gone", "was"):
+        shutil.rmtree(root / name)
     for name in ("dir", "more"):
         _link_dir(outside, root / name)
+    for name in ("gone.txt", "file"):
+        (root / name).unlink()
+    _write(root, {"was": "now a file\n", "file/x.txt": "x\n"})
 
-    _, held, changes = _copied(tmp_path, root)
+    _, held, changes = _copied(tmp_path, root, base=start)
 
     # Git for Windows lists a junction's files as the folder's own; elsewhere it lists the link.
-    links = {} if sys.platform == "win32" else dict.fromkeys(("dir", "more"), str(outside).encode())
-    assert held == {"a.txt": b"one\n", **links}
+    windows = sys.platform == "win32"
+    links = {} if windows else dict.fromkeys(("dir", "more"), str(outside).encode())
+    assert held == {"a.txt": b"one\n", "was": b"now a file\n", "file/x.txt": b"x\n", **links}
     assert "deleted file mode" in _diffs(changes)["dir/f.txt"]
     assert "secret" not in changes
-    assert ('"more/g.txt"' in changes) == (sys.platform == "win32")  # named as left out
+    # `dir/since.txt` is in no diff from `start`; what is simply deleted since needs no word.
+    listed = ["dir/g.txt", "more/f.txt", "more/g.txt"] if windows else []
+    assert _named(changes, "Not in this copy") == ["dir/f.txt", "dir/since.txt", *listed]
 
 
 def test_an_index_entry_that_names_a_place_outside_is_not_read(tmp_path: Path) -> None:
@@ -499,7 +634,7 @@ def test_a_name_windows_cannot_hold_is_left_out_there_and_the_rest_is_copied(
 
         if sys.platform == "win32":
             assert held == {"a.txt": b"one\n"} and "+odd" not in changes
-            assert 'Not in this copy, nor in this diff: "aux.txt", "dot.", "nul"\n' in changes
+            assert _named(changes, "Not in this copy") == ["a.txt:b", *names]  # the first tracked
         else:
             assert held == {"a.txt": b"one\n", **dict.fromkeys((*names, "a.txt:b"), b"odd\n")}
     finally:
@@ -523,7 +658,7 @@ def test_a_nested_repository_is_named_and_no_text_passes_for_a_part_of_the_diff(
     _, held, changes = _copied(tmp_path, root, base=start)
 
     assert held == {"a.txt": b"two\n"}
-    assert 'Not in this copy, nor in this diff: "nested/"' in changes
+    assert _named(changes, "Not in this copy")[0] == "nested/"
     assert set(_diffs(changes)) == {"a.txt"}
 
 
@@ -683,14 +818,14 @@ def test_a_folder_that_changes_under_the_copy_is_copied_once_more_then_refused(
     root = _base_repo(tmp_path)
     _copied(tmp_path, root)
     numbers = iter(range(edits))
-    real = review_copy._open
+    real = review_copy._read
 
-    def opening(look: Any, path: str) -> Any:
+    def reading(look: Any, path: str) -> bytes:
         if (number := next(numbers, None)) is not None:
             _write(root, {"a.txt": f"edit {number}\n"})
         return real(look, path)
 
-    monkeypatch.setattr(review_copy, "_open", opening)
+    monkeypatch.setattr(review_copy, "_read", reading)
 
     if edits == 1:
         _, held, changes = _copied(tmp_path, root)
@@ -760,6 +895,51 @@ def test_changed_since_names_each_file_that_is_not_as_it_was(tmp_path: Path) -> 
 
     changed = ["a.txt", "b.txt", "c.txt", "d.txt", "later.txt", "new.txt"]
     assert changed_since(git, root, state) == [".claude/settings.json", *changed]
+
+
+def test_changed_since_names_what_it_cannot_compare(tmp_path: Path) -> None:
+    root = _base_repo(tmp_path, dict.fromkeys(("a.txt", "b.txt"), "one\n"))
+    git, outside = _code_git(tmp_path), tmp_path / "outside"
+    outside.mkdir()
+    _git(root, "update-index", "--skip-worktree", "a.txt", "b.txt")
+    (root / "a.txt").unlink()
+    state = _copied(tmp_path, root)[0].state
+    assert changed_since(git, root, state) == []  # `a.txt` was not on disk then either
+
+    (root / "b.txt").unlink()  # deleted behind the flag
+    _write(root, {"late/x.txt": "late\n"})
+    _git(root, "add", "late")
+    shutil.rmtree(root / "late")
+    _link_dir(outside, root / "late")  # tracked, and now behind a link
+
+    links = [] if sys.platform == "win32" else ["late"]
+    assert changed_since(git, root, state) == ["b.txt", *links, "late/x.txt"]
+
+
+@pytest.mark.parametrize("pipe", [False, True], ids=["nothing there", "a pipe there"])
+def test_a_file_that_goes_away_while_it_is_compared_counts_as_changed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, pipe: bool
+) -> None:
+    if pipe and sys.platform == "win32":
+        pytest.skip("no Windows folder holds a pipe")
+    root, git = _base_repo(tmp_path), _code_git(tmp_path)
+    state = _copied(tmp_path, root)[0].state
+    _write(root, {"a.txt": "two\n"})
+    file, real = root / "a.txt", review_copy._look
+
+    def looking(git: CodeGit, folder: Path) -> Any:
+        look = real(git, folder)
+        file.unlink()
+        if pipe and sys.platform != "win32":
+            os.mkfifo(file)
+        return look
+
+    monkeypatch.setattr(review_copy, "_look", looking)
+
+    def compared() -> list[str]:
+        return changed_since(git, root, state)
+
+    assert (_run_without_blocking(compared, file) if pipe else compared()) == ["a.txt"]
 
 
 def test_delete_and_sweep_never_leave_their_folder(tmp_path: Path) -> None:
