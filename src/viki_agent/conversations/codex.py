@@ -51,7 +51,7 @@ _LARGE_FRAME = 64 * 1024 * 1024
 # one more try is made only with time for this many of its slowest read: the try and the summary.
 _RESERVE_READS = 2.5
 _SHORTENED = (
-    "Note from VIKI Agent: this reply could not be read from Codex in full. Only your first "
+    "Note from VIKI Agent: this reply could not be shown in full. Only your first "
     "message and the last answer are shown here. The steps and any messages in between are "
     "left out."
 )
@@ -154,6 +154,13 @@ def _slim(parts: list[_Part], room: int) -> tuple[list[_Part], int]:
             room -= part.size
         kept.append(part)
     return kept[::-1], omitted
+
+
+def _ends(parts: list[_Part]) -> list[_Part]:
+    """The first message and the last answer, as in Codex's own summary of a turn."""
+    asked = [p for p in parts if any(isinstance(e, UserMessage) for e in p.events)]
+    answered = [p for p in parts if any(isinstance(e, TextDone) for e in p.events)]
+    return [*asked[:1], *answered[-1:]]
 
 
 def _shortened(head: dict[str, Any], parts: list[_Part]) -> list[_Part]:
@@ -511,7 +518,10 @@ class CodexConversations:
         first = reading.cursor is None
         pace, turn_pace = _Pace(), _Pace(_WHOLE_TURN_LIMITS)
         while taken < _TURN_LIMIT:
-            limit = min(turn_pace.limit, _TURN_LIMIT - taken) if view == "full" else 1
+            # A batch the page ends inside takes a second read to name the place. Short of
+            # time, ask for one turn, whose own answer names it.
+            batch = view == "full" and not reading.hurried()
+            limit = min(turn_pace.limit, _TURN_LIMIT - taken) if batch else 1
             params = {
                 "threadId": thread,
                 "cursor": reading.cursor,
@@ -576,6 +586,9 @@ class CodexConversations:
                     if parts is None or (later and sum(p.size for p in parts) > room):
                         full, omitted = True, 0  # This turn starts the next page.
                         break
+                    # Messages are never cut, so a page's first turn can hold too many.
+                    if not shortened and sum(p.size for p in parts if p.message) > room:
+                        parts, omitted = _shortened(turn, _ends(parts)), 0
                     parts, slimmed = _slim(parts, room)
                     omitted += slimmed
                     events = _turn_events(frame, parts)
