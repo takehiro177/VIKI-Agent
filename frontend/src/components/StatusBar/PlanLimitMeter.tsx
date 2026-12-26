@@ -32,23 +32,14 @@ export function formatT(ms: number, nowMs: number): string {
   return Math.abs(ms - nowMs) > DAY_MS ? `${DAYS[d.getDay()]} ${hhmm}` : hhmm;
 }
 
-/** The five-hour and weekly windows of a reading, each falling back to the reading's own
- * numbers when that window is the limiting one; Bot Home's usage line shares this choice. */
-export function planWindows(reading: PlanLimitReading): {
-  five: PlanWindow | null;
-  week: PlanWindow | null;
-} {
-  const five: PlanWindow | null =
-    reading.windows.five_hour ??
-    (reading.limiting === "five_hour"
-      ? { utilization: reading.utilization, resets_at: reading.resets_at }
-      : null);
-  const week: PlanWindow | null =
+/** Use the top-level reading as weekly usage only when it describes the weekly window. */
+export function weeklyPlanWindow(reading: PlanLimitReading): PlanWindow | null {
+  return (
     reading.windows.seven_day ??
     (reading.limiting === "seven_day"
       ? { utilization: reading.utilization, resets_at: reading.resets_at }
-      : null);
-  return { five, week };
+      : null)
+  );
 }
 
 function resetTime(seconds: number | null | undefined): number | null {
@@ -101,24 +92,23 @@ function UsageWindow({
 /** Each provider reports these windows independently. Never infer one from the other. */
 export function UsageWindows({
   agent,
-  five,
   week,
   reading,
   nowMs = Date.now(),
 }: {
   agent: ChatAgent;
-  five?: PlanWindow | null;
   week: PlanWindow | null;
   reading?: PlanLimitReading;
   nowMs?: number;
 }) {
   // Expire the previous percentage even when the window is idle and no new reply arrives.
   const [, refresh] = useState(0);
-  const limiting =
-    reading?.limiting === "five_hour" ? five : reading?.limiting === "seven_day" ? week : null;
-  const statusReset = resetTime(reading?.resets_at ?? limiting?.resets_at);
+  const planStatus = reading?.limiting === "five_hour" ? undefined : reading;
+  const statusReset = resetTime(
+    planStatus?.resets_at ?? (planStatus?.limiting === "seven_day" ? week?.resets_at : null),
+  );
   const nextReset = Math.min(
-    ...[resetTime(five?.resets_at), resetTime(week?.resets_at), statusReset].filter(
+    ...[resetTime(week?.resets_at), statusReset].filter(
       (reset): reset is number => reset !== null && reset > nowMs,
     ),
   );
@@ -133,14 +123,14 @@ export function UsageWindows({
   const provider = agentLabel(agent);
   const observed = reading?.observed_at ? Date.parse(reading.observed_at) : Number.NaN;
   const stamp = Number.isFinite(observed) ? ` at ${formatT(observed, nowMs)}` : "";
-  const status = statusReset !== null && statusReset <= nowMs ? undefined : reading?.status;
+  const status = statusReset !== null && statusReset <= nowMs ? undefined : planStatus?.status;
   const warning =
     status === "rejected"
       ? ". The limit is reached."
       : status === "allowed_warning"
         ? ". Close to the limit."
         : "";
-  if (!five && !week && statusReset === null) return null;
+  if (!week && statusReset === null) return null;
   return (
     <span
       className="statusbar-limit"
@@ -150,17 +140,14 @@ export function UsageWindows({
       <span role="img" aria-label={provider}>
         <AgentIcon agent={agent} size={14} />
       </span>
-      {!five && !week && reading?.resets_at ? (
+      {!week && planStatus?.resets_at ? (
         <UsageWindow
           label="Plan limit"
-          window={{ utilization: null, resets_at: reading.resets_at }}
+          window={{ utilization: null, resets_at: planStatus.resets_at }}
           nowMs={nowMs}
         />
       ) : (
-        <>
-          {five !== undefined && <UsageWindow label="5h" window={five} nowMs={nowMs} />}
-          <UsageWindow label="Weekly" window={week} nowMs={nowMs} />
-        </>
+        <UsageWindow label="Weekly" window={week} nowMs={nowMs} />
       )}
     </span>
   );
@@ -193,7 +180,7 @@ export function PlanLimitMeter({ api, refreshKey, nowMs }: PlanLimitMeterProps) 
   return (
     <UsageWindows
       agent="claude"
-      {...planWindows(reading)}
+      week={weeklyPlanWindow(reading)}
       reading={reading}
       {...(nowMs === undefined ? {} : { nowMs })}
     />

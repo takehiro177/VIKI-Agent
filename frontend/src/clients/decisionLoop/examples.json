@@ -1458,7 +1458,7 @@
         },
         {
           "kind": "limit",
-          "key": "five_hour",
+          "key": "seven_day",
           "flag": "nearly_full",
           "state": null,
           "title": "",
