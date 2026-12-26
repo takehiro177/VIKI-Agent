@@ -109,8 +109,9 @@ function props(overrides: Partial<DecisionQueueProps> = {}): DecisionQueueProps 
             plan: "",
           }}
           onRespond={() => {
-            onSend();
-            return onAnswer();
+            const answer = onAnswer();
+            onSend(answer);
+            return answer;
           }}
           onOpenUrl={vi.fn()}
         />
@@ -118,8 +119,9 @@ function props(overrides: Partial<DecisionQueueProps> = {}): DecisionQueueProps 
         <QuestionCard
           data={{ ...QUESTIONS, tool_use_id: sessionId }}
           onAnswer={() => {
-            onSend();
-            return onAnswer();
+            const answer = onAnswer();
+            onSend(answer);
+            return answer;
           }}
         />
       ),
@@ -238,7 +240,7 @@ test("a suggestion shows its card and the notice, and passes its buttons to the 
   const act = vi.fn();
   const feedback = vi.fn();
   const launcher = store([idea("i1", "Two tasks are due")], { act, feedback, error: "x" });
-  mount({ launcher, notice: "Nothing to open." });
+  mount({ launcher, notice: { text: "Nothing to open.", itemKey: "i1" } });
   expect(title().textContent).toBe("VIKI suggests");
   const alerts = screen.getAllByRole("alert").map((node) => node.textContent);
   expect(alerts).toEqual(["Couldn't save your feedback.", "Nothing to open."]);
@@ -248,6 +250,21 @@ test("a suggestion shows its card and the notice, and passes its buttons to the 
     "later",
     undefined,
   );
+});
+
+test("a notice shows under the suggestion it is about, and the panel's own under none", () => {
+  const launcher = store([idea("i1", "Two tasks are due"), idea("i2", "Three notes wait")]);
+  const view = mount({ rows: [asking("a")], launcher });
+  const lines = ["line a", "Two tasks are due", "Three notes wait"];
+  const alerts = () =>
+    lines.map((line) => {
+      fireEvent.click(entry(line));
+      return screen.queryByRole("alert")?.textContent;
+    });
+  view.update({ notice: { text: "Couldn't start.", itemKey: "i1" } });
+  expect(alerts()).toEqual([undefined, "Couldn't start.", undefined]);
+  view.update({ notice: { text: "Couldn't save that change.", itemKey: null } });
+  expect(alerts()).toEqual([undefined, undefined, undefined]);
 });
 
 test("an answer opens the next entry once the chat's requests are gone", async () => {
@@ -292,6 +309,42 @@ test("a refused answer stays with its own note", async () => {
   await act(async () => void fireEvent.click(button("Allow once")));
   expect(title().textContent).toBe("title perm-a");
   expect(screen.getByText(/delivery result is unknown/)).toBeTruthy();
+});
+
+test("a refused answer did not end the request: when that ends elsewhere, the page says so", async () => {
+  onAnswer.mockImplementation(async () => "rejected");
+  const view = mount({ rows: [asking("perm-a", "permission"), asking("b")] });
+  // As in a browser, the pressed button keeps the focus through the refusal.
+  button("Allow once").focus();
+  await act(async () => void fireEvent.click(button("Allow once")));
+  view.update({ rows: [asking("b")] });
+  expect(title().textContent).toBe("title perm-a");
+  expect(screen.getByText(/^This one no longer waits/)).toBeTruthy();
+});
+
+test("work on the card after an answer nobody heard back about counts again", async () => {
+  onAnswer.mockImplementation(async () => "unknown");
+  const cardsOf: DecisionQueueProps["cardsOf"] = (sessionId, onSend) => (
+    <>
+      {props().cardsOf(sessionId, onSend)}
+      <a href="https://example.com/">What it would push</a>
+    </>
+  );
+  const rows = [asking("perm-a", "permission"), asking("b")];
+  const view = mount({ rows, cardsOf });
+  button("Allow once").focus();
+  await act(async () => void fireEvent.click(button("Allow once")));
+  // Nothing more was done here, so it was this answer that arrived.
+  view.update({ rows: [asking("b")] });
+  expect(title().textContent).toBe("title b");
+
+  view.update({ rows });
+  fireEvent.click(entry("line perm-a"));
+  now += OPEN_HOLD_MS;
+  await act(async () => void fireEvent.click(button("Allow once")));
+  screen.getByRole("link").focus();
+  view.update({ rows: [asking("b")] });
+  expect(title().textContent).toBe("title perm-a");
 });
 
 test("an answer to one of two requests stays and takes the focus to the heading", async () => {

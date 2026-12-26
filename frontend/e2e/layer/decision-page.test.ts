@@ -157,6 +157,22 @@ test("a refused answer stays on screen with its note until it goes through", asy
   });
 });
 
+test("a chat that ends in another window while its refused answer is tried again says so", async () => {
+  await withScene("decision-asking", async (page) => {
+    await ready(page);
+    await page.evaluate(() => {
+      if (window.__day) window.__day.refuse = "unavailable";
+    });
+    await page.locator(ALLOW).click();
+    await page.locator('.dqueue-pane [role="status"]').waitFor();
+    await page.locator(ALLOW).focus();
+    await page.evaluate((title) => window.__day?.answerElsewhere(title), FIRST as string);
+    await page.locator('.dqueue-pane:has-text("This one no longer waits.")').waitFor();
+    await page.keyboard.press("Enter");
+    expect(await answered(page)).toEqual([]);
+  });
+});
+
 test("a chat answered in another window leaves no button under the hand that was about to press", async () => {
   await withScene("decision-asking", async (page) => {
     await ready(page);

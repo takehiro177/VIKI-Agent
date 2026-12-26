@@ -26,8 +26,9 @@ import {
   queueIdeas,
   type ShownEntry,
 } from "../../state/decisionQueue";
-import type { LauncherItems, LauncherItemsStore } from "../../state/launcherItems";
+import type { LauncherItems, LauncherItemsStore, LauncherNotice } from "../../state/launcherItems";
 import { howLong } from "../../state/shortAge";
+import type { AnswerOutcome } from "../Cards/Cards";
 import { useOverflowing } from "../Cards/DecisionText";
 import { Markdown } from "../Conversation/Markdown";
 import { Icon, type IconName } from "../Icon/Icon";
@@ -39,10 +40,11 @@ export interface DecisionQueueProps {
   rows: readonly QueueRow[];
   covered: Covered;
   launcher: LauncherItemsStore;
-  /** Why an item's button did nothing, or null. */
-  notice: string | null;
-  /** The open cards of a chat, answerable. `onSend` is called as an answer is sent. */
-  cardsOf(sessionId: string, onSend: () => void): ReactNode;
+  /** Shown under the item whose button it was. */
+  notice: LauncherNotice | null;
+  /** The open cards of a chat, answerable. `onSend` is called as an answer is sent, with what
+   * becomes of it. */
+  cardsOf(sessionId: string, onSend: (answer: Promise<AnswerOutcome>) => void): ReactNode;
   messageOf(sessionId: string): string;
   onOpenUrl(url: string): void;
   nowMs: number;
@@ -73,7 +75,7 @@ type Entry =
 const identityOf = (entry: Entry) => `${entry.key} ${entry.row?.asks?.requests.join(" ") ?? ""}`;
 
 export function DecisionQueue(props: DecisionQueueProps): ReactElement {
-  const { rows, covered, launcher, nowMs, focusSerial } = props;
+  const { rows, covered, launcher, notice, nowMs, focusSerial } = props;
   const store = useSyncExternalStore(launcher.subscribe, launcher.get);
   const items = store?.items ?? null;
   const ideas = items ? queueIdeas(items, covered) : [];
@@ -201,6 +203,8 @@ export function DecisionQueue(props: DecisionQueueProps): ReactElement {
       onKeyDown={onKeyDown}
       onFocus={(event) => {
         tabbed.current = event.target.matches(":focus-visible");
+        // Work on the cards after an answer nobody heard back about counts again, too.
+        if (cards.current?.contains(event.target)) sent.current = "";
       }}
     >
       <List
@@ -224,8 +228,15 @@ export function DecisionQueue(props: DecisionQueueProps): ReactElement {
                 <LastMessage key={shown.key} text={message} onOpenUrl={props.onOpenUrl} />
               ) : null}
               <div key={shown.row.asks.sessionId} ref={cards} {...hold}>
-                {props.cardsOf(shown.row.asks.sessionId, () => {
+                {props.cardsOf(shown.row.asks.sessionId, (answer) => {
                   sent.current = identity;
+                  // A refused answer did not end the request; whatever ends it later did.
+                  answer.then(
+                    (outcome) => {
+                      if (outcome === "rejected" && sent.current === identity) sent.current = "";
+                    },
+                    () => {},
+                  );
                 })}
               </div>
               {shown.row.kind === "question" ? (
@@ -254,7 +265,9 @@ export function DecisionQueue(props: DecisionQueueProps): ReactElement {
               />
             </div>
           ) : null}
-          {props.notice ? <p role="alert">{props.notice}</p> : null}
+          {notice && notice.itemKey === shown?.item?.item_key ? (
+            <p role="alert">{notice.text}</p>
+          ) : null}
           {next ? (
             <button
               type="button"

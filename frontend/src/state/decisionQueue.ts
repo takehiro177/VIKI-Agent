@@ -5,8 +5,8 @@
  * Pure and React-free.
  *
  * A chat that asks is answered on the page, on the chat's own cards. Every other row is answered
- * where it lives (a stopped chat has no card, a thread is answered in its tab, a Kanban answer and
- * its undo belong to the board), so it only says why it waits and opens that place.
+ * where it lives (a stopped chat has no card, a thread is answered in its tab, an answer to a
+ * card and its undo belong to Kanban), so it only says why it waits and opens that place.
  */
 import type { DecisionCandidate, ItemEvidence, ItemView } from "../clients/decisionLoop/types";
 import type { LiveNowRow } from "./liveNow";

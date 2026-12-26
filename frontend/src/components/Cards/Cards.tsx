@@ -510,15 +510,13 @@ export function QuestionCard({
       otherTrigger.current?.focus({ preventScroll: true });
     }
   }, [showOther]);
-  // The key the card mounts with says nothing new, so it must not wipe a kept draft.
-  const mountKey = useRef(recoveryKey);
   useEffect(() => {
-    if (recoveryKey !== mountKey.current) mountKey.current = undefined;
     if (!recoveryKey) return;
+    // The picks of an answer that was under way go with it. A half-made one stays.
+    if (answerLatch.current) setPicked(new Map());
     answerEpoch.current += 1;
     answerLatch.current = false;
     setAnswerState("idle");
-    if (recoveryKey !== mountKey.current) setPicked(new Map());
   }, [recoveryKey]);
   const recorded = approval?.phase === "recorded";
   // Same rule as the permission card: a save failure and an unheard result leave the options

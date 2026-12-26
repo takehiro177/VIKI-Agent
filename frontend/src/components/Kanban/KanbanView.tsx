@@ -129,7 +129,7 @@ export interface KanbanViewProps {
   /** The heal runner's view: its chips show on the tiles, and a stopped card it is healing leaves
    * Needs you. Without it (or from another workspace) the tiles and Needs you keep today's rule. */
   heal?: HealView | null;
-  /** Brings this card into view and focuses it once the board is read, again for each `serial`. */
+  /** Brings this card into view and focuses it once Kanban is read, again for each `serial`. */
   focusCard?: { ref: string; serial: number };
 }
 
@@ -414,9 +414,9 @@ export function KanbanView({
   const laneHost = useCardMotion(workspaceId, ready?.items);
   const pageRef = useRef<HTMLElement>(null);
   const focusedSerial = useRef<number | undefined>(undefined);
-  const boardRead = ready !== null && !ready.reading;
+  const cardsRead = ready !== null && !ready.reading;
   useEffect(() => {
-    if (!focusCard || !boardRead || focusedSerial.current === focusCard.serial) return;
+    if (!focusCard || !cardsRead || focusedSerial.current === focusCard.serial) return;
     focusedSerial.current = focusCard.serial;
     // Needs you comes before the lanes, so the first match is the card's entry when it has one.
     const card = [...(pageRef.current?.querySelectorAll<HTMLElement>("[data-card]") ?? [])].find(
@@ -424,7 +424,7 @@ export function KanbanView({
     );
     card?.scrollIntoView?.({ block: "center" });
     card?.focus({ preventScroll: true });
-  }, [focusCard, boardRead]);
+  }, [focusCard, cardsRead]);
   const lanes = ready ? kanbanLanes(ready.listing, ready.items, nowMs ?? Date.now()) : [];
   const confirmVisible =
     publishAsk !== null &&

@@ -506,7 +506,11 @@ import {
   NO_RECORDS,
   useHandoverSync,
 } from "./state/handovers";
-import { createLauncherItems, type LauncherItemsStore } from "./state/launcherItems";
+import {
+  createLauncherItems,
+  type LauncherItemsStore,
+  type LauncherNotice,
+} from "./state/launcherItems";
 import { liveSessionIds, maxLiveFrom } from "./state/live";
 import {
   chatRowKey,
@@ -1488,7 +1492,7 @@ interface DecisionLauncherProps {
   onStarted: (sessionIds: string) => void;
   /** Where the Decision page finds what this lists. */
   items: LauncherItemsStore;
-  onNotice: (text: string | null) => void;
+  onNotice: (notice: LauncherNotice | null) => void;
   /** VIKI's chat, drawn at the open panel's foot. */
   renderChat: (view: LauncherView | null, checking: boolean, refresh: () => void) => ReactNode;
 }
@@ -1598,6 +1602,10 @@ function DecisionLauncher({
     onOpen();
   }
 
+  function notify(text: string, item?: ItemView): void {
+    onNotice({ text, itemKey: item?.item_key ?? null });
+  }
+
   /** One work start's request. Its promise is handed back through the panel to ItemCard, which
    * keeps the button disabled until it settles: a second click while the first is in flight
    * would only be refused `busy`, and read as a failure while the first one runs. */
@@ -1611,7 +1619,7 @@ function DecisionLauncher({
         observe("acted", [item.item_key]);
         refresh();
       },
-      (error: unknown) => onNotice(workRefusal(start, error)),
+      (error: unknown) => notify(workRefusal(start, error), item),
     );
   }
 
@@ -1625,17 +1633,18 @@ function DecisionLauncher({
             observe("acted", [item.item_key]);
             refresh();
           },
-          (error: unknown) => onNotice(startRefusal(error)),
+          (error: unknown) => notify(startRefusal(error), item),
         );
     }
     if (action.type === "draft_chat") {
       const skill = item.candidate === "skill_suggest";
       return (skill ? onDraftSkill : onDraftChat)(action).then((inserted) => {
         if (!inserted) {
-          onNotice(
+          notify(
             skill
               ? "Could not verify this skill for the current vault chat. Check the chat and refresh."
               : t("pulls.draft_busy"),
+            item,
           );
           return;
         }
@@ -1676,21 +1685,21 @@ function DecisionLauncher({
       if (action.routine_id)
         void api
           .stopSeat(action.routine_id)
-          .then(refresh, () => onNotice("VIKI couldn't stop that Bot."));
+          .then(refresh, () => notify("VIKI couldn't stop that Bot.", item));
       return;
     }
     if (action.type === "stop_checks") {
       if (action.workspace_id)
         void api
           .stopChecks(action.workspace_id)
-          .then(refresh, () => onNotice("VIKI couldn't stop those checks."));
+          .then(refresh, () => notify("VIKI couldn't stop those checks.", item));
       return;
     }
     if (action.type === "stop_mission") {
       if (action.mission_id)
         void api
           .stopMission(action.mission_id)
-          .then(refresh, () => onNotice("VIKI couldn't stop that chat."));
+          .then(refresh, () => notify("VIKI couldn't stop that chat.", item));
       return;
     }
     onClose();
@@ -1705,12 +1714,12 @@ function DecisionLauncher({
       return;
     }
     if (!writable) {
-      onNotice("Couldn't save that change.");
+      notify("Couldn't save that change.");
       return;
     }
     onNotice(null);
     void patch(launcherMenuChanges(choice, new Date())).then(refresh, () =>
-      onNotice("Couldn't save that change."),
+      notify("Couldn't save that change."),
     );
   }
 
@@ -1725,7 +1734,7 @@ function DecisionLauncher({
     onNotice(null);
     void api
       .preference({ name: "review_seen" })
-      .then(refresh, () => onNotice("Couldn't save that change."));
+      .then(refresh, () => notify("Couldn't save that change."));
   }
 
   // The Decision page lists the same items from the same reads (`launcherItems.ts`), and its
@@ -3561,7 +3570,7 @@ export function App({
     const open = Object.values(appSnapshot.sessions).flatMap((held) => held.cards.map(requestId));
     answerDrafts.keep(new Set(open));
   }, [answerDrafts, appSnapshot.sessions]);
-  // The Kanban card a row of what waits leads to, until the user leaves the board.
+  // The Kanban card a row of what waits leads to, until the user leaves Kanban.
   const [cardFocus, setCardFocus] = useState<{ ref: string; serial: number } | null>(null);
   useEffect(() => {
     if (nav.view !== "kanban") setCardFocus(null);
@@ -8539,14 +8548,18 @@ export function App({
     });
   }
 
-  /** One open card of session `sid`, answerable. The card column, the Decision page and Approvals
-   * all render through here, so a card has one answer path wherever it is shown. `onSend` is
-   * called as an answer is sent. */
+  /** One open card of session `sid`, answerable. The chat's card column, a handover's card, the
+   * Decision page and Approvals all render through here, so a card has one answer path wherever it
+   * is shown. `inColumn`: it stands in its own chat, where a request that was opened is scrolled
+   * to. `onSend` is called as an answer is sent, with what becomes of it. */
   function renderCard(
     card: Card,
     sid: string,
     view: SessionView,
-    { inColumn = false, onSend }: { inColumn?: boolean; onSend?: () => void } = {},
+    {
+      inColumn = false,
+      onSend,
+    }: { inColumn?: boolean; onSend?: (answer: Promise<AnswerOutcome>) => void } = {},
   ): ReactNode {
     // The ledger's own view of this request, when this page has one. The answer itself goes
     // through `approvals.decide`, which records it before the server delivers it.
@@ -8569,13 +8582,12 @@ export function App({
         {...(targeted ? { target: true, targetRequest: cardTarget.request } : {})}
         {...(approval ? { approval } : {})}
         onRespond={(_toolUseId, allow) => {
-          onSend?.();
-          return approvals
-            .decide(card, sid, generation, { kind: "permission", allow })
-            .then((outcome) => {
-              if (targeted) setCardTarget(null);
-              return outcome;
-            });
+          const answer = approvals.decide(card, sid, generation, { kind: "permission", allow });
+          onSend?.(answer);
+          return answer.then((outcome) => {
+            if (targeted) setCardTarget(null);
+            return outcome;
+          });
         }}
         onOpenUrl={viki.actions.openUrl}
       />
@@ -8590,13 +8602,16 @@ export function App({
         {...(approval ? { approval } : {})}
         draft={answerDrafts.of(requestId(card))}
         onAnswer={(_toolUseId, answers, response) => {
-          onSend?.();
-          return approvals
-            .decide(card, sid, generation, { kind: "question", answers, response })
-            .then((outcome) => {
-              if (targeted) setCardTarget(null);
-              return outcome;
-            });
+          const answer = approvals.decide(card, sid, generation, {
+            kind: "question",
+            answers,
+            response,
+          });
+          onSend?.(answer);
+          return answer.then((outcome) => {
+            if (targeted) setCardTarget(null);
+            return outcome;
+          });
         }}
       />
     );
@@ -8665,7 +8680,7 @@ export function App({
   // after a refused action, and the chats the launcher view says VIKI started (space-joined),
   // which the session list marks. Whether its panel is open is `launcherOpen`, above.
   const [decisionWindowId] = useState(() => crypto.randomUUID());
-  const [launcherNotice, setLauncherNotice] = useState<string | null>(null);
+  const [launcherNotice, setLauncherNotice] = useState<LauncherNotice | null>(null);
   const [vikiStarted, setVikiStarted] = useState("");
   const vikiStartedIds = useMemo(() => new Set(vikiStarted.split(" ")), [vikiStarted]);
   // Capabilities identify the active workspace before the listing arrives. Using a temporary
@@ -8838,7 +8853,7 @@ export function App({
       <>
         {launcherNotice ? (
           <p className="dloop-error" role="alert">
-            {launcherNotice}
+            {launcherNotice.text}
           </p>
         ) : null}
         <LauncherChat
@@ -9098,7 +9113,11 @@ export function App({
                         toolUseId === undefined
                           ? from?.cards[0]
                           : from?.cards.find((open) => open.data.tool_use_id === toolUseId);
-                      return from && card ? renderCard(card, id, from, { inColumn: true }) : null;
+                      // This chat's own request, to hand the work over, stands here alone; the other
+                      // agent's stands in its own chat too.
+                      return from && card
+                        ? renderCard(card, id, from, { inColumn: id === sid })
+                        : null;
                     },
                     open: openHandover,
                     openUrl: viki.actions.openUrl,
