@@ -26,6 +26,7 @@ from tests.workspace_code.test_worker_chats import (
     tree_id,
     uid,
 )
+from viki_agent import storage
 from viki_agent.code.handover_returns import AskingChat, HandoverReturns
 from viki_agent.code.handovers import MAX_HELD_CHARS, HandoverRefused, Handovers, HandoverView
 from viki_agent.code.worker_chats import (
@@ -182,8 +183,16 @@ class Chats(Rig):
             ).fetchall()
 
 
+def patient_store(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The service writes the store from its own threads while a test reads it on the event loop,
+    where the store hardly waits. A slow disk can hold the write lock for longer, which no test
+    of this rig is about."""
+    monkeypatch.setattr(storage, "BUSY_TIMEOUT_S", HANG_GUARD_S)
+
+
 @pytest.fixture
-def chats(tmp_path: Path) -> Chats:
+def chats(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Chats:
+    patient_store(monkeypatch)
     return Chats(AppState(tmp_path / "state.json", Prefs()).store, tmp_path)
 
 

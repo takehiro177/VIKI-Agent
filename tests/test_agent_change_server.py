@@ -10,6 +10,7 @@ import sqlite3
 import threading
 import time
 import uuid
+from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
@@ -135,10 +136,13 @@ def until_state(app: App, command_id: str, state: str) -> None:
         time.sleep(0.02)
 
 
-def until_done(ws: WebSocketTestSession, session_id: str) -> list[dict[str, Any]]:
-    """The events of a chat's next turn as the window gets them."""
-    frames: list[dict[str, Any]] = []
-    while not frames or frames[-1]["type"] != "turn.done":
+def until_done(
+    ws: WebSocketTestSession, session_id: str, told: Iterable[dict[str, Any]] = ()
+) -> list[dict[str, Any]]:
+    """The events of a chat's next turn as the window gets them. `told`: what came up to the
+    answer to its send, by which a quick turn can have ended."""
+    frames = [frame for frame in told if frame.get("session_id") == session_id]
+    while all(frame["type"] != "turn.done" for frame in frames):
         frame = recv(ws, HANG_GUARD_S)
         if frame.get("session_id") == session_id:
             frames.append(frame)
@@ -451,8 +455,8 @@ def test_a_codex_thread_without_the_tools_leaves_the_result_to_the_next_agent(
     """Codex takes tools only when a thread starts."""
     with stage.launch("off") as app, authed(app.client) as ws:
         codex_asks(app)
-        _mutate(ws, opened(ws, SECOND, provider="codex"), "turn.send", text="Plan the release")
-        until_done(ws, SECOND)
+        codex = opened(ws, SECOND, provider="codex")
+        until_done(ws, SECOND, _mutate(ws, codex, "turn.send", text="Plan the release"))
 
     with stage.launch("ask") as app, authed(app.client) as ws:
         opened(ws, SECOND, existing_only=True)
@@ -516,8 +520,7 @@ def test_a_refused_first_message_leaves_two_chats_and_the_work_where_it_was(
         app.answer(child, allow=True)
         assert app.event("handover.returned")["ended"] == (("h1", "finished"),)
         app.event("turn.done", 2)
-        _mutate(ws, codex, "turn.send", text="Another matter")
-        until_done(ws, SECOND)
+        until_done(ws, SECOND, _mutate(ws, codex, "turn.send", text="Another matter"))
         assert {row["session_id"]: row["parts"] for row in listed(app)} == {ASKING: [], SECOND: []}
 
 

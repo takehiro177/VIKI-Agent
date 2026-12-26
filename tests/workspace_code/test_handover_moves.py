@@ -13,7 +13,7 @@ from typing import Any
 
 import pytest
 
-from tests.workspace_code.test_handovers import Chats
+from tests.workspace_code.test_handovers import Chats, patient_store
 from tests.workspace_code.test_worker_chats import CALLER, STAMP, rows, uid
 from viki_agent.code.handover_returns import AskingChat
 from viki_agent.code.handovers import HandoverRefused
@@ -116,7 +116,8 @@ class Talk(Chats):
 
 
 @pytest.fixture
-def chat(tmp_path: Path) -> Talk:
+def chat(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Talk:
+    patient_store(monkeypatch)
     return Talk(tmp_path)
 
 

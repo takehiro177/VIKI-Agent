@@ -12,7 +12,7 @@ from typing import Any, cast
 
 import pytest
 
-from tests.workspace_code.test_handovers import HANG_GUARD_S, Chats
+from tests.workspace_code.test_handovers import HANG_GUARD_S, Chats, patient_store
 from tests.workspace_code.test_worker_chats import (
     CALLER,
     PROJECT,
@@ -172,6 +172,7 @@ class Reviews(Chats):
 
 @pytest.fixture
 def reviews(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Reviews:
+    patient_store(monkeypatch)
     (tmp_path / "data").mkdir()
     made = Reviews(AppState(tmp_path / "state.json", Prefs()).store, tmp_path)
     monkeypatch.setattr(review_copy, "check", made.copier.check)
