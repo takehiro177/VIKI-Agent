@@ -17,8 +17,9 @@ from pathlib import Path
 from typing import Literal
 
 from viki_agent import osfs
+from viki_agent.text_pages import SNIFF_BYTES, TextPage, page, sniff
 from viki_agent.vaults.vault import excluded_part, same_final_path
-from viki_agent.workspaces import RESERVED_NAMES, WorkspaceError, WorkspaceService
+from viki_agent.workspaces import RESERVED_NAMES, CanonicalRoot, WorkspaceError, WorkspaceService
 
 if sys.platform == "win32":
     import msvcrt
@@ -211,6 +212,35 @@ def resolve_at(root: Path, ref: str, *, want: Literal["file", "dir"]) -> tuple[P
     return base, target
 
 
+def _validator(
+    base: Path, target: Path, root_info: os.stat_result, target_info: os.stat_result
+) -> Callable[[int], None]:
+    """Check every descriptor against the same resolved file and root before reading."""
+
+    def validate(fd: int) -> None:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode):
+            raise CodeError("not_a_file")
+        if not os.path.samestat(target_info, info) or not os.path.samestat(root_info, base.stat()):
+            raise CodeError("invalid_path")
+        if sys.platform == "win32":
+            if not same_final_path(msvcrt.get_osfhandle(fd), str(target)):
+                raise CodeError("invalid_path")
+        else:
+            final = Path(osfs.final_path(fd))
+            depth = len(target.relative_to(base).parts)
+            if len(final.parents) < depth:
+                raise CodeError("invalid_path")
+            # The kernel's spelling can differ on a case-insensitive macOS volume.
+            observed_root = final.parents[depth - 1]
+            if not os.path.samestat(root_info, observed_root.stat()):
+                raise CodeError("invalid_path")
+            if is_private(final.relative_to(observed_root).parts):
+                raise CodeError("private_path")
+
+    return validate
+
+
 def read_at(
     root: Path,
     ref: str,
@@ -230,27 +260,12 @@ def read_at(
         if size > limit:
             return FileText(ref, size, None, None, None, None, "too_large")
 
-        def validate(fd: int) -> None:
-            if not os.path.samestat(target_info, os.fstat(fd)) or not os.path.samestat(
-                root_info, base.stat()
-            ):
-                raise CodeError("invalid_path")
-            if sys.platform == "win32":
-                if not same_final_path(msvcrt.get_osfhandle(fd), str(target)):
-                    raise CodeError("invalid_path")
-            else:
-                final = Path(osfs.final_path(fd))
-                depth = len(target.relative_to(base).parts)
-                if len(final.parents) < depth:
-                    raise CodeError("invalid_path")
-                # The kernel's spelling can differ on a case-insensitive macOS volume.
-                observed_root = final.parents[depth - 1]
-                if not os.path.samestat(root_info, observed_root.stat()):
-                    raise CodeError("invalid_path")
-                if is_private(final.relative_to(observed_root).parts):
-                    raise CodeError("private_path")
-
-        data = osfs.read_regular(target, limit + 1, follow_symlinks=False, pre_read=validate)
+        data = osfs.read_regular(
+            target,
+            limit + 1,
+            follow_symlinks=False,
+            pre_read=_validator(base, target, root_info, target_info),
+        )
     except OSError as error:
         raise _os_error(error) from None
     if on_read is not None:
@@ -264,7 +279,7 @@ class CodeFiles:
     def __init__(self, workspaces: WorkspaceService) -> None:
         self._workspaces = workspaces
 
-    def root(self, workspace_id: str) -> Path:
+    def _current_root(self, workspace_id: str) -> CanonicalRoot:
         try:
             workspace = self._workspaces.get(workspace_id, kind="code")
         except WorkspaceError:
@@ -272,7 +287,10 @@ class CodeFiles:
         root = self._workspaces.current_root(workspace)
         if root is None:
             raise CodeError("root_unavailable")
-        return Path(root.display)
+        return root
+
+    def root(self, workspace_id: str) -> Path:
+        return Path(self._current_root(workspace_id).display)
 
     def resolve(
         self, workspace_id: str, ref: str, *, want: Literal["file", "dir"]
@@ -307,3 +325,38 @@ class CodeFiles:
         """A text preview: over `MAX_PREVIEW_BYTES` is `too_large` without reading the file."""
         _checked(ref)
         return read_at(self.root(workspace_id), ref)
+
+    def read_page(self, workspace_id: str, ref: str, before: int | None) -> TextPage:
+        """Read a short prefix and at most one text window of the same file."""
+        _checked(ref)
+        root = self._current_root(workspace_id)
+        base, target = resolve_at(Path(root.display), ref, want="file")
+        try:
+            root_info = base.stat()
+            if f"{root_info.st_dev}:{root_info.st_ino}" != root.physical_id:
+                raise CodeError("root_unavailable")
+            target_info = target.stat()
+            validate = _validator(base, target, root_info, target_info)
+
+            def read(offset: int, count: int) -> bytes:
+                data = osfs.read_regular(
+                    target, count, follow_symlinks=False, pre_read=validate, offset=offset
+                )
+                # An in-place save can change the encoding or the last character without
+                # changing the file's identity. Keep the prefix and window on one version.
+                current = target.stat(follow_symlinks=False)
+                if (
+                    not os.path.samestat(target_info, current)
+                    or target_info.st_size != current.st_size
+                    or target_info.st_mtime_ns != current.st_mtime_ns
+                    or (sys.platform != "win32" and target_info.st_ctime_ns != current.st_ctime_ns)
+                ):
+                    raise CodeError("unavailable")
+                return data
+
+            reason = sniff(read(0, SNIFF_BYTES))
+            if reason is not None:
+                return TextPage(target_info.st_size, 0, 0, None, reason)
+            return page(read, target_info.st_size, before)
+        except OSError as error:
+            raise _os_error(error) from None

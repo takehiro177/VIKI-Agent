@@ -4,6 +4,7 @@ create. Synthetic scratch files and a synthetic mountinfo text only."""
 from __future__ import annotations
 
 import errno
+import io
 import os
 import stat
 import sys
@@ -275,6 +276,31 @@ def test_read_regular_reads_at_most_the_bound(tmp_path: Path) -> None:
     path.write_bytes(b"hello world")
     assert osfs.read_regular(path, 5) == b"hello"
     assert osfs.read_regular(path, 100) == b"hello world"
+    assert osfs.read_regular(path, 3, offset=6) == b"wor"
+    assert osfs.read_regular(path, 100, offset=11) == b""
+    assert osfs.read_regular(path, 100, offset=50) == b""
+
+
+@pytest.mark.parametrize("offset", [None, 3])
+def test_read_regular_goes_on_after_a_short_system_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, offset: int | None
+) -> None:
+    short = 64 * 1024
+    data = bytes(range(256)) * 1024  # 256 KiB
+    path = tmp_path / "large.md"
+    path.write_bytes(data)
+    if sys.platform == "win32":
+
+        class ShortFile(io.FileIO):
+            def read(self, size: int | None = -1, /) -> bytes | None:
+                return super().read(min(short, len(data) if size is None or size < 0 else size))
+
+        monkeypatch.setattr(osfs, "open", lambda *_args, **_kw: ShortFile(path), raising=False)
+    else:
+        read = os.read
+        monkeypatch.setattr(osfs.os, "read", lambda fd, size: read(fd, min(short, size)))
+    assert osfs.read_regular(path, len(data) + 1, offset=offset) == data[offset or 0 :]
+    assert osfs.read_regular(path, 100_000, offset=offset) == data[offset or 0 :][:100_000]
 
 
 @pytest.mark.parametrize("refuse", [False, True])
@@ -354,7 +380,9 @@ def test_read_regular_bounds_the_windows_read_to_the_files_size(
     monkeypatch.setattr(osfs, "open", spy_open, raising=False)
     assert osfs.read_regular(small, 1024 * 1024) == b"hello"
     assert osfs.read_regular(large, 100) == b"x" * 100
-    assert requested == [6, 100]  # size + 1 for the 5-byte file, the limit for the larger one
+    assert osfs.read_regular(small, 100, offset=3) == b"lo"
+    # At most the remaining size + 1 or the caller's limit; the 1s confirm the end of the file.
+    assert requested == [6, 1, 100, 3, 1]
 
 
 @posix_only
@@ -376,7 +404,9 @@ def test_read_regular_bounds_the_posix_read_to_the_files_size(
     monkeypatch.setattr(os, "read", spy_read)
     assert osfs.read_regular(small, 1024 * 1024) == b"hello"
     assert osfs.read_regular(large, 100) == b"x" * 100
-    assert requested == [6, 100]  # size + 1 for the 5-byte file, the limit for the larger one
+    assert osfs.read_regular(small, 100, offset=3) == b"lo"
+    # At most the remaining size + 1 or the caller's limit; the 1s confirm the end of the file.
+    assert requested == [6, 1, 100, 3, 1]
 
 
 @posix_only
