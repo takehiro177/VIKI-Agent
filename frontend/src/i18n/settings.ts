@@ -178,7 +178,7 @@ export const catalog = defineCatalog({
     "settings.value.chat_worker_agent.codex": "Codex",
     "settings.key.chat_worker_mode.label": "Hand work to other agents",
     "settings.key.chat_worker_mode.desc":
-      "Lets a Claude Code chat hand part of its work to Codex or another Claude Code, up to 3 at once. Ask: a card asks you before each start, and the other agent's requests come to you. Auto: a chat in Auto starts it without a card, and auto mode or Codex reviews the requests. The other agent works in a mode no wider than the chat's, never Full access. Codex can edit files in the folder in each of them. Worker chats from the viki-agent command follow this too.",
+      "Lets a chat hand part of its work to Claude Code or Codex, up to 3 at once. Ask: a card asks you before each start, and the other agent's requests come to you. Auto: a chat in Auto, Approve for me or Full access starts it without a card, and auto mode or Codex reviews the requests. The other agent works in a mode no wider than the chat's, never Full access. Codex can edit files in the folder in each of them. Worker chats from the viki-agent command follow this too.",
     "settings.value.chat_worker_mode.off": "Off",
     "settings.value.chat_worker_mode.ask": "Ask",
     "settings.value.chat_worker_mode.auto": "Auto",

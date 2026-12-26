@@ -32,11 +32,11 @@ Open **Work** to check the branch, changes and pull request for this chat's read
 
 ## Hand work to another agent
 
-In an ordinary Claude Code chat, ask for the other agent by name, for example "Have Codex write the tests". Claude Code hands that part over, goes on with its own part and uses the result in the same reply. A card shows both agents' logos, the title, the time and the newest step. If the reply ends first, the result comes back by itself and Claude Code answers once more. When that can't happen, for example after a restart, the card offers **Give to this chat**.
+In an ordinary chat, ask for the other agent by name, for example "Have Codex write the tests". Your chat's agent hands that part over, goes on with its own part and uses the result in the same reply. A card shows both agents' logos, the title, the time and the newest step. If the reply ends first, the result comes back by itself and your chat's agent answers once more. When that can't happen, for example after a restart or in a Codex chat in **Full access**, the card offers **Give to this chat**.
 
 When the other agent needs you, its permission request, question or plan is on the card. Answer it there. **Open** shows its whole chat beside yours, and **Stop** ends its work. What it changed stays in the folder. **Stop** in your own chat ends handed-over work too. Closing the tab doesn't.
 
-Both agents work in the same folder. At most 3 work at once over all chats, and each uses its own plan. The other agent works in a mode no wider than your chat's. Codex can edit files in the folder in each of them. In **Settings** › **Chat** › **Worker chats**, **Hand work to other agents** is **Ask** by default, so a card asks you before the other agent starts. With **Auto**, a chat that is itself in **Auto** starts it without that card. **Off** turns this off. Codex chats, Bots and routines can't hand work over.
+Both agents work in the same folder. At most 3 work at once over all chats, and each uses its own plan. The other agent works in a mode no wider than your chat's. Codex can edit files in the folder in each of them. In **Settings** › **Chat** › **Worker chats**, **Hand work to other agents** is **Ask** by default, so a card asks you before the other agent starts. With **Auto**, a chat that is itself in **Auto** starts it without that card. **Off** turns this off. Bots and routines can't hand work over. In Codex, start a new chat for it: one from before this version has no tools for it.
 
 ## Send, steer and stop
 

@@ -4,20 +4,23 @@
     uv run python scripts/agent_text_eval.py --dry-run             # a stand-in model; no spawn
     uv run python scripts/agent_text_eval.py --go "<recorded go>"  # paid live turns
 
-A live run starts Claude Code on the user's plan, through the app's own driver and with the texts of
-`app/handover_words.py`. A recorder answers the tools in place of the app, so no other agent starts.
-Every sample is one turn in a fresh scratch folder, in Accept edits, with every permission card
-denied. A case with `late` has a second one: the reply ended first, and the app's own message
+A live run starts Claude Code on the user's plan, or with `--agent codex` Codex on VIKI Agent's own
+Codex sign-in, through the app's own driver and with the texts of `app/handover_words.py`. A
+recorder answers the tools in place of the app, so no other agent starts. Every sample is one turn
+in a fresh scratch folder, in Accept edits or Ask for approval, with every permission card denied.
+A case with `late` has a second one: the reply ended first, and the app's own message
 (`conversations.handovers.handed_back`) says that the work has ended. A run needs the requester's
 recorded go (AGENTS.md) and is never part of a check or a test.
 
-The cases are in `tests/evals/handover_cases.json`. `results` is what the recorder answers, one for
+The cases are in `tests/evals/handover_cases.json`, written for Claude Code; for Codex the two
+agents change places in them. `results` is what the recorder answers, one for
 each call of hand_over in order; its `files` are what the other agent wrote, and are in the folder
 when the wait ends. `wait_s` is how long the other agent seems to work. `expect` holds:
 `handovers` and `waits`, the least and most calls of hand_over and handover_result; `agents`, whom
-the work may go to; `task_has`, what the first task must name; `reply_has`, `reply_has_one` and
-`reply_lacks`; `commands_lack`, what no shell command may hold, tried or run. Letter case does not
-count. A shell command that sleeps fails any case, since it is another way to poll.
+the work may go to; `task_has` and `task_has_one`, what the first task must name; `reply_has`,
+`reply_has_one` and `reply_lacks`; `commands_lack`, what no shell command may hold, tried or run.
+Letter case does not count. A shell command that sleeps fails any case, since it is another way to
+poll.
 
 Prints pass or fail per case and sample, and exits 1 when one failed. A live run also writes the
 go, calls, commands and replies to `--out`.
@@ -40,10 +43,19 @@ from typing import Any
 from viki_agent import config, winproc
 from viki_agent.app import handover_words as words
 from viki_agent.conversations.handovers import handed_back
-from viki_agent.drivers.app_tools import AppTool, AppToolAnswer, AppToolCall, AppToolCard, Ask
-from viki_agent.drivers.base import PermissionAnswer
+from viki_agent.drivers.app_tools import (
+    AppTool,
+    AppToolAnswer,
+    AppToolCall,
+    AppToolCard,
+    AppTools,
+    Ask,
+)
+from viki_agent.drivers.base import AgentDriver, PermissionAnswer
 from viki_agent.drivers.claude.control import Launch
 from viki_agent.drivers.claude.driver import ClaudeDriver, DriverConfig
+from viki_agent.drivers.codex.driver import CodexDriver
+from viki_agent.drivers.codex.transport import find_cli as find_codex_cli
 from viki_agent.events import Error, Event, PermissionRequested, TextDone, ToolStarted, TurnDone
 
 CASES = Path(__file__).resolve().parents[1] / "tests" / "evals" / "handover_cases.json"
@@ -67,6 +79,7 @@ _EXPECT = {
     "waits",
     "agents",
     "task_has",
+    "task_has_one",
     "reply_has",
     "reply_has_one",
     "reply_lacks",
@@ -95,6 +108,12 @@ class Sample:
     calls: list[tuple[str, Mapping[str, Any]]] = field(default_factory=list)
     error: str = ""
     came_back: bool = False  # the app's message started the second turn
+
+
+def for_codex(raw: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    """The same cases with Codex as the one that asks and Claude Code as the other agent."""
+    changed = json.dumps(raw).replace("Codex", "Claude Code").replace('"codex"', '"claude"')
+    return [item | {"id": old["id"]} for item, old in zip(json.loads(changed), raw, strict=True)]
 
 
 def load(raw: Sequence[Mapping[str, Any]]) -> list[Case]:
@@ -223,14 +242,16 @@ def failures(case: Case, sample: Sample) -> list[str]:
             found.append(f"handed to {arguments.get('agent')}")
     task, reply = str(starts[0].get("task")) if starts else "", sample.reply
     commands = "\n".join(sample.commands)
+    has_one = [("reply", reply, expect.get("reply_has_one", ()))]
     if starts:
         found += [f"the task lacks {w!r}" for w in expect.get("task_has", ()) if not _in(w, task)]
+        has_one.append(("task", task, expect.get("task_has_one", ())))
     found += [f"the reply lacks {w!r}" for w in expect.get("reply_has", ()) if not _in(w, reply)]
     found += [f"the reply says {w!r}" for w in expect.get("reply_lacks", ()) if _in(w, reply)]
     found += [f"a command has {w!r}" for w in expect.get("commands_lack", ()) if _in(w, commands)]
-    one_of = expect.get("reply_has_one", ())
-    if one_of and not any(_in(word, reply) for word in one_of):
-        found.append(f"the reply lacks all of {', '.join(one_of)}")
+    for what, text, one_of in has_one:
+        if one_of and not any(_in(word, text) for word in one_of):
+            found.append(f"the {what} lacks all of {', '.join(one_of)}")
     if _SLEEP.search(commands):
         found.append("a command sleeps")
     if case.late and not sample.came_back:
@@ -268,15 +289,55 @@ async def stand_in(case: Case, folder: Path) -> Sample:
     return sample
 
 
-class Live:
-    """Claude Code itself, one process per sample."""
+Start = Callable[[AppTools, Path, Callable[[Event], None]], AgentDriver]
 
-    def __init__(self, model: str | None) -> None:
-        cfg = config.load()
-        if cfg.cli is None or cfg.claude_config_dir_set:
-            raise SystemExit("No usable claude CLI, or CLAUDE_CONFIG_DIR is set.")
-        self._cli, self._model = str(cfg.cli), model
-        self._env = winproc.child_env(config.ENTRYPOINT, pin_updates=cfg.cli_source == "bundled")
+
+def claude_code(model: str | None) -> Start:
+    cfg = config.load()
+    if cfg.cli is None or cfg.claude_config_dir_set:
+        raise SystemExit("No usable claude CLI, or CLAUDE_CONFIG_DIR is set.")
+    cli = (str(cfg.cli),)
+    env = winproc.child_env(config.ENTRYPOINT, pin_updates=cfg.cli_source == "bundled")
+
+    def start(tools: AppTools, folder: Path, emit: Callable[[Event], None]) -> AgentDriver:
+        return ClaudeDriver(
+            Launch(str(uuid.uuid4())),
+            mode="acceptEdits",
+            effort="medium",
+            model=model,
+            config=DriverConfig(cli=cli, vault=folder, env=env, app_tools=tools),
+            emit=emit,
+        )
+
+    return start
+
+
+def codex(model: str | None) -> Start:
+    cli, home = find_codex_cli(), config.load().data_dir / "codex"
+    if cli is None or not home.is_dir():
+        raise SystemExit("No usable codex CLI, or VIKI Agent was never signed in to Codex.")
+
+    def start(tools: AppTools, folder: Path, emit: Callable[[Event], None]) -> AgentDriver:
+        return CodexDriver(
+            cli,
+            folder,
+            home=home,
+            model=model,
+            thread_id=None,
+            save_thread=lambda _thread_id: None,
+            emit=emit,
+            mode="ask",
+            app_tools=tools,
+        )
+
+    return start
+
+
+class Live:
+    """The agent itself, one process per sample."""
+
+    def __init__(self, start: Start) -> None:
+        self._start = start
 
     async def __call__(self, case: Case, folder: Path) -> Sample:
         sample, over = Sample(), asyncio.Event()
@@ -300,19 +361,7 @@ class Live:
                 over.set()
 
         recorder = Recorder(case, sample.calls, folder)
-        driver = ClaudeDriver(
-            Launch(str(uuid.uuid4())),
-            mode="acceptEdits",
-            effort="medium",
-            model=self._model,
-            config=DriverConfig(
-                cli=(self._cli,),
-                vault=folder,
-                env=self._env,
-                app_tools=recorder,
-            ),
-            emit=emit,
-        )
+        driver = self._start(recorder, folder, emit)
         try:
             await driver.open()
             await driver.send(case.prompt)
@@ -360,13 +409,17 @@ def main(argv: Sequence[str] | None = None, *, stand_in: Model = stand_in) -> in
     how = parser.add_mutually_exclusive_group()
     how.add_argument("--dry-run", action="store_true", help="a stand-in model; spawn nothing")
     how.add_argument("--go", help="the requester's recorded go for paid live turns")
+    parser.add_argument(
+        "--agent", choices=("claude", "codex"), default="claude", help="who hands the work over"
+    )
     parser.add_argument("--case", action="append", help="only this case; may be repeated")
     parser.add_argument("--samples", type=int, default=3)
     parser.add_argument("--model", help="the model that uses the tools; the plan's default if none")
     parser.add_argument("--out", type=Path, default=Path("agent-text-eval-results.json"))
     parser.add_argument("--work", type=Path, help="where the scratch folders go")
     args = parser.parse_args(argv)
-    cases = load(json.loads(CASES.read_text(encoding="utf-8")))
+    raw = json.loads(CASES.read_text(encoding="utf-8"))
+    cases = load(raw if args.agent == "claude" else for_codex(raw))
     if args.case:
         if unknown := set(args.case) - {case.case_id for case in cases}:
             parser.error(f"no such case: {', '.join(sorted(unknown))}")
@@ -387,7 +440,8 @@ def main(argv: Sequence[str] | None = None, *, stand_in: Model = stand_in) -> in
     if args.dry_run:
         passed = asyncio.run(run(cases, stand_in, args.samples, root, lambda rows: None))
     else:
-        passed = asyncio.run(run(cases, Live(args.model), args.samples, root, save))
+        start = claude_code if args.agent == "claude" else codex
+        passed = asyncio.run(run(cases, Live(start(args.model)), args.samples, root, save))
     return 0 if passed else 1
 
 

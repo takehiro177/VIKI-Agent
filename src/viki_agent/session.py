@@ -191,7 +191,8 @@ MSG_CLI_SHIM = (
 )
 MSG_WORKER_AUTO_OFF = (
     "This chat can't run in Auto now. Pick another mode for it, or set Settings › Chat › Hand work "
-    "to other agents to Auto. If another chat handed it this work, that chat must be in Auto too."
+    "to other agents to Auto. If another chat handed it this work, that chat must be in Auto or "
+    "Approve for me too."
 )
 
 

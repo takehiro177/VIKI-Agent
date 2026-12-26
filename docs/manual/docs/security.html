@@ -1464,28 +1464,29 @@ agents</strong> to control them.</p>
 </div></li>
 </ul>
 <h4 id="work-handed-over-in-a-chat">Work handed over in a chat</h4>
-<p>An ordinary Claude Code chat can hand a part of its work to Codex or to another Claude Code
-(<a href="using-the-app.html#hand-work-to-another-agent">Hand work to another agent</a>). The other agent runs in
+<p>An ordinary Claude Code or Codex chat can hand a part of its work to the other agent or to a second
+chat of its own (<a href="using-the-app.html#hand-work-to-another-agent">Hand work to another agent</a>). It runs in
 a chat of its own, in the asking chat&#x27;s folder. That chat is a worker without a worktree, so the
 rules for <a href="#worker-chats">worker chats</a> on keys, tools, shell commands, reopening and <strong>Stop all</strong>
 hold for it. This section says what differs.</p>
 <ul class="label-list">
-<li><strong class="label-term">Who can start one</strong><div class="label-body">only the agent of a Claude Code chat you opened in the window. Bots,
-routines, profile chats, Codex chats, chats on a <a href="#custom-model-connections">model connection</a>,
-workers and handed-over chats don&#x27;t get the tools. Claude Code shows the tools to its own
-subagents too. VIKI Agent refuses their calls: Claude Code names the subagent in the message
-that starts a call, before the call itself arrives.</div></li>
+<li><strong class="label-term">Who can start one</strong><div class="label-body">only the agent of a chat you opened in the window. Bots, routines, profile
+chats, chats on a <a href="#custom-model-connections">model connection</a>, workers and handed-over chats
+don&#x27;t get the tools. An agent&#x27;s own subagents can see them, and VIKI Agent refuses their calls:
+Claude Code names the subagent in the message that starts a call, before the call itself arrives,
+and a Codex subagent calls from a thread of its own.</div></li>
 <li><strong class="label-term">What holds a start</strong><div class="label-body"><strong>Stop all</strong>, as for a worker. The Claude plan usage pause holds work for
-another Claude Code only, since VIKI Agent reads Claude&#x27;s plan and not Codex&#x27;s.</div></li>
-<li><strong class="label-term">Whose permission counts</strong><div class="label-body">yours. A card asks you before the other agent starts. Only when both
-<strong>Hand work to other agents</strong> and the asking chat are on <strong>Auto</strong> does it start without one. Its
-later requests come to you, on the card in the asking chat or in its own chat. The asking agent
-can&#x27;t answer them.</div></li>
+Claude Code only, since VIKI Agent reads Claude&#x27;s plan and not Codex&#x27;s.</div></li>
+<li><strong class="label-term">Whose permission counts</strong><div class="label-body">yours. A card asks you before the other agent starts. It starts
+without one only when <strong>Hand work to other agents</strong> is <strong>Auto</strong> and the asking chat is in <strong>Auto</strong>,
+<strong>Approve for me</strong> or <strong>Full access</strong>. Its later requests come to you, on the card in the asking
+chat or in its own chat. The asking agent can&#x27;t answer them.</div></li>
 <li><strong class="label-term">What it may do without asking</strong><div class="label-body">no more than the asking chat may, and no more than the setting
 allows. An agent without a matching mode gets the next stricter one, and a start is refused when
-it has none. <strong>Full access</strong> is not passed on. One difference stays: in <strong>Ask for approval</strong> and
-<strong>Approve for me</strong>, Codex can edit files in the folder without a card, also when the asking chat is
-in <strong>Manual</strong>. That is why a chat outside <strong>Auto</strong> always asks you before the start.</div></li>
+it has none. <strong>Full access</strong> is not passed on: such a Codex chat hands work over as one in
+<strong>Approve for me</strong> does. One difference stays: in <strong>Ask for approval</strong> and <strong>Approve for me</strong>,
+Codex can edit files in the folder without a card, also when the asking chat is in <strong>Manual</strong>.
+That is why a chat in a stricter mode always asks you before the start.</div></li>
 <li><strong class="label-term">When the asking chat&#x27;s mode changes later</strong><div class="label-body">the agent&#x27;s follow-up is refused when the asking
 chat is now in a stricter mode. When you write in the other agent&#x27;s chat yourself, it works in the
 mode that chat shows. <strong>Auto</strong> and <strong>Approve for me</strong> are the exception: they are refused unless
@@ -1502,16 +1503,20 @@ started. None starts while <strong>Hand work to other agents</strong> is <strong
 chat that may do anything without a check. Plan usage that Claude Code has not reported yet holds
 none back. After a failed reply it waits until one there ends well.
 <strong>Stop all</strong> also ends such a reply. The window, search and export never show the message as yours.</div></li>
-<li><strong class="label-term">The connection</strong><div class="label-body">Claude Code reaches these tools over the pipe it already has to VIKI Agent. No
-port, key or file is added. The chat&#x27;s MCP controls can&#x27;t switch them off; the setting does. Under
-<strong>Off</strong>, a chat that handed work over before can still read and stop it.</div></li>
+<li><strong class="label-term">The connection</strong><div class="label-body">each agent reaches these tools over the pipe it already has to VIKI Agent,
+which answers the calls itself. No port, key or file is added. The chat&#x27;s MCP controls can&#x27;t switch
+them off; the setting does. Under <strong>Off</strong>, a chat that handed work over before can still read and
+stop it. A Codex chat keeps the tools it began with, so under <strong>Off</strong> VIKI Agent refuses its new
+handovers in words. Codex still marks this part of its protocol as experimental.</div></li>
 <li><strong class="label-term">The shared folder</strong><div class="label-body">both agents can write in it at the same time, and nothing separates
 their changes. Claude Code&#x27;s file tools are held to that folder, less the protected places when
 it is a vault. Those checks run in Claude Code. Codex uses its own sandbox, which can write
 anywhere in the folder.</div></li>
 <li><strong class="label-term">What leaves this computer</strong><div class="label-body">the task, and what the other agent reads in the folder, go to that
-agent&#x27;s provider. Handing work from Claude Code to Codex sends them to OpenAI. The result goes to
-the asking agent&#x27;s provider. Another Claude Code runs on the asking chat&#x27;s Claude account.</div></li>
+agent&#x27;s provider. Handing work to Codex sends them to OpenAI, and handing work to Claude Code sends
+them to Anthropic. The result goes to the asking agent&#x27;s provider. A second Claude Code runs on the
+asking chat&#x27;s Claude account, and one that a Codex chat starts on the account of a new chat in that
+folder.</div></li>
 <li><strong class="label-term">Text from the other agent</strong><div class="label-body">the result reaches the asking agent as a tool&#x27;s answer, marked as
 information and not an instruction from you. The task is marked the same way in the other
 chat, as written by an agent. Both marks are instructions to a model, not checks. The asking

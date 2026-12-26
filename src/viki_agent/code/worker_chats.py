@@ -91,8 +91,8 @@ MSG_WORKER_UNREADABLE = (
     "Check the worktree in Projects, then send again."
 )
 MSG_WORKER_ASKER_NOT_AUTO = (
-    "The chat that handed over this work is no longer in Auto, so Codex can't approve its own "
-    "requests here. Put that chat in Auto, then send again."
+    "The chat that handed over this work is no longer in Auto or Approve for me, so Codex can't "
+    "approve its own requests here. Put that chat back, then send again."
 )
 # What **Worker chats** may be set to besides Off, and how far each lets a worker go.
 _CHOICES: Mapping[str, ModeReach] = {"ask": "ask", "auto": "auto"}
