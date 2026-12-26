@@ -1,6 +1,6 @@
 # Decision
 
-The Decision Engine recognizes when action is needed, works out what should happen next and tells you why. On this page you answer what waits for you, and set what VIKI may suggest or start on its own.
+Answer what waits for you here. The Decision Engine recognizes when action is needed, works out what should happen next and tells you why.
 
 With **Proactive VIKI** on, it suggests that step in the launcher or starts the work you allow, within daily limits. A call that needs your judgment comes back to you. The optional Decision model also weighs each item against your goals and feedback.
 
