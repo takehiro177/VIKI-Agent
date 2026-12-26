@@ -1,6 +1,6 @@
 /**
- * P14b: the right rail's thread row (state/needsYou.ts, components/RightRail/NeedsYou.tsx) wired
- * through App.tsx's `onOpenThread`: the row opens the thread as a tab in the chat view. Setup
+ * P14b: the left list's waiting thread row (state/needsYou.ts, components/LeftRail/LiveNow.tsx)
+ * wired through App.tsx's `openNeededThread`: the row opens the thread as a tab in the chat view. Setup
  * copied from app-tests/messaging/botsHarness.tsx's `setup()` and botsIconsAndMemory.unit.test.tsx's
  * "a Bot-thread reply draws its own Bot icon" test (the `durable.submitCommand` auto-reply override), trimmed to only
  * what this test needs: one Bot, one saved team thread, no ordinary chat, no native-request cards.
@@ -10,6 +10,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { App, type AppProps } from "../../App";
 import { fakeRest, fakeViki, GENERATION } from "../../accept/m3b/fakes";
 import type { SessionMetadataApi } from "../../clients/conversations/sessionMetadataApi";
+import { createFakeDecisionLoopApi } from "../../clients/decisionLoop/fake";
 import type { BotRow, BotsApi } from "../../clients/messaging/botsApi";
 import type { SavedBotThread } from "../../clients/messaging/botThreadGroups";
 import {
@@ -229,6 +230,7 @@ function setup() {
     botsApi: bots,
     profileApi: profiles,
     profileLaunchApi: launch,
+    decisionApi: createFakeDecisionLoopApi(),
   };
   const view = render(<App {...props} />);
   act(() => socket.open());
@@ -274,7 +276,7 @@ function setup() {
 }
 const sidebar = () => within(screen.getByRole("navigation", { name: "Navigation and sessions" }));
 
-test("a paused noResult thread's right-rail row opens its tab in the chat view, sending no chat open", async () => {
+test("a paused noResult thread's Needs you row opens its tab in the chat view, sending no chat open", async () => {
   const app = setup();
   const saved: SavedBotThread = {
     thread_id: THREAD_ID,
@@ -315,7 +317,7 @@ test("a paused noResult thread's right-rail row opens its tab in the chat view, 
     "Paused: the Bot ended its turn twice without a result. Read its reply, then send a message to go on.";
   expect(globalThis.document.querySelector(".bot-thread-notice")?.textContent).toBe(paused);
   // The thread waits for its owner: it is a row in Live now, and its tab and its Bots-section row
-  // carry the same mark as its Needs you row in the right rail.
+  // carry the same mark.
   const live = globalThis.document.querySelector('[data-kind="thread"]');
   expect(live?.closest("[data-group]")?.getAttribute("data-group")).toBe("needs");
   expect(live?.querySelector(".live-now-title")?.textContent).toBe(`# ${THREAD_TITLE}`);
@@ -334,17 +336,33 @@ test("a paused noResult thread's right-rail row opens its tab in the chat view, 
       ?.getAttribute("data-state"),
   ).toBe("needs");
 
-  // Close the tab: the row in the right rail is what opens it again.
-  await act(async () =>
-    fireEvent.click(tab()?.closest(".session-tab")?.querySelector(".session-tab-close") as Element),
-  );
-  await settled();
-  expect(tab()).toBeNull();
-  const row = screen.getByRole("button", { name: `Planner needs you in # ${THREAD_TITLE}` });
+  const closeTab = async () => {
+    await act(async () =>
+      fireEvent.click(
+        tab()?.closest(".session-tab")?.querySelector(".session-tab-close") as Element,
+      ),
+    );
+    await settled();
+    expect(tab()).toBeNull();
+  };
+  // Close the tab: the waiting row in the left list is what opens it again.
+  await closeTab();
+  const row = globalThis.document.querySelector(
+    '[data-group="needs"] .live-now-row[data-kind="thread"] button',
+  ) as HTMLElement;
+  expect(row.textContent).toContain(`# ${THREAD_TITLE}`);
 
   await act(async () => fireEvent.click(row));
   await settled();
   expect(tab()).not.toBeNull();
+  expect(tab()?.getAttribute("aria-selected")).toBe("true");
+  expect(screen.getByRole("region", { name: `# ${THREAD_TITLE}` })).toBeTruthy();
+  // So does its button on the Decision page.
+  await closeTab();
+  for (const name of ["Decide", "Open thread"]) {
+    await act(async () => fireEvent.click(screen.getByRole("button", { name })));
+    await settled();
+  }
   expect(tab()?.getAttribute("aria-selected")).toBe("true");
   expect(screen.getByRole("region", { name: `# ${THREAD_TITLE}` })).toBeTruthy();
   // Neither the tab id nor the thread's id was opened as a chat.

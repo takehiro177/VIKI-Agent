@@ -25,6 +25,7 @@ import { catalog as commands } from "./commands";
 import { catalog as common } from "./common";
 import { catalog as data } from "./data";
 import { catalog as decisionPage } from "./decisionPage";
+import { catalog as decisionQueue } from "./decisionQueue";
 import { catalog as decisions } from "./decisions";
 import { catalog as errorsCommon } from "./errors.common";
 import { catalog as errorsData } from "./errors.data";
@@ -84,6 +85,7 @@ export const en = {
   ...modelConnections.en,
   ...kanban.en,
   ...decisionPage.en,
+  ...decisionQueue.en,
   ...vault.en,
   ...profiles.en,
   ...terminals.en,
@@ -133,6 +135,7 @@ export const modules = {
   modelConnections,
   kanban,
   decisionPage,
+  decisionQueue,
   vault,
   profiles,
   terminals,

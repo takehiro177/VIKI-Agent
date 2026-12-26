@@ -680,11 +680,23 @@ test("Codex reviews each Git push from a shared project in a protected vault", a
         .waitFor();
       await page.locator(".composer-stop").waitFor({ state: "hidden" });
     }
+    // The same request, answered on the Decision page.
+    await send(page, "Review publishing");
+    await card.waitFor();
+    await page.getByRole("button", { name: "Decide" }).click();
+    const pane = page.locator(".dqueue-pane");
+    await pane.getByText("git push origin review-feature").first().waitFor();
+    const settled = (await page.evaluate(() => performance.now())) + 500;
+    await page.waitForFunction((time) => performance.now() > time, settled);
+    await pane.getByRole("button", { name: "Deny", exact: true }).click();
+    await page.getByText("Nothing needs you right now.").waitFor();
+    await page.getByRole("button", { name: "Back", exact: true }).click();
+    await replies.nth(2).filter({ hasText: "Synthetic command decision decline" }).waitFor();
     await mode.click();
     await page.getByRole("menu").getByText("Full access", { exact: true }).click();
     await page.getByRole("button", { name: /^Mode: Full access/ }).waitFor();
     await send(page, "Check permissions");
-    await replies.nth(2).filter({ hasText: "Codex used full_access." }).waitFor();
+    await replies.nth(3).filter({ hasText: "Codex used full_access." }).waitFor();
     expect(await card.getByRole("button", { name: "Allow once" }).count()).toBe(0);
   } finally {
     await page.close();

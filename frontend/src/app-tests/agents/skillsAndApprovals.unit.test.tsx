@@ -11,6 +11,8 @@ import {
   sessionRow,
 } from "../../accept/m3b/fakes";
 import type { ShellApi } from "../../clients/app/shellApi";
+import { createFakeDecisionLoopApi } from "../../clients/decisionLoop/fake";
+import type { DecisionLoopApi } from "../../clients/decisionLoop/types";
 import type {
   NativeAssetsApi,
   NativeAssetView,
@@ -31,6 +33,7 @@ import {
   settingsFixture,
   workspaceFixture,
 } from "../../testShell";
+import { openApprovals } from "../openApprovals";
 
 const observedStores = vi.hoisted(() => [] as ShellStore[]);
 vi.mock("../../state/shell", async () => {
@@ -45,9 +48,7 @@ vi.mock("../../state/shell", async () => {
   };
 });
 // Every Needs you render, with the active workspace that App rendered it for.
-const renderedNeeds = vi.hoisted(
-  () => [] as { workspace: string | undefined; needs: NeedsYouProps["needs"] }[],
-);
+const renderedNeeds = vi.hoisted(() => [] as { workspace: string | undefined; total: number }[]);
 vi.mock("../../components/RightRail/NeedsYou", async () => {
   const actual = await vi.importActual<typeof import("../../components/RightRail/NeedsYou")>(
     "../../components/RightRail/NeedsYou",
@@ -56,7 +57,7 @@ vi.mock("../../components/RightRail/NeedsYou", async () => {
     ...actual,
     NeedsYou: (props: NeedsYouProps) => {
       const capabilities = observedStores.at(-1)?.getSnapshot().capabilities;
-      renderedNeeds.push({ workspace: capabilities?.workspace.active?.id, needs: props.needs });
+      renderedNeeds.push({ workspace: capabilities?.workspace.active?.id, total: props.total });
       return <actual.NeedsYou {...props} />;
     },
   };
@@ -133,6 +134,7 @@ async function mount({
   decisions,
   client = fakeViki(),
   rest = fakeRest(),
+  decisionApi,
 }: {
   native?: NativeAssetsApi | null;
   profile?: ProfileApi | null;
@@ -140,6 +142,7 @@ async function mount({
   decisions?: DecisionsApi;
   client?: ReturnType<typeof fakeViki>;
   rest?: FakeRest;
+  decisionApi?: DecisionLoopApi;
 } = {}) {
   const props = {
     viki: client.viki,
@@ -149,6 +152,7 @@ async function mount({
     ...(profile ? { profileApi: profile } : {}),
     ...(shell ? { shell } : {}),
     ...(decisions ? { decisions } : {}),
+    ...(decisionApi ? { decisionApi } : {}),
   };
   const view = render(<App {...props} />);
   await settled();
@@ -478,13 +482,11 @@ function currentShell(): ShellStore {
   return store;
 }
 
-/** Needs you's rows in order: `gate:<id>`, or `<kind>:<title>` for a native or proposal row. */
+/** What waits, in the left list's order, as `<kind>:<title>`. */
 function needRows(): string[] {
-  const section = screen.queryByText("Needs you", { selector: ".lbl" })?.closest("section");
-  return [...(section?.querySelectorAll<HTMLElement>(".q, [data-need]") ?? [])].map((row) =>
-    row.dataset.gateId === undefined
-      ? `${row.dataset.need}:${row.querySelector(".need-title")?.textContent}`
-      : `gate:${row.dataset.gateId}`,
+  const rows = document.querySelectorAll<HTMLElement>('[data-group="needs"] .live-now-row');
+  return [...rows].map(
+    (row) => `${row.dataset.kind}:${row.querySelector(".live-now-title")?.textContent}`,
   );
 }
 
@@ -557,7 +559,7 @@ test("a background read on mount fills Needs you, and a rails re-read that chang
   expect(api.decisions).toHaveBeenCalledTimes(reads);
 });
 
-test("a native row names its agent and leads to its run; a proposal row opens Approvals on its inspector", async () => {
+test("a waiting chat's row leads to its chat, Open chat on the Decision page to its card; a proposal row opens Approvals on its inspector", async () => {
   const api = proposalApi();
   vi.mocked(api.proposalDetail).mockResolvedValue({
     ...proposal(0),
@@ -572,6 +574,7 @@ test("a native row names its agent and leads to its run; a proposal row opens Ap
     decisions: api,
     rest: vaultRest(),
     client,
+    decisionApi: createFakeDecisionLoopApi(),
   });
   // A background chat whose "researcher" run asks to write a note.
   act(() => {
@@ -603,32 +606,42 @@ test("a native row names its agent and leads to its run; a proposal row opens Ap
     );
   });
   await settled();
-  // One list and one count: the native request first, then the proposals.
-  expect(needRows()).toEqual([
-    "native:Write notes/draft.md",
-    "proposal:Proposal 0",
-    "proposal:Proposal 2",
-  ]);
+  // One list and one count: the chat that asks and the proposals.
+  // The chat came after the proposals, so it joins below them.
+  const rows = needRows();
+  expect(rows).toHaveLength(3);
+  expect(rows.slice(0, 2)).toEqual(["proposal:Proposal 0", "proposal:Proposal 2"]);
+  expect(rows[2]).toMatch(/^chat:/);
   expect(needsCount()).toBe("3");
-  const native = screen.getByRole("button", { name: /^Write notes\/draft\.md/ });
-  expect(native.querySelector(".need-meta")?.textContent).toMatch(
-    / · waiting for approval · researcher$/,
+  // Agents lists the waiting run once, by its agent, with what it asks.
+  const runs = container.querySelectorAll(`[data-run-key="${SESSION}:a1"]`);
+  expect(runs).toHaveLength(1);
+  expect(runs[0]?.textContent).toContain("researcher");
+  expect(runs[0]?.textContent).toContain("notes/draft.md");
+  const chatRow = container.querySelector<HTMLElement>(
+    '[data-group="needs"] .live-now-row[data-kind="chat"] button',
   );
-  // Agents does not list the waiting run a second time.
-  expect(container.querySelector(".agent-runs")?.textContent).not.toContain("Needs you");
-  fireEvent.click(native);
+  if (!chatRow) throw new Error("no row for the chat that asks");
+  fireEvent.click(chatRow);
   await settled();
+  expect(container.querySelector(".card-column")?.textContent).toContain("notes/draft.md");
+  const openFromDecision = async () => {
+    fireEvent.click(screen.getByRole("button", { name: "Decide" }));
+    await settled();
+    const waiting = screen.getByRole("navigation", { name: "What waits" });
+    fireEvent.click(within(waiting).getByRole("button", { name: /draft\.md/ }));
+    await settled();
+    fireEvent.click(screen.getByRole("button", { name: "Open chat" }));
+    await settled();
+  };
+  await openFromDecision();
   const target = container.querySelector<HTMLElement>(
     '.card-column .card-target[data-tool-use-id="fixture-tool"]',
   );
   expect(target).not.toBeNull();
   expect(document.activeElement).toBe(target);
-  const again = screen.getByRole("button", { name: /^Write notes\/draft\.md/ });
-  again.focus();
-  expect(document.activeElement).toBe(again);
-  fireEvent.click(again);
-  await settled();
-  expect(document.activeElement).toBe(target);
+  await openFromDecision();
+  expect(document.activeElement?.getAttribute("data-tool-use-id")).toBe("fixture-tool");
   expect(
     container.querySelector('.routing[data-routing-id="a1"]')?.classList.contains("routing-target"),
   ).toBe(false);
@@ -639,13 +652,34 @@ test("a native row names its agent and leads to its run; a proposal row opens Ap
   act(() => client.socket.receive(turnDone(4, 42)));
   expect(container.querySelector(".rail-context")).toBeNull();
   expect(screen.getByRole("img", { name: "Context window: 42% used" })).toBeTruthy();
-  fireEvent.click(screen.getByRole("button", { name: /^Proposal 0/ }));
+  const proposalRow = container.querySelector<HTMLElement>(
+    '[data-group="needs"] .live-now-row[data-kind="proposal"] button',
+  );
+  if (!proposalRow) throw new Error("no proposal row");
+  expect(needRows()[0]).toBe("proposal:Proposal 0");
+  const seesProposal = async () => {
+    const approvals = screen.getByRole("dialog", { name: "Approvals" });
+    const inspector = await screen.findByRole("dialog", { name: "system/retro/2026-10-01.md" });
+    expect(approvals.contains(inspector)).toBe(true);
+    expect(api.proposalDetail).toHaveBeenLastCalledWith(proposal(0).id, expect.anything());
+    expect(inspector.textContent).toContain("The proposal's own paragraph");
+  };
+  fireEvent.click(proposalRow);
   await settled();
-  const approvals = screen.getByRole("dialog", { name: "Approvals" });
-  const inspector = await screen.findByRole("dialog", { name: "system/retro/2026-10-01.md" });
-  expect(approvals.contains(inspector)).toBe(true);
-  expect(api.proposalDetail).toHaveBeenCalledWith(proposal(0).id, expect.anything());
-  expect(inspector.textContent).toContain("The proposal's own paragraph");
+  await seesProposal();
+  // Its button on the Decision page opens the same place. Escape closes the proposal, then the list.
+  for (const name of ["system/retro/2026-10-01.md", "Approvals"]) {
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
+    await settled();
+    expect(screen.queryByRole("dialog", { name })).toBeNull();
+  }
+  fireEvent.click(screen.getByRole("button", { name: "Decide" }));
+  await settled();
+  const waiting = screen.getByRole("navigation", { name: "What waits" });
+  fireEvent.click(within(waiting).getByRole("button", { name: /Proposal 0/ }));
+  fireEvent.click(screen.getByRole("button", { name: "Open proposal" }));
+  await settled();
+  await seesProposal();
 });
 
 test("Settings → Diagnostics shows the background read's time, attention count and workspace", async () => {
@@ -674,10 +708,11 @@ test("a recovery window never reads proposals", async () => {
     shell: vaultShell("recovery"),
     decisions: api,
     rest: vaultRest(),
+    decisionApi: createFakeDecisionLoopApi(),
   });
   await waitFor(() => expect(container.querySelector(".recovery-view")).not.toBeNull());
   expect(api.decisions).not.toHaveBeenCalled();
-  expect(screen.queryByRole("button", { name: "Open Approvals" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Decide" })).toBeNull();
 });
 
 test("entering recovery aborts the read in flight, and its late answer never reaches the rail", async () => {
@@ -729,9 +764,7 @@ test("a workspace switch drops the last workspace's rows at once and reads the n
   // the read hook's effect dropped them.
   const switched = renderedNeeds.filter((render) => render.workspace === OTHER_VAULT);
   expect(switched.length).toBeGreaterThan(0);
-  expect(switched.some(({ needs }) => needs.rows.some((row) => row.kind === "proposal"))).toBe(
-    false,
-  );
+  expect(switched.some(({ total }) => total > 0)).toBe(false);
   expect(needRows()).toEqual([]);
   expect(needsCount()).toBeNull();
   // The fresh read answers for OTHER_VAULT, so this proposal names it, not VAULT.
@@ -742,10 +775,14 @@ test("a workspace switch drops the last workspace's rows at once and reads the n
 
 test("closing Approvals reads the proposals again, and the rail follows the answer", async () => {
   const api = proposalApi();
-  await mount({ shell: vaultShell(), decisions: api, rest: vaultRest() });
-  fireEvent.click(screen.getByRole("button", { name: "Open Approvals" }));
+  await mount({
+    shell: vaultShell(),
+    decisions: api,
+    rest: vaultRest(),
+    decisionApi: createFakeDecisionLoopApi(),
+  });
+  const dialog = await openApprovals();
   await settled();
-  const dialog = screen.getByRole("dialog", { name: "Approvals" });
   const reads = vi.mocked(api.decisions).mock.calls.length;
   // Proposal 0 was decided while Approvals was open.
   vi.mocked(api.decisions).mockResolvedValueOnce(inbox([proposal(0, false), proposal(2)]));
@@ -753,6 +790,8 @@ test("closing Approvals reads the proposals again, and the rail follows the answ
   await settled();
   expect(screen.queryByRole("dialog", { name: "Approvals" })).toBeNull();
   expect(api.decisions).toHaveBeenCalledTimes(reads + 1);
+  // The right sidebar is not on the Decision page.
+  fireEvent.click(screen.getByRole("button", { name: "Back" }));
   expect(needRows()).toEqual(["proposal:Proposal 2"]);
   expect(needsCount()).toBe("1");
 });

@@ -593,7 +593,7 @@ test("a Bot keeps Needs you and omits the global agents list", async () => {
   );
   await settled();
   expect(app.container.querySelector(".rail-team")).toBeNull();
-  expect(app.container.querySelector(".need-open")).toBeTruthy();
+  expect(app.container.querySelector(".needs-you")).toBeTruthy();
   expect(app.container.querySelector(".rail-agents")).toBeNull();
 });
 

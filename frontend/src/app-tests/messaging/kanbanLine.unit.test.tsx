@@ -584,12 +584,11 @@ test.each(["start", "check"])(
     expect(line.start.mock.calls[0]?.[1].auto).toBe(true);
     expect(launch.prepare).not.toHaveBeenCalled();
     if (route === "start") expect(retryTimer(timeouts)).toBeUndefined();
-    const needs = within(screen.getByRole("region", { name: /^Needs you/ }));
+    const row = document.querySelector<HTMLElement>(`[data-live-key="card:${TODO_REF}"]`);
+    expect(row?.textContent).toContain(t("live_now.line.card.start"));
     expect(screen.getByRole("heading", { name: "Needs you 2" })).toBeTruthy();
-    expect(needs.getByText(WAIT_FOR_START)).toBeTruthy();
-    expect(needs.getByRole("heading", { name: /^Needs you · 2/ })).toBeTruthy();
     expect(tileOf(TODO_REF).getByText(WAIT_FOR_START)).toBeTruthy();
-    await click(needs.getByRole("button", { name: "Start" }));
+    await click(tileOf(TODO_REF).getByRole("button", { name: "Start" }));
     expect(line.start).toHaveBeenCalledTimes(2);
     expect(line.start.mock.calls[1]?.[1]).toEqual({
       ref: TODO_REF,

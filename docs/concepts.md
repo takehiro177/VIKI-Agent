@@ -295,7 +295,8 @@ Decision and Claude Code use separate model connections:
 
 ## Proactive attention: Decision
 
-Select the **Decision** icon in the left sidebar to set up the proactive loop:
+Select the **Decision** icon in the left sidebar, then **How VIKI decides**, to set up the proactive
+loop:
 
 - **Proactive VIKI:** enables the loop.
 - **Decision model:** saves its key and selects a version.
@@ -384,7 +385,8 @@ See the [Decision guide](decision-engine.md).
 
 ### Decision and Approvals have different jobs
 
-- The **Decision** page concerns what VIKI chooses to show, hold back or begin.
+- The **Decision** page is where you answer what waits for you, one thing after the other, and
+  where you set what VIKI chooses to show, hold back or begin.
 - The **Approvals** view concerns proposals and choices you review: tool requests, plans and
   questions, note proposals for a protected vault, skill proposals, vault-upkeep proposals and
   proposed question wording.

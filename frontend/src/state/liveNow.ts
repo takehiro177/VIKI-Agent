@@ -386,7 +386,8 @@ function turnError(turn: Turn): string {
   return notice?.kind === "notice" ? notice.detail || notice.subject : "";
 }
 
-function cardLine(first: Card, cards: readonly Card[]): string {
+/** What a waiting card asks, uncut. `cards` is what its chat has open; alone, the card's own. */
+export function cardLine(first: Card, cards: readonly Card[] = [first]): string {
   if (first.kind === "question") {
     const question = first.data.questions.at(0);
     return question?.question || question?.header || t("live_now.line.question");

@@ -34,9 +34,10 @@ preview immediately; select **Apply** to keep them or **Cancel** to return to th
 
 ## Proactive suggestions and automation
 
-Open **Decision** in the left sidebar to choose what VIKI watches, how it reaches you and what
-work it can start. **Learning** explains how your feedback affects suggestions. Scheduled work
-is in **Routines**, and chat bridges are in **Messaging**.
+Open **Decision** in the left sidebar, then **How VIKI decides**, to choose what VIKI
+watches, how it reaches you and what work it can start. **Learning** explains how your
+feedback affects suggestions. Scheduled work is in **Routines**, and chat bridges are in
+**Messaging**.
 
 ## Defaults for new sessions
 

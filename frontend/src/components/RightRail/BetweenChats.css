@@ -1,6 +1,5 @@
 /* BetweenChats: a top-level rail fold, so it carries the same border/spacing `.rail-agents`
-   (AgentsSection.css) uses to separate itself from its neighbour above. `.between-chats-row`
-   and its two lines follow NeedsYou.css's `.need`/`.need-title` row exactly. */
+   (AgentsSection.css) uses to separate itself from its neighbour above. */
 .between-chats {
   border-top: 1px solid var(--hair);
   padding-top: 12px;
