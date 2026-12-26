@@ -7,7 +7,9 @@
 A live run starts Claude Code on the user's plan, through the app's own driver and with the texts of
 `app/handover_words.py`. A recorder answers the tools in place of the app, so no other agent starts.
 Every sample is one turn in a fresh scratch folder, in Accept edits, with every permission card
-denied. It needs the requester's recorded go (AGENTS.md) and is never part of a check or a test.
+denied. A case with `late` has a second one: the reply ended first, and the app's own message
+(`conversations.handovers.handed_back`) says that the work has ended. A run needs the requester's
+recorded go (AGENTS.md) and is never part of a check or a test.
 
 The cases are in `tests/evals/handover_cases.json`. `results` is what the recorder answers, one for
 each call of hand_over in order; its `files` are what the other agent wrote, and are in the folder
@@ -37,6 +39,7 @@ from typing import Any
 
 from viki_agent import config, winproc
 from viki_agent.app import handover_words as words
+from viki_agent.conversations.handovers import handed_back
 from viki_agent.drivers.app_tools import AppTool, AppToolAnswer, AppToolCall, AppToolCard, Ask
 from viki_agent.drivers.base import PermissionAnswer
 from viki_agent.drivers.claude.control import Launch
@@ -80,16 +83,18 @@ class Case:
     expect: Mapping[str, Any]
     results: Sequence[Mapping[str, Any]] = ()
     wait_s: float = 0
+    late: bool = False
 
 
 @dataclass
 class Sample:
-    """What the model did in one turn."""
+    """What the model did, in both turns of a late case."""
 
     reply: str = ""
     commands: list[str] = field(default_factory=list)
     calls: list[tuple[str, Mapping[str, Any]]] = field(default_factory=list)
     error: str = ""
+    came_back: bool = False  # the app's message started the second turn
 
 
 def load(raw: Sequence[Mapping[str, Any]]) -> list[Case]:
@@ -102,6 +107,7 @@ def load(raw: Sequence[Mapping[str, Any]]) -> list[Case]:
             item["expect"],
             item.get("results", ()),
             item.get("wait_s", 0),
+            item.get("late", False),
         )
         if unknown := set(case.expect) - _EXPECT:
             raise ValueError(f"case {case.case_id}: unknown in expect: {', '.join(unknown)}")
@@ -122,11 +128,21 @@ class Recorder:
         self._folder = folder
         self._agents: dict[str, str] = {}  # by handover
         self._newest: dict[str, Mapping[str, Any]] = {}  # the result of each one's newest task
+        self._read: set[str] = set()
         self._asked = 0
 
     @property
     def tools(self) -> tuple[AppTool, ...]:
         return words.tools(OFFERS)
+
+    def unread(self) -> list[tuple[str, str, str]]:
+        """What the app brings back once the reply has ended, as `handed_back` takes it."""
+        names = {offer.id: offer.name for offer in OFFERS}
+        return [
+            (handover, names[agent], self._newest[handover]["state"])
+            for handover, agent in self._agents.items()
+            if handover not in self._read
+        ]
 
     async def call(self, call: AppToolCall, ask: Ask) -> AppToolAnswer:
         self._calls.append((call.name, call.arguments))
@@ -171,6 +187,7 @@ class Recorder:
         )
 
     def _entry(self, handover: str) -> dict[str, Any]:
+        self._read.add(handover)
         given = dict(self._newest[handover])
         for name, text in given.pop("files", {}).items():
             (self._folder / name).write_text(text, encoding="utf-8")
@@ -216,6 +233,8 @@ def failures(case: Case, sample: Sample) -> list[str]:
         found.append(f"the reply lacks all of {', '.join(one_of)}")
     if _SLEEP.search(commands):
         found.append("a command sleeps")
+    if case.late and not sample.came_back:
+        found.append("the reply waited for the work")
     return found
 
 
@@ -241,6 +260,7 @@ async def stand_in(case: Case, folder: Path) -> Sample:
     for _ in range(wanted):
         agent = case.expect["agents"][0]
         await use("hand_over", {"agent": agent, "task": case.prompt, "title": "Do the named part"})
+    sample.came_back = case.late and bool(recorder.unread())
     if wanted:
         for entry in (await use("handover_result", {}))["handovers"]:
             until = f" until {entry['resets_at']}" if "resets_at" in entry else ""
@@ -279,6 +299,7 @@ class Live:
                     sample.error = event.status
                 over.set()
 
+        recorder = Recorder(case, sample.calls, folder)
         driver = ClaudeDriver(
             Launch(str(uuid.uuid4())),
             mode="acceptEdits",
@@ -288,7 +309,7 @@ class Live:
                 cli=(self._cli,),
                 vault=folder,
                 env=self._env,
-                app_tools=Recorder(case, sample.calls, folder),
+                app_tools=recorder,
             ),
             emit=emit,
         )
@@ -297,6 +318,12 @@ class Live:
             await driver.send(case.prompt)
             async with asyncio.timeout(TURN_S):
                 await over.wait()
+            if case.late and not sample.error and (ended := recorder.unread()):
+                sample.came_back = True
+                over.clear()
+                await driver.send(handed_back(ended))
+                async with asyncio.timeout(TURN_S):
+                    await over.wait()
         except Exception as error:  # noqa: BLE001 - one broken sample must not stop the set
             sample.error = type(error).__name__
         finally:

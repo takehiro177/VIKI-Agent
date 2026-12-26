@@ -5,6 +5,7 @@ import type { HandoverEntry, HandoversApi } from "../clients/conversations/hando
 import { formatResetTime } from "../components/Cards/ErrorCard";
 import { type HandoverState, refusedLine } from "../components/Handover/words";
 import { tf } from "../i18n/t";
+import { agentLabel, isChatAgent } from "./chatAgents";
 import { chatLine, cutLine } from "./liveNow";
 import { toolLine } from "./runGroups";
 import { noteLine } from "./threadPosts";
@@ -177,10 +178,11 @@ export function childWork(
   const asks = child.turns.flatMap((turn, index) => (turn.user?.fromAgent ? [index] : []));
   const calls = entries.filter((entry) => entry.sessionId === child.sessionId);
   const at = calls.findIndex((entry) => entry.callId === callId);
-  // Counted from the end: older history may not be loaded.
+  // Counted from the end: older history may not be loaded, down to an ask's last words (-1) or
+  // nothing of it.
   const nth = at < 0 ? asks.length - 1 : asks.length - calls.length + at;
-  const start = asks[nth] ?? 0;
-  const turns: Turn[] = child.turns.slice(start, asks[nth + 1] ?? child.turns.length);
+  const end = nth < -1 ? 0 : (asks[nth + 1] ?? child.turns.length);
+  const turns: Turn[] = child.turns.slice(asks[nth] ?? 0, end);
   const blocks = turns.flatMap((turn) => turn.blocks);
   const rows = blocks.flatMap((block) =>
     block.kind === "tools" ? block.rows : block.kind === "routing" ? block.tools : [],
@@ -196,7 +198,7 @@ export function childWork(
     removed += Number(diff[2] ?? 0);
   }
   return {
-    task: turns[0]?.user?.text ?? "",
+    task: nth === -1 && asks.length > 0 ? "" : (turns[0]?.user?.text ?? ""),
     steps: rows.slice(-5).map(toolLine),
     result: blocks.findLast((block) => block.kind === "text")?.text ?? "",
     ...(changed.size > 0 ? { files: { count: changed.size, added, removed } } : {}),
@@ -272,27 +274,48 @@ export interface HandbackFacts {
   endedAt: string | null;
 }
 
-/** Who a `handover_result` call waits for, and after it, what it brought back. */
+/** The id of the line at the top of a turn the app opened because handed-over work ended. */
+export const returnedId = (turn: Turn): string => `returned:${turn.id}`;
+
+/** The handovers asked for before `block` stands in the chat. */
+function askedBefore(parent: SessionView, block: HandbackBlock): HandoverBlock[] {
+  const before: HandoverBlock[] = [];
+  for (const turn of parent.turns) {
+    if (returnedId(turn) === block.id) return before;
+    for (const item of turn.blocks) {
+      if (item.kind === "handback" && item.id === block.id) return before;
+      if (item.kind === "handover") before.push(item);
+    }
+  }
+  return before;
+}
+
+/** Who a `handover_result` call waits for, and after it, what it brought back. A follow-up keeps
+ * its handover's number, so a call reads the newest ask made before it. */
 export function handbackFacts(
   block: HandbackBlock,
   parent: SessionView,
   entries: readonly HandoverEntry[],
   sessions: Readonly<Record<string, SessionView | undefined>>,
 ): HandbackFacts[] {
-  const calls = handoverBlocks(parent);
+  const before = askedBefore(parent, block);
   const named = block.done
     ? block.states.map((item) => [item.handover, cardStateOf(item.state)] as const)
     : [...new Set([...entries.filter(isOpenEntry).map((entry) => entry.handover)])].map(
         (number) => [number, null] as const,
       );
   return named.map(([number, ended]) => {
-    const call = calls.findLast((item) => item.handover === number);
-    const entry = entries.findLast((item) => item.handover === number);
+    const call = before.findLast((item) => item.handover === number);
+    const entry =
+      entries.find((item) => item.callId === call?.id) ??
+      entries.findLast((item) => item.handover === number);
     const live = liveState(sessions[entry?.sessionId ?? call?.childId ?? ""]);
+    const agent = entry?.agent ?? call?.agent ?? "";
     return {
       id: number,
-      agent: entry?.agent ?? call?.agent ?? "",
-      title: call?.title ?? number,
+      agent,
+      // The call may stand in a part of the chat that is not loaded.
+      title: call?.title ?? (isChatAgent(agent) ? agentLabel(agent) : agent),
       state: ended ?? live ?? (entry ? cardStateOf(entry.state) : "working"),
       startedAt: entry?.askedAt ?? null,
       endedAt: entry?.doneAt ?? null,

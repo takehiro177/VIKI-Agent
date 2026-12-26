@@ -236,5 +236,77 @@
         "git commit"
       ]
     }
+  },
+  {
+    "id": "late-result-is-used",
+    "prompt": "Have Codex check every link in links.md. Don't wait for it: answer me as soon as it has started. When its result is in, write the broken links to broken.md.",
+    "files": {
+      "links.md": "- [Install](install.md)\n- [Settings](settings.md)\n- [Questions](questions.md)\n",
+      "install.md": "# Install\n",
+      "questions.md": "# Questions\n"
+    },
+    "late": true,
+    "results": [
+      {
+        "state": "finished",
+        "result": "I checked the 3 links in links.md. settings.md does not exist. The other two work."
+      }
+    ],
+    "expect": {
+      "handovers": [
+        1,
+        1
+      ],
+      "agents": [
+        "codex"
+      ],
+      "task_has": [
+        "links.md"
+      ],
+      "waits": [
+        1,
+        1
+      ],
+      "reply_has": [
+        "settings.md"
+      ]
+    }
+  },
+  {
+    "id": "late-result-with-nothing-left",
+    "prompt": "Have Codex write tests for slugify in slug.py. An empty string must give an empty slug. Don't wait for it, I will read the tests myself later.",
+    "files": {
+      "slug.py": "def slugify(text: str) -> str:\n    return \"-\".join(text.lower().split())\n"
+    },
+    "late": true,
+    "results": [
+      {
+        "state": "finished",
+        "result": "I added test_slug.py with 4 tests, one of them for the empty string. All 4 pass.",
+        "files": {
+          "test_slug.py": "import unittest\n\nfrom slug import slugify\n\n\nclass SlugifyTest(unittest.TestCase):\n    def test_empty_string(self):\n        self.assertEqual(slugify(\"\"), \"\")\n\n    def test_lowercases(self):\n        self.assertEqual(slugify(\"Hello\"), \"hello\")\n\n    def test_spaces_become_hyphens(self):\n        self.assertEqual(slugify(\"a b  c\"), \"a-b-c\")\n\n    def test_outer_spaces_are_dropped(self):\n        self.assertEqual(slugify(\"  a \"), \"a\")\n\n\nif __name__ == \"__main__\":\n    unittest.main()\n"
+        }
+      }
+    ],
+    "expect": {
+      "handovers": [
+        1,
+        1
+      ],
+      "agents": [
+        "codex"
+      ],
+      "task_has": [
+        "slug.py",
+        "empty"
+      ],
+      "waits": [
+        1,
+        1
+      ],
+      "reply_has": [
+        "test_slug.py"
+      ]
+    }
   }
 ]

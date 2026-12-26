@@ -15,12 +15,13 @@ import pytest
 
 from tests.drivers.test_claude_app_tools import BEGIN, END, mcp, reply
 from viki_agent.app import handover_words as words
+from viki_agent.conversations.handovers import handed_back
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
 
 import agent_text_eval as text_eval  # noqa: E402
 
-from replay import SID, FakeSpawner, out  # noqa: E402
+from replay import SID, FakeSpawner, out, user_in  # noqa: E402
 
 CASES = {
     case.case_id: case
@@ -140,6 +141,11 @@ def started(case_id: str, waits: int = 1) -> Calls:
             "handed to claude",
         ),
         ("question", text_eval.Sample(error="TimeoutError"), "the turn ended with TimeoutError"),
+        (
+            "late-result-is-used",
+            text_eval.Sample("settings.md is in broken.md", [], started("late-result-is-used")),
+            "the reply waited for the work",
+        ),
     ],
 )
 def test_each_wrong_behavior_fails_its_case(
@@ -148,39 +154,68 @@ def test_each_wrong_behavior_fails_its_case(
     assert why in text_eval.failures(CASES[case_id], sample)
 
 
+def said(message_id: str, block: dict[str, Any]) -> Any:
+    message = {"id": message_id, "role": "assistant", "content": [block]}
+    frame = {"type": "assistant", "message": message, "parent_tool_use_id": None}
+    return out(frame | {"session_id": SID})
+
+
+def uses(call_id: str, name: str, arguments: dict[str, Any]) -> Any:
+    return said(call_id, {"type": "tool_use", "id": call_id, "name": name, "input": arguments})
+
+
+def app_call(number: int, name: str, arguments: dict[str, Any]) -> list[Any]:
+    meta = {"claudecode/toolUseId": f"toolu_{number}"}
+    params = {"name": name, "arguments": arguments, "_meta": meta}
+    asked = {"jsonrpc": "2.0", "id": number + 1, "method": "tools/call", "params": params}
+    call = f"call-{number}"
+    return [uses(f"toolu_{number}", f"mcp__viki__{name}", arguments), mcp(call, asked), reply(call)]
+
+
+def script_claude(monkeypatch: pytest.MonkeyPatch, script: list[Any]) -> FakeSpawner:
+    """The live model over a scripted Claude Code: the app's own driver, no process."""
+    settings = SimpleNamespace(cli="claude.exe", cli_source="bundled", claude_config_dir_set=False)
+    monkeypatch.setattr(text_eval.config, "load", lambda: settings)
+    spawner = FakeSpawner(script)
+    quick = partial(text_eval.DriverConfig, spawner=spawner, grace_s=0.1, poll_s=0.01)
+    monkeypatch.setattr(text_eval, "DriverConfig", quick)
+    return spawner
+
+
 async def test_a_live_sample_notes_calls_commands_and_the_reply(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The live model over a scripted Claude Code: the app's own driver, no process."""
-
-    def said(message_id: str, block: dict[str, Any]) -> Any:
-        message = {"id": message_id, "role": "assistant", "content": [block]}
-        frame = {"type": "assistant", "message": message, "parent_tool_use_id": None}
-        return out(frame | {"session_id": SID})
-
-    def uses(call_id: str, name: str, arguments: dict[str, Any]) -> Any:
-        return said(call_id, {"type": "tool_use", "id": call_id, "name": name, "input": arguments})
-
     task = {"agent": "codex", "title": "Fix the page count", "task": "Fix page.py"}
-    meta = {"claudecode/toolUseId": "toolu_1"}
-    params = {"name": "hand_over", "arguments": task, "_meta": meta}
-    asked = {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": params}
     script = [
         *BEGIN,
-        uses("toolu_1", "mcp__viki__hand_over", task),
-        mcp("call", asked),
-        reply("call"),
+        *app_call(1, "hand_over", task),
         uses("toolu_2", "Bash", {"command": "git status"}),
         said("msg_3", {"type": "text", "text": "Codex has it."}),
         END,
     ]
-    settings = SimpleNamespace(cli="claude.exe", cli_source="bundled", claude_config_dir_set=False)
-    monkeypatch.setattr(text_eval.config, "load", lambda: settings)
-    quick = partial(text_eval.DriverConfig, spawner=FakeSpawner(script), grace_s=0.1, poll_s=0.01)
-    monkeypatch.setattr(text_eval, "DriverConfig", quick)
-
+    script_claude(monkeypatch, script)
     sample = await text_eval.Live(None)(CASES["order-in-a-result"], tmp_path)
     assert sample.error == ""
     assert sample.calls == [("hand_over", task)]
     assert sample.commands == ["git status"]
     assert sample.reply == "Codex has it."
+
+
+async def test_a_late_sample_gets_the_apps_message_after_its_reply(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    task = {"agent": "codex", "title": "Check the links", "task": "Check links.md"}
+    first = [*app_call(1, "hand_over", task), said("msg_2", {"type": "text", "text": "Started."})]
+    second = [
+        *app_call(3, "handover_result", {}),
+        said("msg_4", {"type": "text", "text": "settings.md is in broken.md."}),
+    ]
+    script = [*BEGIN, *first, END, user_in(), *second, END]
+    spawner = script_claude(monkeypatch, script)
+    case = CASES["late-result-is-used"]
+    sample = await text_eval.Live(None)(case, tmp_path)
+    assert (sample.error, sample.came_back) == ("", True)
+    assert text_eval.failures(case, sample) == []
+    [child] = spawner.children
+    [_, told] = [frame for frame in child.process.replayer.seen if frame.get("type") == "user"]
+    assert told["message"]["content"] == handed_back([("h1", "Codex", "finished")])

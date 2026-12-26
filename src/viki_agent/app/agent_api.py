@@ -625,7 +625,7 @@ _CHAT_MESSAGES = {
     "unknown_chat": "That isn't a worker chat this chat started.",
     "invalid_input": "Check the request.",
     "unavailable": "VIKI Agent couldn't do that just now.",
-    "workers_off": "Worker chats are off in Settings › Chat › Worker chats. Tell the owner.",
+    "workers_off": "Settings › Chat › Hand work to other agents is off. Tell the owner.",
     "workers_held": "VIKI's starts are held (Stop all or a paused plan), so no worker chat runs.",
     "worktree_not_ready": "That worktree isn't ready.",
     "vault_unavailable": "Worker chats need a vault open in VIKI Agent.",

@@ -248,6 +248,7 @@ class Handovers:
             await self._workers.send(child.parent, child.session_id, task)
         except Exception as exc:
             child.ask = before
+            self._wake(self._chats[child.parent])
             await self._write(self._delete, child.parent, call_id)
             raise _refused(exc) from None
         self._chats[child.parent].asks.append((child, child.ask))
@@ -299,6 +300,15 @@ class Handovers:
         refused = await asyncio.shield(self._spawn(self._returns.give(caller)))
         if refused is not None:
             raise HandoverRefused(refused)
+
+    async def load(self, caller: str) -> None:
+        """Read the chat's asks, for `has`."""
+        await self._load(caller)
+
+    def has(self, caller: str) -> bool:
+        """Whether the chat handed work over, once its asks were read."""
+        chat = self._chats.get(caller)
+        return chat is not None and bool(chat.asks)
 
     def views(self, caller: str) -> list[HandoverView]:
         """The chat's asks, one for each call, oldest first. Reads the store, on the
@@ -424,7 +434,8 @@ class Handovers:
 
     def _spare(self, session_id: str) -> bool:
         child = self._children.get(session_id)
-        return child is not None and child.ask.outcome is not None and child.quiet
+        # One not read from the store yet had its last ask in an earlier run.
+        return child is None or (child.ask.outcome is not None and child.quiet)
 
     def _due(self, session_id: str) -> list[Due]:
         chat = self._chats.get(session_id)

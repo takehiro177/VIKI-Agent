@@ -9,6 +9,7 @@ from collections.abc import Sequence
 from typing import Any, get_args
 
 from viki_agent.drivers.provider import CHAT_AGENTS, AgentProvider
+from viki_agent.drivers.roster import PROVIDERS
 from viki_agent.events import HandoverDone, HandoverReturned, HandoverStart, HandoverTool
 
 MARKER = "\n\n[VIKI handover v1]\n"
@@ -27,6 +28,8 @@ _BACK_TAIL = (
     ". The user did not type this. Read it with handover_result, then go on with what the user "
     "asked for. If nothing is left to do, say in one or two sentences what came back."
 )
+# The agents' own names only: what the line hides holds no words of anyone else's.
+_BACK_NAMES = "|".join(re.escape(record.name) for record in PROVIDERS)
 
 _PREFIX = "mcp__viki__"
 _MAX_ANSWER_CHARS = 256 * 1024
@@ -97,7 +100,7 @@ def returned(text: str) -> HandoverReturned | None:
         return None
     if not all(_NUMBER.fullmatch(number) and state in _STATES for number, state in ended):
         return None
-    listed = ", ".join(rf"{number} \([^()\n]{{1,64}}\) {state}" for number, state in ended)
+    listed = ", ".join(rf"{number} \((?:{_BACK_NAMES})\) {state}" for number, state in ended)
     if not re.fullmatch(re.escape(_BACK_HEAD) + listed + re.escape(_BACK_TAIL), head):
         return None
     return HandoverReturned(ended=ended)

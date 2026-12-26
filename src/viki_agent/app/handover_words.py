@@ -191,6 +191,31 @@ def _text(description: str) -> dict[str, str]:
     return {"type": "string", "description": description}
 
 
+# What a chat needs for work it handed over earlier.
+FOR_EARLIER_WORK = (
+    AppTool(
+        name="handover_result",
+        description=HANDOVER_RESULT,
+        schema=_object(
+            {
+                "handovers": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": (
+                        'Ids such as "h1". Leave it out for every result you have not read yet.'
+                    ),
+                }
+            }
+        ),
+    ),
+    AppTool(
+        name="stop_handover",
+        description=STOP_HANDOVER,
+        schema=_object({"handover": _text('Its id, such as "h1".')}, "handover"),
+    ),
+)
+
+
 def tools(agents: Sequence[AgentOffer]) -> tuple[AppTool, ...]:
     """The three tools of a chat; `agents` holds at least one."""
     return (
@@ -220,24 +245,5 @@ def tools(agents: Sequence[AgentOffer]) -> tuple[AppTool, ...]:
                 "title",
             ),
         ),
-        AppTool(
-            name="handover_result",
-            description=HANDOVER_RESULT,
-            schema=_object(
-                {
-                    "handovers": {
-                        "type": "array",
-                        "items": {"type": "string"},
-                        "description": (
-                            'Ids such as "h1". Leave it out for every result you have not read yet.'
-                        ),
-                    }
-                }
-            ),
-        ),
-        AppTool(
-            name="stop_handover",
-            description=STOP_HANDOVER,
-            schema=_object({"handover": _text('Its id, such as "h1".')}, "handover"),
-        ),
+        *FOR_EARLIER_WORK,
     )

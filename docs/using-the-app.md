@@ -260,16 +260,26 @@ step. It shows the model too when Claude Code chose one.
 - **When the other agent needs you:** its permission request, question or plan is on the card.
   Answer it there, or in the other agent's own chat.
 - **Open:** shows the other agent's own chat beside this one. You can read all of it there and
-  write to it.
+  write to it. It works in the mode it shows. **Auto** and **Approve for me** work only while the
+  chat that asked is in **Auto** too.
 - **Stop:** ends that work. What it changed so far stays in the folder.
 - **Details:** unfold the card for the task, the last steps and, at the end, the whole result.
+- **Give to this chat:** starts a reply that reads a result which still waits (below).
 - **Several at once:** the cards stand together under a line with the counts. **Show more** lists
   the ones past the third.
 
 While Claude Code waits, the chat reads "Waiting for Codex". If you write in the chat then, the
-wait ends and Claude Code reads your message first. The other agent goes on working. If the reply
-ends before the other agent does, the result stays on the card. Ask Claude Code for it in your
-next message.
+wait ends and Claude Code reads your message first. The other agent goes on working.
+
+If the reply ends before the other agent does, the result comes back by itself. A line in the chat
+names the work that ended, then Claude Code reads the result and answers. That reply uses your plan
+like any other. The result waits on the card instead, with **Give to this chat**, when:
+
+- you pressed **Stop** or **Stop all**, or the chat's last reply failed;
+- no VIKI Agent window was open at that moment, or VIKI Agent has started again since;
+- **Hand work to other agents** is **Off**, or **Pause automatic starts at Claude plan usage** is
+  holding VIKI's starts;
+- 10 results have come back by themselves since your last message.
 
 **Stop** in the chat also stops the work it handed over, and so does **Stop all**. Closing the
 chat's tab leaves that work running. If VIKI Agent closes first, the card reads "Stopped when
@@ -280,7 +290,7 @@ with it.
 
 | Choice | What happens |
 |---|---|
-| **Off** | Chats hand nothing over. |
+| **Off** | Chats hand nothing over. A chat can still read what it handed over before. |
 | **Ask** (the default) | A card asks you before the other agent starts. The other agent then asks for permissions as in **Manual** or **Ask for approval**. |
 | **Auto** | In a chat that is itself in **Auto**, the other agent starts without a card and works in **Auto** or **Approve for me**. In any other mode a card asks you first, as under **Ask**. |
 

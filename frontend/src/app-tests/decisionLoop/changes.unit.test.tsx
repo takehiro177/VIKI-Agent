@@ -384,18 +384,17 @@ test("Decision opens a Codex worker by id with its worker permissions locked", a
   );
   const mode = () =>
     screen.getByRole<HTMLButtonElement>("button", { name: /^Mode: Approve for me/ });
+  const why = "Set when another chat started this one. See Hand work to other agents in Settings.";
   expect(mode().disabled).toBe(true);
-  expect(mode().title).toBe("Set by Hand work to other agents in Settings");
-  expect(mode().getAttribute("aria-label")).toBe(
-    "Mode: Approve for me. Set by Hand work to other agents in Settings",
-  );
+  expect(mode().title).toBe(why);
+  expect(mode().getAttribute("aria-label")).toBe(`Mode: Approve for me. ${why}`);
   await click(mode());
   expect(screen.queryByText("Full access")).toBeNull();
 
   const data = snapshotData();
   data.state.mode = "auto_review";
   act(() => socket.receive({ ...session, type: "session.snapshot", data }));
-  expect(mode().title).toBe("Set by Hand work to other agents in Settings");
+  expect(mode().title).toBe(why);
 });
 
 test("DoRow shows today's vault-change count against the daily limit", async () => {

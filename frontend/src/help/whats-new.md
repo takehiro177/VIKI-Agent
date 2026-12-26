@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- **Agents hand work to each other.** Ask a Claude Code chat to have Codex do a part. It shows as a card with both logos, you answer Codex's requests there, and the result comes back into the same reply. **Hand work to other agents** in Settings › Chat replaces **Worker permissions** and is **Ask** until you choose something else.
+- **Agents hand work to each other.** Ask a Claude Code chat to have Codex do a part. It shows as a card with both logos, you answer Codex's requests there, and the result comes back into the same reply, or by itself when that reply has ended. **Hand work to other agents** in Settings › Chat replaces **Worker permissions** and is **Ask** until you choose something else.
 - **Usage limits.** When Claude Code or Codex stops at its usage limit, the chat says when usage resets and offers one button to go on with the other agent. You still press **Send** yourself.
 - **Manage from a chat.** Ask a chat to edit, pause or delete a routine, create or delete a Bot, or change a Bot's profile. Deleting and higher-risk changes wait for your Apply.
 - **Auto mode blocks.** When auto mode judges a chat's action unsafe, the blocked line now stays after you reopen the chat and says how to try again.

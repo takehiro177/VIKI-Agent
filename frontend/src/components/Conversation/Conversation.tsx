@@ -14,6 +14,7 @@ import {
 } from "react";
 import type { AgentProvider, TurnStatus } from "../../protocol";
 import type { ExcerptApi } from "../../state/excerptApi";
+import { returnedId } from "../../state/handovers";
 import { timeLabel } from "../../state/rows";
 import type {
   Block,
@@ -166,7 +167,7 @@ function replyBlocks(turn: Turn): readonly Block[] {
 /** What stands where a message would in such a turn: the same line as after a wait. */
 function returnedWait(turn: Turn): [HandbackBlock] {
   const states = (turn.returned ?? []).map(([handover, state]) => ({ handover, state }));
-  return [{ kind: "handback", id: `returned:${turn.id}`, done: true, states }];
+  return [{ kind: "handback", id: returnedId(turn), done: true, states }];
 }
 
 /** Folds every maximal run of ADJACENT "tools"/"notice" blocks into one `PanelItem`, in arrival

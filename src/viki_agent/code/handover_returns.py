@@ -8,7 +8,8 @@ asked again inside `SessionActor.send`, right before the write.
 
 An ask starts at most one such turn by itself, and one that an earlier launch made starts none: the
 store does not say whether a message already named it. What stays unread waits for the user's
-**Give to this chat** (`give`), which asks only whether the chat is open and idle.
+**Give to this chat** (`give`), which asks only whether the chat is open and idle. Stop all ends a
+turn this service started by itself (`stop_all`), as it ends every start of the app's own.
 
 One task a chat, and only while its message is on its way; closing the chat or the app ends it.
 Everything runs on the event loop but `busy` and `scheduled`, which only read memory.
@@ -52,6 +53,7 @@ class AskingChat:
     interrupts: int  # how often it was stopped
     mode: str
     send: Send
+    interrupt: Callable[[], Awaitable[None]]
 
 
 class Ask(Protocol):
@@ -70,6 +72,7 @@ class _Chat:
     succeeded: bool = False  # its last turn
     interrupts: int | None = None  # when its last turn began
     returns: int = 0
+    by_itself: bool = False  # its turn, or the one being sent, is this service's own start
     sending: bool = False
     again: bool = False  # something ended since the task last looked
     task: asyncio.Task[None] | None = None
@@ -144,6 +147,7 @@ class HandoverReturns:
         elif kind == "turn.started":
             chat.interrupts = asking.interrupts
         else:
+            chat.by_itself = False
             chat.succeeded = data.get("status") == "success"
             if chat.succeeded:
                 self.ended(session_id)
@@ -184,6 +188,16 @@ class HandoverReturns:
             return "unavailable"
         chat.returns = 0
         return None
+
+    async def stop_all(self) -> None:
+        """The user's Stop all, already counted in `stops`. A turn a person started goes on."""
+        for session_id, chat in list(self._chats.items()):
+            asking = self._chat(session_id)
+            if chat.by_itself and asking is not None:
+                try:
+                    await asking.interrupt()
+                except Exception as exc:
+                    log.warning("handover reply not stopped: %s", type(exc).__name__)
 
     async def close(self, timeout_s: float) -> None:
         """At shutdown: nothing starts from here; a message being written is finished."""
@@ -232,10 +246,15 @@ class HandoverReturns:
                 ask.given_at is None and ask.stops == self._stops() for ask, _ended in due
             )
 
+        chat.by_itself = True  # until `turn.done`, which may come before `send` returns
+        sent: bool | None = False
         try:
             sent = await self._send(chat, asking, due, current)
         except CommandDispatchRejected:
             return
+        finally:
+            if sent is False:
+                chat.by_itself = False
         if sent is not False:
             chat.returns += 1
 

@@ -895,7 +895,8 @@ a worker can and can't do.
   VIKI, which can send it nothing more; the chat stays open for you.
 - **Stop all:** counts the running workers and stops them too. It first notes that you pressed
   it, then stops the workers after the missions, seat runs and check runs, so a message VIKI had
-  not yet sent a worker is not sent.
+  not yet sent a worker is not sent. A reply VIKI Agent started because handed-over work came back
+  ends too.
 - **Held:** for one check interval after **Stop all**, and while **Pause automatic starts at Claude
   plan usage** holds, VIKI can't start a worker or send one a message. After a restart there is no
   plan reading yet, so workers wait for Claude Code's first plan usage report. The pause reads

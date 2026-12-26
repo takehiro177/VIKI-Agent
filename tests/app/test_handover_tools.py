@@ -53,6 +53,14 @@ class Service:
         self.found: list[tuple[HandoverView, str]] = []
         self.now = view(state="finished")
         self.did: list[tuple[Any, ...]] = []
+        self.loaded: list[str] = []
+        self.asked_before = False
+
+    async def load(self, caller: str) -> None:
+        self.loaded.append(caller)
+
+    def has(self, caller: str) -> bool:
+        return self.asked_before and caller in self.loaded
 
     async def check(self, caller: str, *, agent: str, task: str) -> bool:
         if self.refuses:
@@ -99,7 +107,7 @@ class Chat:
         return self.says_yes
 
     async def call(self, name: str = "hand_over", **arguments: Any) -> tuple[str, bool]:
-        await self.app.refresh()
+        await self.app.refresh(CHAT)
         tools = self.app.for_chat(CHAT, "claude")
         assert tools is not None
         if name == "hand_over":
@@ -171,7 +179,7 @@ async def test_the_usual_model_is_no_choice(chat: Chat) -> None:
 async def test_the_owner_is_never_asked_about_a_start_that_cannot_happen(
     chat: Chat, arguments: dict[str, Any], facts: dict[str, Any], refuses: str | None, said: str
 ) -> None:
-    await chat.app.refresh()
+    await chat.app.refresh(CHAT)
     tools = chat.app.for_chat(CHAT, "claude")
     chat.facts = AgentFacts(**({"ready": True, "models": ("gpt-x",), "efforts": ("low",)} | facts))
     chat.service.refuses = refuses
@@ -238,15 +246,34 @@ async def test_a_wait_the_owner_ended_says_so(chat: Chat) -> None:
 
 async def test_no_tools_when_it_is_off_or_nobody_is_ready(chat: Chat) -> None:
     chat.setting = "off"
-    await chat.app.refresh()
+    await chat.app.refresh(CHAT)
     assert chat.app.for_chat(CHAT, "claude") is None and chat.checks == []
     chat.setting = "ask"
-    await chat.app.refresh()
+    chat.service.loaded.clear()
+    await chat.app.refresh(CHAT)
     assert chat.app.for_chat(CHAT, "claude") is not None and chat.checks == [False]
+    assert chat.service.loaded == []
     assert chat.app.for_chat(CHAT, "codex") is None  # its driver takes no app tools
     chat.facts = AgentFacts()
-    await chat.app.refresh()
+    await chat.app.refresh(CHAT)
     assert chat.app.for_chat(CHAT, "claude") is None
+
+
+async def test_a_chat_still_reads_and_stops_what_it_handed_over_before(chat: Chat) -> None:
+    """Else **Give to this chat** would name a result to a chat that cannot read it."""
+    chat.service.asked_before = True
+    chat.setting = "off"
+    await chat.app.refresh(CHAT)
+    tools = chat.app.for_chat(CHAT, "claude")
+    assert tools is not None
+    assert [tool.name for tool in tools.tools] == ["handover_result", "stop_handover"]
+    chat.service.found = [(view(state="finished"), "Done.")]
+    text, ok = await chat.call("handover_result")
+    assert ok and json.loads(text)["handovers"][0]["result"] == "Done."
+    chat.setting = "ask"
+    await chat.app.refresh(CHAT)
+    tools = chat.app.for_chat(CHAT, "claude")
+    assert tools is not None and tools.tools[0].name == "hand_over"
 
 
 def test_room_a_short_text_leaves_goes_to_the_others() -> None:

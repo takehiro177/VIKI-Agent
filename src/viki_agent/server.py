@@ -914,11 +914,15 @@ class DecisionWorkers:
     """Decision's port to the worker chats (`contracts.WorkerStops`): the running workers with
     their worktree's display name and project, read on the caller's thread, and the owner's
     stops passed through. A worker whose tree is gone shows the tree's id and no project; a chat
-    that was handed work has no tree and shows where it runs."""
+    that was handed work has no tree and shows where it runs. Stop all also ends the replies the app
+    started for work that came back."""
 
-    def __init__(self, chats: WorkerChats, trees: WorktreeService) -> None:
+    def __init__(
+        self, chats: WorkerChats, trees: WorktreeService, returns: HandoverReturns
+    ) -> None:
         self._chats = chats
         self._trees = trees
+        self._returns = returns
 
     def running(self) -> list[WorkerChat]:
         found: list[WorkerChat] = []
@@ -942,7 +946,9 @@ class DecisionWorkers:
         return await self._chats.stop_owner(session_id)
 
     async def stop_all(self) -> int:
-        return await self._chats.stop_all()
+        stopped = await self._chats.stop_all()
+        await self._returns.stop_all()
+        return stopped
 
 
 def create_app(
@@ -4404,7 +4410,6 @@ def create_app(
             # A worker's start and send wait out Stop all and the plan pause, as a card's
             # automatic Start does, and Decision lists and stops the running workers.
             worker_chats.bind_hold(decision_engine.starts_held, decision_engine.stop_alls)
-            decision_workers = DecisionWorkers(worker_chats, worktree_service)
             worker_settings = settings
             engine = decision_engine
 
@@ -4421,22 +4426,20 @@ def create_app(
                     live=actor.live,
                     busy=actor.busy,
                     waiting=actor.waiting,
-                    interrupts=actor._interrupt_revision,
-                    mode=actor._stream.state["mode"],
+                    interrupts=actor.interrupts,
+                    mode=actor.mode,
                     send=actor.send,
+                    interrupt=actor.interrupt,
                 )
 
-            handovers = Handovers(
-                manager.app_state.store,
-                worker_chats,
-                last_message,
-                HandoverReturns(
-                    chat=asking_chat,
-                    held=lambda plan: hand_over_setting() == "off" or engine.starts_held(plan=plan),
-                    stops=engine.stop_alls,
-                    attended=attended,
-                ),
+            returns = HandoverReturns(
+                chat=asking_chat,
+                held=lambda plan: hand_over_setting() == "off" or engine.starts_held(plan=plan),
+                stops=engine.stop_alls,
+                attended=attended,
             )
+            decision_workers = DecisionWorkers(worker_chats, worktree_service, returns)
+            handovers = Handovers(manager.app_state.store, worker_chats, last_message, returns)
             agents: dict[events.AgentProvider, AgentCheck] = {"claude": claude_facts}
             if codex_enabled and codex_login is not None:
                 agents["codex"] = functools.partial(codex_facts, codex_login)

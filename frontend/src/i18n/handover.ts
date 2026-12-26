@@ -64,6 +64,7 @@ export const catalog = defineCatalog({
     "handover.outcome": "{state}: {title}",
     "handover.resets": "Usage resets at {time}",
     "handover.asks": "A question: {question}",
+    "handover.stop_sent": "Stopping…",
     "handover.stop_failed": "Could not stop it. Try again.",
     "handover.task": "Task",
     "handover.steps": "Last steps",

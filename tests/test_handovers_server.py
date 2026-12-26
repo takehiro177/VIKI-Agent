@@ -430,6 +430,18 @@ def test_another_claude_code_works_in_the_same_folder(stage: Stage, place: str) 
         assert process.argv[process.argv.index("--permission-mode") + 1] == "manual"
 
 
+def test_the_projects_every_chat_may_edit_stay_out_of_codex(auto_stage: Stage) -> None:
+    project = auto_stage.root / "shared"
+    project.mkdir()
+    shared = trusted(service_at(auto_stage.root, auto_stage.state().store), project)
+    with auto_stage.launch("auto") as app:
+        revision = app.settings.read().document.revision
+        ticked = {"chat.workspace_ids": json.dumps([shared])}
+        app.settings.patch(str(uuid.uuid4()), revision, ticked)
+        app.ask([*BEGIN, *hand_over(task="Look around"), *read_result(), END])
+        assert json.loads(app.tool_answer(2))["handovers"][0]["state"] == "finished"
+
+
 def test_another_claude_code_runs_on_the_asking_chats_account(stage: Stage) -> None:
     with stage.launch() as app:
         app.manager.choose_account(ASKING, WORK)
@@ -834,10 +846,13 @@ def opened_and_given(app: App) -> None:
     assert app.seen[ASKING].types.count("handover.returned") == 1
 
 
-@pytest.mark.parametrize("ended", ["finished", "interrupted"])
+@pytest.mark.parametrize(
+    ("ended", "setting"), [("finished", "ask"), ("interrupted", "ask"), ("finished", "off")]
+)
 def test_after_a_restart_only_the_button_brings_it_back(
-    stage: Stage, join: Callable[[float], None], ended: str
+    stage: Stage, join: Callable[[float], None], ended: str, setting: str
 ) -> None:
+    """Off stops new work; what was done before can still be read."""
     join(60.0)
     with stage.launch() as app:
         child = late(app, LATE)
@@ -845,11 +860,24 @@ def test_after_a_restart_only_the_button_brings_it_back(
             app.answer(child, allow=True)
             app.until("finished")
     join(0.05)
-    with stage.launch() as app:
+    with stage.launch(setting) as app:
         [entry] = app.handovers()
         assert (entry["state"], entry["held"]) == (ended, True)
         assert app.manager.live() == []
         opened_and_given(app)
+
+
+@pytest.mark.usefixtures("join")
+def test_stop_all_ends_the_reply_the_app_started(stage: Stage) -> None:
+    reading = says("Reading it.", "back")
+    stopped = [user_in(), reading, interrupt_in(), interrupt_ack(), out(ABORTED)]
+    with stage.launch() as app:
+        child = late(app, [*LATE, *stopped])
+        app.answer(child, allow=True)
+        app.event("text.done", 2)
+        stop_all(app)
+        assert app.event("turn.done", 2)["status"] == "cancelled"
+        until_held(app)
 
 
 @pytest.mark.usefixtures("join")

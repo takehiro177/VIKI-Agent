@@ -190,8 +190,8 @@ MSG_CLI_SHIM = (
     "Point it at claude.exe itself, then open VIKI Agent again."
 )
 MSG_WORKER_AUTO_OFF = (
-    "Worker chats are no longer set to Auto. Pick a mode for this chat, or set Settings › "
-    "Chat › Worker chats to Auto."
+    "This chat can't run in Auto now. Pick another mode for it, or set Settings › Chat › Hand work "
+    "to other agents to Auto. If another chat handed it this work, that chat must be in Auto too."
 )
 
 
@@ -234,8 +234,8 @@ WorkerResolver = Callable[[str], Awaitable[WorkerLaunch | None]]
 class AppToolSource(Protocol):
     """The app's own tools for ordinary chats (`DriverConfig.app_tools`)."""
 
-    async def refresh(self) -> None:
-        """Learn what the tools' text says before a process starts; never raises."""
+    async def refresh(self, session_id: str) -> None:
+        """Learn what the tools' text says before a process of this chat starts; never raises."""
         ...
 
     def for_chat(self, session_id: str, agent: AgentProvider) -> AppTools | None:
@@ -719,6 +719,21 @@ class SessionActor:
         return self._driver is not None and bool(self._driver.pending())
 
     @property
+    def background(self) -> bool:
+        """A background agent of this chat still runs."""
+        return bool(self._stream.state["background"])
+
+    @property
+    def interrupts(self) -> int:
+        """How often this chat was stopped: another count than before means a Stop since."""
+        return self._interrupt_revision
+
+    @property
+    def mode(self) -> str:
+        """The permission mode its agent last reported; empty before the first."""
+        return str(self._stream.state["mode"])
+
+    @property
     def transcript_expected(self) -> bool:
         """The CLI should already have written this session's transcript: a resumed session, a
         fork (its history is the source's file) or a session whose process was dropped after a
@@ -935,7 +950,7 @@ class SessionActor:
                 self._emit(Error(code="internal", message=MSG_START_FAILED, recoverable=True))
                 return False
         if self._agent_cli and self._app_tools is not None and worker is None:
-            await self._app_tools.refresh()
+            await self._app_tools.refresh(self.session_id)
         # Account resolution can leave the loop. Do it before the worktree check so a
         # removal sees the admitted process live as soon as the root resolver returns.
         try:

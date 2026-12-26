@@ -35,7 +35,7 @@ class Asker(Chats):
     def open(self) -> None:
         self.asking[CALLER] = AskingChat(
             agent="claude", generation="one", live=True, busy=True, waiting=False, interrupts=0,
-            mode="auto", send=self.send,
+            mode="auto", send=self.send, interrupt=self.interrupt,
         )  # fmt: skip
 
     def now(self, **changes: Any) -> None:
@@ -80,6 +80,10 @@ class Asker(Chats):
         self.now(live=True, busy=True)
         self.told.append(back.ended)
         return self.answer
+
+    async def interrupt(self) -> None:
+        self.now(interrupts=self.asking[CALLER].interrupts + 1)
+        self.end("cancelled")
 
     async def join(self, seconds: float) -> None:
         begun = (seconds, asyncio.Event())
@@ -289,6 +293,32 @@ async def test_a_stop_all_keeps_older_work_back_and_not_newer(chat: Asker) -> No
     assert chat.on_button() == [1]
     await chat.joined()
     assert chat.told == [(("h2", "finished"),)]
+
+
+async def test_stop_all_ends_only_a_reply_that_came_by_itself(chat: Asker) -> None:
+    await chat.ended_late()
+    await chat.joined()
+    assert chat.asking[CALLER].busy
+    chat.stops = 1
+    await chat.returns.stop_all()
+    assert not chat.asking[CALLER].busy and chat.on_button() == [1]
+
+    await chat.handovers.give(CALLER)  # a person's own act
+    await chat.returns.stop_all()
+    assert chat.asking[CALLER].busy and chat.asking[CALLER].interrupts == 1
+    chat.end()
+    chat.write()
+    await chat.returns.stop_all()
+    assert chat.asking[CALLER].busy
+
+
+async def test_a_message_that_was_refused_leaves_nothing_to_stop(chat: Asker) -> None:
+    chat.answer = False
+    await chat.ended_late()
+    await chat.joined()
+    chat.write()
+    await chat.returns.stop_all()
+    assert chat.asking[CALLER].busy
 
 
 async def test_the_eleventh_turn_waits_for_a_person(chat: Asker) -> None:

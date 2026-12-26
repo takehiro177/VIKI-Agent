@@ -28,7 +28,7 @@ from tests.workspace_code.test_worker_chats import (
 )
 from viki_agent.code.handover_returns import AskingChat, HandoverReturns
 from viki_agent.code.handovers import MAX_HELD_CHARS, HandoverRefused, Handovers, HandoverView
-from viki_agent.code.worker_chats import CodexWorkers, WorkerChats, handover_mode
+from viki_agent.code.worker_chats import CodexWorkers, WorkerChats, handover_mode, worker_row
 from viki_agent.code.worker_read import row_view
 from viki_agent.drivers.base import StartError
 from viki_agent.drivers.provider import CHAT_AGENTS, AgentProvider
@@ -70,7 +70,8 @@ class Chats(Rig):
             self.asked.append(session_id)
             return self.transcripts[session_id]
 
-        self.service: WorkerChats = self.make(codex=CodexWorkers("scope", ready, attach))
+        self.codex = CodexWorkers("scope", ready, attach)
+        self.service: WorkerChats = self.make(codex=self.codex)
         self.service.bind_hold(self.hold, lambda: self.stops)
         self.returns = HandoverReturns(
             chat=lambda session_id: self.asking.get(session_id),
@@ -431,6 +432,21 @@ async def test_three_at_once_and_a_finished_one_makes_room(chats: Chats) -> None
     assert await chats.wait(1) == [(1, "finished", "Done.")]
 
 
+@pytest.mark.parametrize("caller", [CALLER, OTHER])
+async def test_three_that_ended_in_an_earlier_run_make_room(chats: Chats, caller: str) -> None:
+    children = [(await chats.ask()).child for _ in range(3)]
+    chats.restart()
+    chats.mode("auto", caller)
+    for child in children:
+        chats.host.open(child)  # the owner looks at each, or writes there
+        chats.actor(child).background = True
+    assert await chats.refusal(chats.ask(caller=caller)) == "full"
+    chats.actor(children[1]).background = False
+    assert not await chats.handovers.check(caller, agent="claude", task="Look.")
+    await chats.ask(caller=caller)
+    assert [chats.host.get(child) is None for child in children] == [False, True, False]
+
+
 async def test_a_worker_in_a_worktree_is_never_closed_to_make_room(chats: Chats) -> None:
     for n in (1, 2, 3):
         chats.host.open(insert(chats.store, n))
@@ -595,6 +611,21 @@ async def test_a_follow_up_reopens_a_closed_chat(chats: Chats) -> None:
     assert chats.asked == []
 
 
+async def test_a_wait_on_a_follow_up_that_is_not_sent_ends(chats: Chats) -> None:
+    child = (await chats.ask()).child
+    chats.turn(child, "First.")
+    await chats.settle()
+    gate = chats.gate = threading.Event()  # the follow-up is held up on its way
+    follow_up = asyncio.create_task(chats.refusal(chats.follow_up()))
+    assert await asyncio.to_thread(chats.entered.wait, HANG_GUARD_S)
+    wait = asyncio.create_task(chats.wait(1))
+    await asyncio.sleep(0)
+    chats.held = True  # Stop all
+    gate.set()
+    assert await follow_up == "held"
+    assert await wait == [(1, "finished", "First.")]
+
+
 async def test_a_follow_up_waits_for_the_owners_own_turn_there(chats: Chats) -> None:
     child = (await chats.ask()).child
     chats.turn(child, "First.")
@@ -614,6 +645,45 @@ async def test_a_follow_up_is_held_to_the_asking_chats_mode_of_now(
     chats.mode(mode)
     assert await chats.refusal(chats.follow_up()) == code
     assert chats.actor(child).sent == ["Write the tests."]
+
+
+@pytest.mark.parametrize(
+    ("mode", "setting", "allowed"),
+    [
+        ("auto", "auto", True),
+        ("manual", "auto", False),
+        ("plan", "auto", False),
+        ("auto", "ask", False),
+        ("auto", "off", False),
+    ],
+)
+async def test_a_later_start_works_without_questions_only_while_the_asking_chat_does(
+    chats: Chats, mode: str, setting: str, allowed: bool
+) -> None:
+    claude, codex = await chats.ask("claude"), await chats.ask("codex")
+    chats.mode(mode)
+    chats.settings.worker_mode, chats.settings.default_mode = setting, "auto"
+    launch = chats.service.spawn_guard(claude.child)
+    assert launch is not None and launch.auto_allowed is allowed
+    worker = worker_row(chats.store, codex.child)
+    assert worker is not None
+    chats.service.check_codex(worker, "ask")  # the owner still answers each request
+    if allowed:
+        chats.service.check_codex(worker, "auto_review")
+        return
+    with pytest.raises(StartError):
+        chats.service.check_codex(worker, "auto_review")
+
+
+async def test_a_mode_lowered_while_a_start_is_prepared_holds_it(chats: Chats) -> None:
+    async def ready() -> bool:
+        chats.mode("manual")  # during the look at Codex's account
+        return True
+
+    assert chats.codex is not None
+    chats.service._codex = replace(chats.codex, ready=ready)
+    assert await chats.refusal(chats.ask("codex")) == "mode_changed"
+    assert rows(chats.store) == [] and not chats.host.actors
 
 
 # ---- restart -----------------------------------------------------------------------------------
@@ -722,6 +792,7 @@ def _rooted(chats: Chats, *, lost: bool = False) -> Path:
     )
 
     async def continue_in(source_id: str, target_id: str, *, primary: bool = False) -> object:
+        assert primary  # not the asking chat's additional folders
         source = chats.store.get_session_root(source_id)
         if lost or source is None:
             raise OSError("synthetic missing folder")

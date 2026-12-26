@@ -125,6 +125,21 @@ test("work that ends after the reply comes back by itself, with no message of yo
   await shot(page, "came-back-after-reload");
 });
 
+test("a result that may not come back by itself waits on the card for your click", async () => {
+  const page = await open("handover-give"); // no plan reading, so the app holds its own starts
+  const handover = await handOver(page);
+  await handover.getByText("npm test -- settings").waitFor();
+  await allow(handover);
+  const give = button(handover, `Give to this chat: ${TITLE}`);
+  await give.waitFor();
+  await shot(page, "waits-for-you");
+  await give.click();
+  await page.getByText("The tests passed.").first().waitFor();
+  await give.waitFor({ state: "detached" });
+  expect(await page.locator(".user-at").count()).toBe(1);
+  await shot(page, "given");
+});
+
 test("Deny starts nothing and the card says who said no", async () => {
   const page = await open("handover-deny");
   await send(page, "Hand the tests to Codex");

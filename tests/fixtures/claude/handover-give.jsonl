@@ -1,0 +1,22 @@
+{"dir": "in", "frame": {"type": "user", "message": {"role": "user", "content": "Hand the tests to Codex"}, "parent_tool_use_id": null, "session_id": "11111111-1111-4111-8111-111111111111"}}
+{"dir": "out", "frame": {"type": "control_request", "request_id": "hello", "request": {"subtype": "mcp_message", "server_name": "viki", "message": {"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {"protocolVersion": "2025-11-25", "capabilities": {}, "clientInfo": {"name": "claude-code", "version": "2.1.358"}}}}}}
+{"dir": "in", "frame": {"type": "control_response", "response": {"subtype": "success", "request_id": "hello", "response": {}}}}
+{"dir": "out", "frame": {"type": "control_request", "request_id": "ready", "request": {"subtype": "mcp_message", "server_name": "viki", "message": {"jsonrpc": "2.0", "method": "notifications/initialized"}}}}
+{"dir": "in", "frame": {"type": "control_response", "response": {"subtype": "success", "request_id": "ready", "response": {}}}}
+{"dir": "out", "frame": {"type": "control_request", "request_id": "list", "request": {"subtype": "mcp_message", "server_name": "viki", "message": {"jsonrpc": "2.0", "id": 1, "method": "tools/list"}}}}
+{"dir": "in", "frame": {"type": "control_response", "response": {"subtype": "success", "request_id": "list", "response": {}}}}
+{"dir": "out", "frame": {"type": "system", "subtype": "init", "session_id": "11111111-1111-4111-8111-111111111111", "model": "sonnet"}}
+{"dir": "out", "frame": {"type": "assistant", "message": {"id": "msg_toolu_1", "role": "assistant", "content": [{"type": "tool_use", "id": "toolu_1", "name": "mcp__viki__hand_over", "input": {"agent": "codex", "title": "Run the settings tests", "task": "Run the tests"}}]}, "parent_tool_use_id": null, "session_id": "11111111-1111-4111-8111-111111111111"}}
+{"dir": "out", "frame": {"type": "control_request", "request_id": "call-toolu_1", "request": {"subtype": "mcp_message", "server_name": "viki", "message": {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "hand_over", "arguments": {"agent": "codex", "title": "Run the settings tests", "task": "Run the tests"}, "_meta": {"claudecode/toolUseId": "toolu_1", "progressToken": 2}}}}}}
+{"dir": "in", "frame": {"type": "control_response", "response": {"subtype": "success", "request_id": "call-toolu_1", "response": {}}}}
+{"dir": "out", "frame": {"type": "fake.tool_result", "request_id": "call-toolu_1", "tool_use_id": "toolu_1"}}
+{"dir": "out", "frame": {"type": "assistant", "message": {"id": "msg_asked", "role": "assistant", "content": [{"type": "text", "text": "I asked Codex to run the tests."}]}, "parent_tool_use_id": null, "session_id": "11111111-1111-4111-8111-111111111111"}}
+{"dir": "out", "frame": {"type": "result", "subtype": "success", "is_error": false, "session_id": "11111111-1111-4111-8111-111111111111"}}
+{"dir": "in", "frame": {"type": "user", "message": {"role": "user", "content": "the app's return message"}, "parent_tool_use_id": null, "session_id": "11111111-1111-4111-8111-111111111111"}}
+{"dir": "out", "frame": {"type": "system", "subtype": "init", "session_id": "11111111-1111-4111-8111-111111111111", "model": "sonnet"}}
+{"dir": "out", "frame": {"type": "assistant", "message": {"id": "msg_toolu_2", "role": "assistant", "content": [{"type": "tool_use", "id": "toolu_2", "name": "mcp__viki__handover_result", "input": {}}]}, "parent_tool_use_id": null, "session_id": "11111111-1111-4111-8111-111111111111"}}
+{"dir": "out", "frame": {"type": "control_request", "request_id": "call-toolu_2", "request": {"subtype": "mcp_message", "server_name": "viki", "message": {"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"name": "handover_result", "arguments": {}, "_meta": {"claudecode/toolUseId": "toolu_2", "progressToken": 3}}}}}}
+{"dir": "in", "frame": {"type": "control_response", "response": {"subtype": "success", "request_id": "call-toolu_2", "response": {}}}}
+{"dir": "out", "frame": {"type": "fake.tool_result", "request_id": "call-toolu_2", "tool_use_id": "toolu_2"}}
+{"dir": "out", "frame": {"type": "assistant", "message": {"id": "msg_back", "role": "assistant", "content": [{"type": "text", "text": "The tests passed."}]}, "parent_tool_use_id": null, "session_id": "11111111-1111-4111-8111-111111111111"}}
+{"dir": "out", "frame": {"type": "result", "subtype": "success", "is_error": false, "session_id": "11111111-1111-4111-8111-111111111111"}}

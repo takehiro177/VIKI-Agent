@@ -139,23 +139,26 @@ class HandoverTools:
         self._setting = setting
         self._tools: tuple[AppTool, ...] = ()
 
-    async def refresh(self) -> None:
+    async def refresh(self, session_id: str) -> None:
+        self._tools = ()
         try:
-            if await asyncio.to_thread(self._setting) == "off":
-                self._tools = ()
-                return
-            offers = await asyncio.gather(*(self._offer(agent) for agent in self.agents))
+            if await asyncio.to_thread(self._setting) != "off":
+                offers = await asyncio.gather(*(self._offer(agent) for agent in self.agents))
+                ready = [offer for offer in offers if offer is not None]
+                self._tools = words.tools(ready) if ready else ()
+            if not self._tools:
+                await self.handovers.load(session_id)
         except Exception as exc:
             log.warning("handover tools not read: %s", type(exc).__name__)
-            self._tools = ()
-            return
-        ready = [offer for offer in offers if offer is not None]
-        self._tools = words.tools(ready) if ready else ()
 
     def for_chat(self, session_id: str, agent: AgentProvider) -> ChatTools | None:
-        if not self._tools or not provider(agent).app_tools:
+        """With nothing to hand work to, a chat still reads and stops what it handed over."""
+        tools = self._tools
+        if not tools and self.handovers.has(session_id):
+            tools = words.FOR_EARLIER_WORK
+        if not tools or not provider(agent).app_tools:
             return None
-        return ChatTools(self, session_id, agent, self._tools)
+        return ChatTools(self, session_id, agent, tools)
 
     async def _offer(self, agent: AgentProvider) -> words.AgentOffer | None:
         try:

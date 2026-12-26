@@ -303,7 +303,7 @@ class Source:
     def __init__(self) -> None:
         self.asked: list[str] = []
 
-    async def refresh(self) -> None:
+    async def refresh(self, session_id: str) -> None:
         self.asked.append("refresh")
 
     def for_chat(self, session_id: str, agent: str) -> Source:

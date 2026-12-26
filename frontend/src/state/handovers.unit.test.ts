@@ -5,11 +5,20 @@ import {
   cardFacts,
   childWork,
   createHandoversStore,
+  handbackFacts,
   recordKey,
+  returnedId,
   useHandoverSync,
 } from "./handovers";
 import { chatState, finishedSinceShown } from "./liveNow";
-import { type Block, emptyView, type SessionView, type Turn } from "./view";
+import {
+  type Block,
+  emptyView,
+  type HandbackBlock,
+  type HandoverBlock,
+  type SessionView,
+  type Turn,
+} from "./view";
 
 const entry = (callId: string, state: HandoverEntry["state"] = "working"): HandoverEntry => ({
   handover: "h1",
@@ -39,6 +48,19 @@ const view = (id: string, turns: Turn[]): SessionView => ({
   ...emptyView(id),
   synced: true,
   turns,
+});
+
+const handover = (id: string, title = "Add tests"): HandoverBlock => ({
+  kind: "handover",
+  id,
+  agent: "codex",
+  title,
+  model: "",
+  followUpTo: "",
+  handover: "h1",
+  childId: "child",
+  status: "started",
+  refusal: "",
 });
 
 const edit = (id: string, file: string, tail: string): Block => ({
@@ -75,47 +97,90 @@ test("each ask reads its own part of the other chat", () => {
   });
 });
 
-test("a usage limit that resets on another day says which", () => {
+test("an ask whose part of the other chat is not loaded shows nothing of a later one", () => {
+  const said = (text: string): Block => ({ kind: "text", id: text, text, done: true });
+  const own = { text: "and the docs", at: "", command: "" };
+  const child = view("child", [
+    turn("tail", [said("end of the second")], { user: own }),
+    turn("3", [said("third")]),
+  ]);
+  const entries = [entry("t1"), entry("t2"), entry("t3")];
+  expect(childWork(child, entries, "t1")).toEqual({ task: "", steps: [], result: "" });
+  expect(childWork(child, entries, "t2")).toMatchObject({ task: "", result: "end of the second" });
+  expect(childWork(child, entries, "t3")).toMatchObject({ task: "task 3", result: "third" });
+});
+
+test("a usage limit that resets on another day says which, though the other chat's turn failed", () => {
   const resets = new Date(Date.now() + 3 * 86_400_000);
   const facts = cardFacts(
-    {
-      kind: "handover",
-      id: "t1",
-      agent: "codex",
-      title: "Add tests",
-      model: "",
-      followUpTo: "",
-      handover: "h1",
-      childId: "child",
-      status: "started",
-      refusal: "",
-    },
+    handover("t1"),
     turn("1", []),
     undefined,
     { ...entry("t1", "limit"), resetsAt: Math.floor(resets.getTime() / 1000) },
-    undefined,
+    view("child", [turn("1", [], { status: "error" })]),
     undefined,
   );
+  expect(facts.state).toBe("limit");
   expect(facts.line).toContain(`${resets.getMonth() + 1}/${resets.getDate()} `);
 });
 
-test("the record is read again when the other chat's turn ends", () => {
+test("each result line keeps the ask it brought back, whatever follows it", () => {
+  const read = (id: string): HandbackBlock => ({
+    kind: "handback",
+    id,
+    done: true,
+    states: [{ handover: "h1", state: "finished" }],
+  });
+  const back = turn("back", [], { user: null, returned: [["h1", "finished"]] });
   const parent = view("parent", [
-    turn("p", [
-      {
-        kind: "handover",
-        id: "t1",
-        agent: "codex",
-        title: "",
-        model: "",
-        followUpTo: "",
-        handover: "h1",
-        childId: "child",
-        status: "started",
-        refusal: "",
-      },
-    ]),
+    turn("p1", [handover("t1", "Add tests"), read("r1")]),
+    back,
+    turn("p2", [handover("t2", "Fix the lint"), read("r2")]),
   ]);
+  const entries = [
+    { ...entry("t1", "finished"), doneAt: "2026-01-01T00:20:00Z" },
+    { ...entry("t2", "finished"), doneAt: "2026-01-01T00:32:00Z" },
+  ];
+  const ids = ["r1", returnedId(back), "r2"];
+  const lines = ids.flatMap((id) => handbackFacts(read(id), parent, entries, {}));
+  expect(lines.map((line) => [line.title, line.endedAt])).toEqual([
+    ["Add tests", "2026-01-01T00:20:00Z"],
+    ["Add tests", "2026-01-01T00:20:00Z"],
+    ["Fix the lint", "2026-01-01T00:32:00Z"],
+  ]);
+  // A long chat's window holds only its newest part, which may miss the call.
+  const later = view("parent", [back]);
+  const [line] = handbackFacts(read(returnedId(back)), later, entries, {});
+  expect(line?.title).toBe("Codex");
+});
+
+test("the window observes the chats that still work, and again when one was closed", () => {
+  const records = new Map([["parent", [entry("t1"), entry("t0", "finished")]]]);
+  const refresh = vi.fn(async () => {});
+  const store = { ...createHandoversStore({} as HandoversApi), snapshot: () => records, refresh };
+  const release = vi.fn();
+  const observe = vi.fn((_id: string) => release);
+  const parent = view("parent", [turn("p", [handover("t1")])]);
+  const running = view("child", [turn("1", [], { status: "running" })]);
+  const hook = renderHook(
+    (sessions: Record<string, SessionView | undefined>) =>
+      useHandoverSync(store, observe, sessions),
+    { initialProps: { parent } as Record<string, SessionView | undefined> },
+  );
+  expect(observe.mock.calls).toEqual([["child"]]);
+  hook.rerender({ parent, child: running });
+  hook.rerender({ parent, child: running });
+  expect(observe).toHaveBeenCalledTimes(1);
+  hook.rerender({ parent });
+  expect(observe).toHaveBeenCalledTimes(2);
+  expect(release).toHaveBeenCalledTimes(1);
+  expect(hook.result.current("parent")).toBe(true);
+  hook.unmount();
+  expect(release).toHaveBeenCalledTimes(2);
+});
+
+test("the record is read again when the other chat's turn ends", () => {
+  const parent = view("parent", [turn("p", [handover("t1")])]);
   const running = view("child", [turn("1", [], { status: "running" })]);
   const before = recordKey(parent, [], { child: running });
   expect(recordKey(parent, [], { child: running })).toBe(before);
