@@ -379,7 +379,10 @@ export function createViki(options: VikiOptions): Viki {
       if (!tracked.has(id)) {
         observed.add(id);
         trackSession(id, true);
-      } else if (observers.size === 1 && !explicit.has(id)) readAgain(id);
+      } else if (observers.size === 1 && !explicit.has(id)) {
+        if (view(id)?.openRefused) trackSession(id, true);
+        else readAgain(id);
+      }
       return () => {
         if (!observers.delete(lease)) return;
         if (observers.size === 0 && historyObservers.get(id) === observers) {

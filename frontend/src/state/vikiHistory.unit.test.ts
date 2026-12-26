@@ -310,6 +310,56 @@ test.each([
   viki.client.close();
 });
 
+test("a read again goes on where the page that failed would have", () => {
+  const { viki, socket } = connected();
+  const id = crypto.randomUUID();
+  const reads = () => socket.sent.filter((frame) => frame.type === "history.more");
+  const page = (data: object) =>
+    socket.receive({
+      ...CLOSED,
+      type: "history.page",
+      session_id: id,
+      request_id: reads().at(-1)?.request_id,
+      data: { events: [], next_before_uuid: null, ...data },
+    });
+  liveList(socket)([id]);
+  socket.synchronize(id);
+  page({ next_before_uuid: "older" });
+  for (const error of ["busy", "unavailable"]) {
+    viki.actions.loadOlder(id);
+    page({ error });
+    viki.actions.observeHistorySession?.(id)();
+    expect(reads().at(-1)?.before_uuid).toBe("older");
+    page({ next_before_uuid: "older" });
+  }
+  expect(reads()).toHaveLength(5);
+  viki.client.close();
+});
+
+test("a live chat the server refused to open is asked for by the next observer", () => {
+  const { viki, socket } = connected();
+  const id = crypto.randomUUID();
+  const stop = viki.actions.observeHistorySession?.(id);
+  socket.synchronize(id);
+  liveList(socket)([id]);
+  stop?.();
+  socket.receive({
+    ...CLOSED,
+    type: "session.open.refused",
+    session_id: id,
+    generation: "",
+    seq: 0,
+    request_id: viki.client.subscriptionId(id),
+    data: { reason: "unavailable" },
+  });
+  expect(viki.store.getSnapshot().sessions[id]?.openRefused).toBe("unavailable");
+  socket.sent.length = 0;
+  viki.actions.observeHistorySession?.(id);
+  expect(viki.store.getSnapshot().sessions[id]?.openRefused).toBeNull();
+  expect(socket.sent.at(-1)).toMatchObject({ type: "session.open", session_id: id });
+  viki.client.close();
+});
+
 test("releasing many historical views leaves no view or reconnect subscription", () => {
   const { viki, socket } = connected();
   const release = Array.from({ length: 200 }, () => {
