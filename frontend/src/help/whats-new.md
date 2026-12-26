@@ -4,6 +4,7 @@
 
 - **Agents hand work to each other.** Ask a Claude Code chat to have Codex do a part, or a new Codex chat to have Claude Code do one. It shows as a card with both logos, you answer the other agent's requests there, and the result comes back into the same reply, or by itself when that reply has ended. **Hand work to other agents** in Settings › Chat replaces **Worker permissions** and is **Ask** until you choose something else.
 - **One chat, two agents.** Change between Claude Code and Codex as often as you like: it stays one chat with one row, a line shows where the agent changed, and the agent you go back to learns only what it missed.
+- **A second look.** Ask a chat to have its change checked by the agent that did not write it, for example "Have Codex check my change". That agent reads a copy of the folder with the change as one diff, and can change nothing.
 - **Usage limits.** When Claude Code or Codex stops at its usage limit, the chat says when usage resets and offers one button to go on with the other agent. You still press **Send** yourself.
 - **Manage from a chat.** Ask a chat to edit, pause or delete a routine, create or delete a Bot, or change a Bot's profile. Deleting and higher-risk changes wait for your Apply.
 - **Faster chats.** In an open or new chat, your message appears as soon as you send it. Long chats open and scroll with less work, and large chats slow the rest of the app less.

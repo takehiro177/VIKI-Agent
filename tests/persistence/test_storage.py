@@ -1711,7 +1711,7 @@ def test_fresh_schema_13_ddl_is_frozen(tmp_path: Path) -> None:
     store in the wild means exactly these objects and their autoindexes, so a later change takes
     its own schema step. The version literal is pinned here, so the refusals elsewhere really
     describe a store one version newer than this build's."""
-    assert SCHEMA_VERSION == 58
+    assert SCHEMA_VERSION == 59
     # What the rebuild changes is read off the shipped text rather than retyped: one CHECK each.
     for current, before, widened, narrow in (
         (
@@ -1731,7 +1731,7 @@ def test_fresh_schema_13_ddl_is_frozen(tmp_path: Path) -> None:
         assert current.replace(widened, narrow) == before
     state = AppState(tmp_path / "state.json", Prefs())
     with contextlib.closing(sqlite3.connect(state.database_path)) as connection:
-        assert connection.execute("PRAGMA user_version").fetchone() == (58,)
+        assert connection.execute("PRAGMA user_version").fetchone() == (59,)
         rows = connection.execute(
             "SELECT type,name,sql FROM sqlite_schema "
             f"WHERE tbl_name IN ({_SCHEMA_THIRTEEN_TABLES}) ORDER BY type,name"
@@ -2445,15 +2445,26 @@ _V45_WORKTREE_COLUMNS = "worktree_id,workspace_id,path,branch,base_oid,state,cre
 _V46_CHECK_COLUMNS = "check_id,workspace_id,body,timeout_s,created_at"
 
 
+def _downgrade_reader(connection: sqlite3.Connection) -> None:
+    """Undo step 59 on a current fixture: drop the columns it added. An older fixture is left as
+    it is."""
+    for table, columns in (("worker_chats", ["role"]), ("handovers", ["copied_at", "moved"])):
+        held = [row[1] for row in connection.execute(f"PRAGMA table_info({table})")]
+        for column in columns:
+            if column in held:
+                connection.execute(f"ALTER TABLE {table} DROP COLUMN {column}")
+
+
 def _downgrade_chat_parts(connection: sqlite3.Connection) -> None:
-    """Undo step 58 on a current fixture. An older fixture is left as it is."""
+    """Undo steps 59 and 58 on a current fixture. An older fixture is left as it is."""
+    _downgrade_reader(connection)
     if connection.execute("SELECT 1 FROM sqlite_schema WHERE name='chat_parts'").fetchone():
         connection.execute("DROP TABLE chat_parts")  # with its index and its trigger
         connection.execute("ALTER TABLE codex_sessions DROP COLUMN app_tools")
 
 
 def _downgrade_handovers(connection: sqlite3.Connection) -> None:
-    """Undo steps 57 and 58 on a current fixture: drop handovers and put worker_chats back to its
+    """Undo steps 59 to 57 on a current fixture: drop handovers and put worker_chats back to its
     step-49 DDL with its rows. An older fixture is left as it is."""
     _downgrade_chat_parts(connection)
     if not connection.execute("SELECT 1 FROM sqlite_schema WHERE name='handovers'").fetchone():
@@ -2468,7 +2479,7 @@ def _downgrade_handovers(connection: sqlite3.Connection) -> None:
 
 
 def _downgrade_taint_origin(connection: sqlite3.Connection) -> None:
-    """Undo steps 54 through 58 on a current fixture, leaving older fixtures untouched."""
+    """Undo steps 54 through 59 on a current fixture, leaving older fixtures untouched."""
     _downgrade_handovers(connection)
     connection.execute("DROP TABLE IF EXISTS card_approvals")
     connection.execute("DROP TABLE IF EXISTS decision_saved_actions")
@@ -2480,7 +2491,7 @@ def _downgrade_taint_origin(connection: sqlite3.Connection) -> None:
 
 
 def _downgrade_codex_sessions(connection: sqlite3.Connection) -> None:
-    """Undo steps 52 through 58 so a fixture validates at 51."""
+    """Undo steps 52 through 59 so a fixture validates at 51."""
     _downgrade_taint_origin(connection)
     connection.execute("DROP TABLE IF EXISTS codex_sessions")
 
@@ -2591,11 +2602,14 @@ def _after_step_49(before: dict[str, list[Any]]) -> dict[str, list[Any]]:
     return {**before, "worker_chats": []}
 
 
-def _after_steps_50_to_58(before: dict[str, list[Any]]) -> dict[str, list[Any]]:
+def _after_steps_50_to_59(before: dict[str, list[Any]]) -> dict[str, list[Any]]:
     """These fixtures have no prior card runs, so step 56 adds an empty approvals table. Step 57
-    adds an empty handovers table and step 58 an empty chat_parts table."""
+    adds an empty handovers table and step 58 an empty chat_parts table. Step 59 gives every
+    worker chat the role `work`."""
+    workers = {"worker_chats": [(*row, "work") for row in before.get("worker_chats", ())]}
     return {
         **before,
+        **(workers if "worker_chats" in before else {}),
         "bot_lesson_scores": [],
         "codex_sessions": [],
         "decision_saved_actions": [],

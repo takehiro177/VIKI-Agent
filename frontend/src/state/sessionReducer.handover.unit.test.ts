@@ -210,3 +210,27 @@ test("what a message quoted for its agent stands beside its own text, live and f
     expect(turns[1]).not.toHaveProperty("earlier");
   }
 });
+
+test("a check's call makes a block that says it reads a copy", () => {
+  const started = (id: string, role: string) => ({
+    type: "tool.started",
+    data: {
+      block_id: id,
+      tool: "mcp__viki__hand_over",
+      row: { head: "hand_over", rest: "", tail: "" },
+      parent_id: "",
+      handover: {
+        tool: "hand_over",
+        agent: "codex",
+        title: "x",
+        model: "",
+        follow_up_to: "",
+        role,
+      },
+    },
+  });
+  const view = live([fixture[0], started("c1", "review"), started("c2", "")]);
+  const found = blocks(view);
+  expect(found[0]).toMatchObject({ kind: "handover", review: true });
+  expect(found[1]).not.toHaveProperty("review");
+});

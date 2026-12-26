@@ -39,7 +39,9 @@ the task, title or result.
 ### The app's own data folder
 
 The app's own data folder holds `app.sqlite3`, images used by drafts and submitted turns, logs,
-a browser profile and `session-tmp/`, the private temp folders of running Claude processes. The **Data locations** view shows the active paths.
+a browser profile, `session-tmp/`, the private temp folders of running Claude processes, and
+`review-runs/`, the copies that [checks](using-the-app.md#have-a-change-checked) read. The
+**Data locations** view shows the active paths.
 
 The database holds vault and project registrations, settings, session labels and bookmarks, sealed drafts
 and submitted text, recorded card answers, queues, routines, task records, Bot usage counts and
@@ -74,7 +76,8 @@ copying the files alone may not make those values readable under another account
 
 Worktrees VIKI makes live in the work home, outside the app-data folder. **Reset** and the vault
 backup do not touch them. Archived worktrees are kept as Git refs under `refs/viki/archive/` for
-30 days. The app-data folder also holds `session-tmp/`, which VIKI clears at launch.
+30 days. The app-data folder also holds `session-tmp/` and `review-runs/`, which VIKI clears at
+launch.
 
 ### Bot usage log
 

@@ -72,11 +72,16 @@ def test_v57_store_upgrades_with_backup_and_keeps_every_row(tmp_path: Path) -> N
     fresh = AppState(tmp_path / "fresh" / "state.json", Prefs()).store
     schema = "SELECT type,name,tbl_name,sql FROM sqlite_schema ORDER BY type,name"
     with store._connection() as connection, fresh._connection() as empty:
-        assert connection.execute("PRAGMA user_version").fetchone() == (58,)
+        assert connection.execute("PRAGMA user_version").fetchone() == (59,)
         assert connection.execute(schema).fetchall() == empty.execute(schema).fetchall()
         # A thread keeps the tools it started with, and nothing says that this one had any.
         threads = [(*row, 0) for row in before["codex_sessions"]]
-        assert _every_row(connection) == {**before, "codex_sessions": threads, "chat_parts": []}
+        assert _every_row(connection) == {
+            **before,
+            "codex_sessions": threads,
+            "handovers": [(*row, None, None) for row in before["handovers"]],  # step 59
+            "chat_parts": [],
+        }
 
     (backup,) = tmp_path.glob("app.sqlite3.v57-backup-*.sqlite3")
     upgraded = database.read_bytes()

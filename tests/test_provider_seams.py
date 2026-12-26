@@ -98,6 +98,7 @@ SAMPLE = Provider(
     name="Sample",
     home=".sample-agent",
     worker_modes=None,
+    reader_mode=None,
     modes={},
     app_tools=False,
     plan_pause=False,

@@ -30,6 +30,12 @@ for the next one that has them.
 A start or follow-up runs to its end even when its call is cancelled, so nothing is left half made;
 a chat started for a call that is gone is then stopped. Every method but `views` and `recover` runs
 on the event loop. Refusals carry codes only.
+
+A handover of the role `review` reads a frozen copy of the folder (`WorkerChats.reading`). An ask of
+it keeps when that copy was made, and before it ends, how many files of the folder have changed
+since: until that is counted it is still `working`. What was stopped is not wanted, so nothing is
+counted for it. Making a copy takes seconds, so a follow-up whose call is cancelled meanwhile is
+stopped as a start is.
 """
 
 from __future__ import annotations
@@ -42,7 +48,7 @@ from dataclasses import dataclass, field, replace
 from typing import Any, Literal, cast
 
 from viki_agent.code.handover_returns import Due, HandoverReturns
-from viki_agent.code.worker_chats import CLOSE_S, WorkerChats, WorkerError
+from viki_agent.code.worker_chats import CLOSE_S, Role, WorkerChats, WorkerError
 from viki_agent.drivers.provider import AgentProvider
 from viki_agent.drivers.roster import provider
 from viki_agent.session import now_iso
@@ -55,6 +61,7 @@ State = Literal["working", "needs_user"] | Outcome
 
 # A wait gives at most 16,000 characters of results; one more says the text was cut.
 MAX_HELD_CHARS = 16_001
+MAX_MOVED = 20  # names of changed files in one answer
 _OUTCOMES: Mapping[object, Outcome] = {
     "success": "finished",
     "cancelled": "stopped",
@@ -75,6 +82,8 @@ _REFUSALS = {
     "chat_ended": "ended",
     "chat_missing": "ended",
     "invalid_input": "too_long",
+    # Why there is no copy to read (`review_copy`), as it is.
+    **{code: code for code in ("no_history", "submodule", "too_large", "git_failed")},
 }
 
 
@@ -92,6 +101,11 @@ class HandoverView:
     given_at: str | None  # when a result last went to the asking chat
     resets_at: int | None = None  # epoch seconds, only for `limit`
     held: bool = False  # unread, in an idle chat, and nothing will bring it back by itself
+    role: Role = "work"
+    copied_at: str | None = None  # when the copy a review read was made
+    # How many files of the folder had changed since then when the review ended; None while it
+    # works and when it can't be told.
+    moved: int | None = None
 
 
 class HandoverRefused(RuntimeError):
@@ -110,6 +124,9 @@ class _Ask:
     outcome: Outcome | None = None
     resets_at: int | None = None
     given_at: str | None = None
+    copied_at: str | None = None
+    moved: int | None = None
+    counting: bool = False  # its work is over, and what changed since its copy is being counted
     stops: tuple[int, int] | None = None  # with `named`, what `handover_returns.Ask` says
     named: bool = False
     # What this process saw of it; an ask read from the store was not `seen`.
@@ -128,6 +145,7 @@ class _Child:
     session_id: str
     agent: AgentProvider
     ask: _Ask
+    role: Role = "work"
     running: bool = False
     background: int = 0
     steers: set[str] = field(default_factory=set)
@@ -175,10 +193,12 @@ class Handovers:
         workers.bind_handovers(self._spare, self._stopped)
         returns.bind(self._due, self._reading)
 
-    async def check(self, caller: str, *, agent: AgentProvider, task: str) -> bool:
+    async def check(
+        self, caller: str, *, agent: AgentProvider, task: str, role: Role = "work"
+    ) -> bool:
         """Refuse a start that cannot happen now; else whether the owner must agree to it."""
         try:
-            return await self._workers.check_beside(caller, task, agent)
+            return await self._workers.check_beside(caller, task, agent, role)
         except WorkerError as exc:
             raise _refused(exc) from None
 
@@ -195,13 +215,19 @@ class Handovers:
         task: str,
         model: str | None,
         effort: str | None,
+        role: Role = "work",
     ) -> HandoverView:
         """Start a chat of `agent` and send it `task` as it is."""
         chat = await self._load(caller)
         chat.last += 1
         ask = self._new_ask(caller, call_id)
         child = _Child(
-            parent=caller, number=chat.last, session_id=str(uuid.uuid4()), agent=agent, ask=ask
+            parent=caller,
+            number=chat.last,
+            session_id=str(uuid.uuid4()),
+            agent=agent,
+            ask=ask,
+            role=role,
         )
         self._children[child.session_id] = child
         started = self._spawn(self._start(chat, child, task, model, effort))
@@ -223,7 +249,13 @@ class Handovers:
         try:
             await self._insert(child)
             await self._workers.start_beside(
-                child.parent, child.session_id, task, agent=child.agent, model=model, effort=effort
+                child.parent,
+                child.session_id,
+                task,
+                agent=child.agent,
+                model=model,
+                effort=effort,
+                role=child.role,
             )
         except Exception as exc:
             del self._children[child.session_id]
@@ -234,6 +266,7 @@ class Handovers:
         chat.children[child.number] = child
         chat.asks.append((child, child.ask))
         chat.asker = child.parent
+        self._copied(child, child.ask)
 
     async def _abandon(self, started: asyncio.Task[None], child: _Child) -> None:
         """Stop the chat of a start whose call was cancelled."""
@@ -248,7 +281,14 @@ class Handovers:
             raise HandoverRefused("busy")
         before = child.ask
         child.ask = self._new_ask(caller, call_id)
-        await asyncio.shield(self._spawn(self._follow_up(child, before, task)))
+        sending = self._spawn(self._follow_up(child, before, task))
+        try:
+            await asyncio.shield(sending)
+        except asyncio.CancelledError:
+            if child.role == "review" and not sending.done():
+                self._workers.withdraw(child.session_id)
+                self._spawn(self._workers.stop_owner(child.session_id))
+            raise
         return self._view(child)
 
     async def _follow_up(self, child: _Child, before: _Ask, task: str) -> None:
@@ -266,6 +306,24 @@ class Handovers:
         chat = self._chats[child.parent]
         chat.asks.append((child, child.ask))
         chat.asker = child.parent
+        self._copied(child, child.ask)
+
+    def _copied(self, child: _Child, ask: _Ask) -> None:
+        """Keep when the copy that this ask of a review reads was made."""
+        if child.role == "review" and ask.copied_at is None:
+            ask.copied_at = self._workers.copied_at(child.session_id)
+            self._spawn(
+                self._write(self._store_copied, child.session_id, ask.call_id, ask.copied_at)
+            )
+
+    async def moved(self, caller: str, number: int) -> list[str] | None:
+        """The files that changed since the copy a review read was made, compared now, at most
+        `MAX_MOVED`; None for ordinary work and when it can't be told."""
+        child = await self._child(caller, number)
+        if child.ask.copied_at is None:
+            return None
+        found = await self._workers.moved(child.session_id, child.ask.copied_at)
+        return None if found is None else found[:MAX_MOVED]
 
     async def wait(
         self, caller: str, numbers: tuple[int, ...] | None, *, unread: bool = False
@@ -414,7 +472,8 @@ class Handovers:
                 ask.status, ask.limited, ask.limit_resets_at = None, False, None
                 return
             case "text.done":
-                if ask.outcome is None and isinstance(text := data.get("text"), str) and text:
+                over = ask.outcome is not None or ask.counting
+                if not over and isinstance(text := data.get("text"), str) and text:
                     ask.text = text[:MAX_HELD_CHARS]
                 return
             case "rate_limit":
@@ -444,17 +503,46 @@ class Handovers:
             asyncio.get_running_loop().call_soon(self._end_if_quiet, child, ask)
 
     def _end_if_quiet(self, child: _Child, ask: _Ask) -> None:
-        if ask.outcome is None and child.quiet:
-            outcome = _OUTCOMES.get(ask.status, "failed")
-            self._end(child, ask, "limit" if outcome == "failed" and ask.limited else outcome)
+        if ask.outcome is not None or ask.counting or not child.quiet:
+            return
+        outcome = _OUTCOMES.get(ask.status, "failed")
+        resets_at = None
+        if outcome == "failed" and ask.limited:
+            outcome, resets_at = "limit", ask.limit_resets_at
+        self._copied(child, ask)
+        if ask.copied_at is None or outcome == "stopped":
+            self._end(child, ask, outcome, resets_at)
+        else:
+            ask.counting = True
+            self._spawn(self._count(child, ask, ask.copied_at, outcome, resets_at))
 
-    def _end(self, child: _Child, ask: _Ask, outcome: Outcome) -> None:
-        ask.outcome, ask.done_at = outcome, self._now()
-        if outcome == "limit":
-            ask.resets_at = ask.limit_resets_at
+    async def _count(
+        self,
+        child: _Child,
+        ask: _Ask,
+        copied_at: str,
+        outcome: Outcome,
+        resets_at: int | None,
+    ) -> None:
+        """The end of a review, once it is known how many files changed since its copy."""
+        found = await self._workers.moved(child.session_id, copied_at)
+        if ask.outcome is None and not self._closed:  # no stop came first
+            ask.moved = None if found is None else len(found)
+            self._end(child, ask, outcome, resets_at)
+
+    def _end(
+        self, child: _Child, ask: _Ask, outcome: Outcome, resets_at: int | None = None
+    ) -> None:
+        ask.outcome, ask.done_at, ask.resets_at = outcome, self._now(), resets_at
         self._spawn(
             self._write(
-                self._finish, child.session_id, ask.call_id, ask.done_at, outcome, ask.resets_at
+                self._finish,
+                child.session_id,
+                ask.call_id,
+                ask.done_at,
+                outcome,
+                ask.resets_at,
+                ask.moved,
             )
         )
         if (chat := self._chats.get(child.parent)) is not None:
@@ -518,6 +606,9 @@ class Handovers:
             done_at=ask.done_at,
             given_at=ask.given_at,
             resets_at=ask.resets_at,
+            role=child.role,
+            copied_at=ask.copied_at,
+            moved=ask.moved,
         )
 
     async def _text(self, child: _Child, ask: _Ask) -> str:
@@ -555,7 +646,9 @@ class Handovers:
         with self._store._connection() as connection:
             rows = connection.execute(
                 "SELECT number,child_session,agent,call_id,asked_at,done_at,outcome,resets_at,"
-                "given_at FROM handovers WHERE parent_session=? ORDER BY rowid",
+                "given_at,copied_at,moved,(SELECT role FROM worker_chats w "
+                "WHERE w.session_id=child_session) "
+                "FROM handovers WHERE parent_session=? ORDER BY rowid",
                 (caller,),
             ).fetchall()
             part = connection.execute("SELECT 1 FROM chat_parts WHERE session_id=?", (caller,))
@@ -570,6 +663,9 @@ class Handovers:
             outcome,
             resets_at,
             given,
+            copied_at,
+            moved,
+            role,
         ) in rows:
             # One still open is an earlier run's: a chat that asked in this run is in memory.
             ask = _Ask(
@@ -579,6 +675,8 @@ class Handovers:
                 outcome=outcome or "interrupted",
                 resets_at=resets_at,
                 given_at=given,
+                copied_at=copied_at,
+                moved=moved,
             )
             child = chat.children.get(number)
             if child is None:
@@ -588,6 +686,7 @@ class Handovers:
                     session_id=session_id,
                     agent=cast(AgentProvider, agent),
                     ask=ask,
+                    role=role or "work",
                 )
             child.ask = ask
             chat.last = max(chat.last, number)
@@ -613,13 +712,25 @@ class Handovers:
     def _delete(self, child: str, call_id: str) -> None:
         self._execute("DELETE FROM handovers WHERE child_session=? AND call_id=?", child, call_id)
 
+    def _store_copied(self, child: str, call_id: str, copied_at: str | None) -> None:
+        self._execute(
+            "UPDATE handovers SET copied_at=? WHERE child_session=? AND call_id=?",
+            copied_at, child, call_id,
+        )  # fmt: skip
+
     def _finish(
-        self, child: str, call_id: str, done_at: str, outcome: str, resets_at: int | None
+        self,
+        child: str,
+        call_id: str,
+        done_at: str,
+        outcome: str,
+        resets_at: int | None,
+        moved: int | None,
     ) -> None:
         self._execute(
-            "UPDATE handovers SET done_at=?,outcome=?,resets_at=? "
+            "UPDATE handovers SET done_at=?,outcome=?,resets_at=?,moved=? "
             "WHERE child_session=? AND call_id=?",
-            done_at, outcome, resets_at, child, call_id,
+            done_at, outcome, resets_at, moved, child, call_id,
         )  # fmt: skip
 
     def _give(self, child: str, call_id: str, given_at: str) -> None:

@@ -20,6 +20,7 @@ from typing import Any
 import pytest
 
 from viki_agent.code import worker_chats as module
+from viki_agent.code.review_folders import ReviewFolders
 from viki_agent.code.session_roots import RootError
 from viki_agent.code.worker_chats import (
     MAX_LIVE_WORKERS,
@@ -174,6 +175,9 @@ class FakeRoots:
         self.order.append(("continue_in", source_id, target_id))
         return None
 
+    async def resolve(self, session_id: str) -> Path | None:
+        return None  # every asking chat of these fakes runs in the vault
+
 
 class FakeTrees:
     def __init__(self, base: Path) -> None:
@@ -290,6 +294,8 @@ class Rig:
     """A service over a real store and the fakes above; its hold is bound (not held, no Stop
     all yet) unless `bound=False`. `order` holds every prepare and remember in order."""
 
+    copies: ReviewFolders | None = None
+
     def __init__(self, store: SessionStore, tmp_path: Path, *, bound: bool = True) -> None:
         self.store = store
         self.tmp_path = tmp_path
@@ -319,6 +325,7 @@ class Rig:
             exists=lambda session_id: session_id not in self.missing,
             codex=codex,
             account_of="account of {}".format,
+            copies=self.copies,
         )  # fmt: skip
 
     def hold(self, *, plan: bool = True) -> bool:
@@ -346,8 +353,8 @@ class Rig:
 def rows(store: SessionStore) -> list[WorkerChatRow]:
     with store._connection() as connection:
         found = connection.execute(
-            "SELECT session_id,parent_session,worktree_id,vault_id,created_at,ended_at,ended_by "
-            "FROM worker_chats ORDER BY created_at,session_id"
+            "SELECT session_id,parent_session,worktree_id,vault_id,created_at,ended_at,ended_by,"
+            "role FROM worker_chats ORDER BY created_at,session_id"
         ).fetchall()
     return [WorkerChatRow(*row) for row in found]
 
@@ -1110,9 +1117,9 @@ async def test_spawn_guard_gives_the_fence_claude_codes_homes(rig: Rig) -> None:
         exists=lambda _session_id: True, claude_homes=homes,
     )  # fmt: skip
     launch = service.spawn_guard(insert(rig.store, 1))
-    assert launch is not None and launch.fence.roots.claude_homes == homes
+    assert isinstance(launch, WorkerLaunch) and launch.fence.roots.claude_homes == homes
     plain = rig.service.spawn_guard(uid(5001))
-    assert plain is not None and plain.fence.roots.claude_homes == ()
+    assert isinstance(plain, WorkerLaunch) and plain.fence.roots.claude_homes == ()
 
 
 def _busy_for(
@@ -1206,4 +1213,4 @@ async def test_auto_allowed(
     rig.settings.read_only = read_only
     rig.settings.error = error
     launch = rig.service.spawn_guard(sid)
-    assert launch is not None and launch.auto_allowed is allowed
+    assert isinstance(launch, WorkerLaunch) and launch.auto_allowed is allowed

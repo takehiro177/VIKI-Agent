@@ -29,6 +29,10 @@ export interface HandoverEntry {
   resetsAt: number | null;
   /** Ended, unread, and nothing gives it to the chat by itself: the card offers to. */
   held: boolean;
+  /** Set for a check: the other agent reads a copy and changes nothing. */
+  review?: boolean;
+  /** How many files of the folder had changed when a check ended; absent while unknown. */
+  moved?: number;
 }
 
 export interface Handovers {
@@ -36,6 +40,8 @@ export interface Handovers {
   entries: HandoverEntry[];
   /** The chat that handed this one its work, if one did. */
   askedBy: string | null;
+  /** This chat was asked for a check: it reads a copy and can change nothing. */
+  reads?: boolean;
 }
 
 export interface HandoversApi {
@@ -86,6 +92,8 @@ function parseEntry(value: unknown): HandoverEntry | null {
     givenAt: given_at,
     resetsAt: resets_at,
     held: value.held === true,
+    ...(value.role === "review" ? { review: true } : {}),
+    ...(typeof value.moved === "number" ? { moved: value.moved } : {}),
   };
 }
 
@@ -114,6 +122,7 @@ export function createHandoversApi(token: string, fetchImpl: typeof fetch = fetc
       return {
         entries: raw.handovers.map(parseEntry).filter((entry) => entry !== null),
         askedBy: typeof askedBy === "string" && UUID.test(askedBy) ? askedBy : null,
+        ...(raw.role === "review" ? { reads: true } : {}),
       };
     },
     async stop(sessionId, handover) {

@@ -34,7 +34,9 @@ in that agent&#x27;s history. VIKI Agent adds a record of ids, times and how the
 the task, title or result.</p>
 <h3 id="the-apps-own-data-folder">The app&#x27;s own data folder</h3>
 <p>The app&#x27;s own data folder holds <code>app.sqlite3</code>, images used by drafts and submitted turns, logs,
-a browser profile and <code>session-tmp/</code>, the private temp folders of running Claude processes. The <strong>Data locations</strong> view shows the active paths.</p>
+a browser profile, <code>session-tmp/</code>, the private temp folders of running Claude processes, and
+<code>review-runs/</code>, the copies that <a href="using-the-app.html#have-a-change-checked">checks</a> read. The
+<strong>Data locations</strong> view shows the active paths.</p>
 <p>The database holds vault and project registrations, settings, session labels and bookmarks, sealed drafts
 and submitted text, recorded card answers, queues, routines, task records, Bot usage counts and
 other app state. Each agent stores its conversation transcript outside the database.</p>
@@ -57,7 +59,8 @@ copying the files alone may not make those values readable under another account
 <h3 id="worktrees-and-the-work-home">Worktrees and the work home</h3>
 <p>Worktrees VIKI makes live in the work home, outside the app-data folder. <strong>Reset</strong> and the vault
 backup do not touch them. Archived worktrees are kept as Git refs under <code>refs/viki/archive/</code> for
-30 days. The app-data folder also holds <code>session-tmp/</code>, which VIKI clears at launch.</p>
+30 days. The app-data folder also holds <code>session-tmp/</code> and <code>review-runs/</code>, which VIKI clears at
+launch.</p>
 <h3 id="bot-usage-log">Bot usage log</h3>
 <p>The Bot usage log stores Claude Code calls as token counts and ids. It excludes message text
 and Codex calls. A capture runs at the end of each chat turn and before each usage dashboard or CLI

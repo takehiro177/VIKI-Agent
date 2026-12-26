@@ -32,6 +32,10 @@ export interface HandoverCardProps {
   endedAt: string | null;
   nowMs: number;
   files?: { count: number; added: number; removed: number };
+  /** A check: the other agent reads a copy. */
+  review?: boolean;
+  /** Files changed since the copy a check read; said once it has ended. */
+  moved?: number;
   /** The request that waits for the user, whole and answerable. */
   request?: ReactNode;
   /** Unfolds: the task, the last steps, the whole result. */
@@ -82,6 +86,8 @@ export function HandoverCard({
   endedAt,
   nowMs,
   files,
+  review,
+  moved = 0,
   request,
   children,
   onOpen,
@@ -130,12 +136,19 @@ export function HandoverCard({
     (openButton.current ?? card.current)?.focus({ preventScroll: true });
   });
 
+  const changed =
+    moved > 0 && !stoppable && !refused
+      ? tf(moved === 1 ? "handover.moved.one" : "handover.moved.many", { count: moved })
+      : "";
   const names = (
     <>
       <span className="handover-title" title={title}>
         {title}
       </span>
       <span className="handover-who">{model ? `${agent} · ${model}` : agent}</span>
+      {review && !refused ? (
+        <span className="handover-copy">{t("handover.reads_copy")}</span>
+      ) : null}
     </>
   );
 
@@ -187,6 +200,7 @@ export function HandoverCard({
           </div>
         ) : (
           <div className="handover-line" title={line || undefined}>
+            {changed ? <strong className="handover-moved">{`${changed} · `}</strong> : null}
             {named ? <strong>{`${word} · `}</strong> : null}
             {line || word}
           </div>

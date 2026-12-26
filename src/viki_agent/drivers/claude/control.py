@@ -85,6 +85,10 @@ class Launch:
     `hooks` or `cwd`, or with Bot memory settings, `add_dirs`, an `mcp_config`,
     `read_only_tools`, a `code_worktree`, `fork_of`, an `append_system_prompt` or `agent_cli`;
     it adds no element of its own.
+    `reader` marks a handed-over chat that only reads the frozen copy at `cwd`. `read_only_tools`
+    gives it its three tools and `ClaudeDriver` refuses every permission request it makes, so
+    `build_argv` refuses it without those tools, a `cwd` and `manual`, the mode that asks the app
+    for whatever the tools don't already allow, and with anything of another kind of chat.
     `agent_cli` asks for a VIKI Agent CLI key in this process's environment, which
     `SessionManager._claude_driver` issues; `build_argv` does not read it.
     `claude_config_dir` is the Claude home of the account this spawn runs on, when it is not the
@@ -110,6 +114,7 @@ class Launch:
     claude_config_dir: str | None = None
     worker: bool = False
     no_tools: bool = False
+    reader: bool = False
 
 
 def build_argv(
@@ -152,6 +157,22 @@ def build_argv(
         or launch.agent_cli
     ):
         raise ValueError("invalid worker launch")
+    if launch.reader and (
+        mode != "manual"
+        or not launch.read_only_tools
+        or launch.cwd is None
+        or launch.worker
+        or launch.no_tools
+        or launch.hooks is not None
+        or launch.bot_memory_settings is not None
+        or launch.add_dirs
+        or launch.mcp_config is not None
+        or launch.code_worktree is not None
+        or launch.fork_of is not None
+        or launch.append_system_prompt is not None
+        or launch.agent_cli
+    ):
+        raise ValueError("invalid reader launch")
     argv = [
         *cli,
         "-p",

@@ -14104,6 +14104,7 @@ export function App({
         codex={codex}
         codexBot={!draft && isCodexBot(id)}
         codexWorker={!draft && codex && trailView?.codexWorker === true}
+        readOnly={id !== null && (handovers?.reads(id) ?? false)}
         confirmCurrentMode={firstModes.current.has(key)}
         modeLocked={
           (!draft && !codex && binding !== undefined && binding !== "unbound") ||

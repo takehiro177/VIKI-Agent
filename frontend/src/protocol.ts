@@ -340,6 +340,7 @@ export interface HandoverStart {
   title: string;
   model: string;
   follow_up_to: string;
+  role: string;
 }
 export interface HandoverDone {
   handover: string;

@@ -400,3 +400,10 @@ test("a Codex worker keeps a read-only permission chip", () => {
   expect(chip.hasAttribute("disabled")).toBe(true);
   expect(chip.textContent).toContain("Approve for me");
 });
+
+test("a chat that reads a copy has no mode to choose", () => {
+  render(<HeaderTrail readOnly mode="manual" onMode={vi.fn()} />);
+  const chip = screen.getByRole("button", { name: /^Mode: Read only\. / });
+  expect(chip.hasAttribute("disabled")).toBe(true);
+  expect(chip.textContent).toBe("Read only");
+});

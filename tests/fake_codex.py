@@ -62,7 +62,12 @@ def view_of(turn: Frame, view: str) -> Frame:
 
 def open_thread(params: Frame) -> Frame:
     cwd = Path(params["cwd"])
-    if cwd.parent == ROOT / "home" / "viki-work" / "code":
+    # A chat that checks another's work runs in its own copy of that chat's folder.
+    reads = cwd.parent == Path.cwd() / "review-runs"
+    if reads:
+        assert (cwd / "CHANGES.diff").is_file()
+        PROJECT_CWD.write_text(str(cwd), encoding="utf-8")
+    elif cwd.parent == ROOT / "home" / "viki-work" / "code":
         assert cwd.name.startswith("chat-") and (cwd / ".git").is_file()
         PROJECT_CWD.write_text(str(cwd), encoding="utf-8")
     else:
@@ -76,13 +81,18 @@ def open_thread(params: Frame) -> Frame:
         assert params["config"]["mcp_servers"] == {}
         assert "You are a Bot in VIKI Agent" in params["developerInstructions"]
         assert "model" not in params or params["model"] == "gpt-x"
-    elif "You are a worker." in params["developerInstructions"]:
+    elif reads or "You are a worker." in params["developerInstructions"]:
         assert params["config"]["mcp_servers"] == {}
     else:
         assert "mcp_servers" not in params["config"]
     reviewer = params["approvalsReviewer"]
     sandbox: Frame
-    if params["sandbox"] == "danger-full-access":
+    if reads:
+        assert params["sandbox"] == "read-only" and "dynamicTools" not in params
+        assert (params["approvalPolicy"], reviewer) == ("never", "user")
+        assert "This folder is a frozen copy" in params["developerInstructions"]
+        sandbox = {"type": "readOnly", "networkAccess": False}
+    elif params["sandbox"] == "danger-full-access":
         assert params["approvalPolicy"] == ("untrusted" if bot else "never")
         assert reviewer == "user"
         assert "sandbox_workspace_write" not in params["config"]
@@ -136,7 +146,11 @@ def turn(request: Frame, params: Frame, launched: Frame) -> None:
     if script:
         make_calls(turn_id, params, script)
         return
-    if prompt == "Review publishing":
+    if prompt.startswith(("READ ", "WRITE ")):
+        text = "\n".join(
+            touch(turn_id, params, *line.split(" ", 1)) for line in prompt.splitlines()
+        )
+    elif prompt == "Review publishing":
         assert params["approvalPolicy"] == "on-request" and params["approvalsReviewer"] == "user"
         assert params["sandboxPolicy"]["writableRoots"] == [str(ROOT / "code")]
         req = str(uuid.uuid4())
@@ -237,6 +251,25 @@ def turn(request: Frame, params: Frame, launched: Frame) -> None:
         ],
     }
     finish(completed)
+
+
+def touch(turn_id: str, params: Frame, verb: str, name: str) -> str:
+    """What one line of a message comes to: `READ notes.txt` or `WRITE C:/folder/new.txt`. A write
+    that this turn's sandbox stops is asked for, as a command outside the sandbox is."""
+    path = Path(params["cwd"], name)
+    if verb == "READ":
+        return path.read_text(encoding="utf-8").strip() if path.is_file() else "not there"
+    kind = params["sandboxPolicy"]["type"]
+    if kind == "readOnly" or (kind == "workspaceWrite" and Path(params["cwd"]) not in path.parents):
+        req = str(uuid.uuid4())
+        ids = {"threadId": THREAD, "turnId": turn_id, "itemId": f"write-{req}"}
+        ask = {"command": f"write {name}", "cwd": params["cwd"]}
+        send(id=req, method="item/commandExecution/requestApproval", params={**ids, **ask})
+        answer = wait_for(req, turn_id, [])
+        if answer is None or answer.get("result") != {"decision": "accept"}:
+            return "refused"
+    path.write_text("changed", encoding="utf-8")
+    return "written"
 
 
 def finish(ended: Frame, **told: object) -> None:

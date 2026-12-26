@@ -1,12 +1,14 @@
 """The work a chat handed to other agents, for the window's cards.
 
 `GET /api/v2/handovers/{session_id}` answers the chat's asks, one entry a call with the newest last,
-and `asked_by`: the chat that handed this one its work, or null. `POST
+and `asked_by`: the chat that handed this one its work, or null, with `role`: what it was asked to
+do then, `work` or `review`, or null. A review's entry says when the copy it read was made
+(`copiedAt`) and how many files of the folder had changed when it ended (`moved`). `POST
 /api/v2/handovers/{session_id}/{handover}/stop` with `{}` is the owner's Stop on a card and answers
 that handover's entry. `POST /api/v2/handovers/{session_id}/give` with `{}` is the owner's Give to
 this chat: it sends the chat its results that wait (`held`) and answers `{"given": true}`. All sit
-behind the Bearer token and the Origin check, a POST naming its Origin. Answers hold ids, times and
-codes; nothing is logged.
+behind the Bearer token and the Origin check, a POST naming its Origin. Answers hold ids, times,
+counts and codes; nothing is logged.
 
 They are owner gates (`OWNER_GATES`): they answer only the window's own token, and no
 `viki-agent` command reaches them. An agent has tools of its own (`app/handover_tools.py`).
@@ -24,7 +26,7 @@ from starlette.routing import Route
 
 from viki_agent.api_json import failure, json_response
 from viki_agent.code.handovers import HandoverRefused, Handovers, HandoverView
-from viki_agent.code.worker_chats import worker_row
+from viki_agent.code.worker_chats import Role, worker_row
 from viki_agent.conversations.handovers import parse_number
 from viki_agent.conversations.inventory_api import _canonical_uuid
 from viki_agent.storage import SessionStore, StateError
@@ -53,6 +55,9 @@ def _entry(view: HandoverView) -> dict[str, Any]:
         "given_at": view.given_at,
         "resets_at": view.resets_at,
         "held": view.held,
+        "role": view.role,
+        "copiedAt": view.copied_at,
+        "moved": view.moved,
     }
 
 
@@ -80,9 +85,11 @@ def handover_routes(
     origins: frozenset[str],
     workers: set[asyncio.Task[Any]],
 ) -> list[Route]:
-    def asked_by(session_id: str) -> str | None:
+    def asked_by(session_id: str) -> tuple[str | None, Role | None]:
         row = worker_row(store, session_id)
-        return row.parent_session if row is not None and row.worktree_id is None else None
+        if row is None or row.worktree_id is not None:
+            return None, None
+        return row.parent_session, row.role
 
     def refused(request: Request) -> Response | None:
         origin = request.headers.get("origin")
@@ -100,10 +107,11 @@ def handover_routes(
         session_id = request.path_params["session_id"]
         try:
             views = await asyncio.to_thread(handovers.views, session_id)
-            asking = await asyncio.to_thread(asked_by, session_id)
+            asking, role = await asyncio.to_thread(asked_by, session_id)
         except StateError:
             return failure("unavailable", UNAVAILABLE, 503)
-        return json_response({"handovers": [_entry(view) for view in views], "asked_by": asking})
+        entries = [_entry(view) for view in views]
+        return json_response({"handovers": entries, "asked_by": asking, "role": role})
 
     async def finish[T](work: Coroutine[Any, Any, T]) -> T:
         """A window that goes away does not take its click back."""

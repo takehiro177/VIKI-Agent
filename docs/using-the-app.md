@@ -339,6 +339,28 @@ its modes, as in a chat of its own. From a chat in **Plan**, only Claude Code ca
 - **Who can't hand work over:** chats on a model connection such as a local LLM, Bots, routines,
   profile chats, a chat that was itself handed work, and an agent's own subagents.
 
+#### Have a change checked
+
+Ask for a check by the agent that did not write the change, for example "Have Codex check my
+change to the parser". The other agent reads a copy of the chat's folder and can change nothing.
+The card says **Reads a copy**, and the result comes back like that of any other work. A chat in
+**Plan** can ask either agent for a check.
+
+- **What it reads:** the folder as it was when the check started, with your uncommitted work, and
+  the change as one diff. On a branch of its own, the diff holds everything since the branch left
+  the one it goes into. On the main branch, or with no branch checked out, it holds only what is
+  not committed yet.
+- **What the copy leaves out:** files Git ignores, such as build output or `.env`, and the
+  folder's settings, skills and MCP servers for agents. `AGENTS.md`, `CLAUDE.md` and the files
+  they import are as they were before the change. The diff shows how they changed.
+- **What it can't do:** write, run your project or ask you for a permission. Claude Code can only
+  open and search files. Codex can also run commands that read. Either one is told to say what it
+  could not check.
+- **When files change meanwhile:** the card says, for example, "3 files changed since". Ask for a
+  follow-up, and the other agent reads a new copy.
+- **What it needs:** a folder with Git history, with no submodule and with at most 20,000 files
+  and 512 MiB in the copy.
+
 [Work handed over in a chat](security.md#work-handed-over-in-a-chat) says what the other agent can
 do and what leaves your computer.
 
@@ -1815,10 +1837,10 @@ project list` shows them.
 - An upgrade leaves one [backup](troubleshooting.md#read-only-recovery-window) at the database
   version it started from. Schema 49 added worker records, 50 added lesson scores, 51 added
   actions and 55 added saved actions. Version 56 records approvals for vault cards and keeps
-  cards with recorded runs approved. Version 57 records work a chat hands to another agent, and 58
-  the parts of a chat whose agent changed. An upgrade from 57 leaves
-  `app.sqlite3.v57-backup-<id>.sqlite3`. An older VIKI Agent refuses a newer database. Restoring
-  the backup loses changes made since the upgrade.
+  cards with recorded runs approved. Version 57 records work a chat hands to another agent, 58
+  the parts of a chat whose agent changed, and 59 which handed-over chats only read a copy. An
+  upgrade from 57 leaves `app.sqlite3.v57-backup-<id>.sqlite3`. An older VIKI Agent refuses a
+  newer database. Restoring the backup loses changes made since the upgrade.
 - Going back to a version before schema 49 also drops every worker's record. Don't reopen worker
   chats there. They would start as ordinary chats with a `viki-agent` key.
 

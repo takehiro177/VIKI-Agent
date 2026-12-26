@@ -194,6 +194,13 @@ MSG_WORKER_AUTO_OFF = (
     "to other agents to Auto. If another chat handed it this work, that chat must be in Auto or "
     "Approve for me too."
 )
+MSG_READER_ONLY = (
+    "This chat only reads a copy of the folder for the chat that asked it, so it has no other "
+    "mode and can't be forked. To have something changed, ask in the chat that asked it."
+)
+MSG_WORKER_CHANGED = (
+    "What this chat may do has changed since it started. Close it, then open it again."
+)
 
 
 Envelope = dict[str, Any]
@@ -227,9 +234,19 @@ class WorkerLaunch:
     auto_allowed: bool
 
 
+@dataclass(frozen=True)
+class ReaderLaunch:
+    """A handed-over chat that only reads: the frozen copy it runs in and its one mode. It has no
+    fence, as nothing in its process can write (`Launch.reader`)."""
+
+    folder: Path
+    mode: str
+
+
 # The worker launch of a session a worker row names, or None for any other session. Asked first
-# at every spawn of an ordinary chat; raises StartError when it can't tell.
-WorkerResolver = Callable[[str], Awaitable[WorkerLaunch | None]]
+# at every spawn of an ordinary chat; raises StartError when it can't tell. For a reader it also
+# puts the copy in place, before a spawn and before each message to a running process.
+WorkerResolver = Callable[[str], Awaitable[WorkerLaunch | ReaderLaunch | None]]
 
 
 class AppToolSource(Protocol):
@@ -491,7 +508,8 @@ class SessionActor:
         self._account_resolver = account_resolver
         # The CLAUDE_CONFIG_DIR of the newest spawn; None on the default account.
         self.account_home: str | None = None
-        self._runs_worker = False  # its process was started as a worker's
+        # What its process was started as.
+        self._runs_worker: type[WorkerLaunch | ReaderLaunch] | None = None
         # Whether every spawn, resume included, asks for a VIKI Agent CLI key (Launch.agent_cli).
         # Kept here, not in the launch: _drop_driver rebuilds that one without it.
         self._agent_cli = agent_cli
@@ -617,8 +635,8 @@ class SessionActor:
             and not target.busy
             and not self.waiting
             and not target.waiting
-            and not self._launch.read_only_tools
-            and not target._launch.read_only_tools
+            and not self.own_run
+            and not target.own_run
             and not self._launch.no_tools
             and not target._launch.no_tools
             and (
@@ -782,8 +800,10 @@ class SessionActor:
         return bool(self._launch.resume or self._launch.fork_of is not None)
 
     @property
-    def read_only_tools(self) -> bool:
-        """The session runs with read-only tools (`Launch.read_only_tools`)."""
+    def own_run(self) -> bool:
+        """VIKI's own hidden run, no chat anyone opened: made with read-only tools for all its
+        spawns. A handed-over chat that only reads gets those tools at each spawn (`ReaderLaunch`)
+        and is a chat like any other."""
         return self._launch.read_only_tools
 
     @property
@@ -896,6 +916,10 @@ class SessionActor:
             Error(code="internal", message=message or error.message, recoverable=True)
         )
 
+    def report_reader_only(self) -> None:
+        """Say why a chat that only reads was given no other mode and no fork."""
+        self._emit(Error(code="bad_request", message=MSG_READER_ONLY, recoverable=True))
+
     async def start(
         self,
         *,
@@ -911,10 +935,10 @@ class SessionActor:
             self._guard(expected_generation, current)
             return result
 
-    async def _ask_worker(self) -> tuple[bool, WorkerLaunch | None]:
+    async def _ask_worker(self) -> tuple[bool, WorkerLaunch | ReaderLaunch | None]:
         """This session's worker launch, None for an ordinary chat; False when it can't be told,
         which is reported here."""
-        if self._worker_resolver is None or self._profile or self._launch.read_only_tools:
+        if self._worker_resolver is None or self._profile or self.own_run:
             return True, None
         try:
             return True, await self._worker_resolver(self.session_id)
@@ -927,8 +951,8 @@ class SessionActor:
             self._emit(Error(code="internal", message=MSG_START_FAILED, recoverable=True))
         return False, None
 
-    def _auto_refused(self, worker: WorkerLaunch | None, mode: str) -> bool:
-        if worker is None or worker.auto_allowed or mode != "auto":
+    def _auto_refused(self, worker: WorkerLaunch | ReaderLaunch | None, mode: str) -> bool:
+        if not isinstance(worker, WorkerLaunch) or worker.auto_allowed or mode != "auto":
             return False
         self._start_refused(StartError("bad_request", MSG_WORKER_AUTO_OFF))
         return True
@@ -963,6 +987,9 @@ class SessionActor:
             # What lets a worker work without asking can end while its process waits.
             told, worker = await self._ask_worker()
             if not told or self._auto_refused(worker, self._stream.state["mode"]):
+                return False
+            if type(worker) is not self._runs_worker:
+                self._start_refused(StartError("bad_request", MSG_WORKER_CHANGED))
                 return False
         if self.live:
             # A running process keeps the launch it was checked with: drift is
@@ -1012,8 +1039,9 @@ class SessionActor:
         except StartError as exc:
             self._start_refused(exc)
             return False
-        cwd: Path | None = None
-        if self._root_resolver is not None:
+        reader = worker if isinstance(worker, ReaderLaunch) else None
+        cwd: Path | None = None if reader is None else reader.folder
+        if self._root_resolver is not None and reader is None:
             # Asked again for every spawn and kept only in this launch, like the MCP config.
             try:
                 cwd = await self._root_resolver(self.session_id)
@@ -1023,7 +1051,7 @@ class SessionActor:
             except StartError as exc:
                 self._start_refused(exc)
                 return False
-        if worker is not None and cwd is None:
+        if isinstance(worker, WorkerLaunch) and cwd is None:
             # Handed work by a chat without a root: it runs in the vault, with no other folder.
             cwd = worker.fence.roots.cwd
         add_dirs: tuple[str, ...] = ()
@@ -1031,7 +1059,7 @@ class SessionActor:
             (cwd is None or self.provider == "codex")
             and self._folder_resolver is not None
             and not self._profile
-            and not self._launch.read_only_tools
+            and not self.own_run
         ):
             # Each Codex launch pins the admitted folders and rechecks them before dispatch.
             try:
@@ -1093,6 +1121,8 @@ class SessionActor:
             except StateError as exc:
                 self.report_state_error(exc)
                 return False
+        if reader is not None:
+            prefs = replace(prefs, mode=reader.mode)  # whatever is stored: it has no other
         if self._auto_refused(worker, prefs.mode):
             return False
         if not self._admit(self):
@@ -1110,7 +1140,7 @@ class SessionActor:
             and bot_memory is not None
             and cwd is None
             and self._launch.fork_of is None
-            and not self._launch.read_only_tools
+            and not self.own_run
         ):
             try:
                 # The resolver's final blocked/live-copy check runs on this loop. Nothing
@@ -1163,17 +1193,19 @@ class SessionActor:
                     deny_every_tool()
                     if self._launch.no_tools
                     else worker.fence.worker_hooks()
-                    if worker is not None
+                    if isinstance(worker, WorkerLaunch)
                     else None
                     if fence is None
                     else fence.hooks()
                 ),
                 agent_cli=self._agent_cli and worker is None,
                 claude_config_dir=config_dir,
-                worker=worker is not None,
+                worker=isinstance(worker, WorkerLaunch),
+                reader=reader is not None,
+                read_only_tools=self._launch.read_only_tools or reader is not None,
             )
             self.account_home = config_dir
-            self._runs_worker = worker is not None
+            self._runs_worker = None if worker is None else type(worker)
             driver = self._make_driver(launch, prefs, lambda e: self._emit_from(token, e))
             if code_copy is not None:
                 # WorktreeService.create names each copy's folder by its worktree id.
@@ -2689,8 +2721,10 @@ class SessionManager:
         resolve_scope: Callable[[str], Awaitable[CodexScope]] | None = None,
         profile: bool = False,
         worker: bool = False,
+        reader: bool = False,
     ) -> SessionActor:
-        """Attach a committed Codex binding with its own admitted root and driver."""
+        """Attach a committed Codex binding with its own admitted root and driver. `reader`: a
+        worker that only reads, whose `root` puts its copy in place before each start and turn."""
         session_id = binding["session_id"]
         actor = self._actors.get(session_id)
         if actor is not None:
@@ -2794,6 +2828,7 @@ class SessionManager:
                 emit=emit,
                 mode=codex_actor.codex_mode,
                 worker=worker,
+                reader=reader,
                 bot_prompt=launch.append_system_prompt if profile else None,
                 additional_roots=launch.add_dirs,
                 check_roots=check_roots,

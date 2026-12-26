@@ -1056,9 +1056,9 @@ async def test_a_read_only_session_reaches_the_watch_and_is_left_out_of_it(
             super().__init__(**kwargs)
             watches.append(self)
 
-        def observe(self, session_id: str, read_only: bool, envelope: Any) -> None:
-            heard.append((session_id, read_only))
-            super().observe(session_id, read_only, envelope)
+        def observe(self, session_id: str, own_run: bool, envelope: Any) -> None:
+            heard.append((session_id, own_run))
+            super().observe(session_id, own_run, envelope)
 
     monkeypatch.setattr(server, "ChatWatch", Recording)
     managers = bound_managers(monkeypatch)
@@ -1070,9 +1070,9 @@ async def test_a_read_only_session_reaches_the_watch_and_is_left_out_of_it(
         assert watch.waking is True
         assert rig.engine is not None and rig.engine._wake_due is None
         read_only = manager.create(UNWATCHED, read_only_tools=True)
-        assert read_only.read_only_tools is True
+        assert read_only.own_run is True
         plain = manager.create(WATCHED)
-        assert plain.read_only_tools is False
+        assert plain.own_run is False
         finish_turn(read_only, "error")
         assert rig.engine._wake_due is None  # a failed run of VIKI's own wakes nothing
         finish_turn(plain)

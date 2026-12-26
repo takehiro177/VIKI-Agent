@@ -387,6 +387,7 @@ def test_the_cap_with_the_real_roots_store_is_not_ready(
 
         def __init__(self) -> None:
             self._store = store
+            self._copies = None
 
     reader = Catalog(home, vault)
     reader.bind_roots(Lookup())

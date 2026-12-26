@@ -12,6 +12,8 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any, get_args
 
+import pytest
+
 from tests.conversations.test_session import setup, watch
 from viki_agent.app import handover_words as words
 from viki_agent.catalog import PAGE_TURNS, Catalog, project_dir
@@ -21,11 +23,13 @@ from viki_agent.conversations.handovers import (
     GUIDANCE,
     MARKER,
     RETURN_MARKER,
+    REVIEW_GUIDANCE,
     handed_back,
     handed_over,
     handover_done,
     handover_start,
     returned,
+    shown_preview,
     split,
 )
 from viki_agent.conversations.stream_state import MAX_TURNS, StreamState
@@ -515,3 +519,21 @@ def test_a_return_turn_is_no_title_and_no_search_hit(tmp_path: Path) -> None:
         UserMessage,
         HandoverReturned,
     ]
+
+
+def test_a_review_is_told_apart_by_the_words_under_its_task() -> None:
+    sent = handed_over("Check the parser.", "claude", review=True)
+    assert REVIEW_GUIDANCE in sent and GUIDANCE not in sent
+    assert split(sent) == ("Check the parser.", "claude")
+    flat = " ".join(sent.split())
+    assert shown_preview(flat).rstrip() == "Check the parser."
+    assert shown_preview(flat[: flat.index("CHANGES")]).rstrip() == "Check the parser."
+    assert split(sent.replace("CHANGES.diff", "x")) == (sent.replace("CHANGES.diff", "x"), None)
+
+
+@pytest.mark.parametrize(
+    ("given", "role"), [("review", "review"), ("work", ""), (None, ""), ("reviewer", ""), (1, "")]
+)
+def test_a_review_call_says_so_on_its_block(given: object, role: str) -> None:
+    start = handover_start("mcp__viki__hand_over", {"agent": "codex", "role": given})
+    assert start is not None and start.role == role
