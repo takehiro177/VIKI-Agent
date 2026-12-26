@@ -57,9 +57,9 @@ def test_v56_store_upgrades_with_backup_and_keeps_every_worker(tmp_path: Path) -
     fresh = AppState(tmp_path / "fresh" / "state.json", Prefs()).store
     schema = "SELECT type,name,tbl_name,sql FROM sqlite_schema ORDER BY type,name"
     with store._connection() as connection, fresh._connection() as empty:
-        assert connection.execute("PRAGMA user_version").fetchone() == (57,)
+        assert connection.execute("PRAGMA user_version").fetchone() == (58,)
         assert connection.execute(schema).fetchall() == empty.execute(schema).fetchall()
-        assert _every_row(connection) == {**before, "handovers": []}
+        assert _every_row(connection) == {**before, "handovers": [], "chat_parts": []}
 
     (backup,) = tmp_path.glob("app.sqlite3.v56-backup-*.sqlite3")
     upgraded = database.read_bytes()

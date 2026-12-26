@@ -20,6 +20,13 @@ with it at the next launch.
 What ended after the reply that asked for it goes back to the asking chat by itself, or waits for
 the user's `give` (`handover_returns`); a handover's newest ask is the one that can.
 
+The work belongs to the chat, not to one agent's part of it. When the chat goes on with another
+agent (`conversations/chat_parts.py`) its handovers are that session's from then on: the numbers go
+on, a result comes back there, and the session that was left can close. The store moves them with
+the message that makes the change; `move` follows it here, and moves them back when that message
+never went out. An agent without the tools could not read a result, so none is sent to it: it waits
+for the next one that has them.
+
 A start or follow-up runs to its end even when its call is cancelled, so nothing is left half made;
 a chat started for a call that is gone is then stopped. Every method but `views` and `recover` runs
 on the event loop. Refusals carry codes only.
@@ -139,6 +146,7 @@ class _Chat:
     last: int = 0
     steers: set[str] = field(default_factory=set)
     waits: set[asyncio.Event] = field(default_factory=set)
+    asker: str | None = None  # the session that made the newest ask, when that is known
 
 
 class Handovers:
@@ -161,6 +169,7 @@ class Handovers:
         self._now = now
         self._chats: dict[str, _Chat] = {}
         self._children: dict[str, _Child] = {}
+        self._moving: dict[str, str] = {}  # the session a chat is about to go on in, to its own
         self._tasks: set[asyncio.Task[Any]] = set()
         self._closed = False
         workers.bind_handovers(self._spare, self._stopped)
@@ -220,10 +229,11 @@ class Handovers:
             del self._children[child.session_id]
             if chat.last == child.number:
                 chat.last -= 1
-            await self._write(self._delete, child.parent, child.ask.call_id)
+            await self._write(self._delete, child.session_id, child.ask.call_id)
             raise _refused(exc) from None
         chat.children[child.number] = child
         chat.asks.append((child, child.ask))
+        chat.asker = child.parent
 
     async def _abandon(self, started: asyncio.Task[None], child: _Child) -> None:
         """Stop the chat of a start whose call was cancelled."""
@@ -251,9 +261,11 @@ class Handovers:
                 before.stops = None
             child.ask = before
             self._wake(self._chats[child.parent])
-            await self._write(self._delete, child.parent, call_id)
+            await self._write(self._delete, child.session_id, call_id)
             raise _refused(exc) from None
-        self._chats[child.parent].asks.append((child, child.ask))
+        chat = self._chats[child.parent]
+        chat.asks.append((child, child.ask))
+        chat.asker = child.parent
 
     async def wait(
         self, caller: str, numbers: tuple[int, ...] | None
@@ -278,7 +290,9 @@ class Handovers:
             for child, ask in asks:
                 if ask.outcome is not None:
                     ask.given_at = self._now()
-                    self._spawn(self._write(self._give, child.parent, ask.call_id, ask.given_at))
+                    self._spawn(
+                        self._write(self._give, child.session_id, ask.call_id, ask.given_at)
+                    )
         finally:
             chat.waits.discard(changed)
         return [
@@ -309,18 +323,39 @@ class Handovers:
 
     def has(self, caller: str) -> bool:
         """Whether the chat handed work over, once its asks were read."""
-        chat = self._chats.get(caller)
+        chat = self._chats.get(self._moving.get(caller, caller))
         return chat is not None and bool(chat.asks)
+
+    async def prepare_move(self, source: str, target: str) -> bool:
+        """The chat is about to go on in `target`, whose agent needs the tools from its start.
+        Whether there is work to take over. `end_move` takes this back."""
+        await self._load(source)
+        self._moving[target] = source
+        return self.has(target)
+
+    def end_move(self, target: str) -> None:
+        self._moving.pop(target, None)
+
+    def move(self, source: str, target: str) -> None:
+        """The store has given the chat's work to `target`. An ask that would have come back by
+        itself still does; one made before a Stop, or by an earlier launch, waits for `give`."""
+        present, now = self._returns.count(source), self._returns.count(target)
+        self._chats[target] = self._chats.pop(source, None) or _Chat()
+        for child in self._children.values():
+            if child.parent == source:
+                child.parent = target
+                child.ask.stops = now if child.ask.stops == present else None
+        self._returns.ended(target)
 
     def views(self, caller: str) -> list[HandoverView]:
         """The chat's asks, one for each call, oldest first. Reads the store, on the
         caller's thread, until the chat's first call here."""
         chat = self._chats.get(caller) or self._read(caller)
-        busy = self._returns.busy(caller)
+        waits = not self._returns.busy(caller) and self._readable(caller, chat)
         return [
             replace(
                 self._view(child, ask),
-                held=not busy and _is_due(child, ask) and not self._returns.scheduled(caller, ask),
+                held=waits and _is_due(child, ask) and not self._returns.scheduled(caller, ask),
             )
             for child, ask in list(chat.asks)
         ]
@@ -419,7 +454,7 @@ class Handovers:
             ask.resets_at = ask.limit_resets_at
         self._spawn(
             self._write(
-                self._finish, child.parent, ask.call_id, ask.done_at, outcome, ask.resets_at
+                self._finish, child.session_id, ask.call_id, ask.done_at, outcome, ask.resets_at
             )
         )
         if (chat := self._chats.get(child.parent)) is not None:
@@ -444,11 +479,17 @@ class Handovers:
 
     def _due(self, session_id: str) -> list[Due]:
         chat = self._chats.get(session_id)
+        if chat is None or not self._readable(session_id, chat):
+            return []
         return [
             Due(ask, (f"h{child.number}", provider(child.agent).name, str(ask.outcome)))
-            for child, ask in (chat.asks if chat is not None else ())
+            for child, ask in chat.asks
             if _is_due(child, ask)
         ]
+
+    def _readable(self, session_id: str, chat: _Chat) -> bool:
+        """Whether the chat's agent can read a result. One that asked itself can."""
+        return chat.asker == session_id or self._returns.has_tools(session_id)
 
     def _reading(self, session_id: str) -> bool:
         chat = self._chats.get(session_id)
@@ -517,7 +558,8 @@ class Handovers:
                 "given_at FROM handovers WHERE parent_session=? ORDER BY rowid",
                 (caller,),
             ).fetchall()
-        chat = _Chat()
+            part = connection.execute("SELECT 1 FROM chat_parts WHERE session_id=?", (caller,))
+            chat = _Chat(asker=caller if part.fetchone() is None else None)
         for (
             number,
             session_id,
@@ -566,22 +608,24 @@ class Handovers:
                 ),
             )  # fmt: skip
 
-    def _delete(self, parent: str, call_id: str) -> None:
-        self._execute("DELETE FROM handovers WHERE parent_session=? AND call_id=?", parent, call_id)
+    # An ask is found by the other chat: the one that asked may move meanwhile.
+
+    def _delete(self, child: str, call_id: str) -> None:
+        self._execute("DELETE FROM handovers WHERE child_session=? AND call_id=?", child, call_id)
 
     def _finish(
-        self, parent: str, call_id: str, done_at: str, outcome: str, resets_at: int | None
+        self, child: str, call_id: str, done_at: str, outcome: str, resets_at: int | None
     ) -> None:
         self._execute(
             "UPDATE handovers SET done_at=?,outcome=?,resets_at=? "
-            "WHERE parent_session=? AND call_id=?",
-            done_at, outcome, resets_at, parent, call_id,
+            "WHERE child_session=? AND call_id=?",
+            done_at, outcome, resets_at, child, call_id,
         )  # fmt: skip
 
-    def _give(self, parent: str, call_id: str, given_at: str) -> None:
+    def _give(self, child: str, call_id: str, given_at: str) -> None:
         self._execute(
-            "UPDATE handovers SET given_at=? WHERE parent_session=? AND call_id=?",
-            given_at, parent, call_id,
+            "UPDATE handovers SET given_at=? WHERE child_session=? AND call_id=?",
+            given_at, child, call_id,
         )  # fmt: skip
 
     def _execute(self, sql: str, *params: object) -> None:

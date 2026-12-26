@@ -6,14 +6,16 @@ import contextlib
 import hashlib
 import json
 import logging
+import sqlite3
 import uuid
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal, cast
 
 from viki_agent import protection
+from viki_agent.conversations.chat_parts import PartChange
 from viki_agent.conversations.drafts import (
     MAX_CIPHERTEXT_BYTES,
     MAX_PAGE_SIZE,
@@ -514,10 +516,25 @@ class CommandService:
                 raise CommandError("not_found")
             return self._summary(row)
 
-    def mark_dispatching(self, command_id: str) -> CommandRecord:
-        return self._transition(command_id, "dispatching", "")
+    def mark_dispatching(self, command_id: str, change: PartChange | None = None) -> CommandRecord:
+        """`change`: the chat goes on with another agent, whose first message this is. Raises
+        ChatChanged, and marks nothing, when another change came first."""
 
-    def finish(self, command_id: str, state: TerminalState, reason: str) -> CommandRecord:
+        def record(connection: sqlite3.Connection) -> None:
+            if change is not None:
+                change.record(connection, command_id, _now())
+
+        return self._transition(command_id, "dispatching", "", record)
+
+    def finish(
+        self,
+        command_id: str,
+        state: TerminalState,
+        reason: str,
+        change: PartChange | None = None,
+    ) -> CommandRecord:
+        """`change`: what `mark_dispatching` recorded, to take back with a message that never
+        went out."""
         if (
             not isinstance(state, str)
             or state not in {"unknown", "not_dispatched"}
@@ -525,9 +542,16 @@ class CommandService:
             or reason not in REASONS
         ):
             raise CommandError("invalid_command")
-        return self._transition(command_id, state, reason)
+        take_back = change.take_back if change and state == "not_dispatched" else None
+        return self._transition(command_id, state, reason, take_back)
 
-    def _transition(self, command_id: str, state: CommandState, reason: str) -> CommandRecord:
+    def _transition(
+        self,
+        command_id: str,
+        state: CommandState,
+        reason: str,
+        also: Callable[[sqlite3.Connection], None] | None = None,
+    ) -> CommandRecord:
         command_id = _uuid(command_id)
 
         def changed(row: CommandRow | None) -> CommandRow:
@@ -548,4 +572,4 @@ class CommandService:
             return {**row, "state": state, "reason": reason, "updated_at": _now()}
 
         with self._access():
-            return self._decode(self._store.update_command(self._scope, command_id, changed))
+            return self._decode(self._store.update_command(self._scope, command_id, changed, also))

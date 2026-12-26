@@ -550,6 +550,9 @@ class SessionActor:
         # process must --resume it; until then the same launch (new id or fork) can be reused.
         self._sent = False
         self._effort_pending = False
+        # Whether its agent can call the app's own tools, as far as is known: its process got them,
+        # or the Codex thread did as it started.
+        self.has_app_tools = True
         # set_effort is intentionally synchronous in v1. Detect its successful writes across
         # durable-command callback awaits without changing that existing wire contract.
         self._configuration_revision = 0
@@ -597,8 +600,11 @@ class SessionActor:
             # Keep the transcript readable without guessing the permissions of the next turn.
             return None
 
-    def can_continue_to(self, target: SessionActor, context: Continuation) -> bool:
-        """The two native sessions stay separate. Only a fresh plain chat may receive context."""
+    def can_continue_to(
+        self, target: SessionActor, context: Continuation, *, used: bool = False
+    ) -> bool:
+        """The two native sessions stay separate. Only a plain chat may receive context, and only
+        a fresh one, or one that was `used` in this same chat before (`chat_parts.PartChange`)."""
         return (
             self is not target
             and self.provider != target.provider
@@ -615,10 +621,15 @@ class SessionActor:
             and not target._launch.read_only_tools
             and not self._launch.no_tools
             and not target._launch.no_tools
-            and not target._sent
-            and not target._resumed_codex
-            and not target._launch.resume
-            and target._launch.fork_of is None
+            and (
+                used
+                or (
+                    not target._sent
+                    and not target._resumed_codex
+                    and not target._launch.resume
+                    and target._launch.fork_of is None
+                )
+            )
         )
 
     def command_context(self) -> dict[str, str | bool]:
@@ -630,6 +641,12 @@ class SessionActor:
             "busy": self.busy,
             "live": self.live,
         }
+
+    def need_app_tools(self) -> None:
+        """Without them the next send starts a new process, as it does for a new effort. A saved
+        Codex thread would not get them then either."""
+        if self.live and not self.has_app_tools and self.codex_history_thread is None:
+            self._effort_pending = True
 
     @property
     def closed(self) -> bool:
@@ -742,6 +759,13 @@ class SessionActor:
         before them, at least."""
         dropped = self._stream.turns[0].number - 1 if self._stream.turns else 0
         return self._stream.snapshot()["events"], dropped + self._had_turns
+
+    @property
+    def model(self) -> str | None:
+        """The model its agent last reported; None before the first and for the agent's default."""
+        info = self._stream.state["info"]
+        model = info["model"] if info else ""
+        return None if model in ("", "default") else str(model)
 
     @property
     def mode(self) -> str:
@@ -2632,6 +2656,8 @@ class SessionManager:
                 config = replace(
                     config, app_tools=self._app_tools.for_chat(launch.session_id, "claude")
                 )
+            if (actor := self._actors.get(launch.session_id)) is not None:
+                actor.has_app_tools = config.app_tools is not None
             return ClaudeDriver(
                 launch,
                 mode=prefs.mode,
@@ -2754,6 +2780,9 @@ class SessionManager:
                     "bad_request", "This chat's trusted folders changed. Reopen the chat."
                 )
 
+            tools = None if app_tools is None else app_tools.for_chat(session_id, "codex")
+            if thread_id is None:
+                codex_actor.has_app_tools = tools is not None
             return CodexDriver(
                 cli,
                 launch.cwd,
@@ -2768,7 +2797,7 @@ class SessionManager:
                 bot_prompt=launch.append_system_prompt if profile else None,
                 additional_roots=launch.add_dirs,
                 check_roots=check_roots,
-                app_tools=None if app_tools is None else app_tools.for_chat(session_id, "codex"),
+                app_tools=tools,
                 **({"guard": fence} if fence is not None else {}),
             )
 
@@ -2776,7 +2805,9 @@ class SessionManager:
             await root(target)
 
         def save_thread(thread_id: str) -> None:
-            self._state.store.bind_codex_thread(session_id, thread_id)
+            self._state.store.bind_codex_thread(
+                session_id, thread_id, app_tools=codex_actor.has_app_tools
+            )
             codex_actor.codex_history_thread = thread_id
 
         codex_actor = SessionActor(
@@ -2802,6 +2833,8 @@ class SessionManager:
             bot_prompt_resolver=self._resolve_bot_prompt if profile else None,
             app_tools=app_tools,
         )
+        if binding["thread_id"] is not None:
+            codex_actor.has_app_tools = binding["app_tools"]
         codex_actor._observer = self._observer
         self._actors[session_id] = codex_actor
         return codex_actor

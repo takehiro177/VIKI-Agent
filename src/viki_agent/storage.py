@@ -727,7 +727,43 @@ HANDOVER_SCHEMAS = {
 HANDOVER_INDEXES = {
     "handovers_child": "CREATE INDEX handovers_child ON handovers(child_session)",
 }
-SCHEMA_VERSION = HANDOVER_SCHEMA_STEP
+# Step 58: a chat whose agent changed (`conversations/chat_parts.py`). One row a part, oldest
+# first: a stretch of one agent's own session, which may come back later in the same chat. The
+# first part's session names the chat, and a chat of one part has no row. `command_id` is the
+# message that made the change. Ids, times and models only, and no foreign keys.
+# `codex_sessions.app_tools` says whether a chat's thread started with the app's own tools, which
+# is what it keeps; for a thread of an earlier build that is not known.
+CHAT_PARTS_SCHEMA_STEP = 58
+CHAT_PARTS_SCHEMAS = {
+    "chat_parts": """CREATE TABLE chat_parts (
+    chat_id TEXT NOT NULL CHECK(length(chat_id) = 36),
+    position INTEGER NOT NULL CHECK(position >= 1),
+    session_id TEXT NOT NULL CHECK(length(session_id) = 36),
+    provider TEXT NOT NULL CHECK(length(provider) BETWEEN 1 AND 32),
+    model TEXT CHECK(model IS NULL OR length(model) > 0),
+    command_id TEXT CHECK(command_id IS NULL OR length(command_id) = 36),
+    started_at TEXT CHECK(started_at IS NULL OR length(started_at) = 24),
+    PRIMARY KEY (chat_id, position),
+    CHECK(position > 1 OR session_id = chat_id),
+    CHECK((position = 1) = (command_id IS NULL)),
+    CHECK((command_id IS NULL) = (started_at IS NULL))
+) STRICT""",
+}
+CHAT_PARTS_INDEXES = {
+    "chat_parts_session": "CREATE INDEX chat_parts_session ON chat_parts(session_id)",
+}
+CHAT_PARTS_TRIGGERS = {
+    "chat_parts_one_chat": """CREATE TRIGGER chat_parts_one_chat BEFORE INSERT ON chat_parts
+WHEN EXISTS (SELECT 1 FROM chat_parts
+    WHERE session_id = NEW.session_id AND chat_id <> NEW.chat_id)
+BEGIN SELECT RAISE(ABORT, 'a session belongs to one chat'); END""",
+}
+_CHAT_PARTS = (
+    *CHAT_PARTS_SCHEMAS.values(),
+    *CHAT_PARTS_INDEXES.values(),
+    *CHAT_PARTS_TRIGGERS.values(),
+)
+SCHEMA_VERSION = CHAT_PARTS_SCHEMA_STEP
 _CODEX_SESSION_SCHEMA = """CREATE TABLE codex_sessions (
     session_id TEXT PRIMARY KEY NOT NULL REFERENCES sessions(session_id),
     scope TEXT NOT NULL,
@@ -741,6 +777,10 @@ _CODEX_VAULT_IDENTITY_COLUMN = (
 )
 _CODEX_SESSION_SCHEMA_V53 = _CODEX_SESSION_SCHEMA.replace(
     "\n) STRICT", f"\n, {_CODEX_VAULT_IDENTITY_COLUMN}) STRICT"
+)
+_CODEX_TOOLS_COLUMN = "app_tools INTEGER NOT NULL DEFAULT 0 CHECK(app_tools IN (0,1))"
+_CODEX_SESSION_SCHEMA_V58 = _CODEX_SESSION_SCHEMA_V53.replace(
+    ") STRICT", f", {_CODEX_TOOLS_COLUMN}) STRICT"
 )
 _SETTING_COMMAND_LIMIT = 1024
 _SETTINGS_FIELDS = ("version", "revision", "document", "updated_at")
@@ -823,6 +863,7 @@ _RECOGNISED_VERSIONS = (
     BOT_TAINT_ORIGIN_SCHEMA_STEP,
     DECISION_SAVED_SCHEMA_STEP,
     CARD_APPROVAL_SCHEMA_STEP,
+    HANDOVER_SCHEMA_STEP,
     SCHEMA_VERSION,
 )
 _APPROVAL_FIELDS = (
@@ -980,6 +1021,7 @@ class CodexSessionRow(TypedDict):
     rooted: bool
     created_at: str
     thread_id: str | None
+    app_tools: bool  # its thread started with the app's own tools
 
 
 DraftRecord = dict[str, Any]
@@ -1729,7 +1771,9 @@ class SessionStore:
             expected.sort(key=lambda value: value[1])
         if version >= CODEX_SESSIONS_SCHEMA_STEP:
             sql = (
-                _CODEX_SESSION_SCHEMA_V53
+                _CODEX_SESSION_SCHEMA_V58
+                if version >= CHAT_PARTS_SCHEMA_STEP
+                else _CODEX_SESSION_SCHEMA_V53
                 if version >= CODEX_VAULT_ACCESS_SCHEMA_STEP
                 else _CODEX_SESSION_SCHEMA
             )
@@ -1747,6 +1791,15 @@ class SessionStore:
             expected.extend(("table", name, name, sql) for name, sql in HANDOVER_SCHEMAS.items())
             expected.extend(
                 ("index", name, "handovers", sql) for name, sql in HANDOVER_INDEXES.items()
+            )
+            expected.sort(key=lambda value: value[1])
+        if version >= CHAT_PARTS_SCHEMA_STEP:
+            expected.extend(("table", name, name, sql) for name, sql in CHAT_PARTS_SCHEMAS.items())
+            expected.extend(
+                ("index", name, "chat_parts", sql) for name, sql in CHAT_PARTS_INDEXES.items()
+            )
+            expected.extend(
+                ("trigger", name, "chat_parts", sql) for name, sql in CHAT_PARTS_TRIGGERS.items()
             )
             expected.sort(key=lambda value: value[1])
         if (
@@ -1952,11 +2005,11 @@ class SessionStore:
                 connection.execute(sql)
             for sql in DECISION_PROPOSAL_SCHEMAS.values():
                 connection.execute(sql)
-            connection.execute(_CODEX_SESSION_SCHEMA_V53)
+            connection.execute(_CODEX_SESSION_SCHEMA_V58)
             for sql in DECISION_SAVED_SCHEMAS.values():
                 connection.execute(sql)
             connection.execute(CARD_APPROVAL_SCHEMA)
-            for sql in (*HANDOVER_SCHEMAS.values(), *HANDOVER_INDEXES.values()):
+            for sql in (*HANDOVER_SCHEMAS.values(), *HANDOVER_INDEXES.values(), *_CHAT_PARTS):
                 connection.execute(sql)
             connection.executemany(
                 "INSERT INTO sessions (session_id, mode, effort, model) VALUES (?, ?, ?, ?)",
@@ -2548,6 +2601,15 @@ class SessionStore:
                 connection.execute(sql)
             counts["worker_chats"] = workers
             target, added = HANDOVER_SCHEMA_STEP, tuple(HANDOVER_SCHEMAS)
+        elif version == HANDOVER_SCHEMA_STEP:
+            # Step 58 adds chat_parts, empty, and one column to codex_sessions; no row moves. A
+            # build through 57 refuses the store by its header: rollback means reverting to that
+            # build and restoring this step's verified backup
+            # (app.sqlite3.v57-backup-<id>.sqlite3), which loses every change made since then.
+            connection.execute("ALTER TABLE codex_sessions ADD COLUMN " + _CODEX_TOOLS_COLUMN)
+            for sql in _CHAT_PARTS:
+                connection.execute(sql)
+            target, added = CHAT_PARTS_SCHEMA_STEP, tuple(CHAT_PARTS_SCHEMAS)
         else:
             connection.execute(
                 "ALTER TABLE session_profile_bindings ADD COLUMN " + LAUNCH_ORIGIN_COLUMN
@@ -2666,6 +2728,7 @@ class SessionStore:
                 rooted=root is not None,
                 created_at=created_at,
                 thread_id=None,
+                app_tools=False,
             )
             connection.execute(
                 "INSERT INTO sessions (session_id, mode, effort, model) VALUES (?, ?, ?, ?)",
@@ -2718,20 +2781,21 @@ class SessionStore:
                 raise StateError("conflict")
 
     @staticmethod
-    def _codex_row(values: tuple[str, str, int, str, str | None]) -> CodexSessionRow:
-        session_id, scope, rooted, created_at, thread_id = values
+    def _codex_row(values: tuple[str, str, int, str, str | None, int]) -> CodexSessionRow:
+        session_id, scope, rooted, created_at, thread_id, app_tools = values
         return CodexSessionRow(
             session_id=session_id,
             scope=scope,
             rooted=bool(rooted),
             created_at=created_at,
             thread_id=thread_id,
+            app_tools=bool(app_tools),
         )
 
     def codex_session(self, session_id: str) -> CodexSessionRow | None:
         with self._connection() as connection:
             row = connection.execute(
-                "SELECT session_id,scope,rooted,created_at,thread_id "
+                "SELECT session_id,scope,rooted,created_at,thread_id,app_tools "
                 "FROM codex_sessions "
                 "WHERE session_id=?",
                 (session_id,),
@@ -2741,21 +2805,23 @@ class SessionStore:
     def codex_sessions(self, scope: str, limit: int) -> list[CodexSessionRow]:
         with self._connection() as connection:
             rows = connection.execute(
-                "SELECT session_id,scope,rooted,created_at,thread_id "
+                "SELECT session_id,scope,rooted,created_at,thread_id,app_tools "
                 "FROM codex_sessions "
                 "WHERE scope=? AND thread_id IS NOT NULL ORDER BY created_at DESC LIMIT ?",
                 (scope, limit),
             ).fetchall()
             return [self._codex_row(row) for row in rows]
 
-    def bind_codex_thread(self, session_id: str, thread_id: str) -> None:
+    def bind_codex_thread(
+        self, session_id: str, thread_id: str, *, app_tools: bool = False
+    ) -> None:
         """A native thread id is immutable once a send could have reached it."""
         with self._connection(write=True) as connection:
             if (
                 connection.execute(
-                    "UPDATE codex_sessions SET thread_id=? WHERE session_id=? "
+                    "UPDATE codex_sessions SET thread_id=?,app_tools=? WHERE session_id=? "
                     "AND (thread_id IS NULL OR thread_id=?)",
-                    (thread_id, session_id, thread_id),
+                    (thread_id, app_tools, session_id, thread_id),
                 ).rowcount
                 != 1
             ):
@@ -3337,23 +3403,33 @@ class SessionStore:
             row = changed(current)
             if set(row) != set(_SESSION_METADATA_FIELDS) or row.get("session_id") != session_id:
                 raise StateError("invalid_input")
-            if current is None:
-                count = connection.execute(
-                    "SELECT count(*) FROM session_metadata WHERE scope=?", (scope,)
-                ).fetchone()[0]
-                if count >= MAX_SESSION_METADATA:
-                    raise StateError("capacity")
+            if current is None and self._session_metadata_full(connection, scope):
+                raise StateError("capacity")
             if row != current:
-                fields = ("scope", *_SESSION_METADATA_FIELDS)
-                connection.execute(
-                    f"INSERT INTO session_metadata ({','.join(fields)}) "
-                    f"VALUES ({','.join('?' for _ in fields)}) ON CONFLICT(scope,session_id) "
-                    "DO UPDATE SET revision=excluded.revision,title=excluded.title,"
-                    "pinned=excluded.pinned,archived=excluded.archived,"
-                    "unread=excluded.unread,color=excluded.color",
-                    (scope, *(row[field] for field in _SESSION_METADATA_FIELDS)),
-                )
+                self._put_session_metadata(connection, scope, row)
         return row
+
+    @staticmethod
+    def _session_metadata_full(connection: sqlite3.Connection, scope: str) -> bool:
+        """Whether `scope` has no room for one more label."""
+        count = connection.execute(
+            "SELECT count(*) FROM session_metadata WHERE scope=?", (scope,)
+        ).fetchone()[0]
+        return count >= MAX_SESSION_METADATA
+
+    @staticmethod
+    def _put_session_metadata(
+        connection: sqlite3.Connection, scope: str, row: dict[str, Any]
+    ) -> None:
+        fields = ("scope", *_SESSION_METADATA_FIELDS)
+        connection.execute(
+            f"INSERT INTO session_metadata ({','.join(fields)}) "
+            f"VALUES ({','.join('?' for _ in fields)}) ON CONFLICT(scope,session_id) "
+            "DO UPDATE SET revision=excluded.revision,title=excluded.title,"
+            "pinned=excluded.pinned,archived=excluded.archived,"
+            "unread=excluded.unread,color=excluded.color",
+            (scope, *(row[field] for field in _SESSION_METADATA_FIELDS)),
+        )
 
     def delete_session_metadata(
         self,
@@ -3535,7 +3611,9 @@ class SessionStore:
         scope: str,
         command_id: str,
         changed: Callable[[CommandRow | None], CommandRow],
+        also: Callable[[sqlite3.Connection], None] | None = None,
     ) -> CommandRow:
+        """`also` runs in the transaction of a real change; what it raises undoes both."""
         with self._connection(write=True) as connection:
             current = self._get_command(connection, scope, command_id)
             row = changed(current)
@@ -3545,11 +3623,14 @@ class SessionStore:
                     "WHERE scope=? AND command_id=?",
                     (row["state"], row["reason"], row["updated_at"], scope, command_id),
                 )
+                if also is not None:
+                    also(connection)
         return row
 
     # Every other table with a `command_id` column in the current schema (pinned by a test).
     # `task_flows` had one too; step 46 dropped it.
     _COMMAND_ID_TABLES = (
+        "chat_parts",
         "profile_commands",
         "routine_commands",
         "session_profile_bindings",
@@ -3602,10 +3683,10 @@ class SessionStore:
         exists only here); not the newest row of its (session,
         source draft); its session in no Bot thread group (`bot_thread_sessions`) and no bound
         Bot code copy (`bot_code_copies`); its id not the `attempt_id` of an unended
-        `task_attempts` row and not a `command_id` of `profile_commands`, `routine_commands`,
-        `session_profile_bindings`, `setting_commands` or `workspaces`; and no `asset_refs` row
-        of owner kind `command` names it. A deleted row therefore never has asset references to
-        leave behind.
+        `task_attempts` row and not a `command_id` of `chat_parts`, `profile_commands`,
+        `routine_commands`, `session_profile_bindings`, `setting_commands` or `workspaces`; and
+        no `asset_refs` row of owner kind `command` names it. A deleted row therefore never has
+        asset references to leave behind.
 
         The read, the walk and the delete share one `BEGIN IMMEDIATE`, as in
         `reclaim_approvals`: the set cannot change under the walk, and the delete re-derives the

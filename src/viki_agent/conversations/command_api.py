@@ -27,6 +27,9 @@ from viki_agent.session import CommandDispatchRejected
 MAX_COMMAND_REQUESTS = 4
 MAX_COMMAND_BODY_BYTES = 2048
 COMMAND_BODY_TIMEOUT_S = 5.0
+_PARTS = "/api/v2/sessions/{session_id}/parts"
+# Only the window's own token opens it: no `viki-agent` command reads a chat's parts.
+OWNER_GATES: frozenset[tuple[str, str]] = frozenset({("GET", _PARTS)})
 
 logger = logging.getLogger(__name__)
 
@@ -150,6 +153,8 @@ def command_routes(
                 return _json(asdict(await runner.find_draft_command(sid, int(raw_revision))))
             if raw_query:
                 return _failure("invalid_input", "Check the session ID.", 400)
+            if request.url.path.endswith("/parts"):
+                return _json({"parts": [asdict(part) for part in await runner.chat_parts(sid)]})
             actor = runner.manager.get(sid)
             if actor is None:
                 raise CommandDispatchRejected("no_target")
@@ -233,11 +238,15 @@ def command_routes(
         receipt.pop("text")
         receipt.pop("attachments", None)
         receipt.pop("parts", None)
+        if continuation is not None and record.state != "not_dispatched":
+            parts = await runner.chat_after(record.command_id, continuation, record.session_id)
+            receipt["parts"] = [asdict(part) for part in parts]
         return _json(receipt, 202 if created else 200)
 
     return [
         Route("/api/v2/sessions/{session_id}/target", endpoint, methods=["GET"]),
         Route("/api/v2/sessions/{session_id}/draft-command", endpoint, methods=["GET"]),
+        Route(_PARTS, endpoint, methods=["GET"]),
         Route("/api/v2/commands", endpoint, methods=["GET", "POST"]),
         Route("/api/v2/commands/{command_id}", endpoint, methods=["GET"]),
         Route("/api/v2/commands/{command_id}/submission", endpoint, methods=["GET"]),

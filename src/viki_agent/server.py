@@ -160,6 +160,7 @@ from viki_agent.conversations.between_chats import between_chats
 from viki_agent.conversations.between_chats_api import between_chats_routes
 from viki_agent.conversations.chat_archives import ConversationArchiveService
 from viki_agent.conversations.chat_archives_api import conversation_archive_routes
+from viki_agent.conversations.chat_parts import ChatLabels, ChatParts
 from viki_agent.conversations.chat_reader import ChatReader
 from viki_agent.conversations.codex import CodexConversations
 from viki_agent.conversations.command_api import command_routes
@@ -175,7 +176,6 @@ from viki_agent.conversations.inventory_api import SkillQuery, inventory_routes
 from viki_agent.conversations.limits_api import PlanLimits, limits_routes
 from viki_agent.conversations.mcp_api import mcp_routes
 from viki_agent.conversations.runs_api import run_routes
-from viki_agent.conversations.session_metadata import SessionMetadataService
 from viki_agent.conversations.session_metadata_api import session_metadata_routes
 from viki_agent.conversations.session_prefs_api import session_prefs_routes
 from viki_agent.conversations.session_windows_api import session_window_routes
@@ -1129,6 +1129,22 @@ def create_app(
         actor = manager.get(session_id)
         return (actor.history_source, actor.since) if actor is not None else (session_id, None)
 
+    def with_history(sessions: set[str]) -> set[str]:
+        """Those a chat can go on in, asked in a worker thread: one that had a turn in this launch,
+        or whose history its agent keeps. Without Codex its chats are not listed either."""
+        store = manager.app_state.store
+        found = {sid for sid in sessions if (held := manager.get(sid)) is not None and held.turns}
+        claude: list[str] = []
+        with store.shared_read():
+            for session_id in sessions - found:
+                binding = store.codex_session(session_id)
+                if binding is None:
+                    claude.append(session_id)
+                elif codex_enabled and binding["scope"] == scope and binding["thread_id"]:
+                    found.add(session_id)
+        return found | {sid for sid, path in catalog.paths_for(claude).items() if path.is_file()}
+
+    chat_parts = ChatParts(manager.app_state.store, scope, with_history)
     conversation_search = ConversationSearch(catalog, conversation_source)
     # One owner per launch, shared by both ledgers: "this launch" is one fact, and the reset
     # service is handed the same value so it can tell a live in-flight row from a dead launch's.
@@ -1138,6 +1154,7 @@ def create_app(
         CommandService(manager.app_state, vault, owner=ledger_owner),
         manager,
         ChatReader(catalog, codex_history),
+        chat_parts,
     )
     assets.bind_history_metadata(commands.service.attachment_metadata)
     messaging_runtime: MessagingRuntime
@@ -1937,10 +1954,11 @@ def create_app(
 
     async def sessions(request: Request) -> Response:
         """GET /api/sessions → the SessionsResult as JSON: the rows in the catalog's
-        order plus the listing's own observation — `state`, the `reason` that stopped it and the
-        number of transcripts it could not read — from catalog.list_sessions() run in a thread;
-        401 {"error": "unauthorized"} without the Bearer token. The observation travels with the
-        rows so the browser can say "incomplete" instead of painting an unknown count as zero.
+        order, one for a chat whose agent changed (`chat_parts`), plus the listing's own
+        observation — `state`, the `reason` that stopped it and the number of transcripts it could
+        not read — from catalog.list_sessions() run in a thread; 401 {"error": "unauthorized"}
+        without the Bearer token. The observation travels with the rows so the browser can say
+        "incomplete" instead of painting an unknown count as zero.
         Every JSON body goes through _dumps."""
         if not _bearer_ok(request, token):
             return _unauthorized()
@@ -1970,6 +1988,13 @@ def create_app(
                     listing = dataclasses.replace(
                         listing, state="partial", reason="scan_budget", omitted=1
                     )
+        try:
+            chats = await run_sync(chat_parts.rows, listing.sessions)
+        except StateError:
+            if listing.state == "ready":
+                listing = dataclasses.replace(listing, state="error", reason="read_failed")
+        else:
+            listing = dataclasses.replace(listing, sessions=chats)
         if bots is not None:
             try:
                 owners = await storage_call(bots.session_owners)
@@ -1999,6 +2024,18 @@ def create_app(
     # requests from another window.
     search_gate = asyncio.Lock()
 
+    def chat_names(rows: list[events.SessionRow]) -> dict[str, tuple[str, str]]:
+        try:
+            return chat_parts.names(rows)
+        except StateError:
+            return {}  # each session then stands for itself
+
+    def newest_parts() -> dict[str, str]:
+        try:
+            return chat_parts.newest()
+        except StateError:
+            return {}
+
     async def search(request: Request) -> Response:
         """GET /api/search?q=<text>[&request_id=<canonical uuid>] → the SearchResult as JSON
         from catalog.run_search(q) run in a thread, q passed through untouched, with
@@ -2024,7 +2061,7 @@ def create_app(
             # identifier the client sends over the socket.
             return _bad_request("request_id is invalid")
         async with search_gate:
-            result = await asyncio.to_thread(catalog.run_search, q)
+            result = await asyncio.to_thread(catalog.run_search, q, chats=chat_names)
         body = dataclasses.asdict(dataclasses.replace(result, request_id=request_id))
         return Response(_dumps(body), status_code=200, media_type="application/json")
 
@@ -3114,6 +3151,7 @@ def create_app(
         if handovers is not None:
             # No chat outlives its launch: work an earlier one left open ended with it.
             await asyncio.to_thread(handovers.recover)
+            await asyncio.to_thread(chat_parts.recover)
         # Beside the first launches: a new folder never takes a name this purge deletes.
         session_temp_purge = asyncio.create_task(purge_session_temp())
         try:
@@ -3459,7 +3497,7 @@ def create_app(
     )
     routes.extend(
         between_chats_routes(
-            lambda: between_chats(catalog),
+            lambda: between_chats(catalog, newest_parts()),
             authorized=authorized,
             origins=origins,
             workers=conversation_workers,
@@ -3480,8 +3518,11 @@ def create_app(
     )
     routes.extend(
         session_metadata_routes(
-            SessionMetadataService(
-                manager.app_state.store, scope, transcript_exists=catalog.has_transcript_for_cleanup
+            ChatLabels(
+                manager.app_state.store,
+                scope,
+                chat_parts,
+                transcript_exists=catalog.has_transcript_for_cleanup,
             ),
             authorized=authorized,
             origins=origins,
@@ -4438,6 +4479,7 @@ def create_app(
                     mode=actor.mode,
                     send=actor.send,
                     interrupt=actor.interrupt,
+                    tools=actor.has_app_tools,
                 )
 
             returns = HandoverReturns(
@@ -4452,6 +4494,7 @@ def create_app(
             )
             decision_workers = DecisionWorkers(worker_chats, worktree_service, returns)
             handovers = Handovers(manager.app_state.store, worker_chats, last_message, returns)
+            commands.bind_handovers(handovers)
             agents: dict[events.AgentProvider, AgentCheck] = {"claude": claude_facts}
             if codex_enabled and codex_login is not None:
                 agents["codex"] = functools.partial(codex_facts, codex_login)

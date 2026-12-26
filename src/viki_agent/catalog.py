@@ -1867,11 +1867,13 @@ class Catalog:
         self,
         query: str,
         *,
+        chats: Callable[[list[SessionRow]], Mapping[str, tuple[str, str]]] | None = None,
         cancelled: Callable[[], bool] | None = None,
         clock: Callable[[], float] = time.monotonic,
     ) -> SearchResult:
         """Search as a typed observation: the hits, how much of the vault they came
-        from, and which budget stopped the scan.
+        from, and which budget stopped the scan. `chats` answers, for a session that is a part
+        of a chat, the chat's id and title: its hits are that chat's.
 
         The budgets are checked between sessions, in this order: cancelled() first,
         so a query the user has already typed past costs no further file; then the deadline,
@@ -1916,6 +1918,8 @@ class Catalog:
         eligible = [row for row in listing.sessions if not row.other]
         # One snapshot for every row: a listed session that is not in it is the vault's own.
         roots = self._recorded_roots() or {}
+        named = chats(listing.sessions) if chats is not None else {}
+        titled: set[str] = set()
 
         hits: list[SearchHit] = []
         scanned = 0
@@ -1947,7 +1951,13 @@ class Catalog:
             # costs the session its body hits and not its title match — the module rule says a
             # title containing the query is a hit, with no condition about the file.
             session_hits: list[SearchHit] = []
-            if needle in row.title.encode("utf-8", "replace").lower():
+            if row.session_id in named:
+                chat_id, title = named[row.session_id]
+                row = replace(row, session_id=chat_id, title=title)
+            if row.session_id not in titled and (
+                needle in row.title.encode("utf-8", "replace").lower()
+            ):
+                titled.add(row.session_id)
                 session_hits.append(
                     SearchHit(
                         session_id=row.session_id,

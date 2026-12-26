@@ -1066,6 +1066,7 @@ async def test_codex_titles_survive_more_than_one_native_page(
             rooted=False,
             created_at="2000-01-01",
             thread_id=thread["id"],
+            app_tools=False,
         )
         for thread in threads
     ]
@@ -1097,7 +1098,12 @@ async def test_codex_keeps_titles_read_before_the_page_or_time_limit(
     service = CodexConversations(tmp_path)
     bindings = [
         CodexSessionRow(
-            session_id=ident(), scope="scope", rooted=False, created_at="2000-01-01", thread_id=key
+            session_id=ident(),
+            scope="scope",
+            rooted=False,
+            created_at="2000-01-01",
+            thread_id=key,
+            app_tools=False,
         )
         for key in (NATIVE_ID, ident())
     ]

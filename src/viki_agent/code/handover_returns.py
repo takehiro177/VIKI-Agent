@@ -13,7 +13,7 @@ already named it. What stays unread waits for the user's
 turn this service started by itself (`stop_all`), as it ends every start of the app's own.
 
 One task a chat, and only while its message is on its way; closing the chat or the app ends it.
-Everything runs on the event loop but `busy` and `scheduled`, which only read memory.
+Everything runs on the event loop but `busy`, `has_tools` and `scheduled`, which only read memory.
 """
 
 from __future__ import annotations
@@ -55,6 +55,7 @@ class AskingChat:
     mode: str
     send: Send
     interrupt: Callable[[], Awaitable[None]]
+    tools: bool = True  # its agent can read a result, as far as the app knows
 
 
 class Ask(Protocol):
@@ -114,7 +115,7 @@ class HandoverReturns:
         return self._stops(), 0 if asking is None else asking.interrupts
 
     def ended(self, session_id: str) -> None:
-        """An ask of this chat ended, or its turn did."""
+        """An ask of this chat ended or came to it, or its turn ended."""
         if self._closed or self._chat(session_id) is None or not self._own(session_id):
             return
         chat = self._chats.setdefault(session_id, _Chat())
@@ -123,6 +124,10 @@ class HandoverReturns:
             chat.task = asyncio.get_running_loop().create_task(self._run(session_id, chat))
             self._tasks.add(chat.task)
             chat.task.add_done_callback(self._tasks.discard)
+
+    def has_tools(self, session_id: str) -> bool:
+        asking = self._chat(session_id)
+        return asking is None or asking.tools
 
     def observe(self, session_id: str, kind: object, data: Mapping[str, Any]) -> None:
         """An event of an asking chat."""
@@ -170,7 +175,7 @@ class HandoverReturns:
             return "busy"
 
         def current() -> bool:
-            return self._unread(due) and self._idle(session_id)
+            return self._unread(session_id, due) and self._idle(session_id)
 
         try:
             sent = await self._send(chat, asking, due, current)
@@ -236,8 +241,10 @@ class HandoverReturns:
             nonlocal entered
             first, entered = not entered, True
             count = self.count(session_id)
-            return self._open(session_id, chat, live=first) and all(
-                ask.given_at is None and ask.stops == count for ask, _ended in due
+            return (
+                self._open(session_id, chat, live=first)
+                and self._unread(session_id, due)
+                and all(ask.stops == count for ask, _ended in due)
             )
 
         chat.by_itself = True  # until `turn.done`, which may come before `send` returns
@@ -307,6 +314,7 @@ class HandoverReturns:
     def _by_itself(self, session_id: str, ask: Ask) -> bool:
         return not ask.named and ask.stops == self.count(session_id)
 
-    @staticmethod
-    def _unread(due: Sequence[Due]) -> bool:
-        return all(ask.given_at is None for ask, _ended in due)
+    def _unread(self, session_id: str, due: Sequence[Due]) -> bool:
+        """Nobody read them, and they are still this session's."""
+        left = [ask for ask, _ended in self._due(session_id)]
+        return all(any(ask is one for one in left) for ask, _ended in due)

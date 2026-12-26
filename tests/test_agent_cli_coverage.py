@@ -18,18 +18,20 @@ from viki_agent.app import cli_updates
 from viki_agent.app.agent_api import COVERS
 from viki_agent.automation import routines_api
 from viki_agent.code import card_line_api, pr_actions_api, storage_api
-from viki_agent.conversations import handovers_api
+from viki_agent.conversations import command_api, handovers_api
 
 # The owner gates: the routes only the window's own token opens, never a grant's. The pull
 # request writes (create, ready, merge), the storage reclaim (preview, confirm), the Kanban
-# code-card routes (start, publish, release, check, unclaim, ops), Update all (read, start) and a
-# handover's card (read, stop, give: the agent has the app's own tools for these).
+# code-card routes (start, publish, release, check, unclaim, ops), Update all (read, start), a
+# handover's card (read, stop, give: the agent has the app's own tools for these) and the parts of a
+# chat whose agent changed (read: the window draws them as one).
 OWNER_GATES = (
     pr_actions_api.OWNER_GATES
     | storage_api.OWNER_GATES
     | card_line_api.OWNER_GATES
     | cli_updates.OWNER_GATES
     | handovers_api.OWNER_GATES
+    | command_api.OWNER_GATES
 )
 
 # (method, route path ending in `{action}`) -> the actions that method serves there (routines_api
@@ -343,7 +345,7 @@ def test_covers_never_reaches_the_apply_routes() -> None:
 
 
 def test_covers_never_reaches_the_owner_gates() -> None:
-    assert len(OWNER_GATES) == 16
+    assert len(OWNER_GATES) == 17
     for pairs in COVERS.values():
         assert not pairs & OWNER_GATES
         assert not [path for _method, path in pairs if "/pull-request/" in path]

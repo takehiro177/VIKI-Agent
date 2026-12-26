@@ -1007,7 +1007,8 @@ class WorkerChats:
         if (
             current is None
             or current.worktree_id != worker.worktree_id
-            or current.parent_session != worker.parent_session
+            # Work that was handed over goes with its chat to that chat's next agent.
+            or (worker.worktree_id and current.parent_session != worker.parent_session)
             or current.vault_id != worker.vault_id
             or not self._own_tree(worker)
             or self._vault_id() != worker.vault_id
@@ -1016,7 +1017,7 @@ class WorkerChats:
         settings = self._settings_or_none()
         if settings is None or not _codex_allowed(mode, settings):
             raise StartError("bad_request", "Check Hand work to other agents in Settings › Chat.")
-        if mode == "auto_review" and not self._auto_beside(worker, "codex", settings):
+        if mode == "auto_review" and not self._auto_beside(current, "codex", settings):
             raise StartError("bad_request", MSG_WORKER_ASKER_NOT_AUTO)
 
     def _own_tree(self, worker: WorkerChatRow) -> bool:

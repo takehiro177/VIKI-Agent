@@ -1043,6 +1043,9 @@ _CURRENT_SCHEMA_NAMES = sorted(
         "card_approvals",
         *storage.HANDOVER_SCHEMAS,
         *storage.HANDOVER_INDEXES,
+        *storage.CHAT_PARTS_SCHEMAS,
+        *storage.CHAT_PARTS_INDEXES,
+        *storage.CHAT_PARTS_TRIGGERS,
     ]
 )
 _ROUTINE_TABLES = ",".join(f"'{name}'" for name in storage.ROUTINE_SCHEMAS)
@@ -1708,7 +1711,7 @@ def test_fresh_schema_13_ddl_is_frozen(tmp_path: Path) -> None:
     store in the wild means exactly these objects and their autoindexes, so a later change takes
     its own schema step. The version literal is pinned here, so the refusals elsewhere really
     describe a store one version newer than this build's."""
-    assert SCHEMA_VERSION == 57
+    assert SCHEMA_VERSION == 58
     # What the rebuild changes is read off the shipped text rather than retyped: one CHECK each.
     for current, before, widened, narrow in (
         (
@@ -1728,7 +1731,7 @@ def test_fresh_schema_13_ddl_is_frozen(tmp_path: Path) -> None:
         assert current.replace(widened, narrow) == before
     state = AppState(tmp_path / "state.json", Prefs())
     with contextlib.closing(sqlite3.connect(state.database_path)) as connection:
-        assert connection.execute("PRAGMA user_version").fetchone() == (57,)
+        assert connection.execute("PRAGMA user_version").fetchone() == (58,)
         rows = connection.execute(
             "SELECT type,name,sql FROM sqlite_schema "
             f"WHERE tbl_name IN ({_SCHEMA_THIRTEEN_TABLES}) ORDER BY type,name"
@@ -2337,6 +2340,9 @@ _SCHEMA_SEVEN_TABLES = sorted(
             and name != "card_approvals"
             and name not in storage.HANDOVER_SCHEMAS
             and name not in storage.HANDOVER_INDEXES
+            and name not in storage.CHAT_PARTS_SCHEMAS
+            and name not in storage.CHAT_PARTS_INDEXES
+            and name not in storage.CHAT_PARTS_TRIGGERS
             and name not in storage.ROUTINE_SCHEMAS
             and name not in storage.BOOKMARK_SCHEMAS
             and name not in storage.DECISION_SCHEMAS
@@ -2439,9 +2445,17 @@ _V45_WORKTREE_COLUMNS = "worktree_id,workspace_id,path,branch,base_oid,state,cre
 _V46_CHECK_COLUMNS = "check_id,workspace_id,body,timeout_s,created_at"
 
 
+def _downgrade_chat_parts(connection: sqlite3.Connection) -> None:
+    """Undo step 58 on a current fixture. An older fixture is left as it is."""
+    if connection.execute("SELECT 1 FROM sqlite_schema WHERE name='chat_parts'").fetchone():
+        connection.execute("DROP TABLE chat_parts")  # with its index and its trigger
+        connection.execute("ALTER TABLE codex_sessions DROP COLUMN app_tools")
+
+
 def _downgrade_handovers(connection: sqlite3.Connection) -> None:
-    """Undo step 57 on a current fixture: drop handovers and put worker_chats back to its
+    """Undo steps 57 and 58 on a current fixture: drop handovers and put worker_chats back to its
     step-49 DDL with its rows. An older fixture is left as it is."""
+    _downgrade_chat_parts(connection)
     if not connection.execute("SELECT 1 FROM sqlite_schema WHERE name='handovers'").fetchone():
         return
     connection.execute("DROP TABLE handovers")
@@ -2454,7 +2468,7 @@ def _downgrade_handovers(connection: sqlite3.Connection) -> None:
 
 
 def _downgrade_taint_origin(connection: sqlite3.Connection) -> None:
-    """Undo steps 54 through 57 on a current fixture, leaving older fixtures untouched."""
+    """Undo steps 54 through 58 on a current fixture, leaving older fixtures untouched."""
     _downgrade_handovers(connection)
     connection.execute("DROP TABLE IF EXISTS card_approvals")
     connection.execute("DROP TABLE IF EXISTS decision_saved_actions")
@@ -2466,7 +2480,7 @@ def _downgrade_taint_origin(connection: sqlite3.Connection) -> None:
 
 
 def _downgrade_codex_sessions(connection: sqlite3.Connection) -> None:
-    """Undo steps 52 through 57 so a fixture validates at 51."""
+    """Undo steps 52 through 58 so a fixture validates at 51."""
     _downgrade_taint_origin(connection)
     connection.execute("DROP TABLE IF EXISTS codex_sessions")
 
@@ -2577,9 +2591,9 @@ def _after_step_49(before: dict[str, list[Any]]) -> dict[str, list[Any]]:
     return {**before, "worker_chats": []}
 
 
-def _after_steps_50_to_57(before: dict[str, list[Any]]) -> dict[str, list[Any]]:
-    """These fixtures have no prior card runs, so step 56 adds an empty approvals table, and
-    step 57 an empty handovers table."""
+def _after_steps_50_to_58(before: dict[str, list[Any]]) -> dict[str, list[Any]]:
+    """These fixtures have no prior card runs, so step 56 adds an empty approvals table. Step 57
+    adds an empty handovers table and step 58 an empty chat_parts table."""
     return {
         **before,
         "bot_lesson_scores": [],
@@ -2587,6 +2601,7 @@ def _after_steps_50_to_57(before: dict[str, list[Any]]) -> dict[str, list[Any]]:
         "decision_saved_actions": [],
         "card_approvals": [],
         "handovers": [],
+        "chat_parts": [],
     }
 
 

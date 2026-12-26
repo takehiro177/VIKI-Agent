@@ -70,7 +70,18 @@ export interface OtherSession {
  * thread included), or a run (a routine run, a shared-thread member). */
 export type BotRole = "main" | "chat" | "run";
 
-/** One transcript in the sessions list (REST). Live state comes from the socket, not here. */
+/** A stretch of a chat that one agent wrote, in a session of its own. The session comes back in a
+ * later part when the chat went back to that agent. `model` is what the agent ran when the part
+ * began, null when the app was not told. */
+export interface ChatPart {
+  session_id: string;
+  provider: AgentProvider;
+  model: string | null;
+}
+
+/** One transcript in the sessions list (REST). Live state comes from the socket, not here. `parts`
+ * holds the parts of a chat whose agent changed, oldest first, and ends with this session; it is
+ * empty for any other chat. */
 export interface SessionRow {
   session_id: string;
   provider?: AgentProvider;
@@ -83,6 +94,7 @@ export interface SessionRow {
   bot?: boolean;
   bot_id?: string | null;
   bot_role?: BotRole | null;
+  parts?: readonly ChatPart[];
 }
 
 /** One search result (REST). `at` is "" for a title match. */

@@ -65,7 +65,7 @@ def test_fresh_store_has_empty_approvals_removed_with_their_workspace(tmp_path: 
     store.update_workspace(SID, lambda current, rows: _workspace(SID))
     store.update_workspace(OTHER, lambda current, rows: _workspace(OTHER))
     with store._connection(write=True) as connection:
-        assert connection.execute("PRAGMA user_version").fetchone() == (57,)
+        assert connection.execute("PRAGMA user_version").fetchone() == (58,)
         assert connection.execute(
             "SELECT sql FROM sqlite_schema WHERE name='card_approvals'"
         ).fetchone() == (_DDL,)
@@ -88,7 +88,7 @@ def test_v55_uses_first_start_per_workspace_and_card_and_keeps_one_backup(tmp_pa
     fresh = AppState(tmp_path / "fresh" / "state.json", Prefs()).store
     schema = "SELECT type,name,tbl_name,sql FROM sqlite_schema ORDER BY type,name"
     with store._connection() as connection, fresh._connection() as empty:
-        assert connection.execute("PRAGMA user_version").fetchone() == (57,)
+        assert connection.execute("PRAGMA user_version").fetchone() == (58,)
         assert connection.execute("PRAGMA quick_check").fetchall() == [("ok",)]
         assert connection.execute(schema).fetchall() == empty.execute(schema).fetchall()
         after = _every_row(connection)
@@ -97,7 +97,7 @@ def test_v55_uses_first_start_per_workspace_and_card_and_keeps_one_backup(tmp_pa
             (SID, "b" * 64, _STAMP),
             (OTHER, "a" * 64, _STAMP),
         ]
-        assert after == {**before, "handovers": []}
+        assert after == {**before, "handovers": [], "chat_parts": []}
     (backup,) = tmp_path.glob("app.sqlite3.v*-backup-*.sqlite3")
     assert backup.name.startswith("app.sqlite3.v55-backup-")
     with contextlib.closing(sqlite3.connect(backup)) as saved:

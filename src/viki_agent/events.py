@@ -169,6 +169,16 @@ class OtherSession:
 
 
 @dataclass(frozen=True, kw_only=True)
+class ChatPart:
+    """A stretch of a chat that one agent wrote, in a session of its own. The session comes back
+    in a later part when the chat went back to that agent."""
+
+    session_id: str
+    provider: AgentProvider
+    model: str | None  # what the agent ran when the part began; None when the app was not told
+
+
+@dataclass(frozen=True, kw_only=True)
 class SessionRow:
     """One transcript in the sessions list. Live state (streaming, needs you, VS Code, uncommitted)
     is not here: it comes from the running app, not the file."""
@@ -184,6 +194,8 @@ class SessionRow:
     bot_id: str | None = None  # the owning Bot; the sessions route sets it with bot_role
     bot_role: BotRole | None = None
     provider: AgentProvider = "claude"
+    # The parts of a chat whose agent changed, oldest first; the last one is this session.
+    parts: list[ChatPart] = field(default_factory=list)
 
 
 @dataclass(frozen=True, kw_only=True)

@@ -1435,6 +1435,33 @@ def test_a_search_gives_up_on_a_file_that_changes_during_every_attempt(
     assert result.hits == [] and result.scanned == 0 and result.total == 1
 
 
+def test_what_is_found_in_a_part_of_a_chat_is_found_in_the_chat(tmp_path: Path) -> None:
+    """One title hit for the chat, and what each of its two sessions says."""
+    home = tmp_path / "home"
+    first, newest, alone = (f"{n * 8}-1111-4111-8111-111111111111" for n in "abc")
+    for minute, session_id in enumerate((first, newest, alone), 1):
+        entries = [_user("u1", None, f"needle {minute}", minute)]
+        _write(project_dir(home, VAULT), session_id, entries)
+    chat: dict[str, tuple[str, str]] = {
+        session_id: (newest, "Release needle") for session_id in (first, newest)
+    }
+    asked: list[set[str]] = []
+
+    def chats(rows: list[SessionRow]) -> dict[str, tuple[str, str]]:
+        asked.append({row.session_id for row in rows})
+        return chat
+
+    found = Catalog(home, VAULT).run_search("needle", chats=chats).hits
+    assert asked == [{first, newest, alone}]
+    assert [(hit.session_id, hit.title, hit.role, hit.snippet) for hit in found] == [
+        (alone, "needle 3", "title", "needle 3"),
+        (alone, "needle 3", "user", "needle 3"),
+        (newest, "Release needle", "title", "Release needle"),
+        (newest, "Release needle", "user", "needle 2"),
+        (newest, "Release needle", "user", "needle 1"),
+    ]
+
+
 def test_an_unchanged_row_cache_hit_opens_no_transcript(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
