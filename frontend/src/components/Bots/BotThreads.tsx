@@ -74,6 +74,8 @@ export function BotThreads({
   const [refresh, setRefresh] = useState(0);
   const request = useRef<{ key: string; command: string; session: string } | null>(null);
   const action = useRef<AbortController | null>(null);
+  /** The pending preparation that drafts a memory request, the only kind that needs `memoryApi`. */
+  const memoryDraft = useRef<AbortController | null>(null);
   const key = `${bot.bot_id}:${bot.profile_id}:${bot.workspace_id}:${bot.profile?.revision}`;
   const current = useRef(key);
   current.current = key;
@@ -111,15 +113,18 @@ export function BotThreads({
       action.current?.abort();
       action.current = null;
     };
-  }, [
-    key,
-    launch,
-    memoryApi,
-    disabled,
-    bot.workspace?.active,
-    bot.workspace?.policy,
-    bot.profile?.archived,
-  ]);
+  }, [key, launch, disabled, bot.workspace?.active, bot.workspace?.policy, bot.profile?.archived]);
+  // The memory API arrives after the Bot's own page: it must not drop a New task thread click.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: only a memory draft depends on the memory API
+  useEffect(
+    () => () => {
+      if (!action.current || action.current !== memoryDraft.current) return;
+      action.current.abort();
+      action.current = null;
+      setBusy(false);
+    },
+    [memoryApi],
+  );
 
   async function create() {
     if (disabled || action.current || !bot.profile || bot.profile.archived) return;
@@ -205,6 +210,7 @@ export function BotThreads({
     const captured = request.current;
     const controller = new AbortController();
     action.current = controller;
+    memoryDraft.current = controller;
     setBusy(true);
     setError(null);
     try {
