@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any, Literal, cast
 from urllib.parse import urlsplit
 
+from viki_agent.conversations import continuation
 from viki_agent.conversations.artifacts import (
     ArtifactDetailRef,
     ArtifactError,
@@ -84,13 +85,14 @@ _ROUTING_RE = re.compile(
 )
 _COMMAND_OPENERS = ("<command-name>", "<command-message>")
 _WORKFLOW_META_RE = re.compile(r"export\s+const\s+meta\s*=\s*\{[^}]*?name\s*:\s*['\"](.*?)['\"]")
+_STOPPED = "[Request interrupted"
 # Transcript user text the user did not type: IDE context blocks and injected notices.
 _INJECTED = (
     "<ide_",
     "<system-reminder>",
     "<task-notification>",
     "<local-command-stdout>",
-    "[Request interrupted",
+    _STOPPED,
 )
 _ANSI_RE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 _EXIT_CODE_RE = re.compile(r"^Exit code (\d+)")
@@ -133,6 +135,20 @@ def _first_string_value(data: dict[str, Any]) -> str:
 
 def _strip_ansi(text: str) -> str:
     return _ANSI_RE.sub("", text)
+
+
+def reply_stopped(entry: dict[str, Any]) -> bool:
+    """Whether the CLI wrote this transcript entry because the user stopped the reply."""
+    message = entry.get("message") if entry.get("type") == "user" else None
+    content = message.get("content") if isinstance(message, dict) else None
+    blocks = content if isinstance(content, list) else [{"type": "text", "text": content}]
+    texts = [b.get("text") for b in blocks if isinstance(b, dict) and b.get("type") == "text"]
+    return any(isinstance(text, str) and text.startswith(_STOPPED) for text in texts)
+
+
+def _as_failure(events: list[Event]) -> list[Event]:
+    """The CLI puts an API error (a limit, an outage) into words of its own, as a reply."""
+    return [replace(e, failure=True) if isinstance(e, TextDone) else e for e in events]
 
 
 def injected_user_text(entry_or_text: dict[str, Any] | str) -> bool:
@@ -602,7 +618,8 @@ class Mapper:
         if block.get("type") == "thinking":
             start = self._thinking_start.pop(block_id, None)
             thinking_ms = int((self._clock() - start) * 1000) if start is not None else 0
-        return self._content_block_event(block, block_id, parent, thinking_ms)
+        events = self._content_block_event(block, block_id, parent, thinking_ms)
+        return _as_failure(events) if frame.get("error") else events
 
     def _next_index(self, msg_id: str) -> int:
         index = self._msg_block_count.get(msg_id, 0)
@@ -953,11 +970,13 @@ class Mapper:
             ]
         if not has_entries and (back := returned(content)):
             return [replace(back, at=at)]
-        # Before the cut, which would take the tail that names the asking agent.
+        # Before the cut, which would take the tail that names the asking agent or quotes the chat.
         content, from_agent = split(content)
+        content, earlier = (content, None) if from_agent else continuation.split(content)
         return [
             UserMessage(
                 from_agent=from_agent or "",
+                earlier=earlier,
                 text=content[: self._text_limit],
                 command="",
                 at=at,
@@ -1123,7 +1142,8 @@ class Mapper:
         content = message.get("content") or []
         if not content:
             return []
-        return self._content_block_event(content[0], f"{msg_id}:{index}", "", 0)
+        events = self._content_block_event(content[0], f"{msg_id}:{index}", "", 0)
+        return _as_failure(events) if entry.get("isApiErrorMessage") else events
 
     # --- shared between the two paths -------------------------------------------------------
 

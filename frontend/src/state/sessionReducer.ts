@@ -14,7 +14,6 @@ import type {
   ToolStartedData,
   UserMessageData,
 } from "../protocol";
-import { splitContinuation } from "./chatHandoff";
 import type {
   Block,
   Card,
@@ -437,13 +436,12 @@ export function answerCard(view: SessionView, toolUseId: string): SessionView {
 }
 
 function newTurn(id: string, user: UserMessageData | null): Turn {
-  const content = splitContinuation(user?.text ?? "");
   return {
-    ...(content.earlier ? { earlier: content.earlier } : {}),
+    ...(user?.earlier ? { earlier: user.earlier } : {}),
     id,
     user: user
       ? {
-          text: content.text,
+          text: user.text,
           command: user.command,
           at: user.at,
           ...(user.from_agent ? { fromAgent: user.from_agent as AgentProvider } : {}),

@@ -13,6 +13,7 @@ from __future__ import annotations
 from dataclasses import asdict, dataclass, field
 from typing import Any, ClassVar, Literal
 
+from viki_agent.conversations import continuation
 from viki_agent.conversations.artifacts import ArtifactResult, ArtifactStart
 from viki_agent.drivers.provider import AgentProvider
 from viki_agent.turn_input import Attachment
@@ -380,9 +381,11 @@ class UserMessage(Event):
     attachments: tuple[Attachment, ...] = ()
     unavailable_attachments: tuple[UnavailableAttachment, ...] = ()
     from_agent: str = ""  # the agent that handed this task over, "" when a person wrote it
+    # The chat's messages that its agent had not seen; None when the message quotes none.
+    earlier: tuple[continuation.Entry, ...] | None = None
 
     def __post_init__(self) -> None:
-        # Here, so that every producer (the live echo, both histories) shows the task alone.
+        # Here, so that every producer (the live echo, both histories) shows the message alone.
         from viki_agent.conversations.handovers import split  # it imports this module
 
         if not self.from_agent:
@@ -390,6 +393,10 @@ class UserMessage(Event):
             if agent:
                 object.__setattr__(self, "text", task)
                 object.__setattr__(self, "from_agent", agent)
+        if not self.from_agent and self.earlier is None:
+            message, earlier = continuation.split(self.text)
+            object.__setattr__(self, "text", message)
+            object.__setattr__(self, "earlier", earlier)
 
     def data(self) -> dict[str, Any]:
         result: dict[str, Any] = {"text": self.text, "command": self.command, "at": self.at}
@@ -397,6 +404,8 @@ class UserMessage(Event):
             result["attachments"] = [attachment.data() for attachment in self.attachments]
         if self.from_agent:
             result["from_agent"] = self.from_agent
+        if self.earlier is not None:
+            result["earlier"] = continuation.shown(self.earlier)
         if self.unavailable_attachments:
             result["unavailable_attachments"] = [
                 asdict(value) for value in self.unavailable_attachments
@@ -433,6 +442,13 @@ class TextDone(Event):
     TYPE: ClassVar[str] = "text.done"
     block_id: str
     text: str
+    failure: bool = False  # the provider's own words for why the reply failed
+
+    def data(self) -> dict[str, Any]:
+        data = asdict(self)
+        if not self.failure:
+            del data["failure"]
+        return data
 
 
 @dataclass(frozen=True, kw_only=True)

@@ -32,7 +32,8 @@ from viki_agent.catalog import (
     _read_entries,
     project_dir,
 )
-from viki_agent.events import Event, SessionRow
+from viki_agent.conversations.continuation import Exchange, Gap, exchanges, quote
+from viki_agent.events import Event, SessionRow, history_item
 
 VAULT = Path("C:/Vault")
 SID = "aaaaaaaa-1111-4111-8111-111111111111"
@@ -1558,3 +1559,87 @@ def test_the_catalog_finds_a_long_folder_s_transcript(tmp_path: Path) -> None:
     record["cwd"] = os.path.realpath(vault)
     transcript.write_text(json.dumps(record) + "\n", encoding="utf-8")
     assert Catalog(claude_home, vault).exists(LONG_ID)
+
+
+# --- a chat that goes on with another agent ---------------------------------------------------
+
+
+def _quoted(text: str) -> str:
+    """A first message as the chat's next agent got it: `text` and up to 128 KiB of quote."""
+    chat = [Exchange("codex", f"Hidden question {n}", "hidden words " * 40) for n in range(400)]
+    return text + quote(chat)
+
+
+def test_a_first_message_with_a_whole_quote_lists_titles_searches_and_opens(tmp_path: Path) -> None:
+    vault = tmp_path / "vault"
+    first = _user(_uuid(1), None, _quoted("Go on with the settings."), 1)
+    path = _write(
+        project_dir(tmp_path / "home", vault),
+        SID,
+        [first, _assistant(_uuid(2), _uuid(1), "I will.", 2)],
+    )
+    assert len(path.read_bytes().split(b"\n")[0]) > 130_000
+    catalog = Catalog(tmp_path / "home", vault)
+
+    [row] = catalog.sessions()
+    assert (row.title, row.first_prompt) == ("Go on with the settings.",) * 2
+    message, answer = catalog.history(SID).events
+    assert message.data()["text"] == "Go on with the settings."
+    assert message.data()["earlier"]["messages"][-1]["user"] == "Hidden question 399"
+    assert answer.data()["text"] == "I will."
+    assert [hit.role for hit in catalog.search("the settings")] == ["title", "user"]
+    assert catalog.search("Hidden question") == catalog.search("conversation context") == []
+
+
+def test_a_long_folder_is_found_past_a_first_message_with_a_whole_quote(tmp_path: Path) -> None:
+    sanitized = re.sub("[^a-zA-Z0-9]", "-", str(Path(LONG_FOLDER)))
+    written = Path(osfs.long_path(tmp_path / "projects" / (sanitized[:200] + "-zzzzzz")))
+    # The CLI writes the folder after the message on the same line.
+    first = _user(_uuid(1), None, _quoted("Go on."), 1, cwd=str(Path(LONG_FOLDER)))
+    _write(written, LONG_ID, [first])
+
+    assert project_dir(tmp_path, Path(LONG_FOLDER)).name == written.name
+
+
+def test_a_chat_is_read_whole_in_one_page_for_a_quote(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    vault = tmp_path / "vault"
+    long = "word " * 5000
+    lines = [_user(_uuid(1), None, long, 0), _assistant(_uuid(2), _uuid(1), long, 0)]
+    for n in range(2, 60):
+        lines += [
+            _user(_uuid(2 * n - 1), _uuid(2 * n - 2), f"Question {n}", 1),
+            _assistant(_uuid(2 * n), _uuid(2 * n - 1), f"Answer {n}", 1),
+        ]
+    lines += [
+        _user(_uuid(200), _uuid(118), "Start it.", 2),
+        _assistant(_uuid(201), _uuid(200), "Half", 2),
+        _user(_uuid(202), _uuid(201), "[Request interrupted by user]", 2),
+        _user(_uuid(203), _uuid(202), "Go on.", 3),
+        _assistant(_uuid(204), _uuid(203), "You have hit your limit.", 3, isApiErrorMessage=True),
+        _assistant(_uuid(205), _uuid(204), "A helper's words", 3, isSidechain=True),
+    ]
+    _write(project_dir(tmp_path / "home", vault), SID, lines)
+    catalog = Catalog(tmp_path / "home", vault)
+
+    page = catalog.whole_history(SID)
+    assert (page.status, page.next_before_uuid) == ("complete", None)
+    assert exchanges([history_item(event) for event in page.events], "claude") == [
+        Exchange("claude", long, long),
+        *(Exchange("claude", f"Question {n}", f"Answer {n}") for n in range(2, 60)),
+        Exchange("claude", "Start it.", "Half\n\n[This reply was stopped.]"),
+        Exchange("claude", "Go on.", "[This reply failed.]"),
+    ]
+    # Past the read budget only the end is read, and the quote says that messages are missing.
+    monkeypatch.setattr(catalog_module, "FULL_READ_BYTES", 1000)
+    monkeypatch.setattr(catalog_module, "TAIL_WINDOW_BYTES", 2500)
+    tail = Catalog(tmp_path / "home", vault).whole_history(SID)
+    assert tail.status == "partial"
+    found = exchanges([history_item(event) for event in tail.events], "claude")
+    assert found[0] == Gap(1)
+    assert found[-1] == Exchange("claude", "Go on.", "[This reply failed.]")
+    monkeypatch.undo()
+    # A fork reads its source as far as the window shows it.
+    assert _prompts(catalog.whole_history(SID, until=_ts(2)).events)[-1] == "Question 59"
+    assert catalog.whole_history(LONG_ID).status == "missing"

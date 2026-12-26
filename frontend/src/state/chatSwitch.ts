@@ -3,10 +3,10 @@ import { type RootsApi, RootsApiError } from "../clients/code/rootsApi";
 import type { DurableApi } from "../clients/conversations/durableApi";
 import { t } from "../i18n/t";
 import type { ChatAgent, ContinuationPlace } from "./chatAgents";
-import { canChangeAgent, carriesContext, chatHandoff, fitContinuation } from "./chatHandoff";
+import { canChangeAgent, carriesContext } from "./chatHandoff";
 import { type EditorStore, trimTrailingNewlines } from "./editors";
 import { noteRoot } from "./sessionRoots";
-import type { SessionView } from "./view";
+import type { SessionView, Turn } from "./view";
 import type { Viki } from "./viki";
 
 interface Link {
@@ -24,7 +24,6 @@ export interface SwitchDraft {
 
 interface Switch {
   source: SessionView;
-  sourceAgent: ChatAgent;
   title: string;
   text: string;
   place: ContinuationPlace;
@@ -37,10 +36,16 @@ interface Switch {
 
 export function switchBlocked(source: SessionView, place: ContinuationPlace) {
   if (!canChangeAgent(source)) return t("chat.agent.wait");
-  if (!source.turns.findLast((turn) => turn.earlier || carriesContext(turn)))
+  if (!source.turns.some((turn) => turn.earlier || carriesContext(turn)))
     return t("chat.agent.no_context");
   if (place.kind === "unavailable") return t(`chat.agent.continue.${place.kind}`);
   return undefined;
+}
+
+/** What a person reads of a turn. */
+function words(turn: Turn | undefined): string {
+  const text = turn?.blocks.filter((block) => block.kind === "text");
+  return JSON.stringify([turn?.id, turn?.status, turn?.user?.text, text]);
 }
 
 export function reportedMode(mode: string) {
@@ -145,12 +150,10 @@ export function useChatSwitch(viki: Viki, editors: EditorStore, durable: Durable
     const original = editors.getSnapshot().editors[id];
     const refused = (note: string) => ({ note }) as const;
     const failed = () => refused(t("chat.agent.failed"));
-    const earlier = chatHandoff(source, request.sourceAgent);
-    if (!earlier) return refused(t("chat.agent.no_context"));
-    const continuation = fitContinuation(earlier, text);
-    if (!continuation) return refused(t("chat.agent.too_long"));
-    if (place.kind !== "vault" && place.kind !== "project")
-      return refused(t(`chat.agent.continue.${place.kind}`));
+    const blocked = switchBlocked(source, place);
+    if (blocked) return refused(blocked);
+    if (!source.generation) return failed();
+    const continuation = { session_id: id, generation: source.generation };
     // Continuations use the destination agent's default unless its draft overrides it.
     const mode = request.mode;
     const targetId = crypto.randomUUID();
@@ -161,14 +164,10 @@ export function useChatSwitch(viki: Viki, editors: EditorStore, durable: Durable
       if (!current() || !live || live.generation !== source.generation || !canChangeAgent(live))
         return false;
       // Status and rate updates advance the sequence without changing the conversation.
-      if (live.turns === source.turns) return true;
-      const last = live.turns.at(-1);
-      const before = source.turns.at(-1);
       return (
-        live.turns.length === source.turns.length &&
-        last?.id === before?.id &&
-        last?.status === before?.status &&
-        JSON.stringify(chatHandoff(live, request.sourceAgent)) === JSON.stringify(earlier)
+        live.turns === source.turns ||
+        (live.turns.length === source.turns.length &&
+          words(live.turns.at(-1)) === words(source.turns.at(-1)))
       );
     };
     setSwitching((previous) => new Set(previous).add(id));

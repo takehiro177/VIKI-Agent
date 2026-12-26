@@ -24,7 +24,6 @@ from viki_agent.conversations.drafts import (
     draft_scope,
     require_private_store,
 )
-from viki_agent.conversations.stream_state import MAX_TEXT_CHARS
 from viki_agent.conversations.turn_parts import ExcerptPart
 from viki_agent.state import AppState
 from viki_agent.storage import CommandRow, DraftRecord, StateError
@@ -60,6 +59,9 @@ _MESSAGES = {
     "empty_draft": "There's no draft to send.",
     "unsupported_attachment": "This attachment is larger than Claude Code can accept.",
     "conflict": "This entry in the send history can't be changed. Check its current state.",
+    "context_unavailable": (
+        "Couldn't read this conversation for the next agent, so the message wasn't sent. Try again."
+    ),
     # At the cap `accept` first frees an earlier launch's older sends; this answer means nothing
     # more can go (each chat keeps its newest send). The Send history reset frees it.
     "capacity": (
@@ -392,8 +394,6 @@ class CommandService:
                 submitted.text.startswith("/")
                 or submitted.attachments
                 or submitted.parts
-                # History readers mark an exact-limit prompt as potentially truncated.
-                or len(submitted.text) + len(context) >= MAX_TEXT_CHARS
                 or submitted_turn.text_bytes + len(context.encode("utf-8")) > MAX_TEXT_BYTES
             ):
                 raise CommandError("invalid_command")

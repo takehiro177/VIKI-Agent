@@ -8,6 +8,7 @@ import logging
 import shutil
 import sys
 import uuid
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -16,7 +17,9 @@ import pytest
 from viki_agent import protection
 from viki_agent.catalog import HISTORY_PAGE_BYTES, HistoryPage, history_page_bytes
 from viki_agent.conversations.codex import CodexConversations, _parts
+from viki_agent.conversations.continuation import Exchange, Gap, exchanges
 from viki_agent.drivers.codex import transport
+from viki_agent.events import Event, history_item
 
 THREAD = "018d1234-7777-7999-8aaa-123456789012"
 MiB = 1 << 20
@@ -63,6 +66,16 @@ def _save(data: Path, *turns: list[dict[str, Any]]) -> None:
     (data / "synthetic-turns.jsonl").write_text(
         "".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8"
     )
+
+
+async def _whole(
+    data: Path, enough: Callable[[list[Event]], bool] = lambda _events: False, seconds: float = 30
+) -> HistoryPage:
+    service = CodexConversations(data)
+    page = await service.whole_history(THREAD, enough, seconds)
+    async with service._history:  # Free again once the app-server has exited.
+        assert service._connection._rpc is None and not service._connection._closing
+    return page
 
 
 async def _page(service: CodexConversations, generation: str, before: str | None) -> HistoryPage:
@@ -545,3 +558,113 @@ async def test_a_turn_started_while_a_page_is_cut_is_not_repeated(
         *(f"Turn {index}" for index in range(5)),
         "Late",
     ]
+
+
+# --- a whole chat, for a quote of it -------------------------------------------------------------
+
+
+def _chat(turns: int, *extra: dict[str, Any]) -> list[list[dict[str, Any]]]:
+    return [
+        [_user(f"Turn {index}"), *extra, _reply(f"Note {index}"), _reply(f"Answer {index}")]
+        for index in range(turns)
+    ]
+
+
+async def test_a_whole_chat_is_read_by_one_app_server_in_few_calls(
+    data: Path, servers: list[transport.CodexRPC], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _save(data, *_chat(45, _step()))
+    calls = _calls(monkeypatch)
+
+    page = await _whole(data)
+
+    assert (page.status, page.next_before_uuid) == ("complete", None)
+    assert _texts(page) == [
+        f"{name} {index}" for index in range(45) for name in ("Turn", "Note", "Answer")
+    ]
+    # Three pages of whole turns, and the first turn in case the read breaks off.
+    assert len(servers) == 1 and len(calls) == 4
+
+
+async def test_before_the_messages_that_have_room_only_the_ends_of_a_turn_are_read(
+    data: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _save(data, *_chat(250))
+    calls = _calls(monkeypatch)
+    turns: list[str] = []
+
+    def enough(events: list[Event]) -> bool:
+        turns.append(events[0].data()["text"])
+        return len(turns) == 25
+
+    page = await _whole(data, enough)
+
+    # Twenty turns come at a time, so the fifteen after the last one asked for are whole as well.
+    assert turns == [f"Turn {index}" for index in range(249, 224, -1)]
+    assert _texts(page) == [
+        f"{name} {index}"
+        for index in range(250)
+        for name in (("Turn", "Note", "Answer") if index >= 210 else ("Turn", "Answer"))
+    ]
+    assert [view for _, view in calls] == ["full", "summary", "full"] + ["summary"] * 3
+
+
+async def test_a_whole_chat_with_large_turns_keeps_every_message(
+    data: Path, servers: list[transport.CodexRPC]
+) -> None:
+    # Two of these fit in a frame, and twenty do not. The last one is over it alone.
+    _save(data, *_chat(22, _step(100_000)), [_user("Huge"), _step(MiB), _reply("Done")])
+
+    page = await _whole(data)
+
+    assert page.status == "complete"
+    assert _texts(page) == [
+        *(f"{name} {index}" for index in range(22) for name in ("Turn", "Note", "Answer")),
+        "Huge",
+        "Done",
+    ]
+    assert not any(server.active for server in servers)
+
+
+async def test_a_whole_chat_that_breaks_off_gives_its_newest_turns(
+    data: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _save(data, *_chat(45))
+    real = transport.CodexRPC.call
+    asked = 0
+
+    async def breaking(
+        self: transport.CodexRPC, method: str, params: transport.Object | None = None
+    ) -> transport.Object:
+        nonlocal asked
+        asked += method != "initialize"
+        if asked == 3:
+            raise transport.CodexRPCError("timeout")
+        return await real(self, method, params)
+
+    monkeypatch.setattr(transport.CodexRPC, "call", breaking)
+    page = await _whole(data)
+
+    # The chat's first message was read before the older turns were asked for.
+    assert page.status == "partial"
+    first, gap, *newest = exchanges([history_item(event) for event in page.events], "codex")
+    assert first == Exchange("codex", "Turn 0", "Answer 0")
+    assert gap == Gap(1)  # At least one more, and nobody counted them.
+    assert newest == [
+        Exchange("codex", f"Turn {n}", f"Note {n}\n\nAnswer {n}") for n in range(25, 45)
+    ]
+
+
+async def test_a_whole_chat_that_cannot_be_read_says_why(
+    data: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert (await _whole(data)).status == "missing"
+    _save(data, *_chat(2))
+    late = await _whole(data, seconds=0)
+    assert (late.status, late.failure) == ("unreadable", "timeout")
+    service = CodexConversations(data)
+    async with service._history:
+        assert (await service.whole_history(THREAD, lambda _: False, 0.1)).status == "busy"
+    monkeypatch.setenv("VIKI_CODEX_CLI", str(data / "absent.exe"))
+    page = await _whole(data)
+    assert (page.status, page.failure, page.events) == ("unreadable", "missing_cli", [])

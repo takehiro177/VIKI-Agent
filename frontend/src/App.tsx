@@ -7829,7 +7829,6 @@ export function App({
       const preview = prestart?.preview(key);
       const result = await chatSwitch.send({
         source,
-        sourceAgent: chatAgentOf(id),
         title: sessionLabel(id, restSnapshot.sessions, metadata.sessions),
         text,
         place,

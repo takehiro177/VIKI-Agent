@@ -20,7 +20,7 @@ from viki_agent.api_json import json_response as _json
 from viki_agent.api_json import unique_object as _unique
 from viki_agent.conversations.command_runtime import CommandRunner
 from viki_agent.conversations.commands import CommandError, CommandInput
-from viki_agent.conversations.continuation import MAX_CONTINUATION_BYTES, Continuation
+from viki_agent.conversations.continuation import Continuation
 from viki_agent.conversations.turn_parts import part_data
 from viki_agent.session import CommandDispatchRejected
 
@@ -111,6 +111,7 @@ def command_routes(
                 "empty_draft": 400,
                 "unsupported_attachment": 400,
                 "attachment_unavailable": 409,
+                "context_unavailable": 409,
             }.get(exc.code, 503)
             if status >= 500:
                 # Storage and DPAPI failures arrive typed, so this is where the log learns of
@@ -180,10 +181,7 @@ def command_routes(
             ):
                 return _failure("invalid_page", "Check the paging for the send history.", 400)
             return _json(asdict(await runner.list(after=after, limit=int(limit))))
-        # Only a continuation needs room for earlier messages. Ordinary command
-        # submissions retain their small streaming limit and strict schema.
-        continuing = raw_query == b"continue=1"
-        if raw_query and not continuing:
+        if raw_query:
             return _failure("invalid_input", "Check the submission.", 400)
         if (
             request.headers.get("content-type", "").split(";", 1)[0].strip().lower()
@@ -193,18 +191,17 @@ def command_routes(
             return _failure(
                 "invalid_representation", "Send the submission as uncompressed JSON.", 415
             )
-        budget = MAX_CONTINUATION_BYTES if continuing else MAX_COMMAND_BODY_BYTES
         length = request.headers.get("content-length")
         if length is not None:
             if not length.isascii() or not length.isdecimal() or len(length) > 10:
                 return _failure("invalid_body", "Check the submission.", 400)
-            if int(length) > budget:
+            if int(length) > MAX_COMMAND_BODY_BYTES:
                 return _failure("too_large", "The submitted data is too large.", 413)
         body = bytearray()
         try:
             with anyio.fail_after(COMMAND_BODY_TIMEOUT_S):
                 async for chunk in request.stream():
-                    if len(chunk) > budget - len(body):
+                    if len(chunk) > MAX_COMMAND_BODY_BYTES - len(body):
                         return _failure("too_large", "The submitted data is too large.", 413)
                     body.extend(chunk)
         except TimeoutError:
@@ -214,11 +211,9 @@ def command_routes(
         except ValueError, RecursionError:
             value = None
         continuation = None
-        if continuing:
+        if isinstance(value, dict) and "continuation" in value:
             try:
-                continuation = Continuation.parse(
-                    value.pop("continuation", None) if isinstance(value, dict) else None
-                )
+                continuation = Continuation.parse(value.pop("continuation"))
             except ValueError:
                 return _failure("invalid_input", "Check the conversation context.", 400)
         if (

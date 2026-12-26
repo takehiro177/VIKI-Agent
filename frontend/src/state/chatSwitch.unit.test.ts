@@ -1,7 +1,6 @@
 import { act, renderHook } from "@testing-library/react";
 import { expect, test, vi } from "vitest";
 import { FAKE_GENERATION, fakeDurable } from "../testDurable";
-import { chatHandoff } from "./chatHandoff";
 import { switchBlocked, useChatSwitch } from "./chatSwitch";
 import { createEditorStore } from "./editors";
 import { applyHistoryPage } from "./sessionReducer";
@@ -21,14 +20,47 @@ function reloaded(status: "error" | "cancelled"): SessionView {
   } as unknown as Parameters<typeof applyHistoryPage>[1]);
 }
 
-test.each([
-  ["error", "[This reply failed.]"],
-  ["cancelled", "[This reply was stopped.]"],
-] as const)("a chat whose only turn ended as %s can switch agents", (status, note) => {
-  const view = reloaded(status);
-  expect(view.turns[0]?.status).toBe(status);
-  expect(switchBlocked(view, { kind: "vault" })).toBeUndefined();
-  expect(chatHandoff(view, "codex")?.messages).toEqual([{ user: "Fix the bug", assistant: note }]);
+test.each(["error", "cancelled"] as const)(
+  "a chat whose only turn ended as %s can switch agents",
+  (status) => {
+    const view = reloaded(status);
+    expect(view.turns[0]?.status).toBe(status);
+    expect(switchBlocked(view, { kind: "vault" })).toBeUndefined();
+  },
+);
+
+test("a chat with nothing to carry, or with a reply on its way, stays with its agent", async () => {
+  const empty = { ...emptyView("source"), generation: FAKE_GENERATION, synced: true };
+  const running = { ...empty, turns: [{ ...original, status: "running" as const }] };
+  const durable = fakeDurable();
+  const editors = createEditorStore(durable, { storage: null });
+  const viki = {
+    store: { getSnapshot: () => ({ sessions: {} }), subscribe: () => () => {} },
+    actions: {},
+  } as unknown as Viki;
+  const { result, unmount } = renderHook(() => useChatSwitch(viki, editors, durable));
+  for (const [source, note] of [
+    [empty, /^No completed exchange is available/],
+    [running, /^Finish the current reply/],
+  ] as const) {
+    expect(switchBlocked(source, { kind: "vault" })).toMatch(note);
+    await act(async () => {
+      expect(
+        await result.current.send({
+          source,
+          title: "Here",
+          text: "Keep going",
+          place: { kind: "vault" },
+          rootsApi: undefined,
+          mode: undefined,
+          current: () => true,
+          onOpen: vi.fn(),
+        }),
+      ).toEqual({ note: expect.stringMatching(note) });
+    });
+  }
+  expect(durable.submissions).toEqual([]);
+  unmount();
 });
 
 const original: Turn = {
@@ -65,6 +97,7 @@ test.each([
   };
   const sessions: Record<string, SessionView> = { source };
   const durable = fakeDurable();
+  const submit = vi.spyOn(durable, "submitCommand");
   const editors = createEditorStore(durable, { storage: null });
   const closeSession = vi.fn();
   let current = true;
@@ -103,7 +136,6 @@ test.each([
   await act(async () => {
     await result.current.send({
       source,
-      sourceAgent: "codex",
       title: "Here",
       text: "Keep going",
       place: { kind: "vault" },
@@ -115,6 +147,12 @@ test.each([
   });
   const continued = change === "status" || change === "rate" || change === "refresh";
   expect(durable.submissions).toHaveLength(continued ? 1 : 0);
+  // The window names the chat. The server reads it.
+  if (continued)
+    expect(submit.mock.calls[0]?.[1]).toEqual({
+      session_id: "source",
+      generation: FAKE_GENERATION,
+    });
   expect(closeSession).toHaveBeenCalledTimes(continued ? 0 : 1);
   unmount();
 });

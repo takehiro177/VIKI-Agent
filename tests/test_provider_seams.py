@@ -68,7 +68,6 @@ HELD = {
     "frontend/src/components/Settings/ModelConnectionsPanel.tsx": 3,
     "frontend/src/state/botThreads.ts": 1,
     "frontend/src/state/chatAgents.ts": 2,
-    "frontend/src/state/chatHandoff.ts": 2,
     "frontend/src/state/decisions.ts": 1,
     "frontend/src/state/sessionOrganization.ts": 1,
     "frontend/src/state/sessionReducer.ts": 4,

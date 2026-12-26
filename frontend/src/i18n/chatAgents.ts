@@ -9,7 +9,7 @@ export const catalog = defineCatalog({
     "chat.agent.continue.claude": "Continue with Claude Code",
     "chat.agent.continue.codex": "Continue with Codex",
     "chat.agent.continue_detail":
-      "Send up to six recent exchanges with your next message. Only conversation text is shared.",
+      "This conversation goes along with your next message. Only its text is shared.",
     "chat.agent.new": "New chat with {agent}",
     "chat.agent.limit.title": "{agent} has reached its usage limit",
     "chat.agent.limit.title_model": "{agent} has reached its usage limit for {model}",
@@ -24,13 +24,14 @@ export const catalog = defineCatalog({
       "Switch with a text message. Remove attached files and excerpts, and save slash commands for the next turn.",
     "chat.agent.mode_failed":
       "Couldn’t confirm the permission mode. Choose a mode in the chat header, then send again.",
-    "chat.agent.too_long": "Shorten this message to leave room for the recent conversation.",
     "chat.agent.failed": "Couldn’t switch agents. Your message is still here.",
     "chat.agent.no_context":
       "No completed exchange is available to continue. Wait for a reply or start a new chat.",
     "chat.agent.message": "Talk to {assistant}…",
-    "chat.agent.next": "Your next message and recent conversation text will go to {agent}.",
+    "chat.agent.next": "Your next message and the text of this conversation will go to {agent}.",
     "chat.agent.full_history": "Open the full earlier chat",
-    "chat.agent.earlier": "Earlier messages from {agent}",
+    "chat.agent.earlier": "Earlier messages in this chat",
+    "chat.agent.earlier_more_one": "1 more message is not shown here.",
+    "chat.agent.earlier_more": "{count} more messages are not shown here.",
   },
 });

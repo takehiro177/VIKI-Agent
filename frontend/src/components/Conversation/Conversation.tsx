@@ -297,14 +297,21 @@ function EarlierConversation({
   context: NonNullable<Turn["earlier"]>;
   userLabel: string | undefined;
 }) {
-  const identity = useIdentity();
+  const more = context.left_out;
   return (
     <details className="earlier-conversation" open>
-      <summary>{tf("chat.agent.earlier", { agent: t(`chat.agent.${context.provider}`) })}</summary>
+      <summary>{t("chat.agent.earlier")}</summary>
       {onOpenPrevious && (
         <button type="button" className="earlier-open" onClick={onOpenPrevious}>
           {t("chat.agent.full_history")}
         </button>
+      )}
+      {more > 0 && (
+        <p className="agent-switch-note">
+          {more === 1
+            ? t("chat.agent.earlier_more_one")
+            : tf("chat.agent.earlier_more", { count: more })}
+        </p>
       )}
       {context.messages.map((item, index) => (
         <div className="earlier-pair" key={String(index) + item.user.slice(0, 12)}>
@@ -316,7 +323,7 @@ function EarlierConversation({
           )}
           {item.assistant && (
             <div className="earlier-answer">
-              <span className="reply-name">{identity.assistantName}</span>
+              <span className="reply-name">{t(`chat.agent.${item.agent}`)}</span>
               <MemoizedMarkdown text={item.assistant} onOpenUrl={onOpenUrl} />
             </div>
           )}

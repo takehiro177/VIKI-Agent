@@ -1193,3 +1193,36 @@ test("the announcer skips a turn whose running -> success flip is a steer fold (
   rerender(<Conversation view={finished} nowMs={NOW} onOpenUrl={vi.fn()} />);
   expect(liveRegion()).toBe("Reply finished");
 });
+
+test("the quoted part of a chat names the agent of each reply and says how much is missing", () => {
+  const quoted = (left_out: number): Item => ({
+    type: "user.message",
+    data: {
+      text: "Go on",
+      command: "",
+      at: AT,
+      earlier: {
+        messages: [
+          { agent: "claude", user: "First question", assistant: "First answer" },
+          { agent: "codex", user: "", assistant: "Second answer" },
+        ],
+        left_out,
+      },
+    },
+  });
+  const shown = render(<Conversation view={view([quoted(24)])} onOpenUrl={() => {}} nowMs={NOW} />);
+  const block = shown.container.querySelector(".earlier-conversation");
+  expect(block?.querySelector("summary")?.textContent).toBe("Earlier messages in this chat");
+  expect(
+    [...(block?.querySelectorAll(".earlier-answer") ?? [])].map((answer) => answer.textContent),
+  ).toEqual(["Claude CodeFirst answer", "CodexSecond answer"]);
+  expect(block?.querySelectorAll(".earlier-user")).toHaveLength(1);
+  expect(block?.textContent).toContain("24 more messages are not shown here.");
+  shown.unmount();
+
+  const one = render(<Conversation view={view([quoted(1)])} onOpenUrl={() => {}} nowMs={NOW} />);
+  expect(one.container.textContent).toContain("1 more message is not shown here.");
+  one.unmount();
+  const whole = render(<Conversation view={view([quoted(0)])} onOpenUrl={() => {}} nowMs={NOW} />);
+  expect(whole.container.textContent).not.toContain("not shown here");
+});

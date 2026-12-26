@@ -572,6 +572,8 @@ class SessionActor:
         # The transcript that holds the history: a fork's source (its entries are copied into
         # the fork with the same uuids and timestamps, and the fork's own file appears late).
         self.history_source = launch.fork_of or session_id
+        # Whether the chat is older than this launch.
+        self._had_turns = self.transcript_expected or self._resumed_codex
 
     # --- queries
 
@@ -598,7 +600,6 @@ class SessionActor:
         """The two native sessions stay separate. Only a fresh plain chat may receive context."""
         return (
             self is not target
-            and self.provider == context.provider
             and self.provider != target.provider
             and self.generation == context.generation
             and not self._profile
@@ -728,6 +729,18 @@ class SessionActor:
     def interrupts(self) -> int:
         """How often this chat was stopped: another count than before means a Stop since."""
         return self._interrupt_revision
+
+    @property
+    def turns(self) -> int:
+        """How many turns this launch had: another count than before means a new one since."""
+        turns = self._stream.turns
+        return turns[-1].number if turns else 0
+
+    def recent(self) -> tuple[list[dict[str, Any]], int]:
+        """What the window shows of this launch, as history items, and how many turns came
+        before them, at least."""
+        dropped = self._stream.turns[0].number - 1 if self._stream.turns else 0
+        return self._stream.snapshot()["events"], dropped + self._had_turns
 
     @property
     def mode(self) -> str:

@@ -457,6 +457,7 @@ const SERVER_CODES: Record<number, ReadonlySet<string>> = {
     "busy",
     "turn_running",
     "attachment_unavailable",
+    "context_unavailable",
   ]),
   413: new Set(["too_large"]),
   415: new Set(["invalid_representation"]),
@@ -640,14 +641,10 @@ export function createDurableApi(token: string, options: DurableApiOptions = {})
         draft_revision: input.draft_revision,
         ...(continuation ? { continuation } : {}),
       });
-      if (encoder.encode(body).byteLength > (continuation ? 65536 : MAX_COMMAND_BODY_BYTES))
+      if (encoder.encode(body).byteLength > MAX_COMMAND_BODY_BYTES)
         throw new DurableApiError(0, "too_large");
       const receipt = parseReceipt(
-        await request(
-          continuation ? "/api/v2/commands?continue=1" : "/api/v2/commands",
-          "POST",
-          body,
-        ),
+        await request("/api/v2/commands", "POST", body),
         input.command_id,
       );
       if (

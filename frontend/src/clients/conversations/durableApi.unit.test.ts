@@ -611,19 +611,24 @@ test("a save with no excerpts keeps the legacy body, which is how the service cl
   expect(body).not.toContain("parts");
 });
 
-test("continuations opt in on the command request and keep the existing receipt", async () => {
+test("a continuation names its chat on the usual request and keeps the existing receipt", async () => {
   const send = fakeFetch(async () => json(receipt, 202));
   const api = createDurableApi("secret", { fetch: send as typeof fetch });
-  const continuation = {
-    session_id: OTHER,
-    generation: GENERATION,
-    provider: "claude" as const,
-    messages: [{ user: "Question", assistant: "Earlier answer" }],
-  };
+  const continuation = { session_id: OTHER, generation: GENERATION };
   expect(await api.submitCommand({ ...input, continued: true }, continuation)).toEqual(receipt);
   expect(send).toHaveBeenCalledTimes(1);
-  expect(send.mock.calls[0]?.[0]).toBe("/api/v2/commands?continue=1");
+  expect(send.mock.calls[0]?.[0]).toBe("/api/v2/commands");
   expect(send.mock.calls[0]?.[1]?.body).toBe(JSON.stringify({ ...input, continuation }));
+});
+
+test("a chat that the server could not read for the other agent is a known refusal", async () => {
+  const refused = fakeFetch(async () =>
+    json({ error: { code: "context_unavailable", message: "Synthetic" } }, 409),
+  );
+  const api = createDurableApi("secret", { fetch: refused as typeof fetch });
+  await expect(
+    api.submitCommand({ ...input, continued: true }, { session_id: OTHER, generation: GENERATION }),
+  ).rejects.toMatchObject({ status: 409, code: "context_unavailable" });
 });
 
 test.each([200, 409])("history has a response limit even for a conflict (%i)", async (status) => {

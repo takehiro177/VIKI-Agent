@@ -250,6 +250,18 @@ export interface SessionBlockedData {
 export interface SessionClosedData {
   reason: "requested" | "browser_gone";
 }
+export interface EarlierMessage {
+  agent: AgentProvider;
+  user: string;
+  assistant: string;
+}
+/** The chat's messages that a message quotes for an agent that had not seen them. */
+export interface EarlierMessages {
+  /** The newest of them, shortened. */
+  messages: readonly EarlierMessage[];
+  /** How many others there are, quoted or not. */
+  left_out: number;
+}
 export interface UserMessageData {
   attachments?: readonly Attachment[];
   unavailable_attachments?: readonly UnavailableAttachment[];
@@ -258,6 +270,7 @@ export interface UserMessageData {
   at: string;
   /** The agent that handed this task over; absent when a person wrote it. */
   from_agent?: string;
+  earlier?: EarlierMessages;
 }
 /** The app's own message that work handed over has ended; it takes user.message's place. */
 export interface HandoverReturnedData {
@@ -275,6 +288,8 @@ export interface TextDeltaData {
 export interface TextDoneData {
   block_id: string;
   text: string;
+  /** The provider's own words for why the reply failed. */
+  failure?: boolean;
 }
 export interface ThinkingDeltaData {
   block_id: string;

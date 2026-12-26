@@ -160,6 +160,7 @@ from viki_agent.conversations.between_chats import between_chats
 from viki_agent.conversations.between_chats_api import between_chats_routes
 from viki_agent.conversations.chat_archives import ConversationArchiveService
 from viki_agent.conversations.chat_archives_api import conversation_archive_routes
+from viki_agent.conversations.chat_reader import ChatReader
 from viki_agent.conversations.codex import CodexConversations
 from viki_agent.conversations.command_api import command_routes
 from viki_agent.conversations.command_runtime import CommandRunner, storage_call
@@ -1134,7 +1135,11 @@ def create_app(
     # service is handed the same value so it can tell a live in-flight row from a dead launch's.
     # This launch-local default keeps the reset guard from seeing an unset owner.
     ledger_owner = owner if owner is not None else str(uuid.uuid4())
-    commands = CommandRunner(CommandService(manager.app_state, vault, owner=ledger_owner), manager)
+    commands = CommandRunner(
+        CommandService(manager.app_state, vault, owner=ledger_owner),
+        manager,
+        ChatReader(catalog, codex_history),
+    )
     assets.bind_history_metadata(commands.service.attachment_metadata)
     messaging_runtime: MessagingRuntime
     bridge_workspace_id: str | None = None

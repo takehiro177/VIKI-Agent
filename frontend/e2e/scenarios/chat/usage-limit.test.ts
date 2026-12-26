@@ -79,6 +79,24 @@ async function continueWith(page: Page, other: string, title: string): Promise<v
   await page.getByRole("button", { name: "Send", exact: true }).click();
 }
 
+/** What the other agent was told of the chat stands above its message, also after a reload: the
+ * message, and that its reply failed. The limit's own words are no answer. */
+async function expectEarlier(page: Page, agent: string, asked: string): Promise<void> {
+  const check = async () => {
+    const pair = page.locator(".earlier-pair");
+    await pair.locator(".earlier-user").filter({ hasText: asked }).waitFor();
+    const answer = await pair.locator(".earlier-answer").innerText();
+    expect(answer.split("\n").filter(Boolean)).toEqual([agent, "[This reply failed.]"]);
+    const sent = await page.locator(".user-turn").innerText();
+    expect(sent).toContain("Continue where this chat stopped.");
+    expect(sent).not.toContain("conversation context");
+  };
+  await check();
+  await page.locator(".composer-stop").waitFor({ state: "hidden" });
+  await page.reload();
+  await check();
+}
+
 test("Codex stops at its limit and Claude Code goes on with the earlier message", async () => {
   const page = await start("tests/fixtures/claude/text-two-turns.jsonl");
   try {
@@ -86,8 +104,8 @@ test("Codex stops at its limit and Claude Code goes on with the earlier message"
     await page.getByRole("menuitemradio", { name: "Codex", exact: true }).click();
     await send(page, "Reach the usage limit");
     await continueWith(page, "Claude Code", "Codex has reached its usage limit");
-    await page.locator(".earlier-user").filter({ hasText: "Reach the usage limit" }).waitFor();
     await page.locator(".reply .md").filter({ hasText: "Never edit or overwrite" }).waitFor();
+    await expectEarlier(page, "Codex", "Reach the usage limit");
   } finally {
     await page.close();
   }
@@ -98,10 +116,9 @@ test("Claude Code stops at its limit and Codex goes on with the earlier message"
   try {
     await send(page, "Tidy up the notes in my inbox.");
     await continueWith(page, "Codex", "Claude Code has reached its usage limit");
-    await page.locator(".earlier-user").filter({ hasText: "Tidy up the notes" }).waitFor();
     await page.getByRole("button", { name: "Agent: Codex" }).waitFor();
     await page.locator(".reply .md").first().waitFor();
-    await page.locator(".composer-stop").waitFor({ state: "hidden" });
+    await expectEarlier(page, "Claude Code", "Tidy up the notes");
   } finally {
     await page.close();
   }

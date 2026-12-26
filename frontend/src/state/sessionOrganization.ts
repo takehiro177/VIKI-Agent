@@ -76,7 +76,7 @@ export function codexTaskTitle(row: SessionRow | undefined, view: SessionView | 
     text
       .slice(0, 512)
       .split(
-        /\[VIKI conversation context v1\]|Selected projects for this conversation:|\[vault excerpt\]|\[voice\] Start your final reply/u,
+        /Selected projects for this conversation:|\[vault excerpt\]|\[voice\] Start your final reply/u,
         1,
       )[0] ?? "";
   const points = Array.from(prompt.trim().replace(/\s+/gu, " "));

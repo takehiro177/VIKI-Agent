@@ -30,6 +30,12 @@ def saved_turns() -> list[Frame]:
     return [json.loads(row) for row in rows]
 
 
+def first() -> str:
+    """What the CLI previews of a thread: its first message as it was sent."""
+    turns = saved_turns()
+    return turns[0]["items"][0]["content"][0]["text"] if turns else ""
+
+
 def page_of(rows: list[Any], params: Frame) -> Frame:
     start = int(params.get("cursor") or 0)
     end = start + params["limit"]
@@ -194,11 +200,9 @@ def turn(request: Frame, params: Frame, launched: Frame) -> None:
             break
         else:
             return
-    elif prompt.startswith("Continue the review\n\n[VIKI conversation context v1]"):
-        context = json.loads(prompt.splitlines()[-1])
-        assert (
-            context["provider"] == "claude" and context["messages"][0]["user"] == "First question"
-        )
+    elif prompt.startswith("Continue the review\n\n[VIKI conversation context v2]\n"):
+        first = json.loads(prompt.split("\n")[4])["messages"][0]
+        assert (first["agent"], first["user"]) == ("claude", "First question")
         text = "I have the earlier exchange."
     else:
         if params["approvalPolicy"] == "never":
@@ -299,11 +303,12 @@ def main() -> None:
                 result = (
                     {"data": []}
                     if PROJECT_CWD.exists()
-                    else {"data": [{"id": THREAD, "name": "Agenda edits"}]}
+                    else {"data": [{"id": THREAD, "name": "Agenda edits", "preview": first()}]}
                 )
             case "thread/turns/list":
                 assert params["threadId"] == THREAD
-                result = page_of(saved_turns()[::-1], params)
+                order = -1 if params["sortDirection"] == "desc" else 1
+                result = page_of(saved_turns()[::order], params)
                 result["data"] = [view_of(row, params["itemsView"]) for row in result["data"]]
             case "thread/items/list" if not NO_ITEM_PAGES.exists():
                 assert params["threadId"] == THREAD

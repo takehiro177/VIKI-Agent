@@ -9,6 +9,7 @@ from typing import Any
 
 from anyio.to_thread import run_sync
 
+from viki_agent.conversations.chat_reader import ChatReader
 from viki_agent.conversations.commands import (
     CommandError,
     CommandInput,
@@ -18,13 +19,15 @@ from viki_agent.conversations.commands import (
     CommandSummary,
     TerminalState,
 )
-from viki_agent.conversations.continuation import Continuation
+from viki_agent.conversations.continuation import Continuation, quote
 from viki_agent.session import CommandDispatchRejected, SessionManager
 from viki_agent.turn_input import TurnInput
 
 MAX_COMMAND_RUNS = 64
 # A slow provider must not keep the HTTP response open for its entire startup.
 CONTINUATION_RECEIPT_WAIT_S = 0.75
+# How long the chat that is quoted may take to be read, a second time included.
+QUOTE_READ_S = 8.0
 
 
 async def storage_call[T](call: Callable[[], T], observe: Callable[[T], None] | None = None) -> T:
@@ -58,9 +61,12 @@ def _observe_exception(future: asyncio.Future[Any]) -> None:
 
 
 class CommandRunner:
-    def __init__(self, service: CommandService, manager: SessionManager) -> None:
+    def __init__(
+        self, service: CommandService, manager: SessionManager, chats: ChatReader | None = None
+    ) -> None:
         self.service = service
         self.manager = manager
+        self._chats = chats
         self._jobs: dict[asyncio.Task[None], CommandInput] = {}
         self._owned: set[str] = set()
         self._closing = False
@@ -119,6 +125,8 @@ class CommandRunner:
         intent = False
         status: TerminalState = "not_dispatched"
         reason = "internal"
+        context = ""
+        quoted_turns: int | None = None
 
         def accepted_receipt(result: tuple[CommandRecord, bool]) -> None:
             nonlocal accepted
@@ -134,7 +142,6 @@ class CommandRunner:
             if self._closing:
                 raise CommandDispatchRejected("closing")
             check_target()
-            context = continuation.quoted() if continuation else ""
 
             def commit() -> tuple[CommandRecord, bool]:
                 if context:
@@ -177,6 +184,7 @@ class CommandRunner:
                     actor is None
                     or source is None
                     or not source.can_continue_to(actor, continuation)
+                    or quoted_turns not in (None, source.turns)
                 ):
                     raise CommandDispatchRejected("stale_generation")
             if self.manager.get(value.session_id) is not actor:
@@ -194,6 +202,7 @@ class CommandRunner:
                 check_target()
                 if not await self.manager.same_chat_root(continuation.session_id, value.session_id):
                     raise CommandDispatchRejected("no_target")
+                context, quoted_turns = await self._quote(continuation, check_target)
                 check_target()
             result = await actor.send_command(
                 expected_generation=value.generation,
@@ -241,6 +250,26 @@ class CommandRunner:
                     self._owned.discard(value.command_id)
                     if finished is not None:
                         finished(status)
+
+    async def _quote(
+        self, continuation: Continuation, check: Callable[[], None]
+    ) -> tuple[str, int]:
+        """The source chat for the next agent, and at which of its turns it was read."""
+        clock = asyncio.get_running_loop()
+        deadline = clock.time() + QUOTE_READ_S
+        for _ in range(2):  # Once more when the chat went on while it was read.
+            check()
+            source = self.manager.get(continuation.session_id)
+            if source is None or self._chats is None:
+                break
+            turns = source.turns
+            entries = await self._chats.messages(source, deadline - clock.time())
+            text = await run_sync(quote, entries)
+            if source.turns == turns:
+                if not entries:
+                    raise CommandError("context_unavailable")
+                return text, turns
+        raise CommandDispatchRejected("stale_generation")
 
     def _recover(self, record: CommandRecord) -> CommandRecord:
         if record.state in {"accepted", "dispatching"} and record.command_id not in self._owned:

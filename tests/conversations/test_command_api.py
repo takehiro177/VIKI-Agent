@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import json
 import logging
 import sqlite3
 import threading
@@ -18,20 +19,22 @@ import pytest
 from starlette.types import Message, Scope
 
 from tests.conversations.test_session import GatedDriver
-from viki_agent.catalog import Catalog
+from viki_agent.catalog import UNREAD, Catalog, HistoryPage, project_dir
 from viki_agent.config import Config
 from viki_agent.conversations import command_runtime
 from viki_agent.conversations import commands as commands_module
 from viki_agent.conversations.command_runtime import CommandRunner
 from viki_agent.conversations.commands import CommandInput, CommandService
 from viki_agent.conversations.drafts import DraftService
+from viki_agent.conversations.stream_state import StreamState
 from viki_agent.conversations.turn_parts import ExcerptPart, parse_excerpt_part
 from viki_agent.drivers.claude.driver import DriverConfig
+from viki_agent.events import TextDone, TurnDone, TurnStarted, Usage, UserMessage
 from viki_agent.server import SECURITY_HEADERS, create_app
 from viki_agent.session import CommandDispatchRejected, SessionManager
 from viki_agent.state import AppState, Prefs
 from viki_agent.storage import StateError
-from viki_agent.turn_input import Attachment, TurnInput
+from viki_agent.turn_input import MAX_TEXT_BYTES, Attachment, TurnInput
 
 BASE = "http://127.0.0.1:8765"
 SID = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
@@ -1026,9 +1029,42 @@ async def test_turn_running_and_storage_busy_answer_different_statuses(
     assert app.state.commands.service.list().commands == []
 
 
+def add_turn(source, asked, answered):
+    """One turn as this launch holds it, without a transcript."""
+    source._emit(UserMessage(text=asked))
+    source._emit(TurnStarted(turn_id=str(uuid.uuid4())))
+    source._emit(TextDone(block_id=str(uuid.uuid4()), text=answered))
+    source._emit(TurnDone(status="success", usage=Usage()))
+
+
+def store_turns(tmp_path, *turns):
+    """The source chat's transcript, as its CLI writes it: a message every two seconds."""
+    folder = project_dir(tmp_path / "home", tmp_path / "vault")
+    folder.mkdir(parents=True, exist_ok=True)
+    lines, parent = [], None
+    for asked, answered in turns:
+        for kind, content in (("user", asked), ("assistant", answered)):
+            entry = {"type": kind, "uuid": str(uuid.uuid4()), "parentUuid": parent}
+            message = {"id": entry["uuid"], "role": kind, "content": content}
+            if kind == "assistant":
+                message["content"] = [{"type": "text", "text": content}]
+            stamp = f"2026-09-11T00:00:{len(lines):02d}.000Z"
+            lines.append(json.dumps({**entry, "timestamp": stamp, "message": message}))
+            parent = entry["uuid"]
+    (folder / f"{ASSET}.jsonl").write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def quoted(driver):
+    """The message the provider got, and the messages quoted after it."""
+    (sent,) = [call.removeprefix("send ") for call in driver.calls if call.startswith("send ")]
+    message, _, quote = sent.partition("\n\n[VIKI conversation context v2]\n")
+    return message, json.loads(quote.split("\n")[1])["messages"]
+
+
 def continuation_pair(manager, drafts, text="What should we change?"):
     source = manager.open(ASSET)
     source.provider = "codex"
+    add_turn(source, "Review the summary.", "Three tasks remain.")
     target = manager.create(SID)
     draft = drafts.save(SID, 0, text)
     return (
@@ -1042,8 +1078,6 @@ def continuation_pair(manager, drafts, text="What should we change?"):
             "continuation": {
                 "session_id": source.session_id,
                 "generation": source.generation,
-                "provider": "codex",
-                "messages": [{"user": "Review the summary.", "assistant": "Three tasks remain."}],
             },
         },
     )
@@ -1059,13 +1093,11 @@ async def test_continuation_is_quoted_once_and_not_in_saved_message(rig, shared)
             return "same trusted project selection"
 
         manager._root_context = common
-    assert (await client.post(PATH, headers=WRITE, json=body)).status_code == 400
-    for query in ("?continue=0", "?continue=1&continue=1", "?continue=1&extra=1"):
-        assert (await client.post(PATH + query, headers=WRITE, json=body)).status_code == 400
-    first = await client.post(PATH + "?continue=1", headers=WRITE, json=body)
+    assert (await client.post(PATH + "?continue=1", headers=WRITE, json=body)).status_code == 400
+    first = await client.post(PATH, headers=WRITE, json=body)
     assert first.status_code == 202
     await settle(app.state.commands)
-    assert (await client.post(PATH + "?continue=1", headers=WRITE, json=body)).status_code == 200
+    assert (await client.post(PATH, headers=WRITE, json=body)).status_code == 200
     sent = [call for call in drivers[0].calls if call.startswith("send ")]
     assert len(sent) == 1
     assert sent[0].startswith("send What should we change?")
@@ -1076,7 +1108,7 @@ async def test_continuation_is_quoted_once_and_not_in_saved_message(rig, shared)
 
 @pytest.mark.parametrize(
     "case",
-    ["stale", "closed", "same", "profile", "resume", "multi", "slash", "malformed", "too_long"],
+    ["stale", "closed", "same", "profile", "resume", "multi", "slash", "malformed"],
 )
 async def test_continuation_refuses_before_consuming_draft(rig, case) -> None:
     _, client, _, manager, drivers, drafts = rig
@@ -1088,7 +1120,6 @@ async def test_continuation_refuses_before_consuming_draft(rig, case) -> None:
         await manager.close(ASSET)
     elif case == "same":
         source.provider = "claude"
-        body["continuation"]["provider"] = "claude"
     elif case == "profile":
         source._profile = True
     elif case == "resume":
@@ -1100,22 +1131,172 @@ async def test_continuation_refuses_before_consuming_draft(rig, case) -> None:
 
         manager._root_context = extra
     elif case == "malformed":
-        body["continuation"]["messages"][0]["tool"] = "extra"
-    elif case == "too_long":
-        body["continuation"]["messages"][0]["user"] = "x" * 1601
-    result = await client.post(PATH + "?continue=1", headers=WRITE, json=body)
+        body["continuation"]["messages"] = [{"user": "Not", "assistant": "read here"}]
+    result = await client.post(PATH, headers=WRITE, json=body)
     assert result.status_code in {400, 404, 409}
     assert drafts.get(SID).text == text
     assert not any(call.startswith("send ") for driver in drivers for call in driver.calls)
 
 
-async def test_continuation_rejects_replay_truncation_before_consuming_the_draft(rig) -> None:
+@pytest.mark.parametrize("size", [16_384, MAX_TEXT_BYTES])
+async def test_a_long_message_goes_with_the_quote_until_the_turn_is_full(rig, size) -> None:
     app, client, _, manager, drivers, drafts = rig
-    _, _, body = continuation_pair(manager, drafts, "a" * 16200)
-    response = await client.post(PATH + "?continue=1", headers=WRITE, json=body)
-    assert response.status_code == 400
-    assert app.state.commands.service.list().commands == []
-    assert not drivers
+    _, _, body = continuation_pair(manager, drafts, "a" * size)
+    response = await client.post(PATH, headers=WRITE, json=body)
+    await settle(app.state.commands)
+    if size == MAX_TEXT_BYTES:
+        assert response.json()["error"]["code"] == "invalid_command"
+        assert app.state.commands.service.list().commands == []
+        assert drafts.get(SID).text == "a" * size and not drivers
+    else:
+        assert response.status_code == 202
+        assert quoted(drivers[0])[0] == "a" * size
+
+
+async def test_the_stored_history_is_quoted_whole_and_not_only_this_launch(rig, tmp_path) -> None:
+    app, client, _, manager, drivers, drafts = rig
+    _, _, body = continuation_pair(manager, drafts)
+    turns = [(f"Question {n}", "words " * 600) for n in range(12)]
+    store_turns(tmp_path, *turns)
+    assert (await client.post(PATH, headers=WRITE, json=body)).status_code == 202
+    await settle(app.state.commands)
+    assert quoted(drivers[0]) == (
+        "What should we change?",
+        [{"agent": "codex", "user": asked, "assistant": reply} for asked, reply in turns],
+    )
+
+
+@pytest.mark.parametrize("fault", ["missing", "broken", "slow", "no messages"])
+async def test_what_this_launch_holds_is_quoted_when_the_history_cannot_be_read(
+    rig, tmp_path, monkeypatch, fault
+) -> None:
+    app, client, _, manager, drivers, drafts = rig
+    _, _, body = continuation_pair(manager, drafts)
+    release = threading.Event()
+
+    def whole_history(_self, _sid, **_kwargs):
+        if fault == "slow":
+            release.wait(30)
+        elif fault == "no messages":
+            return HistoryPage([UNREAD], None, "partial")
+        raise RuntimeError("synthetic")
+
+    if fault != "missing":
+        store_turns(tmp_path, ("Stored", "Stored"))
+        monkeypatch.setattr(Catalog, "whole_history", whole_history)
+    if fault == "slow":
+        monkeypatch.setattr(command_runtime, "QUOTE_READ_S", 0.05)
+    try:
+        assert (await client.post(PATH, headers=WRITE, json=body)).status_code == 202
+    finally:
+        release.set()
+    await settle(app.state.commands)
+    # The chat is older than this launch, so more is missing than anyone can count.
+    assert quoted(drivers[0])[1] == [
+        {"left_out": 1},
+        {"agent": "codex", "user": "Review the summary.", "assistant": "Three tasks remain."},
+    ]
+
+
+@pytest.mark.parametrize("taken", [0, 1])
+async def test_what_a_stuck_agent_did_not_write_is_quoted_too(rig, tmp_path, taken) -> None:
+    app, client, _, manager, drivers, drafts = rig
+    source, _, body = continuation_pair(manager, drafts)
+    turns = [("Before", "Yes."), ("Review the summary.", "Three tasks remain.")]
+    stuck = [("Continue", "Half of it."), ("Continue", "")]
+    for second, (asked, reply) in zip((4, 6), stuck, strict=True):
+        source._emit(UserMessage(text=asked, at=f"2026-09-11T00:00:{second:02d}.900Z"))
+        source._emit(TurnStarted(turn_id=str(uuid.uuid4())))
+        if reply:
+            source._emit(TextDone(block_id=str(uuid.uuid4()), text=reply))
+        source._emit(TurnDone(status="cancelled", usage=Usage()))
+    # A process that is killed wrote neither that its reply was stopped nor what it never took.
+    store_turns(tmp_path, *turns, *stuck[:taken])
+    assert (await client.post(PATH, headers=WRITE, json=body)).status_code == 202
+    await settle(app.state.commands)
+    assert [(entry["user"], entry["assistant"]) for entry in quoted(drivers[0])[1]] == [
+        *turns,
+        ("Continue", "Half of it.\n\n[This reply was stopped.]"),
+        ("Continue", "[This reply was stopped.]"),
+    ]
+
+
+async def test_a_message_sent_into_a_running_reply_is_quoted_once(rig, tmp_path) -> None:
+    app, client, _, manager, drivers, drafts = rig
+    source, _, body = continuation_pair(manager, drafts)
+    source._emit(UserMessage(text="Start.", at="2026-09-11T00:00:00.500Z"))
+    source._emit(TurnStarted(turn_id=str(uuid.uuid4())))
+    source._emit(TextDone(block_id="a", text="Starting."))
+    # Codex stores it with the time at which the reply began.
+    source._emit(UserMessage(text="Also this.", at="2026-09-11T00:30:00.500Z"))
+    source._emit(TextDone(block_id="b", text="Both done."))
+    source._emit(TurnDone(status="success", usage=Usage()))
+    turns = [("Start.", "Starting."), ("Also this.", "Both done.")]
+    store_turns(tmp_path, *turns)
+    assert (await client.post(PATH, headers=WRITE, json=body)).status_code == 202
+    await settle(app.state.commands)
+    assert [(entry["user"], entry["assistant"]) for entry in quoted(drivers[0])[1]] == turns
+
+
+async def test_a_chat_that_nobody_can_read_leaves_the_message_in_the_box(rig) -> None:
+    app, client, _, manager, drivers, drafts = rig
+    source, _, body = continuation_pair(manager, drafts)
+    source._stream = StreamState()
+    response = await client.post(PATH, headers=WRITE, json=body)
+    assert (response.status_code, response.json()["error"]["code"]) == (409, "context_unavailable")
+    assert drafts.get(SID).text == "What should we change?"
+    assert app.state.commands.service.list().commands == [] and not drivers
+
+
+@pytest.mark.parametrize("again", [False, True])
+async def test_a_chat_that_goes_on_while_it_is_read_is_read_once_more(
+    rig, tmp_path, monkeypatch, again
+) -> None:
+    app, client, _, manager, drivers, drafts = rig
+    source, _, body = continuation_pair(manager, drafts)
+    turns = [("First", "One")]
+    real, reads = Catalog.whole_history, 0
+
+    def whole_history(self, sid, **kwargs):
+        nonlocal reads
+        reads += 1
+        store_turns(tmp_path, *turns)
+        page = real(self, sid, **kwargs)
+        if reads == 1 or again:
+            turns.append((f"Later {reads}", "Two"))
+            add_turn(source, *turns[-1])
+        return page
+
+    store_turns(tmp_path, *turns)
+    monkeypatch.setattr(Catalog, "whole_history", whole_history)
+    response = await client.post(PATH, headers=WRITE, json=body)
+    assert reads == 2
+    if again:
+        error = response.json()["error"]["code"]
+        assert (response.status_code, error) == (409, "stale_generation")
+        assert drafts.get(SID).text == "What should we change?" and not drivers
+        return
+    await settle(app.state.commands)
+    assert [entry["user"] for entry in quoted(drivers[0])[1]] == ["First", "Later 1"]
+
+
+async def test_a_chat_that_goes_on_before_the_send_is_not_quoted_as_it_was(
+    rig, monkeypatch
+) -> None:
+    app, client, _, manager, drivers, drafts = rig
+    source, target, body = continuation_pair(manager, drafts)
+    start = target._start
+
+    async def late(**kwargs):
+        add_turn(source, "Later", "Two")
+        return await start(**kwargs)
+
+    monkeypatch.setattr(target, "_start", late)
+    await client.post(PATH, headers=WRITE, json=body)
+    await settle(app.state.commands)
+    record = app.state.commands.service.get(CID)
+    assert (record.state, record.reason) == ("not_dispatched", "runtime_changed")
+    assert not any(call.startswith("send ") for call in drivers[0].calls)
 
 
 async def test_continuation_reports_a_prompt_dispatch_refusal(rig, monkeypatch) -> None:
@@ -1127,7 +1308,7 @@ async def test_continuation_reports_a_prompt_dispatch_refusal(rig, monkeypatch) 
         return False
 
     monkeypatch.setattr(target, "_start", refuse)
-    response = await client.post(PATH + "?continue=1", headers=WRITE, json=body)
+    response = await client.post(PATH, headers=WRITE, json=body)
     await settle(app.state.commands)
     assert response.status_code == 202
     assert not drivers
@@ -1152,10 +1333,10 @@ async def test_slow_continuation_returns_accepted_without_cancelling_or_resendin
     monkeypatch.setattr(Driver, "send", held_send)
     try:
         async with asyncio.timeout(30):
-            response = await client.post(PATH + "?continue=1", headers=WRITE, json=body)
+            response = await client.post(PATH, headers=WRITE, json=body)
             assert response.status_code == 202 and response.json()["state"] == "accepted"
             await sent.wait()
-            retry = await client.post(PATH + "?continue=1", headers=WRITE, json=body)
+            retry = await client.post(PATH, headers=WRITE, json=body)
             assert retry.status_code == 200 and retry.json()["state"] == "dispatching"
     finally:
         release.set()

@@ -13,7 +13,6 @@ import {
 import type { RootsApi, SessionRootJson } from "../../clients/code/rootsApi";
 import { ProfileLaunchApiError } from "../../clients/profiles/profileLaunchApi";
 import type { Envelope, EventMap, SessionRow, SessionStartedData } from "../../protocol";
-import { quotedContinuation } from "../../state/chatHandoff";
 import { resetRoots } from "../../state/sessionRoots";
 import { fakeDurable } from "../../testDurable";
 import { HANG_GUARD_MS, TEST_HANG_GUARD_MS } from "../../testing/hangGuard";
@@ -742,10 +741,8 @@ test.each(ENGINES)(
         claude_account: "55555555-5555-4555-8555-555555555555",
       });
     expect(submit).toHaveBeenCalledWith(handoff, {
-      provider,
       session_id: sessionId,
       generation: GENERATION,
-      messages: [{ user: PROMPT, assistant: REPLY }],
     });
     const handoffOpen = second.socket.sent.find(
       (item) => item.type === "session.open" && item.session_id === handoff.session_id,
@@ -960,25 +957,24 @@ test(
     const retry = await send(durable, text, 2);
     expect(retry.session_id).not.toBe(durable.submissions[0]?.session_id);
     expect(posted.mock.calls[1]?.[1]).toEqual(posted.mock.calls[0]?.[1]);
-    const context = posted.mock.calls[1]?.[1];
-    if (!context) throw Error("The retry omitted its context");
-    expect(context.messages).toEqual([{ user: PROMPT, assistant: REPLY }]);
+    expect(posted.mock.calls[1]?.[1]?.session_id).toBe(EDIT_TURN);
     expect(socket.sent.some((item) => item.type === "session.set_mode")).toBe(false);
     await screen.findByRole("button", { name: "Open the full earlier chat" }, WAIT);
     act(() => {
       socket.receive(
         frame(retry.session_id, 1, "user.message", {
-          text: text + quotedContinuation(context),
+          text,
           command: "",
           at: "",
+          earlier: { messages: [{ agent: "claude", user: PROMPT, assistant: REPLY }], left_out: 3 },
         }),
       );
       socket.receive(frame(retry.session_id, 2, "text.done", { block_id: "reply", text: "Done" }));
       socket.receive(frame(retry.session_id, 3, "turn.done", COMPLETED));
     });
-    await screen.findByText("Earlier messages from Claude Code", {}, WAIT);
+    await screen.findByText("Earlier messages in this chat", {}, WAIT);
     expect(screen.getByText(REPLY, { selector: ".earlier-answer p" })).toBeTruthy();
-    expect(screen.queryByText(/VIKI conversation context v1/)).toBeNull();
+    expect(screen.getByText("3 more messages are not shown here.")).toBeTruthy();
     expect(message().value).toBe("");
     fireEvent.click(screen.getByRole("button", { name: "Open the full earlier chat" }));
     await screen.findByText(REPLY, { selector: ".reply p" }, WAIT);

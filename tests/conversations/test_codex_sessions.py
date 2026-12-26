@@ -44,6 +44,7 @@ from viki_agent.app.codex_login import CodexLogin
 from viki_agent.code.projects import ProjectService
 from viki_agent.conversations import codex
 from viki_agent.conversations.codex import CodexConversations
+from viki_agent.conversations.continuation import Exchange, quote
 from viki_agent.conversations.drafts import draft_scope
 from viki_agent.conversations.turn_parts import render_excerpt_block
 from viki_agent.drivers.base import Answer
@@ -922,6 +923,10 @@ async def test_codex_titles_use_bound_native_previews_and_keep_them_on_a_miss(
         ]
     )
     monkeypatch.setattr(service, "_read", read)
+    # A flat preview, and one that the CLI cut inside the quote.
+    quoted = "Review the report" + quote([Exchange("claude", "Hidden question", "Hidden answer")])
+    for preview in (quoted, " ".join(quoted.split()), quoted[:60]):
+        assert codex._preview(preview) == "Review the report"
     for title in ("Review the report", "Review the report", "Quarterly review", "Quarterly review"):
         rows = await service.listing(bindings)
         assert [(row.session_id, row.title, row.first_prompt) for row in rows] == [

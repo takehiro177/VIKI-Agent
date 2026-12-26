@@ -165,7 +165,13 @@ from typing import Any, Literal, Protocol
 
 from viki_agent import osfs
 from viki_agent.conversations.artifacts import MAX_ARTIFACT_PATH_BYTES, MAX_ARTIFACT_PATH_CHARS
-from viki_agent.drivers.claude.mapper import _SUBAGENT_TOOLS, HistoryMedia, Mapper
+from viki_agent.conversations.continuation import Gap
+from viki_agent.drivers.claude.mapper import (
+    _SUBAGENT_TOOLS,
+    HistoryMedia,
+    Mapper,
+    reply_stopped,
+)
 from viki_agent.events import (
     Event,
     HandoverReturned,
@@ -179,6 +185,8 @@ from viki_agent.events import (
     ThinkingDone,
     ToolDone,
     ToolStarted,
+    TurnDone,
+    Usage,
     UserMessage,
     history_item,
 )
@@ -306,6 +314,10 @@ HISTORY_PAGE_BYTES = 2 << 20
 _PAGE_WRAPPER_BYTES = 512
 
 
+# Stands in a `whole_history` where messages are missing that nobody counted.
+UNREAD = UserMessage(text="", earlier=(Gap(1),))
+
+
 def history_page_bytes(events: Sequence[Event]) -> int:
     """The encoded size of `events` as the array a history page carries. Less one bracket, it
     counts each event with its comma, so the sizes of parts add up."""
@@ -370,12 +382,14 @@ def _simple_hash(text: str) -> str:
     return out or "0"
 
 
-_CWD_PEEK_BYTES = 64 * 1024  # how much of a transcript's start is read to find its `cwd`
+# How much of a transcript's start is read to find its `cwd`, which its first message can come
+# before: up to 128 KiB of quoted chat, and more once its JSON is escaped.
+_CWD_PEEK_BYTES = 512 * 1024
 _CWD_PEEK_FILES = 3  # how many transcripts of a folder are tried
 
 
 def _first_cwd(path: str) -> str | None:
-    """The `cwd` of the first record of a transcript that has one, from its first 64 KiB."""
+    """The `cwd` of the first record of a transcript that has one, from its first 512 KiB."""
     try:
         with open(path, "rb") as handle:
             head = handle.read(_CWD_PEEK_BYTES)
@@ -1569,6 +1583,22 @@ class Catalog:
             reason="tail_budget" if partial else "",
             omitted_steps=omitted_steps,
         )
+
+    def whole_history(self, session_id: str, *, until: str | None = None) -> HistoryPage:
+        """A session's whole conversation as one page, for a quote of its messages: one pass over
+        the chain, with no text cut, and a `turn.done` where the user stopped a reply."""
+        status, chain = self._chain_for(session_id, lambda: False)
+        events: list[Event] = [UNREAD] if status == "partial" else []
+        if chain:
+            mapper = Mapper(vault=str(self.root_for(session_id)), mode="default", text_limit=None)
+            for entry in chain:
+                if entry.get("isSidechain") or _at_or_after(entry, until):
+                    continue
+                if reply_stopped(entry):
+                    events.append(TurnDone(status="cancelled", usage=Usage()))
+                else:
+                    events += _map_entry(mapper, entry)
+        return HistoryPage(events=events, next_before_uuid=None, status=status)
 
     def _cached_row(self, session_id: str, stat: os.stat_result) -> SessionRow | None:
         cached = self._row_cache.get(session_id)

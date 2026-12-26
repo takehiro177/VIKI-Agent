@@ -190,3 +190,23 @@ test("a handed-over prompt says who wrote it", () => {
   });
   expect(live([fixture[0]]).turns[0]?.user).not.toHaveProperty("fromAgent");
 });
+
+test("what a message quoted for its agent stands beside its own text, live and from history", () => {
+  const earlier = {
+    messages: [{ agent: "claude", user: "First question", assistant: "First answer" }],
+    left_out: 7,
+  };
+  const items = [
+    { type: "user.message", data: { text: "Go on", command: "", at: "", earlier } },
+    { type: "user.message", data: { text: "Next", command: "", at: "" } },
+  ];
+  const page = { events: items, next_before_uuid: null } as unknown as Parameters<
+    typeof applyHistoryPage
+  >[1];
+  for (const { turns } of [live(items), applyHistoryPage(emptyView("s1"), page)]) {
+    expect(turns.map((turn) => turn.user?.text)).toEqual(["Go on", "Next"]);
+    expect(turns[0]?.earlier).toEqual(earlier);
+    expect(turns[0]?.user).not.toHaveProperty("earlier");
+    expect(turns[1]).not.toHaveProperty("earlier");
+  }
+});

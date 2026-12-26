@@ -123,7 +123,7 @@ export type Block =
   | HandbackBlock;
 
 export interface Turn {
-  earlier?: import("./chatHandoff").EarlierMessages;
+  earlier?: import("../protocol").EarlierMessages;
   /** turn.started's turn_id; for history turns and before turn.started, a local id. */
   id: string;
   /** `fromAgent`: the agent that handed this task over, when no person wrote it. */
