@@ -68,8 +68,17 @@
   color: var(--t1);
 }
 
+.sess .m.sess-meta-writing,
+.sess .m.sess-meta-test,
 .sess .m:has(.sess-window-error) {
   flex-wrap: wrap;
+}
+
+.sess-test-wait {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--t1);
 }
 
 .sess .m .sess-window-error {

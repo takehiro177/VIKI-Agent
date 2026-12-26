@@ -250,6 +250,7 @@ import { elsewhereMap } from "./components/LeftRail/rowState";
 import { SessionList } from "./components/LeftRail/SessionList";
 import { StateMark } from "./components/LeftRail/StateMark";
 import { useRailBots } from "./components/LeftRail/useRailBots";
+import { useTestWaits } from "./components/LeftRail/useTestWaits";
 import { MessagingView } from "./components/Messaging/MessagingView";
 import { FolderPickerProvider } from "./components/Onboarding/FolderPicker";
 import { OnboardingView } from "./components/Onboarding/OnboardingView";
@@ -2467,6 +2468,7 @@ export function App({
   const editorSnapshot = useSnapshot(editors);
   const approvalSnapshot = useSnapshot(approvals);
   const appSnapshot = useSnapshot(viki.store);
+  const testWaitOf = useTestWaits(appSnapshot);
   const reviewedRuns = useMemo(() => {
     const current = runReviewIdentities(appSnapshot.sessions);
     return new Set(
@@ -12131,6 +12133,7 @@ export function App({
         onOpen={openSidebarSession}
         dragRows={Boolean(organization)}
         rowContext={{ app: appSnapshot, elsewhere: elsewhereMap(appSnapshot) }}
+        testWaitOf={testWaitOf}
         menu={{
           onFork: (sessionId) => {
             if (view === "chat" || navigate({ view: "chat" }, undefined, sidebarModalOrigin()))

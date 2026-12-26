@@ -12,6 +12,7 @@ export interface OrganizedSessionMenuProps {
   color?: SessionColor | null;
   onUnread?: () => void;
   onColor?: (color: SessionColor | null) => void;
+  testWait?: TestWait;
   onNewWindow?: () => void;
   newWindowPending?: boolean;
   newWindowError?: string | null;
@@ -34,6 +35,7 @@ export function OrganizedSessionMenu({
   color = null,
   onUnread,
   onColor,
+  testWait,
   onNewWindow,
   newWindowPending = false,
   newWindowError,
@@ -146,6 +148,12 @@ export function OrganizedSessionMenu({
                 portalContainer={triggerRef.current?.closest<HTMLElement>(".rail-drawer") ?? null}
               />
             )}
+            {testWait && (
+              <Dropdown.Item className="mi" disabled={pending} onSelect={() => testWait.toggle()}>
+                <Icon name="clock" size={14} />
+                {testWait.marked ? "Clear test wait" : "Mark as waiting for tests"}
+              </Dropdown.Item>
+            )}
             <Dropdown.Item className="mi" onSelect={() => void copyId()}>
               <Icon name="copy" size={14} />
               Copy ID
@@ -201,4 +209,5 @@ import { useEffect, useRef, useState } from "react";
 import type { SessionColor } from "../../clients/conversations/sessionMetadataApi";
 import { Icon } from "../Icon/Icon";
 import { SessionColorMenu } from "./SessionColorMenu";
+import type { TestWait } from "./useTestWaits";
 import "./OrganizedSessionMenu.css";

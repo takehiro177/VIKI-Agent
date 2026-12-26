@@ -263,6 +263,15 @@ edits that you choose to stay on keeps the chat from opening. The row&#x27;s act
 while a reply runs, and <strong>Close session</strong>.</p>
 <p>Below 800 px wide, where the list is a drawer, the top bar&#x27;s button for it shows a dot and how many
 rows wait for you (<code>frontend/src/state/liveNow.ts</code> <code>liveNowOf</code>).</p>
+<p>In the dated list, <strong>Awaiting result</strong> means the chat has yet to receive a command result.
+<strong>Using tool…</strong> means a different tool has a request open. After a reply ends, the row shows
+what the agent still reports as active. <strong>Background command</strong> and <strong>Background agent</strong> name
+the kind of work. <strong>Background work</strong> means both. <strong>Needs review</strong> takes priority when the
+chat needs your answer.</p>
+<p>If tests are in a separate queue, you can mark an open, idle chat in this window. In its
+<strong>Session menu</strong>, choose <strong>Mark as waiting for tests</strong>. A clock and <strong>Test queue</strong> appear in
+the dated list. The mark does not start or track tests. Choose <strong>Clear test wait</strong> to remove it.
+Starting the next turn or closing the chat also clears it.</p>
 <h3 id="attachments-and-turn-actions">Attachments and turn actions</h3>
 <p>Use the plus button or drop a document on the message box. Select <strong>Insert into message</strong> to
 review its text before sending to Claude Code or Codex. Markdown and other text files use UTF-8.
