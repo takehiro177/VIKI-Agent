@@ -3313,6 +3313,7 @@ export function App({
   function select(sessionId: string | null, draftTab?: string): void {
     if (sessionId !== null && (archivingNow.current.has(sessionId) || !chatSinkAllowed(sessionId)))
       return;
+    if (sessionId !== null) viki.actions.keepSession?.(sessionId);
     selectionGeneration.current += 1;
     if (sessionId !== null && panes.restored !== restoredSeen.current)
       restorationVisits.current.add(sessionId);
@@ -3773,6 +3774,7 @@ export function App({
     const held = viki.store.getSnapshot().sessions;
     for (const group of paneGroups(restoredLayout)) {
       const { active } = group;
+      if (active !== null) viki.actions.keepSession?.(active);
       if (
         kindOf(group) === "file" ||
         active === null ||
