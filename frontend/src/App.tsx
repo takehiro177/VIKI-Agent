@@ -11086,8 +11086,8 @@ export function App({
               return session?.cards.map((card) => renderCard(card, sessionId, session, { onSend }));
             }}
             messageOf={(sessionId) => {
-              const session = appSnapshot.sessions[sessionId];
-              return session ? lastMessage(session) : "";
+              const chat = chatViews[sessionId];
+              return chat ? lastMessage(chat) : "";
             }}
             onOpenApprovals={() => showDecisions(true)}
             onOpenUrl={viki.actions.openUrl}

@@ -8,7 +8,7 @@
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { App } from "../../App";
-import { fakeRest, fakeViki, GENERATION, REQUEST } from "../../accept/m3b/fakes";
+import { fakeRest, fakeViki, GENERATION, REQUEST, sessionRow } from "../../accept/m3b/fakes";
 import type { SettingsView } from "../../clients/app/shellApi";
 import type { ContextApi } from "../../clients/conversations/contextApi";
 import { createFakeDecisionLoopApi, decisionLoopExamples } from "../../clients/decisionLoop/fake";
@@ -49,14 +49,19 @@ function readySettings(overrides: Partial<SettingsView> = {}): SettingsView {
   return settingsFixture({ "onboarding.completed": true }, overrides);
 }
 function mount(
-  options: { decisionApi?: DecisionLoopApi; shell?: FakeShellApi; contextApi?: ContextApi } = {},
+  options: {
+    decisionApi?: DecisionLoopApi;
+    shell?: FakeShellApi;
+    contextApi?: ContextApi;
+    rest?: ReturnType<typeof fakeRest>;
+  } = {},
 ) {
   const { viki, socket } = fakeViki();
   const shell = options.shell ?? fakeShellApi({ settings: readySettings() });
   const view = render(
     <App
       viki={viki}
-      rest={fakeRest()}
+      rest={options.rest ?? fakeRest()}
       durable={fakeDurable()}
       shell={shell}
       profileApi={profiles}
@@ -196,6 +201,58 @@ test("a suggestion about a chat goes only while that chat waits above it", async
   expect(listed()).toHaveLength(2);
   expect(listed()[0]).toContain("a.md");
   expect(listed()[1]).toBe("about quiet-chat");
+});
+
+test("a chat that went to the other agent and back shows its own last message above the request", async () => {
+  const part = (session_id: string, provider: "claude" | "codex") => ({
+    session_id,
+    provider,
+    model: null,
+  });
+  // Claude Code's session holds the chat's first part and its newest one.
+  const parts = [part("asking-chat", "claude"), part("s-codex", "codex")];
+  parts.push(part("asking-chat", "claude"));
+  const rows = [sessionRow({ session_id: "asking-chat", title: "Foo", parts })];
+  const { viki, socket } = mount({
+    decisionApi: createFakeDecisionLoopApi(),
+    rest: fakeRest({ sessions: rows }),
+  });
+  await settled();
+  await act(async () => viki.actions.openSession("asking-chat"));
+  const say = (session_id: string, seq: number, type: string, data: object) =>
+    act(async () =>
+      socket.receive({
+        ...{ v: 2, generation: GENERATION, request_id: "", session_id },
+        ...{ seq, type, data },
+      } as Envelope),
+    );
+  const write = (text: string, more: object = {}) => ({
+    ...{ text, command: "", at: "2026-09-25T00:00:00.000Z" },
+    ...more,
+  });
+  const done = {
+    status: "success",
+    usage: { input_tokens: 0, output_tokens: 0, cache_read_tokens: 0, cache_creation_tokens: 0 },
+    context_percent: null,
+    duration_ms: 1,
+  };
+  const earlier = { earlier: { messages: [], left_out: 0 } };
+  await say("asking-chat", 1, "user.message", write("one"));
+  await say("asking-chat", 2, "text.done", { block_id: "t1", text: "The words before Codex." });
+  await say("asking-chat", 3, "turn.done", done);
+  await say("asking-chat", 4, "user.message", write("three", earlier));
+  await act(async () => socket.receive({ ...permission("asking-chat"), seq: 5 } as Envelope));
+  await click(sidebar().getByRole("button", { name: "Decision" }));
+  await settled();
+  const message = () => document.querySelector(".dqueue-message")?.textContent ?? "";
+  expect(listed()[0]).toContain("a.md");
+  // Codex's part is not read here yet.
+  expect(message()).toBe("");
+  await act(async () => viki.actions.openSession("s-codex"));
+  await say("s-codex", 1, "user.message", write("two", earlier));
+  await say("s-codex", 2, "text.done", { block_id: "t2", text: "The words of Codex." });
+  await say("s-codex", 3, "turn.done", done);
+  expect(message()).toContain("The words of Codex.");
 });
 
 test("the page lists what the launcher lists, less what already waits, and sends its feedback as the page's", async () => {
