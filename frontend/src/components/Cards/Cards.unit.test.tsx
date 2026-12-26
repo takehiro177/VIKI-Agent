@@ -1628,21 +1628,23 @@ test("picks and Other text come back after the card is unmounted and mounted aga
   expect(document.activeElement).not.toBe(screen.getByRole("textbox"));
 });
 
-test("the recovery key the card mounts with keeps a draft, and every later change clears it", () => {
+test("a chat that connects again keeps a half-made answer, and drops one that was under way", async () => {
   const draft = createAnswerDrafts().of("r1");
-  const first = render(draftCard({ draft, recoveryKey: "a" }));
+  const onAnswer = vi.fn(() => new Promise<never>(() => {}));
+  const first = render(draftCard({ draft, onAnswer, recoveryKey: "a" }));
   fireEvent.click(screen.getByRole("button", { name: "Two" }));
   first.unmount();
-  const view = render(draftCard({ draft, recoveryKey: "a" }));
+  const view = render(draftCard({ draft, onAnswer, recoveryKey: "a" }));
   expect(pickedTwo()).toBe("true");
+  view.rerender(draftCard({ draft, onAnswer, recoveryKey: "" }));
+  view.rerender(draftCard({ draft, onAnswer, recoveryKey: "b" }));
+  expect(pickedTwo()).toBe("true");
+  expect(draft.read()?.picked.size).toBe(1);
 
-  view.rerender(draftCard({ draft, recoveryKey: "b" }));
+  await act(async () => void fireEvent.click(screen.getByRole("button", { name: "Submit" })));
+  view.rerender(draftCard({ draft, onAnswer, recoveryKey: "c" }));
   expect(pickedTwo()).toBe("false");
   expect(draft.read()?.picked.size).toBe(0);
-
-  fireEvent.click(screen.getByRole("button", { name: "Two" }));
-  view.rerender(draftCard({ draft, recoveryKey: "a" }));
-  expect(pickedTwo()).toBe("false");
 });
 
 test("a refused answer clears the picks and the draft", async () => {
