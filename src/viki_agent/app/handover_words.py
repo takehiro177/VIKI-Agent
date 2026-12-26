@@ -19,7 +19,6 @@ class AgentOffer:
     name: str
     models: Sequence[str] = ()
     efforts: Sequence[str] = ()
-    limit_until: str = ""  # "14:00" while it is at its usage limit
 
 
 HAND_OVER = """\
@@ -175,7 +174,7 @@ def _offer(agent: AgentOffer) -> str:
     line = f'- "{agent.id}" ({agent.name})'
     if parts:
         line += f": {'; '.join(parts)}"
-    return line + (f". At its usage limit until {agent.limit_until}." if agent.limit_until else "")
+    return line
 
 
 def _object(properties: dict[str, Any], *required: str) -> dict[str, Any]:

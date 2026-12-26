@@ -482,7 +482,7 @@ import {
 } from "./state/explorerViews";
 import * as forkDrafts from "./state/forkDrafts";
 import { observeGit } from "./state/git";
-import { createHandoversStore, handoverId, useHandoverSync } from "./state/handovers";
+import { createHandoversStore, handoverBlocks, useHandoverSync } from "./state/handovers";
 import { liveSessionIds, maxLiveFrom } from "./state/live";
 import {
   chatState,
@@ -8713,7 +8713,7 @@ export function App({
     const oldest = chat?.top ?? sid;
     // The question before a handover is asked on that handover's own card.
     const startCards = new Set(
-      handovers ? (view.turns.at(-1)?.blocks ?? []).flatMap(handoverId) : [],
+      handovers && view.cards.length > 0 ? handoverBlocks(view).map((block) => block.id) : [],
     );
     // A chat that took work over says who gave it, and leads back there.
     const asker = handovers?.askedBy(sid) ?? null;
