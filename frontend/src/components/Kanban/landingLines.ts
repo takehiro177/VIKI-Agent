@@ -62,6 +62,8 @@ export const LANDING_LINES: Readonly<Record<string, Line>> = {
   auto_off: owner("kanban.landing.auto_off", "kanban.landing.next.auto_off"),
   no_proof_command: owner("kanban.landing.no_command", "kanban.landing.next.no_command"),
   unguarded: owner("kanban.landing.unguarded", "kanban.landing.next.unguarded"),
+  /** Only a reason, beside the state it holds. */
+  shallow_clone: owner("kanban.landing.shallow_clone", "kanban.landing.next.shallow_clone"),
   forge: owner("kanban.landing.forge", "kanban.landing.next.forge"),
   remote_changed: owner("kanban.landing.remote_changed", "kanban.landing.next.remote_changed"),
   no_base: NO_BASE,
@@ -122,6 +124,7 @@ export function landingLine(run: BotCardRun, holder?: string): LandingLine | nul
     return words(app("kanban.landing.replaced", "kanban.landing.next.bot"));
   if (landing === "reverted" && reason === "branch_merged")
     return words(app("kanban.landing.branch_merged", "kanban.landing.next.bot"));
+  if (reason === "shallow_clone" && !LANDING_IN_FLIGHT.has(landing)) return words(lineOf(reason));
   if (landing === "project_held" && holder !== undefined)
     return {
       ...words(lineOf(landing)),

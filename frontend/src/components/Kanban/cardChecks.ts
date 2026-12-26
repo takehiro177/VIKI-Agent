@@ -10,7 +10,7 @@
  * across every Bot, losing the per-kind detail a check/fix decision needs).
  */
 import type { BotCardRun, BotRow } from "../../clients/messaging/botsApi";
-import { teamRoster } from "../Bots/team";
+import { type SeatId, teamRoster } from "../Bots/team";
 import {
   type CardBody,
   type CardRead,
@@ -331,10 +331,21 @@ export const LANDING_IN_FLIGHT: ReadonlySet<string> = new Set([
   "reverting",
 ]);
 
+/** Whether a Bot with a profile that is not archived holds the seat, or is `seat` and holds one. */
+export function seatUsable(
+  bots: readonly BotRow[],
+  workspaceId: string,
+  seat: SeatId | BotRow,
+): boolean {
+  const bot = teamRoster(bots, workspaceId).seats.find((s) =>
+    typeof seat === "string" ? s.seat.seat === seat : s.bot?.bot_id === seat.bot_id,
+  )?.bot;
+  return Boolean(bot?.profile && !bot.profile.archived);
+}
+
 /** Whether a Bot that can check holds the Verifier seat; the server skips archived profiles too. */
 export function verifierUsable(bots: readonly BotRow[], workspaceId: string): boolean {
-  const verifier = teamRoster(bots, workspaceId).seats.find((s) => s.seat.seat === "verifier")?.bot;
-  return Boolean(verifier?.profile && !verifier.profile.archived);
+  return seatUsable(bots, workspaceId, "verifier");
 }
 
 const removedRuns = (bots: readonly BotRow[], workspaceId: string, ref: string): BotCardRun[] =>

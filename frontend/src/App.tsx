@@ -241,7 +241,7 @@ import {
   startThreadMessage,
   waitOverThreadMessage,
 } from "./components/Kanban/kanbanMessage";
-import type { CardCopyFacts } from "./components/Kanban/reviewRoute";
+import { autoSlugs, type CardCopyFacts } from "./components/Kanban/reviewRoute";
 import type { WakeResult } from "./components/Kanban/useCardAnswer";
 import { AgentsSection } from "./components/LeftRail/AgentsSection";
 import { ArchiveBar } from "./components/LeftRail/ArchiveBar";
@@ -12325,6 +12325,15 @@ export function App({
           .reverse() // The first row wins, as in `cardCopyRow`.
       : [],
   );
+  const autoProjects = useMemo(
+    () =>
+      railBots.projects &&
+      autoSlugs(
+        railBots.projects.map((p) => [p.slug, p.workspace_id] as const),
+        autoIds,
+      ),
+    [railBots.projects, autoIds],
+  );
   const cardCopies = useMemo(
     () => new Map(JSON.parse(copiesKey) as [string, CardCopyFacts][]),
     [copiesKey],
@@ -12567,6 +12576,7 @@ export function App({
     botsAvailable && vaultApi && homeVault ? (
       <KanbanNeedsCount
         copies={cardCopies}
+        autoProjects={autoProjects}
         key={`needs-count:${homeVault.workspace_id}`}
         api={vaultApi}
         workspaceId={homeVault.workspace_id}

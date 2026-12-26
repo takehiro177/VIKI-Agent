@@ -935,7 +935,10 @@ async def test_the_owner_publishes_a_proven_card_without_a_proof_command(
     pushed = len(project.pushes)
     assert await project.publisher.land(run_id) == "published"
     assert project.publisher.pending(VAULT) == [] and len(project.pushes) == pushed
-    assert _row(project, "landing_pr") == (41,)
+    assert _row(project, "landing_pr,landing_context") == (
+        41,
+        project.publisher._landing.bound(project.code.workspace_id),
+    )
 
 
 @pytest.mark.parametrize(
@@ -2057,23 +2060,73 @@ async def test_a_submitted_merge_of_other_work_goes_back(project: Rig) -> None:
     assert _ended(project, run_id)[:3] == ("reverted", "NOT PROVEN", "branch_merged")
 
 
-async def test_a_shallow_clone_never_answers_no(
-    project: Rig, monkeypatch: pytest.MonkeyPatch
+def _cut_short(project: Rig, forge: Forge) -> str:
+    """The pull request merged at an update of the proven commit, and this clone holds that merge
+    without the commits before it."""
+    tree = _git(project.bare, "rev-parse", f"{project.head}^{{tree}}").strip()
+    identity = ("-c", "user.name=Test", "-c", "user.email=test@example.com")
+    made = _git(project.bare, *identity, "commit-tree", tree, "-p", project.head, "-m", "Update")
+    _git(project.bare, "update-ref", "refs/pull/41/head", made.strip())
+    _git(project.path, "fetch", "--depth=1", str(project.bare), "refs/pull/41/head")
+    _merged_at(project, forge, made.strip())
+    return made.strip()
+
+
+@pytest.mark.parametrize("off", [None, "auto_off", "published"])
+@pytest.mark.parametrize("deepens", [True, False])
+async def test_a_shallow_clone_is_deepened_once_and_never_answers_no(
+    project: Rig, monkeypatch: pytest.MonkeyPatch, deepens: bool, off: str | None
 ) -> None:
+    publisher, run_id, forge = _opened(project)
+    _cut_short(project, forge)
+    if off == "published":
+        with project.code.store._connection(write=True) as db:
+            db.execute("UPDATE card_runs SET landing='published'")
+    else:
+        project.gate_code = off
+    output, fetches = project.code.git.output, []
+
+    def deepen(root: Path, *args: str, **options: Any) -> str:
+        if any(arg.startswith("--deepen") for arg in args):
+            fetches.append(args)
+            if not deepens:
+                raise CodeError("git_failed")
+        return output(root, *args, **options)
+
+    monkeypatch.setattr(project.code.git, "output", deepen)
+    result = await publisher.land(run_id)
+    if deepens:
+        assert result == "merged_other" and len(fetches) == 1
+        return
+    held = off or "forge"
+    assert result == held
+    for _ in range(2):  # the reason stays, and nothing is fetched again
+        assert _ended(project, run_id)[:3] == (held, "PROVEN", "shallow_clone")
+        publisher._landing._looked.clear()
+        assert await publisher.land(run_id) == held
+    assert len(fetches) == 1
+    with project.code.store._connection() as db:
+        shown = card_runs.kanban_runs(db, VAULT, (REF,))
+    assert "'landing_reason': 'shallow_clone'" in str(shown)
+    # The owner completes the clone.
+    _git(project.path, "fetch", "--unshallow", str(project.bare), "refs/pull/41/head")
+    publisher._landing._looked.clear()
+    assert await publisher.land(run_id) == "merged_other"
+    assert _ended(project, run_id)[2] is None
+
+
+async def test_a_shallow_base_does_not_hide_that_the_work_is_missing(project: Rig) -> None:
+    """The clone ends before the proven work began, so what it cannot see does not matter."""
     publisher, first, forge = _opened(project)
     old = project.head
     second = _worked_again(project, first, "merged", 41)
     _merged_at(project, forge, old)
-    output = project.code.git.output
-
-    def shallow(root: Path, *args: str, **options: Any) -> str:
-        if "--is-shallow-repository" in args:
-            return "true\n"
-        return output(root, *args, **options)
-
-    monkeypatch.setattr(project.code.git, "output", shallow)
-    assert await publisher.land(second) == "git_failed"
-    assert _ended(project, second)[:2] == ("failed", "PROVEN")
+    root = _git(project.path, "rev-list", "--max-parents=0", "HEAD").split()[0]
+    shallow = Path(
+        _git(project.path, "rev-parse", "--path-format=absolute", "--git-path", "shallow").strip()
+    )
+    shallow.write_text(root + "\n", encoding="ascii", newline="\n")
+    assert await publisher.land(second) == "reverted"
 
 
 READS = {"pr": {"list", "view"}, "api": {"graphql"}}
@@ -2165,3 +2218,45 @@ async def test_a_closed_card_is_not_looked_at_again(project: Rig) -> None:
     write(note, note.read_text(encoding="utf-8").replace("status: review", "status: done"))
     assert await publisher.land(run_id) == "published"
     assert _looks(project) == 0 and _row(project, "verdict") == ("PROVEN",)
+
+
+def _published(project: Rig, context: str | None = None) -> None:
+    with project.code.store._connection(write=True) as db:
+        db.execute("UPDATE card_runs SET landing='published',landing_context=?", (context,))
+
+
+async def test_stop_all_also_pauses_the_look(project: Rig) -> None:
+    publisher, run_id, forge = _opened(project)
+    _published(project)
+    _merged_at(project, forge, _git(project.path, "rev-parse", "HEAD~1").strip())
+    project.gate_code = "auto_held"
+    assert await publisher.land(run_id) == "published"
+    assert _looks(project) == 0 and _row(project, "verdict") == ("PROVEN",)
+    project.gate_code = None
+    assert await publisher.land(run_id) == "reverted"
+
+
+async def test_a_look_in_another_repository_stores_nothing(project: Rig) -> None:
+    publisher, run_id, forge = _opened(project)
+    _published(project, "e" * 64)
+    _merged_at(project, forge, _git(project.path, "rev-parse", "HEAD~1").strip())
+    assert await publisher.land(run_id) == "published"
+    assert _looks(project) == 0 and _row(project, "verdict") == ("PROVEN",)
+    _published(project, publisher._landing.bound(project.code.workspace_id))
+    publisher._landing._looked.clear()
+    assert await publisher.land(run_id) == "reverted"
+
+
+@pytest.mark.parametrize("off", ["auto_off", "published"])
+async def test_the_proven_commit_merged_into_another_base_is_not_a_plain_merge(
+    project: Rig, off: str
+) -> None:
+    publisher, run_id, forge = _opened(project)
+    if off == "published":
+        _published(project)
+    else:
+        project.gate_code = off
+    _merged_at(project, forge, project.head)
+    forge.pulls[41]["shown"] = {"baseRefName": "release"}
+    assert await publisher.land(run_id) == "merged_other"
+    assert _row(project, "landing,landing_pr") == ("merged_other", 41)

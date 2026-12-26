@@ -1646,6 +1646,9 @@ async def test_landing_requires_switch_and_stop_gate_but_spends_no_plan(line: Li
     with pytest.raises(CodeError, match="auto_held"):
         line.line.require_landing(project)
     line.switch(False)
+    with pytest.raises(CodeError, match="auto_held"):  # Stop all comes before the switch
+        line.line.require_landing(project)
+    line.held = False
     with pytest.raises(CodeError, match="auto_off"):
         line.line.require_landing(project)
 
@@ -1657,6 +1660,7 @@ async def test_manual_start_allows_review_but_never_enables_landing(
     await line.start()
     line.end_runs()
     line.card(status="review")
+    line.line.bind_hold(lambda: line.held, lambda: line.stops, lambda: line.held)
     line.line.admit_review(copies.wid, REF, copies.bot_id)
     with pytest.raises(CodeError, match="auto_off"):
         line.line.require_landing(copies.folder)

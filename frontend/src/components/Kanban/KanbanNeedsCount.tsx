@@ -21,6 +21,8 @@ export interface KanbanNeedsCountProps {
   awaitingStart?: ReadonlySet<string> | undefined;
   /** Each card's worktree copy in this vault, so the badge follows its pull request as Kanban does. */
   copies?: ReadonlyMap<string, CardCopyFacts> | undefined;
+  /** `autoSlugs`, as Kanban reads it. */
+  autoProjects?: ReadonlySet<string> | undefined;
   changes: UseKanbanReadOptions["changes"];
   online: UseKanbanReadOptions["online"];
   /** The heal runner's view: a stopped card it is healing is not counted; without it, today's rule. */
@@ -41,6 +43,7 @@ export function KanbanNeedsCount({
   asking,
   awaitingStart,
   copies,
+  autoProjects,
   changes,
   online,
   heal,
@@ -95,12 +98,13 @@ export function KanbanNeedsCount({
         workspaceId,
         landingTime,
         (ref) => copies?.get(ref) ?? null,
+        autoProjects,
       ),
     );
     const starts = cardsAwaitingStart(lanes, runs, awaitingStart, bots, workspaceId);
     return new Set([...set.cards, ...set.stopped, ...set.asking, ...starts].map((card) => card.ref))
       .size;
-  }, [state, bots, workspaceId, asking, heal, awaitingStart, landingTime, copies]);
+  }, [state, bots, workspaceId, asking, heal, awaitingStart, landingTime, copies, autoProjects]);
 
   const onCountRef = useRef(onCount);
   onCountRef.current = onCount;

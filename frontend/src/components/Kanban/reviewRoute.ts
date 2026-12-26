@@ -10,10 +10,12 @@ import {
   LANDING_IN_FLIGHT,
   newestRun,
   runsForRef,
+  seatUsable,
   verifierUsable,
+  workerRun,
 } from "./cardChecks";
-import type { CardRead } from "./kanbanBody";
-import { type KanbanCard, LANDING_WAIT_MS } from "./kanbanCards";
+import { type CardRead, newestHandoff } from "./kanbanBody";
+import { type KanbanCard, LANDING_WAIT_MS, wakeTarget } from "./kanbanCards";
 import { type LandingLine, landingLine } from "./landingLines";
 
 /** What Projects knows of the card's worktree copy. */
@@ -61,12 +63,65 @@ const RELEASABLE: ReadonlySet<string> = new Set([
 const SWITCHED_OFF: ReadonlySet<string> = new Set(["auto_off", "no_proof_command"]);
 const SETTING_HOLDS: ReadonlySet<string> = new Set(["workflows", "unguarded"]);
 
+/** The server took the proof away and wants the work repaired. */
+const RETURNED: ReadonlySet<string> = new Set([
+  "reverted",
+  "sent_back",
+  "head_changed",
+  "predicate_changed",
+  "base_changed",
+  "check_failed",
+]);
+/** `card_runs.MAX_FIXES`: after these only Chief can replan the card. */
+const MAX_FIXES = 2;
+
+/** The slugs of the projects whose Bots work on their own; undefined while the setting is unknown. */
+export function autoSlugs(
+  projects: Iterable<readonly [slug: string, workspaceId: string]>,
+  autoIds: ReadonlySet<string> | undefined,
+): ReadonlySet<string> | undefined {
+  return autoIds && new Set([...projects].flatMap(([slug, id]) => (autoIds.has(id) ? [slug] : [])));
+}
+
+/** Whether a Bot takes a returned card by itself, as `card_dispatch.choose` and the runner decide
+ * it. With the project's switch off only the author of a card the owner started goes on. */
+function botTakes(
+  { card, read }: CardCheckEntry,
+  check: BotCardRun,
+  bots: readonly BotRow[],
+  workspaceId: string,
+  alone: boolean,
+): boolean {
+  const handoff = read && newestHandoff(read.source);
+  if (handoff?.seat === "owner" && handoff.status === "review") return false;
+  const helps = (seat: "ops" | "chief") => alone && seatUsable(bots, workspaceId, seat);
+  if (read?.proofKey && check.proof_key && read.proofKey !== check.proof_key) return helps("ops");
+  if (check.fixes >= MAX_FIXES)
+    return helps("chief") && !read?.source.toLowerCase().includes("replanned:");
+  // Each Bot's own newest run of the card: `kanban_runs` lists only the check.
+  const work = bots
+    .filter((bot) => bot.workspace_id === workspaceId)
+    .flatMap((bot) => (bot.card_runs ?? []).map((run) => ({ bot, run })))
+    .filter(({ run }) => run.ref === card.ref && run.kind !== "check");
+  const last = workerRun(card, work, null);
+  const owner = wakeTarget(card.owners, bots, workspaceId);
+  const author = last?.bot ?? (owner && "bot" in owner ? owner.bot : null);
+  if (!author || !seatUsable(bots, workspaceId, author)) return helps("ops");
+  const ownStart = last?.run.kind === "task" && !last.run.auto && Boolean(last.run.proof_key);
+  return alone || ownStart;
+}
+
+/** The merge can't be read until the owner fetches the project's whole history. */
+const needsHistory = (run: BotCardRun): boolean => run.landing_reason === "shallow_clone";
+
 export function reviewRoute(
   entry: CardCheckEntry,
   bots: readonly BotRow[],
   workspaceId: string,
   copy?: CardCopyFacts | null,
   holder?: string,
+  /** `autoSlugs`. Unknown reads as on. */
+  auto?: ReadonlySet<string>,
 ): ReviewRoute {
   const { card } = entry;
   if (card.status !== "review" && card.status !== "done") return NO_ROUTE;
@@ -80,15 +135,25 @@ export function reviewRoute(
   const newest = newestRun(bots, workspaceId, card.ref);
   const checked = newest?.kind === "check" ? newest : null;
   const landing = checked?.landing;
+  const alone = auto === undefined || (card.project !== undefined && auto.has(card.project));
   const approve = (closes: OwnerCloses, check: BotCardRun | null, line = words(check)) => ({
     action: "approve" as const,
     closes,
     check,
     line,
   });
+  const merged: LandingLine = {
+    text: t("kanban.landing.merged"),
+    next: t("kanban.landing.next.approve"),
+    by: "owner",
+  };
   // The server's own record of a landing counts whoever checked it, a removed Verifier included.
   if (landing === "merged") {
-    if (checked?.closing === true) return { ...NO_ROUTE, check: checked, line: words(checked) };
+    // The server closes a card only while its project's switch is on.
+    if (checked?.closing === true)
+      return alone
+        ? { ...NO_ROUTE, check: checked, line: words(checked) }
+        : approve("merged", checked, merged);
     return approve(
       checked?.landing_reason === "base_unproven" ? "unproven_base" : "merged",
       checked,
@@ -96,15 +161,38 @@ export function reviewRoute(
   }
   // Merged at a commit nobody proved: only the owner can say it is fine.
   if (landing === "merged_other") return approve("merged_other", checked);
-  if (landing !== undefined && LANDING_IN_FLIGHT.has(landing))
+  // Nobody can tell yet whether the merge holds the proven commit.
+  if (checked && needsHistory(checked))
     return { ...NO_ROUTE, check: checked, line: words(checked) };
+  if (landing !== undefined && LANDING_IN_FLIGHT.has(landing)) {
+    const line = words(checked);
+    // Switched off, the server runs no check again; it still settles what GitHub merged.
+    return {
+      ...NO_ROUTE,
+      check: checked,
+      line:
+        landing === "trunk_red" && !alone && line?.by === "app"
+          ? { ...line, next: t("kanban.landing.next.app") }
+          : line,
+    };
+  }
+  if (checked?.verdict && landing !== undefined && RETURNED.has(landing)) {
+    const line = words(checked);
+    if (!line || botTakes(entry, checked, bots, workspaceId, alone))
+      return { ...NO_ROUTE, check: checked, line };
+    const next =
+      checked.landing_reason === "branch_merged"
+        ? t("kanban.landing.next.send_back")
+        : t("kanban.landing.next.repair");
+    return {
+      action: "send_back",
+      closes: null,
+      check: checked,
+      line: { text: line.text, next, by: "owner" },
+    };
+  }
 
   const shown = current?.verdict ? current : null;
-  const merged: LandingLine = {
-    text: t("kanban.landing.merged"),
-    next: t("kanban.landing.next.approve"),
-    by: "owner",
-  };
   // The branch can have merged before this work: only a merge of the proven commit holds it. The
   // server publishes no commit but the proven one, so the owner's way on is a new branch.
   const afterMerge = (check: BotCardRun): ReviewRoute => {
@@ -144,9 +232,7 @@ export function reviewRoute(
   if (landing === "nothing_to_publish")
     return holdsProof ? afterMerge(shown) : approve(landing, shown);
   if (landing === "published") return copy?.merged ? afterMerge(shown) : approve(landing, shown);
-  // A Bot has the card next, whatever the settings say.
-  if (landing === "reverted" || landing === "sent_back") return { ...NO_ROUTE, check: shown, line };
-  const switchedOff = copy ? !copy.lands : SWITCHED_OFF.has(landing ?? "");
+  const switchedOff = copy ? !copy.lands : !alone || SWITCHED_OFF.has(landing ?? "");
   const settingLine = SWITCHED_OFF.has(landing ?? "") || SETTING_HOLDS.has(landing ?? "");
   if (switchedOff || SETTING_HOLDS.has(landing ?? "")) {
     if (copy?.merged) return afterMerge(shown);
@@ -161,7 +247,18 @@ export function reviewRoute(
           : t("kanban.landing.next.published"),
         by: "owner",
       });
-    if (!copy) return { ...NO_ROUTE, check: shown, line };
+    if (!copy)
+      return {
+        ...NO_ROUTE,
+        check: shown,
+        line: settingLine
+          ? line
+          : {
+              text: t("kanban.landing.auto_off"),
+              next: t("kanban.landing.next.auto_off"),
+              by: "owner",
+            },
+      };
     return {
       action: "publish",
       closes: null,
@@ -203,6 +300,7 @@ export function reviewPlaces(
   workspaceId: string,
   nowMs: number,
   copyOf?: (ref: string) => CardCopyFacts | null,
+  auto?: ReadonlySet<string>,
 ): { owner: ReadonlySet<string>; server: ReadonlySet<string> } {
   const owner = new Set<string>();
   const server = new Set<string>();
@@ -210,9 +308,14 @@ export function reviewPlaces(
     if (card.status !== "review") continue;
     const read = bodies.get(card.ref) ?? null;
     const entry = { card, read, modifiedS: modified.get(card.ref), key: read?.reviewKey ?? null };
-    const route = reviewRoute(entry, bots, workspaceId, copyOf?.(card.ref));
+    const route = reviewRoute(entry, bots, workspaceId, copyOf?.(card.ref), undefined, auto);
     const { landing, landing_at: since, closing } = route.check ?? {};
-    if (route.action === "approve" || route.action === "send_back") owner.add(card.ref);
+    if (
+      route.action === "approve" ||
+      route.action === "send_back" ||
+      (route.check && needsHistory(route.check))
+    )
+      owner.add(card.ref);
     else if (
       closing === true ||
       (landing !== undefined &&

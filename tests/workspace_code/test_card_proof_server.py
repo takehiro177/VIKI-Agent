@@ -26,6 +26,7 @@ from viki_agent import server
 from viki_agent.automation.card_runner import CardRunner, dependencies
 from viki_agent.automation.kanban import read_kanban
 from viki_agent.code import card_landing, issues, pr_actions
+from viki_agent.code.code_files import CodeError
 from viki_agent.conversations.commands import CommandInput, CommandRecord
 from viki_agent.events import ToolDone, ToolRow, ToolStarted, TurnDone, Usage
 from viki_agent.messaging import card_proof, card_runs
@@ -197,6 +198,30 @@ async def test_seated_team_proves_then_lands_and_finishes_the_card(
                     (stack.folder, run_id),
                 )
             assert runner.publisher._landing._reverted(run_id, restored) == "reverted"
+            # Started by hand, with the switch off now: the repair waits, unclaimed.
+            with stack.store._connection(write=True) as db:
+                [own] = db.execute("SELECT auto_kind FROM card_runs WHERE kind='task'").fetchall()
+                db.execute("UPDATE card_runs SET auto_kind=NULL WHERE kind='task'")
+                review = db.execute(
+                    "SELECT review_key FROM card_runs WHERE run_id=?", (run_id,)
+                ).fetchone()[0]
+            [late] = runner.plans(vault)
+            settings.patch(
+                str(uuid.uuid4()),
+                settings.read().document.revision,
+                {"bots.auto_projects": "[]"},
+            )
+            assert runner.plans(vault) == []
+            await runner.tick()
+            engineer_id = bots["engineer"]["bot_id"]
+            with pytest.raises(CodeError, match="auto_off"):
+                runner.line.admit_review(vault, AUTO_REF, engineer_id, repair=review)
+            with pytest.raises(CodeError, match="auto_off"):  # planned before the switch
+                await runner.dispatch(vault, *late, runner.stops())
+            with stack.store._connection(write=True) as db:
+                assert not db.execute("SELECT 1 FROM card_runs WHERE kind='fix'").fetchone()
+                db.execute("UPDATE card_runs SET auto_kind=? WHERE kind='task'", tuple(own))
+            auto.switch_on()
             repair, prompt = await next_chat("fix")
             assert head in prompt and "rolled back" in prompt
             assert repair.launch.code_worktree

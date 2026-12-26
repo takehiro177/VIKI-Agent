@@ -388,13 +388,17 @@ class CardLine:
         self, vault_id: str, ref: str, bot_id: str, *, repair: str | None = None
     ) -> None:
         """Before an automatic check or fix: the switches, then the owner's approval
-        (`auto_unapproved`). `repair` is a fix's review key, which may follow a rollback."""
-        self._admit_review(vault_id, ref, bot_id)
+        (`auto_unapproved`). `repair` is a fix's review key, which may follow a rollback. That
+        fix needs a new copy, which only the project's switch allows (`repair_copy`)."""
         key = card_key(vault_id, ref)
         with self._store._connection() as db:
-            if not card_auto_approved(db, vault_id, key, copy_at=self._now()) and not (
-                repair is not None and rolled_back(db, vault_id, key, repair)
-            ):
+            undone = repair is not None and rolled_back(db, vault_id, key, repair)
+        if undone:
+            self._admit_ops(vault_id, ref, bot_id)
+            return
+        self._admit_review(vault_id, ref, bot_id)
+        with self._store._connection() as db:
+            if not card_auto_approved(db, vault_id, key, copy_at=self._now()):
                 raise CodeError("auto_unapproved")
 
     def _admit_review(self, vault_id: str, ref: str, bot_id: str) -> None:
@@ -1196,9 +1200,10 @@ class CardLine:
         self._require_unheld()
 
     def require_landing(self, folder_id: str) -> None:
-        """Landing spends no plan tokens. Stop all and the project switch still apply."""
-        self._require_project(folder_id)
+        """Landing spends no plan tokens. Stop all and the project switch still apply, Stop all
+        first: with the switch off the server still records merges, but not during a Stop all."""
         self._require_unheld(landing=True)
+        self._require_project(folder_id)
 
     def _require_project(self, folder_id: str) -> None:
         if self._settings is None:

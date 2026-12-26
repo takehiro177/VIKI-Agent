@@ -69,6 +69,7 @@ import {
 import { answerWake, cardLineWords, cardMessage } from "./kanbanMessage";
 import type { LandingLine } from "./landingLines";
 import {
+  autoSlugs,
   type CardCopyFacts,
   NO_ROUTE,
   type ReviewRoute,
@@ -363,6 +364,7 @@ export function KanbanView({
     ...(nowMs === undefined ? {} : { nowMs }),
   });
   const { state, bots, projects, botsRead, waiting: heldReviews, request } = kanban;
+  const auto = autoSlugs(projects, autoIds);
   const knownRuns = botsApi === undefined || botsRead;
   // Message mode (P3): one open draft, one send at a time, kept only in this component — a
   // workspace switch remounts KanbanView (App's `key`) and drops all of it with the rest of state.
@@ -467,6 +469,7 @@ export function KanbanView({
           workspaceId,
           nowMs ?? landingTime,
           cardCopy,
+          auto,
         ),
       )
     : { cards: [], held: [], stopped: [], asking: [] };
@@ -574,7 +577,14 @@ export function KanbanView({
    * runs or the card are read again. */
   function routeOf(entry: CardCheckEntry): ReviewRoute {
     return botsRead && !ready?.stale && !ready?.reading
-      ? reviewRoute(entry, bots, workspaceId, cardCopy?.(entry.card.ref), holderOf(entry.card))
+      ? reviewRoute(
+          entry,
+          bots,
+          workspaceId,
+          cardCopy?.(entry.card.ref),
+          holderOf(entry.card),
+          auto,
+        )
       : NO_ROUTE;
   }
 

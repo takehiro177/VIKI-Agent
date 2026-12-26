@@ -69,7 +69,7 @@ describe("landing lines", () => {
       if (line?.by === "app") expect(line.next).toMatch(/^VIKI Agent .+ by itself/);
       else
         expect(line?.next).toMatch(
-          /^(Add|Allow|Check|Choose|Connect|Fix|Look|Merge|Open|Point|Review|Turn) /,
+          /^(Add|Allow|Check|Choose|Connect|Fix|Look|Merge|Open|Point|Review|Run|Turn) /,
         );
     }
   });

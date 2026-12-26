@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { beforeAll, describe, expect, it } from "vitest";
 import type { BotCardRun, BotRow } from "../../clients/messaging/botsApi";
+import { TEAM } from "../Bots/team";
 import { type CardCheckEntry, LANDING_IN_FLIGHT, withProofKeys } from "./cardChecks";
 import { type CardRead, readCard } from "./kanbanBody";
 import type { KanbanCard } from "./kanbanCards";
@@ -21,6 +22,7 @@ const card: KanbanCard = {
   title: "Example card",
   owners: ["engineer"],
   status: "review",
+  project: "app",
   ageDays: 1,
   stale: false,
   unread: null,
@@ -75,8 +77,8 @@ const LISTED = new Set([
   "merged",
   "merged_other",
 ]);
-function team(landing: Partial<BotCardRun>, seated: boolean): BotRow[] {
-  const engineer = row(ENGINEER_PROFILE, [task]);
+function team(landing: Partial<BotCardRun>, seated: boolean, work = task): BotRow[] {
+  const engineer = row(ENGINEER_PROFILE, [work]);
   const check = proof(landing);
   if (seated) return [engineer, row(VERIFIER_PROFILE, [check])];
   const { verdict: _lost, ...left } = check;
@@ -105,18 +107,46 @@ const states = [
 const table = states.flatMap((landing) =>
   (Object.keys(pulls) as Pull[]).flatMap((pull) =>
     [true, false].flatMap((seated) =>
-      [true, false].map((lands) => ({ landing, pull, seated, lands })),
+      // The server lands no project whose switch is off.
+      [
+        { lands: true, alone: true },
+        { lands: false, alone: true },
+        { lands: false, alone: false },
+      ].map((project) => ({ landing, pull, seated, ...project })),
     ),
   ),
 );
 const routed = (landing: string | undefined, copy: CardCopyFacts | null, seated = true) =>
   reviewRoute(entry, team(landing === undefined ? {} : { landing }, seated), WORKSPACE, copy);
 
+const ON: ReadonlySet<string> = new Set(["app"]);
+const OFF: ReadonlySet<string> = new Set();
+/** Work a Bot started by itself; `task` is the owner's own Start. */
+const own: BotCardRun = { ...task, auto: true };
+const RETURNED = new Set([
+  "reverted",
+  "sent_back",
+  "head_changed",
+  "predicate_changed",
+  "base_changed",
+  "check_failed",
+]);
+
 describe("reviewRoute", () => {
   it.each(table)(
-    "$landing, pull request $pull, Verifier $seated, landing on $lands: one way on",
-    ({ landing, pull, seated, lands }) => {
-      const { action, closes, line } = routed(landing, { ...pulls[pull], lands }, seated);
+    "$landing, pull request $pull, Verifier $seated, landing on $lands, switch $alone: one way on",
+    ({ landing, pull, seated, lands, alone }) => {
+      const { action, closes, line } = reviewRoute(
+        entry,
+        team(landing === undefined ? {} : { landing }, seated, own),
+        WORKSPACE,
+        { ...pulls[pull], lands },
+        undefined,
+        alone ? ON : OFF,
+      );
+      if (seated && RETURNED.has(landing ?? "")) expect(action).toBe(alone ? null : "send_back");
+      if (!alone)
+        expect(line?.next ?? "").not.toMatch(/gives the card back|checks it again|closes the card/);
       expect(closes !== null).toBe(action === "approve");
       const flying = landing !== undefined && LANDING_IN_FLIGHT.has(landing);
       if (action === null) {
@@ -124,7 +154,7 @@ describe("reviewRoute", () => {
         expect(line?.next).toMatch(
           line?.by === "app"
             ? /^VIKI Agent .+ by itself/
-            : /^(Add|Allow|Check|Connect|Fix|Open|Point|Turn) /,
+            : /^(Add|Allow|Check|Connect|Fix|Open|Point|Run|Turn) /,
         );
         expect(line?.next).not.toMatch(/choose (Approve|Publish|Let it land|Send back)/i);
       }
@@ -201,6 +231,127 @@ describe("reviewRoute", () => {
         expect(routed(landing, pulls[pull]).closes).toBe(landing);
     const bots = [row(ENGINEER_PROFILE, [task])];
     expect(reviewRoute(entry, bots, WORKSPACE, pulls.otherHead).closes).toBe("no_verifier");
+  });
+
+  describe("a card the server returned", () => {
+    const at = (
+      over: Partial<BotCardRun>,
+      { auto = OFF, work = own, change = (bots: BotRow[]) => bots, on = entry } = {},
+    ) =>
+      reviewRoute(
+        on,
+        change(team({ verdict: "NOT PROVEN", ...over }, true, work)),
+        WORKSPACE,
+        null, // The server retires the copy of a reverted card.
+        undefined,
+        auto,
+      );
+    const BOT = "VIKI Agent gives the card back to a Bot by itself.";
+    const REPAIR = "Choose Send back to have the work repaired.";
+
+    it.each([
+      [
+        { landing: "reverted", landing_reason: "branch_merged" },
+        "This branch was merged before, so the work needs a new one",
+        "Choose Send back and ask for a new branch.",
+      ],
+      [
+        { landing: "reverted", landing_reason: "replaced" },
+        "Someone changed the main branch after the merge",
+        REPAIR,
+      ],
+      [{ landing: "reverted" }, "The merge was undone", REPAIR],
+      [{ landing: "sent_back" }, "Sent back", REPAIR],
+    ])("is the owner's to send back while no Bot continues (%j)", (over, text, next) => {
+      expect(at(over)).toMatchObject({ action: "send_back", closes: null, line: { text, next } });
+      expect(at(over, { auto: ON })).toMatchObject({ action: null, line: { text, next: BOT } });
+    });
+
+    it("goes to a Bot by itself after the owner's own Start, whatever the switch says", () => {
+      expect(at({ landing: "reverted" }, { work: task }).line?.next).toBe(BOT);
+    });
+
+    it("needs the author, or Ops in their place, and Chief after two fixes", () => {
+      const gone = (bots: BotRow[]) =>
+        bots.map((bot) =>
+          bot.profile_id === ENGINEER_PROFILE && bot.profile
+            ? { ...bot, profile: { ...bot.profile, archived: true } }
+            : bot,
+        );
+      const withSeat =
+        (seat: string, change = (bots: BotRow[]) => bots) =>
+        (bots: BotRow[]) => [
+          ...change(bots),
+          row(TEAM.find((s) => s.seat === seat)?.profileId ?? "", []),
+        ];
+      const reverted = { landing: "reverted" };
+      expect(at(reverted, { auto: ON, change: gone }).action).toBe("send_back");
+      expect(at(reverted, { auto: ON, change: withSeat("ops", gone) }).action).toBeNull();
+      expect(at(reverted, { work: task, change: withSeat("ops", gone) }).action).toBe("send_back");
+      const spent = { landing: "reverted", fixes: 2 };
+      expect(at(spent, { auto: ON }).action).toBe("send_back");
+      expect(at(spent, { auto: ON, change: withSeat("chief") }).action).toBeNull();
+      expect(at(spent, { work: task, change: withSeat("chief") }).action).toBe("send_back");
+    });
+
+    it("needs Ops once the card's request changed", () => {
+      const over = { landing: "sent_back", proof_key: "e".repeat(64) };
+      expect(at(over, { auto: ON }).action).toBe("send_back");
+    });
+  });
+
+  it("keeps no promise that needs the switch while it is off", () => {
+    const of = (over: Partial<BotCardRun>, auto: ReadonlySet<string>) =>
+      reviewRoute(entry, team(over, true, own), WORKSPACE, null, undefined, auto);
+    const closing = { landing: "merged", closing: true };
+    expect(of(closing, ON)).toMatchObject({ action: null, line: { by: "app" } });
+    expect(of(closing, OFF)).toMatchObject({
+      closes: "merged",
+      line: { next: "Choose Approve to finish." },
+    });
+    expect(of({ landing: "trunk_red" }, ON).line?.next).toMatch(/checks it again/);
+    expect(of({ landing: "trunk_red" }, OFF).line?.next).toBe("VIKI Agent continues by itself.");
+    expect(of({ landing: "gh_failed" }, OFF).line).toMatchObject({
+      text: "Automatic merge is off",
+      by: "owner",
+    });
+  });
+
+  describe("a copy of the project too shallow to check the merge", () => {
+    const text = "This computer's copy of the project is too shallow to check the merge";
+    const next =
+      "Run git fetch --unshallow in the project folder. VIKI Agent then checks again by itself.";
+    const held = ["forge", "auto_off", "no_proof_command", "workflows", "unguarded", "published"];
+    const at = "2026-11-20T10:06:00.000Z";
+    it.each(
+      [...held, ...LANDING_IN_FLIGHT].flatMap((landing) =>
+        (["none", "open", "merged", "otherHead", "unknownHead"] as const).flatMap((pull) =>
+          [ON, OFF].map((auto) => ({ landing, pull, auto })),
+        ),
+      ),
+    )("is the owner's to fix, never to approve ($landing, $pull, $auto.size)", (row) => {
+      const { landing, pull, auto } = row;
+      const over = { landing, landing_reason: "shallow_clone", landing_at: at };
+      const copy = { ...pulls[pull], lands: auto === ON };
+      const bots = team(over, true, own);
+      const route = reviewRoute(entry, bots, WORKSPACE, copy, undefined, auto);
+      expect(route).toMatchObject({ action: null, closes: null, line: { next, by: "owner" } });
+      const first = LANDING_IN_FLIGHT.has(landing)
+        ? `${reviewRoute(entry, team({ landing }, true), WORKSPACE).line?.text}. `
+        : "";
+      expect(route.line?.text).toBe(first + text);
+      const { owner, server } = reviewPlaces(
+        [card],
+        new Map([[REF, read]]),
+        new Map([[REF, MODIFIED_S]]),
+        bots,
+        WORKSPACE,
+        Date.parse(at),
+        () => copy,
+        auto,
+      );
+      expect([owner.has(REF), server.has(REF)]).toEqual([true, false]);
+    });
   });
 
   it("words the holds an owner's setting keeps while the project still lands", () => {

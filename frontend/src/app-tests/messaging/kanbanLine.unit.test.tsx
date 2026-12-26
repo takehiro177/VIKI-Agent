@@ -722,6 +722,29 @@ test.each([
   },
 );
 
+test.each([true, false])(
+  "a card returned after its branch merged is the owner's while the project is off (on: %s)",
+  async (on) => {
+    const { report, proven } = await provenRun({
+      verdict: "NOT PROVEN",
+      landing: "reverted",
+      landing_reason: "branch_merged",
+      landing_at: new Date(Date.now() - 60_000).toISOString(),
+    });
+    mount({ auto: on ? [CODE_ID] : [], check: report, bots: [engineer, verifier([proven])] });
+    await openKanban();
+    const next = t(on ? "kanban.landing.next.bot" : "kanban.landing.next.send_back");
+    await waitFor(() => expect(tileOf(REVIEW_REF).getByText(next)).toBeTruthy());
+    await settled();
+    expect(screen.queryAllByRole("button", { name: "Approve" })).toHaveLength(0);
+    if (on) return;
+    expect(screen.getAllByRole("button", { name: /^Send back/ }).length).toBeGreaterThan(0);
+    await waitFor(() =>
+      expect(icons().getByRole("button", { name: /^Kanban, \d need you$/ })).toBeTruthy(),
+    );
+  },
+);
+
 test.each([
   ["with", true, false],
   ["without", false, true],

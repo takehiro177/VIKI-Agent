@@ -102,6 +102,9 @@ def holds(
     return held
 
 
+DEEPEN = 1000  # commits a shallow clone gets to find the proven one in a merge
+
+
 def fetch_base(git: CodeGit, folder: Path, remote: str, branch: str) -> str:
     """Refresh just this branch. A non-fast-forward base update requires attention."""
     ref = f"refs/remotes/{remote}/{branch}"
@@ -123,19 +126,36 @@ def fetch_base(git: CodeGit, folder: Path, remote: str, branch: str) -> str:
     return oid
 
 
+def _cut_short(git: CodeGit, folder: Path, merged: str, proven: str) -> bool:
+    """Whether a shallow clone hides commits before `merged` that `proven` could be among. Where the
+    clone ends at an ancestor of `proven`, nothing hidden there can be `proven`."""
+    name = git.output(folder, "rev-parse", "--git-path", "shallow").strip()
+    try:
+        ends = set((folder / name).read_text(encoding="ascii").split())
+    except FileNotFoundError:
+        return False
+    except OSError, UnicodeError:
+        raise CodeError("git_failed") from None
+    first = git.output(folder, "rev-list", "--max-parents=0", merged, f"^{proven}")
+    return not ends.isdisjoint(first.split())
+
+
 def pull_holds(
-    git: CodeGit, folder: Path, remote: str, number: int, merged: str, proven: str
+    git: CodeGit,
+    folder: Path,
+    remote: str,
+    number: int,
+    merged: str,
+    proven: str,
+    *,
+    deepen: bool = False,
 ) -> bool:
     """Whether commit `merged`, the head pull request `number` merged at, is `proven` or has it as
     an ancestor. Read from the commits themselves, fetched when they are not here. An answer Git
-    cannot give for certain is `git_failed`."""
+    cannot give for certain is `git_failed`, or `shallow_clone` when the clone lacks the commits
+    that decide it, after one fetch of `DEEPEN` more of them with `deepen`."""
 
-    def present(oid: str) -> bool:
-        return git.answer(folder, "cat-file", "-e", f"{oid}^{{commit}}") is not None
-
-    if merged == proven:
-        return True
-    if not present(merged):
+    def fetch(*depth: str) -> None:
         with hooks_off(True) as hooks:
             git.output(
                 folder,
@@ -144,18 +164,36 @@ def pull_holds(
                 "--no-tags",
                 "--no-recurse-submodules",
                 "--no-write-fetch-head",
+                *depth,
                 remote,
                 f"refs/pull/{number}/head",
                 timeout=60,
             )
+
+    def inside() -> bool:
+        return git.answer(folder, "merge-base", "--is-ancestor", proven, merged) is not None
+
+    def present(oid: str) -> bool:
+        return git.answer(folder, "cat-file", "-e", f"{oid}^{{commit}}") is not None
+
+    if merged == proven:
+        return True
+    if not present(merged):
+        fetch()
     if not present(merged) or not present(proven):
         raise CodeError("git_failed")
-    if git.answer(folder, "merge-base", "--is-ancestor", proven, merged) is not None:
+    if inside():
         return True
-    # A shallow clone does not know every ancestor.
-    if git.output(folder, "rev-parse", "--is-shallow-repository").strip() != "false":
-        raise CodeError("git_failed")
-    return False
+    if not _cut_short(git, folder, merged, proven):
+        return False
+    if deepen:
+        with contextlib.suppress(CodeError):
+            fetch(f"--deepen={DEEPEN}")
+        if inside():
+            return True
+        if not _cut_short(git, folder, merged, proven):
+            return False
+    raise CodeError("shallow_clone")
 
 
 def merged_tree(git: CodeGit, folder: Path, base: str, head: str) -> str:

@@ -70,6 +70,9 @@ REPLACED = "replaced"
 # The same for a check whose branch's pull request merged without its commit. That branch can open
 # no other, so the work moves to a new copy.
 BRANCH_MERGED = "branch_merged"
+# `landing_detail` of a proven check whose pull request merged, in a clone too shallow to say
+# whether that merge has its commit. The owner completes the clone (`git fetch --unshallow`).
+SHALLOW_CLONE = "shallow_clone"
 # Every `landing` a run can show. The window has a text for each. Any other code a landing ends with
 # is stored as `failed`.
 LANDING_STATES = (
@@ -114,6 +117,7 @@ LANDING_REASONS = (
     BASE_UNPROVEN,
     REPLACED,
     BRANCH_MERGED,
+    SHALLOW_CLONE,
     "remote_changed",
     "no_base",
     "base_moved",
@@ -819,7 +823,7 @@ def kanban_runs(
             )
         # Why a landing that holds its project cannot go on, or what a finished one left open.
         if row["landing_detail"] and (
-            row["landing_detail"] == BASE_UNPROVEN
+            row["landing_detail"] in (BASE_UNPROVEN, SHALLOW_CLONE)
             or row["landing"] == "reverted"
             or f"'{row['landing']}'" in LANDING_HOLDS_SQL
         ):

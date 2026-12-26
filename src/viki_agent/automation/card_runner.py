@@ -485,14 +485,16 @@ class CardRunner:
                 )
                 if not action:
                     continue
-                if not enabled and action.kind not in ("check", "fix"):
+                undone = action.kind == "fix" and rolled_back(db, vault, key, action.key)
+                # The repair of an undone merge needs a new copy, which only the switch allows.
+                if not enabled and (undone or action.kind not in ("check", "fix")):
                     continue
                 # A card written by a chat or a Bot waits for the owner's first Start. A project
                 # start works in its own copy, which the project's switch allows.
                 if (
                     not (folder and action.kind in ("start", "retry"))
                     and not card_auto_approved(db, vault, key, copy_at=stamp(now))
-                    and not (action.kind == "fix" and rolled_back(db, vault, key, action.key))
+                    and not undone
                 ):
                     if waiting is not None and len(waiting) < MAX_KANBAN_NOTES:
                         waiting.append((vault, card.ref))

@@ -36,7 +36,13 @@ import {
   wakeTarget,
 } from "../Kanban/kanbanCards";
 import { answerWake, cardLineWords } from "../Kanban/kanbanMessage";
-import { type CardCopyFacts, NO_ROUTE, reviewPlaces, reviewRoute } from "../Kanban/reviewRoute";
+import {
+  autoSlugs,
+  type CardCopyFacts,
+  NO_ROUTE,
+  reviewPlaces,
+  reviewRoute,
+} from "../Kanban/reviewRoute";
 import { type KanbanWrite, useCardAnswer, type WakeResult } from "../Kanban/useCardAnswer";
 import { useCardKeys } from "../Kanban/useCardKeys";
 import { useKanbanRead } from "../Kanban/useKanbanRead";
@@ -318,6 +324,7 @@ function BotHomeRead({
     rule
       ? (workerRun(card, workerEntries(bots, workspaceId, card.ref), opsBotId) ?? undefined)
       : runs.get(card.ref);
+  const autoProjects = autoSlugs(kanban.projects, autoIds);
   const copyOf = (ref: string) => copies?.get(ref) ?? null;
   const set: NeedsYouSet = ready
     ? needsYouSet(
@@ -337,6 +344,7 @@ function BotHomeRead({
           workspaceId,
           nowMs ?? Date.now(),
           copyOf,
+          autoProjects,
         ),
       )
     : { cards: [], held: [], stopped: [], asking: [] };
@@ -447,7 +455,7 @@ function BotHomeRead({
     };
     const route =
       botsRead && !ready?.stale && !ready?.reading
-        ? reviewRoute(entry, bots, workspaceId, copyOf(card.ref))
+        ? reviewRoute(entry, bots, workspaceId, copyOf(card.ref), undefined, autoProjects)
         : NO_ROUTE;
     return {
       card,

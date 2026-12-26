@@ -51,6 +51,7 @@ from viki_agent.messaging.card_runs import (
     LATEST_WORK_SQL,
     REMOVED_PROOF,
     REPLACED,
+    SHALLOW_CLONE,
 )
 from viki_agent.vaults.note_metadata import extract_display
 from viki_agent.vaults.vault import VaultError
@@ -169,6 +170,7 @@ class CardLanding:
         self._projects: set[str] = set()
         self.cards: set[tuple[str, str]] = set()  # being landed now, on the loop only
         self._looked: dict[str, float] = {}  # when each run's pull request was last read by `_look`
+        self._deepened: set[str] = set()  # the runs whose pull request was once fetched deeper
 
     @property
     def configured(self) -> bool:
@@ -335,12 +337,34 @@ class CardLanding:
         with self._store._connection(write=True) as db:
             db.execute(
                 "UPDATE card_runs SET landing_at=CASE WHEN landing IS ? THEN landing_at ELSE ? END,"
-                "landing=?,landing_project=?,landing_detail=NULL,"
+                "landing=?,landing_project=?,"
+                # What the last look found stays until the next one.
+                "landing_detail=CASE WHEN ? AND landing_detail=? THEN landing_detail END,"
                 "landing_pr=coalesce(?,landing_pr) "
                 f"WHERE run_id=? AND (verdict='PROVEN' OR landing IN {LANDING_HOLDS_SQL})",
-                (status, self._now(), status, project, number, run_id),
+                (
+                    status,
+                    self._now(),
+                    status,
+                    project,
+                    status in _LOOK_ONLY,
+                    SHALLOW_CLONE,
+                    number,
+                    run_id,
+                ),
             )
         return status
+
+    def _too_shallow(self, run_id: str, found: bool) -> None:
+        """Note on a check with no merge under way that the clone is too shallow to judge its pull
+        request, or that this is over."""
+        with self._store._connection(write=True) as db:
+            db.execute(
+                "UPDATE card_runs SET landing_detail=? WHERE run_id=? AND verdict='PROVEN' "
+                f"AND coalesce(landing,'') NOT IN {LANDING_HOLDS_SQL} "
+                "AND (? OR landing_detail=?)",
+                (SHALLOW_CLONE if found else None, run_id, found, SHALLOW_CLONE),
+            )
 
     def _let_go(self, run_id: str, status: str, word: str = "") -> str:
         """End the project's hold: nothing of this card merged and nothing still will. A check
@@ -383,6 +407,10 @@ class CardLanding:
                         (self._now(), detail, run_id),
                     )
             return "sent_back"
+        if code == SHALLOW_CLONE:
+            self._state(run_id, "forge", project)
+            self._too_shallow(run_id, True)
+            return "forge"
         self._state(run_id, code if code in LANDING_STATES else "failed", project)
         return code
 
@@ -787,7 +815,7 @@ class CardLanding:
                     raise CodeError("project_held")
 
         if not check.context:
-            check = replace(check, context=await asyncio.to_thread(self._bound, project))
+            check = replace(check, context=await asyncio.to_thread(self.bound, project))
         state, target, oid = await asyncio.to_thread(self._recover, check)
         if state != "MERGED" or oid is None:
             raise CodeError("nothing_to_publish")
@@ -800,9 +828,16 @@ class CardLanding:
     async def _look(self, check: ProvenCheck, project: str) -> str | None:
         """What the owner's merge made of a proven card the server does not land: `merged_other`,
         or `reverted` when the merge lacks the proven commit. None while its pull request is open,
-        unread, or merged at the proven commit itself, which the window shows as merged. It only
-        reads GitHub, at most once per `LOOK_S`, and records the answer on the check."""
-        if not self._due(check.run_id):
+        unread, or merged into the project's base at the proven commit itself, which the window
+        shows as merged. Not during a Stop all, nor in another repository than the check's.
+
+        On GitHub it only reads, at most once per `LOOK_S`. In the clone it can fetch the pull
+        request, deepening a shallow clone once, and the base branch. It stores the answer on the
+        check. `reverted` also makes the check NOT PROVEN, adds to the send-back ledger and
+        retires the card's copy, whose files stay."""
+        if not self._due(check.run_id) or not await asyncio.to_thread(
+            self._may_look, check, project
+        ):
             return None
         now = time.monotonic()
         self._looked = {k: at for k, at in self._looked.items() if now - at < LOOK_S}
@@ -811,6 +846,8 @@ class CardLanding:
             row = await asyncio.to_thread(self._store.get_worktree, check.worktree_id)
             if row is None or not await asyncio.to_thread(self._in_review, check):
                 return None
+            if check.context and check.context != await asyncio.to_thread(self.bound, project):
+                return None
             merged = await asyncio.to_thread(
                 self._publish._actions.merged_pulls,
                 project,
@@ -818,12 +855,30 @@ class CardLanding:
                 row["branch"],
                 check.head,
             )
-            if not merged or any(head == check.head for _, head in merged):
+            base = await asyncio.to_thread(self._base, project) if merged else ""
+            if not merged or any(pull[1:] == (check.head, base) for pull in merged):
+                await asyncio.to_thread(self._too_shallow, check.run_id, False)
                 return None
-            return await asyncio.to_thread(self._merged_other, check, project, merged)
+            if not await asyncio.to_thread(self._may_look, check, project):
+                return None  # stopped while GitHub answered
+            heads = [(number, head) for number, head, _ in merged]
+            return await asyncio.to_thread(self._merged_other, check, project, heads)
         except Exception as exc:
+            if isinstance(exc, CodeError) and exc.code == SHALLOW_CLONE:
+                await asyncio.to_thread(self._too_shallow, check.run_id, True)
+                return None
             _LOGGER.warning("pull request of a card not read: %s", type(exc).__name__)
             return None
+
+    def _may_look(self, check: ProvenCheck, project: str) -> bool:
+        """False during a Stop all, while the app closes and while another vault is active."""
+        if self._publish.stopping.is_set():
+            return False
+        try:
+            self._allowed(check, project)
+        except CodeError as exc:
+            return exc.code in (*_LOOK_ONLY, "project_held")
+        return True
 
     def _merged_other(self, check: ProvenCheck, project: str, merged: list[tuple[int, str]]) -> str:
         """Pull requests of the card's branch, as number and head, merged at other commits than the
@@ -837,20 +892,32 @@ class CardLanding:
             base = sync_base(self._git, folder)
             if base is None or base.remote is None:
                 raise CodeError("no_base")
+            deepen = check.run_id not in self._deepened
             for number, head in merged:
-                if pull_holds(self._git, folder, base.remote, number, head, check.head):
+                try:
+                    inside = pull_holds(
+                        self._git, folder, base.remote, number, head, check.head, deepen=deepen
+                    )
+                except CodeError as exc:
+                    if exc.code == SHALLOW_CLONE:
+                        self._deepened.add(check.run_id)
+                    raise
+                if inside:
                     if active is not None:
                         return self._let_go(check.run_id, "merged_other")
                     return self._state(check.run_id, "merged_other", project, number)
             tip = fetch_base(self._git, folder, base.remote, base.branch)
         return self._reverted(check.run_id, tip, BRANCH_MERGED)
 
-    def _bound(self, project: str) -> str:
-        folder = self._git.repository(project)
-        base = sync_base(self._git, folder)
+    def _base(self, project: str) -> str:
+        base = sync_base(self._git, self._git.repository(project))
         if base is None:
             raise CodeError("no_base")
-        return self._context(folder, base.branch)
+        return base.branch
+
+    def bound(self, project: str) -> str:
+        """What a landing of this project would stay bound to now (`_context`)."""
+        return self._context(self._git.repository(project), self._base(project))
 
     async def land(self, run_id: str) -> str:
         try:
@@ -1015,7 +1082,8 @@ class CardLanding:
             )
             if not merged:
                 raise
-            return await asyncio.to_thread(self._merged_other, check, project, merged)
+            heads = [(number, head) for number, head, _ in merged]
+            return await asyncio.to_thread(self._merged_other, check, project, heads)
         old = None
         if (
             pull is not None

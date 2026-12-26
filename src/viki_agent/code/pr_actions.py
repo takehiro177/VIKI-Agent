@@ -258,9 +258,9 @@ class PullActions:
 
     def merged_pulls(
         self, workspace_id: str, worktree_id: str, branch: str, head_oid: str
-    ) -> list[tuple[int, str]]:
-        """The number and head commit of each merged pull request of the worktree's branch, none
-        while one is open."""
+    ) -> list[tuple[int, str, str]]:
+        """The number, head commit and base branch of each merged pull request of the worktree's
+        branch, none while one is open."""
         with self._gh.slot(wait=GH_TIMEOUT_S):
             target = self._gh.target(workspace_id, worktree_id)
             if target.branch != branch or target.head_oid != head_oid:

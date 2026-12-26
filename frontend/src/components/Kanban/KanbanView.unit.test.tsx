@@ -2761,6 +2761,26 @@ describe("KanbanView card line: Start, Publish and release (C3)", () => {
       },
     );
 
+    it.each(["published", "queued"])(
+      "says at once what a too shallow copy needs, with Send back and no Approve (%s)",
+      async (landing) => {
+        const { api, botsApi } = await provenCard({
+          landing,
+          landing_reason: "shallow_clone",
+          landing_at: new Date().toISOString(),
+        });
+        const write = writeOf(vi.fn<VaultApi["saveNote"]>());
+        const cardCopy = () => ({ openPr: false, merged: true, mergedHead: HEAD_OID });
+        setup(api, { botsApi, ...handlers().props, cardCopy, write });
+        const needs = await screen.findByRole("region", { name: /Needs you/ });
+        await waitFor(() => expect(within(needs).getByText(/git fetch --unshallow/)).toBeTruthy());
+        expect(tileOf().getByText(/^Run git fetch --unshallow/)).toBeTruthy();
+        expect(within(needs).getByRole("button", { name: /^Send back/ })).toBeTruthy();
+        expect(screen.queryByRole("button", { name: "Approve" })).toBeNull();
+        expect(screen.queryByRole("button", { name: "Publish" })).toBeNull();
+      },
+    );
+
     it("lets the shown commit land when GitHub ran no checks, and says that none ran", async () => {
       const { api, botsApi } = await provenCard({ landing: "no_checks", landing_pr: 7 });
       const onLetItLand = vi.fn(async () => {});

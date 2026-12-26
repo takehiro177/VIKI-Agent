@@ -48,6 +48,7 @@ the codes `auto_unchecked` and `auto_moved`, which leave the card to the owner's
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 import re
 import threading
@@ -310,7 +311,9 @@ class CardPublish:
                 base,
                 before_create=still_proven,
             )
-            await asyncio.to_thread(self._mark_published, card, noted, created.number, auto=auto)
+            await asyncio.to_thread(
+                self._mark_published, card, noted, created.number, workspace_id, auto=auto
+            )
         finally:
             self._publishing.discard(card)
         return Published(head_oid, created.number, created.url)
@@ -357,15 +360,19 @@ class CardPublish:
         card: tuple[str, str],
         noted: ProvenCheck | None,
         number: int | None,
+        project: str,
         *,
         auto: bool,
     ) -> None:
         if noted is not None:
+            context = None  # which repository has the pull request, when that can be read
+            with contextlib.suppress(Exception):  # the pull request exists either way
+                context = self._landing.bound(project)
             with self._store._connection(write=True) as connection:
                 connection.execute(
-                    "UPDATE card_runs SET landing='published',landing_pr=? "
+                    "UPDATE card_runs SET landing='published',landing_pr=?,landing_context=? "
                     "WHERE run_id=? AND verdict='PROVEN'",
-                    (number, noted.run_id),
+                    (number, context, noted.run_id),
                 )
         with self._lock:
             if auto:
