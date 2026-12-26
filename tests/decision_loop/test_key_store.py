@@ -8,7 +8,6 @@ import sqlite3
 import traceback
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
 from typing import Any
 
 import pytest
@@ -17,7 +16,6 @@ from viki_agent import protection
 from viki_agent.automation.routines import parse_stamp, stamp
 from viki_agent.decision_loop.contracts import DecisionLoopError
 from viki_agent.decision_loop.key_store import DecisionKeyStore
-from viki_agent.state import AppState, Prefs
 from viki_agent.storage import SessionStore, StateError
 
 NOW = datetime(2026, 10, 21, 9, 0, tzinfo=UTC)
@@ -37,11 +35,6 @@ class Clock:
 
     def __call__(self) -> datetime:
         return self.at
-
-
-@pytest.fixture
-def store(tmp_path: Path) -> SessionStore:
-    return AppState(tmp_path / "state.json", Prefs()).store
 
 
 @pytest.fixture
