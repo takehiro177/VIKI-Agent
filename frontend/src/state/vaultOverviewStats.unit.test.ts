@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * Pins the overview page's derivations: day grouping,
  * growth buckets, top tags, maps-by-links and inbox age text, all against one fixed "now".

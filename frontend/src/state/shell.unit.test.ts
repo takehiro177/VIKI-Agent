@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import type { Capabilities, CheckResult, SettingsView } from "../clients/app/shellApi";
 import { ShellApiError } from "../clients/app/shellApi";
