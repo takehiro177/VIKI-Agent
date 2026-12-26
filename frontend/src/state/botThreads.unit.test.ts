@@ -473,7 +473,11 @@ async function sourcePages() {
   );
   socket.synchronize(message.sessionId as string);
   const requests = () => socket.sent.filter((row) => row.type === "history.more");
-  const page = (events: HistoryItem[], cursor: string | null, partial?: "tail_budget") => {
+  const page = (
+    events: HistoryItem[],
+    cursor: string | null,
+    more: { partial?: "tail_budget"; error?: "busy" } = {},
+  ) => {
     const request = requests().at(-1);
     socket.receive({
       v: 2,
@@ -481,7 +485,7 @@ async function sourcePages() {
       session_id: message.sessionId,
       generation: GENERATION,
       request_id: request?.request_id,
-      data: { events, next_before_uuid: cursor, ...(partial ? { partial } : {}) },
+      data: { events, next_before_uuid: cursor, ...more },
     });
   };
   const events = (prompt: string, reply: string): HistoryItem[] => [
@@ -623,7 +627,7 @@ describe("shared Bot threads", () => {
 
   it("shows a loaded reply although older history is cut off", async () => {
     const f = await sourcePages();
-    f.page(f.events(f.message.prompt as string, "the reply"), null, "tail_budget");
+    f.page(f.events(f.message.prompt as string, "the reply"), null, { partial: "tail_budget" });
     await vi.waitFor(
       () => expect(f.store.getSnapshot().threads[0]?.sourceStatus).toBe("ready"),
       WAIT,
@@ -631,6 +635,14 @@ describe("shared Bot threads", () => {
     expect(f.store.getSnapshot().threads[0]?.messages[1]?.turn?.blocks[0]).toMatchObject({
       text: "the reply",
     });
+  });
+
+  it("gives up at once when the first page cannot be read", async () => {
+    vi.useFakeTimers();
+    const f = await sourcePages();
+    f.page([], null, { error: "busy" });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(f.store.getSnapshot().threads[0]?.sourceStatus).toBe("unavailable");
   });
 
   it.each(["repeat", "unique", "error", "cancel", "exhausted", "timeout"])(

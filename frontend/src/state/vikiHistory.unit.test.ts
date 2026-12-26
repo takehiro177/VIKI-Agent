@@ -336,12 +336,20 @@ test("a read again goes on where the page that failed would have", () => {
   viki.client.close();
 });
 
-test("a live chat the server refused to open is asked for by the next observer", () => {
+test("a live chat the server refused to open is asked for by the next observer, and read", () => {
   const { viki, socket } = connected();
   const id = crypto.randomUUID();
   const stop = viki.actions.observeHistorySession?.(id);
   socket.synchronize(id);
   liveList(socket)([id]);
+  const read = socket.sent.findLast((frame) => frame.type === "history.more");
+  socket.receive({
+    ...CLOSED,
+    type: "history.page",
+    session_id: id,
+    request_id: read?.request_id,
+    data: { events: [], next_before_uuid: null, error: "busy" },
+  });
   stop?.();
   socket.receive({
     ...CLOSED,
@@ -357,6 +365,28 @@ test("a live chat the server refused to open is asked for by the next observer",
   viki.actions.observeHistorySession?.(id);
   expect(viki.store.getSnapshot().sessions[id]?.openRefused).toBeNull();
   expect(socket.sent.at(-1)).toMatchObject({ type: "session.open", session_id: id });
+  socket.synchronize(id);
+  expect(socket.sent.at(-1)).toMatchObject({ type: "history.more", session_id: id });
+  viki.client.close();
+});
+
+test("an observer does not reopen a chat whose model comparison was refused", () => {
+  const { viki, socket } = connected();
+  const id = crypto.randomUUID();
+  viki.actions.newSession(id, "model-a");
+  socket.receive({
+    ...CLOSED,
+    type: "session.open.refused",
+    session_id: id,
+    generation: "",
+    seq: 0,
+    request_id: viki.client.subscriptionId(id),
+    data: { reason: "model_review_required" },
+  });
+  const sent = socket.sent.length;
+  viki.actions.observeHistorySession?.(id)();
+  expect(viki.store.getSnapshot().sessions[id]?.openRefused).toBe("model_review_required");
+  expect(socket.sent).toHaveLength(sent);
   viki.client.close();
 });
 
