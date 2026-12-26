@@ -12,6 +12,16 @@ test("root zoom drives the font scale, defaulting to 1 before applyAppearance ha
   expect(ruleIn(css, "html")).toMatch(/zoom:\s*var\(--font-scale,\s*1\)/);
 });
 
+test("floating menus cancel the root zoom on the wrapper and take it back on the panel", () => {
+  // Without the pair the root zoom scales a menu's position twice and it opens off screen.
+  expect(ruleIn(css, "[data-radix-popper-content-wrapper]")).toMatch(
+    /zoom:\s*calc\(1 \/ var\(--font-scale,\s*1\)\)/,
+  );
+  expect(css).toMatch(
+    /:where\(\[data-radix-popper-content-wrapper\]\) > \* \{\s*zoom:\s*var\(--font-scale,\s*1\)/,
+  );
+});
+
 test("compact density overrides exactly the five surfaces the record names, each -4px off its own base", () => {
   // Shell.css: `.conversation-scroll { padding: 24px 24px 0 }`.
   expect(ruleIn(css, 'html[data-density="compact"] .conversation-scroll')).toMatch(

@@ -277,11 +277,10 @@ test("All's close item keeps the tab of a chat whose fork has unsent text", asyn
   const menu = document.querySelector(`[data-session-id="${B}"] .sess-menu`) as HTMLElement;
   fireEvent.click(menu);
   fireEvent.click(await screen.findByRole("menuitem", { name: "Fork" }));
-  // The menu gives the focus back a moment after it closes, and that would close the next one.
-  await waitFor(() => expect(document.activeElement).toBe(menu));
-  fireEvent.change(screen.getByRole("textbox", { name: "Message" }), {
-    target: { value: "not sent yet" },
-  });
+  // Fork takes the focus to the message box a moment later, and that would close the next menu.
+  const box = await screen.findByRole("textbox", { name: "Message" });
+  await waitFor(() => expect(document.activeElement).toBe(box));
+  fireEvent.change(box, { target: { value: "not sent yet" } });
   await act(async () => {
     fireEvent.click(document.getElementById(`session-tab-${D}`) as HTMLElement);
   });

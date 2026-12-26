@@ -156,6 +156,28 @@ test("with text at 150% the strip still brings the tab in front into view", asyn
   });
 });
 
+test("with text at 150% the list of tabs stays inside the window, and scrolls to its last item", async () => {
+  await withBusyWindow(1440, 860, async (page) => {
+    await page.evaluate(() => document.documentElement.style.setProperty("--font-scale", "1.5"));
+    await page.locator(".tab-list-button").click();
+    const list = page.locator(".tab-list");
+    await expect
+      .poll(() =>
+        list.evaluate((node) => {
+          const box = node.getBoundingClientRect();
+          return (
+            box.top >= 0 &&
+            box.left >= 0 &&
+            box.right <= window.innerWidth + 1 &&
+            box.bottom <= window.innerHeight + 1
+          );
+        }),
+      )
+      .toBe(true);
+    await list.getByRole("menuitem").last().click({ trial: true });
+  });
+});
+
 test("Ctrl+K and Enter go to the chat that has waited longest", async () => {
   await withBusyWindow(1440, 860, async (page) => {
     await page.keyboard.press("Control+K");

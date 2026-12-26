@@ -258,13 +258,7 @@
   border-radius: 6px;
 }
 
-/* The floating wrapper stays in viewport coordinates while the panel scales with the font. */
-[data-radix-popper-content-wrapper]:has(> .live-now-menu) {
-  zoom: calc(1 / var(--font-scale, 1));
-}
-
 .live-now-menu {
-  zoom: var(--font-scale, 1);
   min-width: 160px;
   padding: 4px 0;
   box-sizing: border-box;

@@ -43,8 +43,12 @@
 .chip-menu {
   /* Match the slash menu above the composer resize handle and transcript jump button. */
   z-index: 6;
-  width: min(330px, calc(100vw - 24px));
-  max-height: min(var(--radix-dropdown-menu-content-available-height), calc(100dvh - 24px));
+  /* Divided by the font scale: the panel is zoomed by it (appearance.css). */
+  width: min(330px, calc((100vw - 24px) / var(--font-scale, 1)));
+  max-height: min(
+    calc(var(--radix-dropdown-menu-content-available-height) / var(--font-scale, 1)),
+    calc((100dvh - 24px) / var(--font-scale, 1))
+  );
   overflow-y: auto;
   overflow-x: hidden;
   box-sizing: border-box;

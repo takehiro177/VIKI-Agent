@@ -557,7 +557,7 @@ test("new-window action preserves selection, reports failure and retries only on
   expect(open).toHaveBeenCalledTimes(2);
 });
 
-test("export reveals existing selected-turn controls without claiming an export or sending", async () => {
+test("Select turns to export enters selection mode without claiming an export or sending", async () => {
   const archives: ChatArchivesApi = {
     list: vi.fn(async () => []),
     get: vi.fn(),
@@ -569,14 +569,8 @@ test("export reveals existing selected-turn controls without claiming an export 
   await click(
     within(await menu(container)).getByRole("menuitem", { name: "Select turns to export" }),
   );
-  const panel = container.querySelector<HTMLElement>(".conversation-tools");
-  expect(panel?.hidden).toBe(false);
-  expect(document.activeElement).toBe(panel);
-  expect(
-    screen
-      .getByRole("button", { name: "Find, select and export (Ctrl+F)" })
-      .getAttribute("aria-expanded"),
-  ).toBe("true");
+  expect(document.activeElement).toBe(screen.getByRole("region", { name: "Selection" }));
+  expect(container.querySelector<HTMLElement>(".conversation-tools")?.hidden).toBe(true);
   expect(archives.save).not.toHaveBeenCalled();
   expect(socket.sent.some((frame) => frame.type === "turn.send")).toBe(false);
 });
