@@ -3,6 +3,7 @@
 ## Unreleased
 
 - **Agents hand work to each other.** Ask a Claude Code chat to have Codex do a part, or a new Codex chat to have Claude Code do one. It shows as a card with both logos, you answer the other agent's requests there, and the result comes back into the same reply, or by itself when that reply has ended. **Hand work to other agents** in Settings › Chat replaces **Worker permissions** and is **Ask** until you choose something else.
+- **See who works for which chat.** A chat that was handed work stands under the chat that asked, in the left sidebar and beside the subagents on the right, with its agent's logo and its state. Type `@` in the message box to name an agent.
 - **What needs you comes first.** The left sidebar lists your live work as **Needs you**, **Finished** and **Working**, the longest first, and each row says how long. Kanban cards, Bot threads, terminals and routines that wait for you are in the same list, and one number counts them all.
 - **Answer in one place.** **Decide** opens the Decision page on what waits, the longest first. Answer a chat's question, plan or permission there and the next one opens; a double click or a held key never answers the next one, and a half-made answer stays while you look elsewhere. What VIKI suggests is listed under it, and the settings are on the page's second tab.
 - **More tabs in view.** Chat tabs shrink again. With four or more, **All** at the end of the strip lists every tab and can close the ones with nothing new. **Pin** and **Rename…** are in each tab's menu.

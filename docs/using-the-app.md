@@ -258,6 +258,10 @@ and uses the result in the same reply. It can also decide to hand over a long pa
 files. The work can go to the other agent or to a second chat of the same one, whichever is
 installed and signed in when the chat's process starts.
 
+Type `@` in the message box to pick the agent from a list. One that can't take work now says why.
+The name goes into your message as plain text, such as "@Codex write the tests for the parser",
+and shows with the agent's logo once sent. The chat's agent still decides what to hand over.
+
 After you sign in to the other agent or turn the setting on, close a Claude Code chat and open it
 again. In Codex, start a new chat: a Codex chat keeps the tools it began with, so one from before
 can't hand work over.
@@ -276,6 +280,9 @@ step. It shows the model too when the chat's agent chose one.
 - **Give to this chat:** starts a reply that reads a result which still waits (below).
 - **Several at once:** the cards stand together under a line with the counts. **Show more** lists
   the ones past the third.
+
+The other agent's chat has the card's title. In the left sidebar it stands right under the chat
+that asked, and on the right panel's **Home** tab beside the subagents, with **Open** and **Stop**.
 
 While the chat's agent waits, the chat reads "Waiting for Codex" or "Waiting for Claude Code". If
 you write in the chat then, the wait ends and the agent reads your message first. The other agent
@@ -370,7 +377,8 @@ The top of the left sidebar lists your live work in groups, what needs you first
   - a change VIKI proposes
 - **Finished:** a chat whose last reply finished since you last opened it in this window, or that is
   marked unread, and a terminal that ended without an error.
-- **Working:** a chat with a reply or background agents running, and a terminal that works.
+- **Working:** a chat with a reply or background agents running, or whose handed-over work goes on,
+  and a terminal that works.
 - **Terminals:** a terminal at its prompt.
 
 A group shows only while it has rows, with their number. While the chat of a Kanban card or a
@@ -411,6 +419,12 @@ terminal**.
 The number under **Needs you** is the one count of what waits for you. The right sidebar's
 **Needs you** shows the same number, and so does a sidebar's button in the top bar when the window
 is too narrow to dock it (`frontend/src/state/liveNow.ts` `placeLiveNow`).
+
+A chat that was [handed work](#hand-work-to-another-agent) stands right under the chat that asked,
+here and in the dated list, and goes with it into the archive. Several fold behind a line such as
+"3 handed over · 2 at work": select it to see them. One that needs you is a row under **Needs you**,
+where the second line names the chat that asked. One that you pinned stays in **Pinned**. Search and
+the tabs' **All** list name the asking chat too.
 
 In the dated list, **Awaiting result** means the chat has yet to receive a command result.
 **Using tool…** means a different tool has a request open. After a reply ends, the row shows
@@ -2411,7 +2425,8 @@ Choose **Running chat skills** and select a chat to search the skills that its a
 **Tools** to see the tool names it reports. Select **Refresh inventory** to check for changes.
 
 **Capabilities › Subagents** lists Claude Code subagents. Running subagents
-appear on the right panel's **Home** tab. In a chat that is not a Bot's or a thread's, so do
+appear on the right panel's **Home** tab, and with them the chats that your open chats handed work
+to, each with its agent's logo, its state and its time. In a chat that is not a Bot's or a thread's, so do
 background commands, while they run, but only those that Claude Code reports; a command it does
 not report does not show.
 
