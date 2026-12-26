@@ -3507,7 +3507,7 @@ export function App({
     const open = Object.values(appSnapshot.sessions).flatMap((held) => held.cards.map(requestId));
     answerDrafts.keep(new Set(open));
   }, [answerDrafts, appSnapshot.sessions]);
-  // The Kanban card a row of what waits leads to, until the user leaves the board.
+  // The Kanban card a row of what waits leads to, until the user leaves Kanban.
   const [cardFocus, setCardFocus] = useState<{ ref: string; serial: number } | null>(null);
   useEffect(() => {
     if (nav.view !== "kanban") setCardFocus(null);
