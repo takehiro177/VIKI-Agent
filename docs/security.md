@@ -1508,7 +1508,8 @@ hold for it. This section says what differs.
   from you. None starts without an open window, for work handed over before you last closed that
   chat, pressed **Stop** in it or pressed **Stop all**, or for work from before VIKI Agent last
   started. None starts while **Hand work to other agents** is **Off** or starts are on hold, or in a
-  chat that may do anything without a check. After a failed reply it waits until one there ends well.
+  chat that may do anything without a check. Plan usage that Claude Code has not reported yet holds
+  none back. After a failed reply it waits until one there ends well.
   **Stop all** also ends such a reply. The window, search and export never show the message as yours.
 - **The connection:** Claude Code reaches these tools over the pipe it already has to VIKI Agent. No
   port, key or file is added. The chat's MCP controls can't switch them off; the setting does. Under

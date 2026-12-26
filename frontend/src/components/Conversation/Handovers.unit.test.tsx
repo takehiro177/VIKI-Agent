@@ -350,6 +350,7 @@ test("a result that waits has one button, which gives it to this chat", async ()
   fireEvent.click(screen.getByRole("button", GIVE));
   await act(async () => {});
   expect(give).toHaveBeenCalledWith(PARENT);
+  expect(screen.queryByText("Giving it to this chat…")).toBeNull();
 });
 
 test("the button is not offered for a result that does not wait, nor while the chat runs", () => {
@@ -373,6 +374,21 @@ test("a click on the button says so until the server answers, and a refusal is s
   expect(screen.getByText("Could not give it. Try again.")).toBeTruthy();
   fireEvent.click(screen.getByRole("button", GIVE));
   expect(give).toHaveBeenCalledTimes(2);
+});
+
+test("a refusal is gone once the chat has run again", async () => {
+  const give = vi.fn(() => Promise.reject(new Error("handovers_refused")));
+  const asked = done([handover()]);
+  const { store } = mount(view(PARENT, [asked]), null, [ended({ held: true })], { give });
+  fireEvent.click(screen.getByRole("button", GIVE));
+  await act(async () => {});
+  expect(screen.getByText("Could not give it. Try again.")).toBeTruthy();
+  for (const status of ["running", "success"] as const)
+    act(() =>
+      store.update(PARENT, () => view(PARENT, [asked, turn([], { id: "turn-2", status })])),
+    );
+  expect(screen.queryByText("Could not give it. Try again.")).toBeNull();
+  expect(screen.getByRole("button", GIVE)).toBeTruthy();
 });
 
 const returnedTo = (blocks: Block[]) => {

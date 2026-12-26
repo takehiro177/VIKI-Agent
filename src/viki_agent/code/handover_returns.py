@@ -59,7 +59,7 @@ class AskingChat:
 
 class Ask(Protocol):
     given_at: str | None
-    stops: tuple[int, int] | None  # `_count` when it was made; None: only the button brings it
+    stops: tuple[int, int] | None  # `count` when it was made; None: only the button brings it
     named: bool  # a return message named it
 
 

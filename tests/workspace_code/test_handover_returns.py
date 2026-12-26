@@ -438,6 +438,25 @@ async def test_a_chat_closed_in_the_join_leaves_nothing_behind(chat: Asker) -> N
     assert chat.told == [(("h1", "finished"),)]
 
 
+async def test_a_follow_up_refused_as_the_chat_closes_leaves_it_to_the_button(chat: Asker) -> None:
+    await chat.ask("claude")
+    await chat.finish()
+    chat.service.withdraw(chat.view(1).child)  # so that the follow-up is refused
+    insert = chat.handovers._insert
+
+    async def closed_meanwhile(child: Any) -> None:
+        await insert(child)
+        chat.close()
+
+    chat.handovers._insert = closed_meanwhile  # type: ignore[method-assign]
+    await chat.refusal(chat.follow_up(1))
+    chat.open()
+    chat.write()
+    chat.end()
+    await chat.joined()
+    assert chat.told == [] and chat.on_button() == [1]
+
+
 async def test_a_chat_that_was_closed_waits_for_the_button(chat: Asker) -> None:
     await chat.ended_late()
     chat.close()

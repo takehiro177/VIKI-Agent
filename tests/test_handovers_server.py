@@ -569,6 +569,11 @@ def test_under_auto_a_chat_in_manual_still_asks(stage: Stage) -> None:
         app.event("turn.done")
 
 
+def nearly_used_up() -> dict[str, object]:
+    used = {"utilization": 0.85, "resets_at": int(time.time()) + 3600}
+    return {"status": "allowed", "windows": {"five_hour": used}}
+
+
 def test_the_plan_pause_holds_claude_code_and_not_codex(auto_stage: Stage) -> None:
     script = [
         *BEGIN,
@@ -579,9 +584,7 @@ def test_the_plan_pause_holds_claude_code_and_not_codex(auto_stage: Stage) -> No
         *read_result(5),
         END,
     ]
-    used = {"utilization": 0.85, "resets_at": int(time.time()) + 3600}
-    full: dict[str, object] = {"status": "allowed", "windows": {"five_hour": used}}
-    with auto_stage.launch("auto", full) as app:
+    with auto_stage.launch("auto", nearly_used_up()) as app:
         app.ask(script)
         assert app.tool_answer(1).startswith("Not started (held): the user stopped all work")
         assert json.loads(app.tool_answer(2))["handover"] == "h1"
@@ -899,6 +902,16 @@ def test_a_stop_after_the_work_ended_leaves_it_to_the_button(stage: Stage) -> No
         assert give(app).status_code == 200
         app.event("turn.done", 3)
         assert app.handovers()[0]["given_at"] is not None
+
+
+@pytest.mark.usefixtures("join")
+def test_the_plan_pause_leaves_it_to_the_button(stage: Stage) -> None:
+    with stage.launch(reading=nearly_used_up()) as app:
+        app.answer(late(app, LATE), allow=True)
+        app.until("finished")
+        until_held(app)
+        time.sleep(0.3)  # several joins long
+        assert "handover.returned" not in app.seen[ASKING].types
 
 
 @pytest.mark.usefixtures("join")

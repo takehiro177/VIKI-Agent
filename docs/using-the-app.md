@@ -278,8 +278,8 @@ like any other. The result waits on the card instead, with **Give to this chat**
 - you pressed **Stop** in the chat, or **Stop all**, after the work had ended;
 - you closed the chat, or VIKI Agent has started again since;
 - no VIKI Agent window was open when the work ended, or the chat's last reply had failed;
-- **Hand work to other agents** is **Off**, or **Pause automatic starts at Claude plan usage** is
-  holding VIKI's starts;
+- **Hand work to other agents** is **Off**, or your Claude plan usage is at its limit or at the one
+  you set in **Pause automatic starts at Claude plan usage**;
 - 10 such replies have started since your last message.
 
 One click brings back every result that waits in the chat. Except after a stop, a closed chat or a

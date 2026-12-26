@@ -247,6 +247,8 @@ class Handovers:
             await self._insert(child)
             await self._workers.send(child.parent, child.session_id, task)
         except Exception as exc:
+            if child.ask.stops is None:  # the asking chat was closed meanwhile
+                before.stops = None
             child.ask = before
             self._wake(self._chats[child.parent])
             await self._write(self._delete, child.parent, call_id)
