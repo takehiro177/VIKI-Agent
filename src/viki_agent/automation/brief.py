@@ -446,12 +446,12 @@ def _task_facts(
     )
 
 
-def read_vault_facts(reader: VaultService, workspace_id: str, today: date) -> VaultFacts:
-    """Inbox freshness and soon-due project tasks, from one `reader.scan`. A `VaultError` there
-    gives empty, all-partial facts; this function itself never raises."""
-    try:
-        scan = reader.scan(workspace_id)
-    except VaultError:
+def read_vault_facts(
+    reader: VaultService, workspace_id: str, scan: ScanResult | None, today: date
+) -> VaultFacts:
+    """Inbox freshness and soon-due project tasks from the given `scan`. None, a scan that
+    failed, gives empty, all-partial facts; this function itself never raises."""
+    if scan is None:
         return VaultFacts(inbox=_EMPTY_INBOX, tasks=_EMPTY_TASKS)
     return VaultFacts(
         inbox=_inbox_facts(reader, workspace_id, scan),

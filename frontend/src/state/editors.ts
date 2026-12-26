@@ -865,19 +865,8 @@ export function createEditorStore(api: DurableApi, options: EditorStoreOptions =
           publish(record);
           return null;
         }
-        try {
-          const prior = await api.getDraftCommand(key, draft.revision);
-          if (prior) {
-            bindPrior(record, prior);
-            return null;
-          }
-        } catch (error) {
-          record.submitting = false;
-          record.status = "unavailable";
-          record.error = codeOf(error);
-          publish(record);
-          return null;
-        }
+        // No lookup first: the server refuses a revision it already took, and postNow then binds
+        // the send that took it. Asking before every send cost each of them a round trip.
         const input: CommandInput = {
           ...(sendOptions?.continuation ? { continued: true as const } : {}),
           command_id: crypto.randomUUID(),

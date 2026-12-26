@@ -672,6 +672,7 @@ def test_gather_leaves_the_vault_look_to_the_cycle(
     assert obs.read_look is not None
     assert obs.read_look() is found
     assert calls == [(WID, scans[0], True)]
+    assert len(scans) == 1  # one walk of the vault serves the whole cycle
 
     stored: Any = owner.get(WID)
     stored.policy = "existing_readonly"

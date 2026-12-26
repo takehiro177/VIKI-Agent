@@ -1,11 +1,11 @@
 /**
  * e2e: the attachment picker, drop, paste, an upload refusal, many thumbnails, a Markdown
- * text-insert offer and a reload, all against the real backend and a real (tiny) image decode —
- * no fixture reply is needed, since nothing here sends a turn.
+ * text-insert offer and a reload, all against the real backend and a real (tiny) image decode.
+ * Only the last test sends a turn, because the reload test counts the sends before it.
  */
 import type { Browser, JSHandle, Page } from "playwright-core";
 import { afterAll, beforeAll, expect, test } from "vitest";
-import { appUrl, launchEdge, TEST_TOKEN, waitForText } from "../../harness";
+import { appUrl, launchEdge, send, TEST_TOKEN, waitForText } from "../../harness";
 import { type Server, startServer } from "../../server";
 
 /**
@@ -234,5 +234,21 @@ test("a Ready image survives reload in storage without populating or sending a n
   expect(await image.body()).toEqual(fileBuffer(PNG_BASE64));
   const commands = await page.request.get(`${server.origin}/api/v2/commands`, { headers });
   expect((await commands.json()).commands).toHaveLength(0);
+  await page.close();
+});
+
+test("a sent image opens over the whole window, not inside its message", async () => {
+  const page = await openComposer();
+  await page.locator("input.attachment-picker-input").setInputFiles({
+    name: "sent.png",
+    mimeType: "image/png",
+    buffer: fileBuffer(PNG_BASE64),
+  });
+  await waitForText(page, ".attachment-item-status", READY);
+  await send(page, "look at this");
+  await page.locator(".turn .message-image-button:not([disabled])").click();
+  const box = await page.locator(".message-image-overlay").boundingBox();
+  const size = page.viewportSize();
+  expect(box).toEqual({ x: 0, y: 0, width: size?.width, height: size?.height });
   await page.close();
 });

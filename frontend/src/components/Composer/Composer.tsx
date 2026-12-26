@@ -82,6 +82,8 @@ export interface ComposerProps {
   selection?: { start: number; end: number };
   onSelection?: (start: number, end: number) => void;
   submitDisabled?: boolean;
+  /** The words the chat already shows as "Sending…"; the box dims them until it is cleared. */
+  sendingText?: string | undefined;
   running: boolean;
   /** While `running`, joined by a Steer button that sends right away instead of waiting: Enter
    * and the button then run `attemptSend` without its usual refusal for `running`. A text that
@@ -243,6 +245,7 @@ export function Composer({
   selection,
   onSelection,
   submitDisabled = false,
+  sendingText,
   running,
   steer,
   onSend,
@@ -1069,7 +1072,7 @@ export function Composer({
             aria-autocomplete={suggestions ? "list" : undefined}
             aria-controls={suggestions?.id}
             aria-activedescendant={suggestions?.activeId}
-            className="composer-box jp"
+            className={`composer-box jp${sendingText !== undefined && trimTrailingNewlines(text) === sendingText ? " sending" : ""}`}
             rows={1}
             maxLength={maxLength}
             value={text}

@@ -1330,6 +1330,28 @@ def test_the_grant_route_answers_as_an_unknown_action_and_writes_nothing(rig: An
     assert rig.service.record(rig.bot["bot_id"])["state_revision"] == 1
 
 
+def test_a_list_opens_the_store_once_however_many_bots_it_names(
+    service: bots.BotService, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Each open parses the whole schema again, and one Bot takes several reads."""
+    opened: list[bool] = []
+    original = service.store._open  # noqa: SLF001 - counts real opens
+
+    def counting(*args: Any, **kwargs: Any) -> Any:
+        opened.append(kwargs["write"])
+        return original(*args, **kwargs)
+
+    created = [_bot(service) for _ in range(3)]
+    alone = [service.get(bot["bot_id"]) for bot in created]
+    monkeypatch.setattr(service.store, "_open", counting)
+
+    listed = service.list()
+
+    assert sorted(b["bot_id"] for b in listed) == sorted(b["bot_id"] for b in alone)
+    assert all(row in listed for row in alone)
+    assert opened == [False]
+
+
 def test_the_list_route_names_the_projects_and_no_code_folder(rig: Any) -> None:
     api = _api()
     folder = _vault(rig.service, kind="code")

@@ -477,11 +477,11 @@ test(
       expect(change).toMatchObject({ mode: "plan" });
       return String(change?.session_id);
     }, WAIT);
-    vi.spyOn(durable, "getDraftCommand").mockImplementationOnce(async () => {
+    // The confirmation and the change after it land before the send that waits for the first.
+    act(() => {
+      socket.receive(frame(id, 1, "status", { state: "idle", mode: "plan" }));
       socket.receive(frame(id, 2, "status", { state: "idle", mode: "auto" }));
-      return null;
     });
-    act(() => socket.receive(frame(id, 1, "status", { state: "idle", mode: "plan" })));
     await screen.findByText(/Choose a mode in the chat header/, {}, WAIT);
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: "Send" }));
@@ -997,10 +997,11 @@ test(
     await reopenMeetingChat(socket, EDIT_TURN);
     nextChatMode(socket, "full_access");
     await chooseCodex();
-    const lookup = durable.getDraftCommand.bind(durable);
-    vi.spyOn(durable, "getDraftCommand").mockImplementationOnce(async (id, revision) => {
-      socket.receive(frame(EDIT_TURN, 1, "status", { state: "idle", mode: "plan" }));
-      return lookup(id, revision);
+    const save = durable.saveDraft.bind(durable);
+    vi.spyOn(durable, "saveDraft").mockImplementation(async (key, ...draft) => {
+      if (key !== EDIT_TURN)
+        socket.receive(frame(EDIT_TURN, 1, "status", { state: "idle", mode: "plan" }));
+      return save(key, ...draft);
     });
     fireEvent.change(message(), { target: { value: "Keep these words" } });
     fireEvent.click(screen.getByRole("button", { name: "Send" }));

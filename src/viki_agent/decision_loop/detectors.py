@@ -24,6 +24,7 @@ out only in an ordinary vault, and every candidate's `work_allowed` is cut to `P
 
 from __future__ import annotations
 
+import contextlib
 import functools
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
@@ -163,9 +164,9 @@ def gather(
     catalog: Callable[[str], NativeAssetCatalog] | None = None,
     look: Callable[[str, ScanResult | None, bool], contracts.VaultLook] | None = None,
 ) -> Observation:
-    """This cycle's `Observation`. Blocking reads go only through `reader` (`read_vault_facts`,
-    then one `reader.scan` shared by `read_goals` and the vault-change read it leaves to run,
-    `Observation.read_changes`) and `decisions.inbox`, for a vault workspace that is not
+    """This cycle's `Observation`. Blocking reads go only through `reader` (one
+    `reader.scan` shared by `read_vault_facts`, `read_goals` and the vault-change read it leaves
+    to run, `Observation.read_changes`) and `decisions.inbox`, for a vault workspace that is not
     chat-only (the earlier engine's own gate); a "folder" or chat-only workspace gets neither,
     same as the earlier engine. `catalog` (`NativeAssetInspector.inspect`, None without one) is
     read once, for the vault's own skills (`Observation.skills`, each tokenized here through
@@ -211,15 +212,15 @@ def gather(
         policy = _policy(workspaces, active.workspace)
         if policy is None:
             failures.append("policy_unknown")
-        vault = read_vault_facts(reader, scope, today)  # never raises itself
+        scan: ScanResult | None = None
+        with contextlib.suppress(VaultError):
+            scan = reader.scan(scope)
+        vault = read_vault_facts(reader, scope, scan, today)  # never raises itself
         if vault.tasks.partial:
             failures.append("tasks_partial")
         if vault.inbox.partial:
             failures.append("inbox_partial")
-        scan: ScanResult | None = None
-        try:
-            scan = reader.scan(scope)
-        except VaultError:
+        if scan is None:
             failures.append("goals_unknown")
             failures.append("changes_unknown")
             if kanban:
