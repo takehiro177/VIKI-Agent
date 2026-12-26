@@ -78,6 +78,7 @@ class FakeSession:
         self.send_result = send_result
         self.busy = False
         self.waiting = False
+        self.background = False
         self.sent: list[str] = []
         self.interrupts = 0
         self.interrupt_error: Exception | None = None

@@ -260,7 +260,8 @@ step. It shows the model too when Claude Code chose one.
 - **When the other agent needs you:** its permission request, question or plan is on the card.
   Answer it there, or in the other agent's own chat.
 - **Open:** shows the other agent's own chat beside this one. You can read all of it there and
-  write to it.
+  write to it. It works in the mode it shows. **Auto** and **Approve for me** work only while the
+  chat that asked is in **Auto** too.
 - **Stop:** ends that work. What it changed so far stays in the folder.
 - **Details:** unfold the card for the task, the last steps and, at the end, the whole result.
 - **Several at once:** the cards stand together under a line with the counts. **Show more** lists

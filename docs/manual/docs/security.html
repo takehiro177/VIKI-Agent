@@ -1476,10 +1476,13 @@ later requests come to you, on the card in the asking chat or in its own chat. T
 can&#x27;t answer them.</div></li>
 <li><strong class="label-term">What it may do without asking</strong><div class="label-body">no more than the asking chat may, and no more than the setting
 allows. An agent without a matching mode gets the next stricter one, and a start is refused when
-it has none. A follow-up is refused when the asking chat has moved to a stricter mode since.
-<strong>Full access</strong> is not passed on. One difference stays: in <strong>Ask for approval</strong> and <strong>Approve for
-me</strong>, Codex can edit files in the folder without a card, also when the asking chat is in
-<strong>Manual</strong>. That is why a chat outside <strong>Auto</strong> always asks you before the start.</div></li>
+it has none. <strong>Full access</strong> is not passed on. One difference stays: in <strong>Ask for approval</strong> and
+<strong>Approve for me</strong>, Codex can edit files in the folder without a card, also when the asking chat is
+in <strong>Manual</strong>. That is why a chat outside <strong>Auto</strong> always asks you before the start.</div></li>
+<li><strong class="label-term">When the asking chat&#x27;s mode changes later</strong><div class="label-body">the agent&#x27;s follow-up is refused when the asking
+chat is now in a stricter mode. When you write in the other agent&#x27;s chat yourself, it works in the
+mode that chat shows. <strong>Auto</strong> and <strong>Approve for me</strong> are the exception: they are refused unless
+the asking chat and the setting are both still on <strong>Auto</strong>.</div></li>
 <li><strong class="label-term">What passes without a card</strong><div class="label-body">the asking agent&#x27;s calls to read a result, to stop the work and to
 give a follow-up to work that has started. VIKI Agent answers these itself.</div></li>
 <li><strong class="label-term">The connection</strong><div class="label-body">Claude Code reaches these tools over the pipe it already has to VIKI Agent. No

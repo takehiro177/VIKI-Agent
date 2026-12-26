@@ -233,6 +233,7 @@ class Handovers:
             await self._workers.send(child.parent, child.session_id, task)
         except Exception as exc:
             child.ask = before
+            self._wake(self._chats[child.parent])
             await self._write(self._delete, child.parent, call_id)
             raise _refused(exc) from None
         self._chats[child.parent].asks.append((child, child.ask))
@@ -392,7 +393,8 @@ class Handovers:
 
     def _spare(self, session_id: str) -> bool:
         child = self._children.get(session_id)
-        return child is not None and child.ask.outcome is not None and child.quiet
+        # One not read from the store yet had its last ask in an earlier run.
+        return child is None or (child.ask.outcome is not None and child.quiet)
 
     @staticmethod
     def _wake(chat: _Chat) -> None:

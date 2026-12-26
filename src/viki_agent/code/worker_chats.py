@@ -37,10 +37,11 @@ is `unavailable`. Errors carry codes only.
 admission from the live cap on. Its agent comes from the call, its row names no worktree, its root
 is the caller's primary folder (none when the caller has none: both then run in the vault), the hold
 leaves the plan pause out for an agent whose plan it does not measure (`Provider.plan_pause`), and
-its mode
-is `handover_mode`'s, `plan_mode` when no mode is strict enough. Where `MAX_LIVE_WORKERS` are held,
-a start or a reopening send first closes one that `bind_handovers`' `spare` says has given its
-result. `check_beside` makes the refusals of such a start before the owner is asked about it.
+its mode is `handover_mode`'s, `plan_mode` when no mode is strict enough. A `send` is held to that
+mode of now, and so is work without questions (auto) at every later start, also the window's
+(`spawn_guard`, `check_codex`). Where `MAX_LIVE_WORKERS` are held, a start or a reopening send first
+closes one that `bind_handovers`' `spare` says has given its result. `check_beside` makes the
+refusals of such a start before the owner is asked about it.
 """
 
 from __future__ import annotations
@@ -84,6 +85,10 @@ MSG_WORKER_STORE_BUSY = "The app store is busy, so this worker chat can't start.
 MSG_WORKER_UNREADABLE = (
     "This worker chat's worktree or vault can't be read, so it can't start. "
     "Check the worktree in Projects, then send again."
+)
+MSG_WORKER_ASKER_NOT_AUTO = (
+    "The chat that handed over this work is no longer in Auto, so Codex can't approve its own "
+    "requests here. Put that chat in Auto, then send again."
 )
 # What **Worker chats** may be set to besides Off, and how far each lets a worker go.
 _CHOICES: Mapping[str, ModeReach] = {"ask": "ask", "auto": "auto"}
@@ -141,6 +146,8 @@ class WorkerSession(Protocol):
     def busy(self) -> bool: ...
     @property
     def waiting(self) -> bool: ...
+    @property
+    def background(self) -> bool: ...
     async def send(self, text: str) -> bool | None: ...
     async def interrupt(self) -> None: ...
 
@@ -300,8 +307,8 @@ class WorkerChats:
         self._stops = stops
 
     def bind_handovers(self, spare: Callable[[str], bool], stopped: Callable[[str], None]) -> None:
-        """Bind whether a worker has given its result and may be closed to make room, and who is
-        told, on the loop, that a stop reached a worker."""
+        """Bind whether a chat without a worktree has given its result, so that it may be closed to
+        make room, and who is told, on the loop, that a stop reached a worker."""
         self._spare = spare
         self._stopped = stopped
 
@@ -675,6 +682,12 @@ class WorkerChats:
         try:
             vault = Path(self._workspaces.get(row.vault_id).root.display)
             folder = self._folder(row, vault)
+            settings = self._settings_or_none()
+            auto = (
+                settings is not None
+                and _auto_allowed(settings)
+                and self._auto_beside(row, "claude", settings)
+            )
         except Exception as exc:
             log.warning("worker chat not readable: %s", type(exc).__name__)
             raise StartError("bad_request", MSG_WORKER_UNREADABLE) from None
@@ -688,8 +701,7 @@ class WorkerChats:
                 claude_homes=self._claude_homes,
             )
         )
-        settings = self._settings_or_none()
-        return WorkerLaunch(fence, settings is not None and _auto_allowed(settings))
+        return WorkerLaunch(fence, auto)
 
     def _folder(self, row: WorkerChatRow, vault: Path) -> Path | None:
         """Where the worker runs: its worktree, or the root it shares with the chat that asked,
@@ -704,6 +716,17 @@ class WorkerChats:
 
     def _mode_beside(self, caller: str, agent: AgentProvider, setting: str) -> str | None:
         return handover_mode(ASKING_AGENT, self._mode_of(caller), agent, setting)
+
+    def _auto_beside(
+        self, row: WorkerChatRow, agent: AgentProvider, settings: EffectiveSettings
+    ) -> bool:
+        """Whether a chat that was handed its work may still run without asking: the asking chat's
+        mode and the setting both reach auto now. One in a worktree answers to the setting alone."""
+        if row.worktree_id is not None:
+            return True
+        setting = str(settings.effective["chat.worker_mode"])
+        mode = self._mode_beside(row.parent_session, agent, setting)
+        return mode is not None and provider(agent).modes[mode] == "auto"
 
     def _mode_of(self, caller: str) -> str:
         # `prefs` puts the default in place of a mode it does not know, which would guess here.
@@ -839,7 +862,12 @@ class WorkerChats:
     async def _closable(self) -> str | None:
         for row in await self._read(self._open_rows):
             held = self._manager.get(row.session_id)
-            if held is not None and not (held.busy or held.waiting) and self._spare(row.session_id):
+            if (
+                row.worktree_id is None
+                and held is not None
+                and not (held.busy or held.waiting or held.background)
+                and self._spare(row.session_id)
+            ):
                 return row.session_id
         return None
 
@@ -945,6 +973,8 @@ class WorkerChats:
         settings = self._settings_or_none()
         if settings is None or not _codex_allowed(mode, settings):
             raise StartError("bad_request", "Check Hand work to other agents in Settings › Chat.")
+        if mode == "auto_review" and not self._auto_beside(worker, "codex", settings):
+            raise StartError("bad_request", MSG_WORKER_ASKER_NOT_AUTO)
 
     def _own_tree(self, worker: WorkerChatRow) -> bool:
         """The worker's worktree is still its parent's; one without a worktree has none to lose."""

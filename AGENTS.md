@@ -470,8 +470,9 @@ route or control only once it is implemented and tested. The read and wire contr
    is Auto and the asking chat's mode reaches auto. Every spawn of a worker, resume included,
    refuses `auto` unless that setting or the default mode is Auto (`MSG_WORKER_AUTO_OFF`), and
    `chat send` answers
-   `worker_mode_changed` before sending. Storing that mode is neither a header pick nor a
-   permission update.
+   `worker_mode_changed` before sending. For a handed-over chat both `auto` and Codex's
+   `auto_review` also need the asking chat to reach auto at that moment (`_auto_beside`). Storing
+   that mode is neither a header pick nor a permission update.
 7. **Security.** Per-launch token, kept in `sessionStorage`, never logged: on Windows it rides the
    `--app` URL's fragment; on macOS and Linux the browser's argv names only a private
    redirect page (a fresh 0600 file in the 0700 `<data>/run` folder) whose meta refresh carries the

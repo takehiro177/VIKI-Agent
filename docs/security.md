@@ -1492,10 +1492,13 @@ hold for it. This section says what differs.
   can't answer them.
 - **What it may do without asking:** no more than the asking chat may, and no more than the setting
   allows. An agent without a matching mode gets the next stricter one, and a start is refused when
-  it has none. A follow-up is refused when the asking chat has moved to a stricter mode since.
-  **Full access** is not passed on. One difference stays: in **Ask for approval** and **Approve for
-  me**, Codex can edit files in the folder without a card, also when the asking chat is in
-  **Manual**. That is why a chat outside **Auto** always asks you before the start.
+  it has none. **Full access** is not passed on. One difference stays: in **Ask for approval** and
+  **Approve for me**, Codex can edit files in the folder without a card, also when the asking chat is
+  in **Manual**. That is why a chat outside **Auto** always asks you before the start.
+- **When the asking chat's mode changes later:** the agent's follow-up is refused when the asking
+  chat is now in a stricter mode. When you write in the other agent's chat yourself, it works in the
+  mode that chat shows. **Auto** and **Approve for me** are the exception: they are refused unless
+  the asking chat and the setting are both still on **Auto**.
 - **What passes without a card:** the asking agent's calls to read a result, to stop the work and to
   give a follow-up to work that has started. VIKI Agent answers these itself.
 - **The connection:** Claude Code reaches these tools over the pipe it already has to VIKI Agent. No

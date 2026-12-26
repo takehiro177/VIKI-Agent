@@ -189,8 +189,8 @@ MSG_CLI_SHIM = (
     "Point it at claude.exe itself, then open VIKI Agent again."
 )
 MSG_WORKER_AUTO_OFF = (
-    "Worker chats are no longer set to Auto. Pick a mode for this chat, or set Settings › "
-    "Chat › Worker chats to Auto."
+    "This chat can't run in Auto now. Pick another mode for it, or set Settings › Chat › Hand work "
+    "to other agents to Auto. If another chat handed it this work, that chat must be in Auto too."
 )
 
 
@@ -716,6 +716,11 @@ class SessionActor:
     def waiting(self) -> bool:
         """A card waits for an answer: the driver exists and lists at least one as pending."""
         return self._driver is not None and bool(self._driver.pending())
+
+    @property
+    def background(self) -> bool:
+        """A background agent of this chat still runs."""
+        return bool(self._stream.state["background"])
 
     @property
     def transcript_expected(self) -> bool:

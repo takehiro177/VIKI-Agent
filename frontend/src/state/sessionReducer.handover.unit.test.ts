@@ -143,6 +143,14 @@ test("stop_handover stays a tool row, and its result reaches it behind the first
   ]);
 });
 
+test("a subagent's call makes no card", () => {
+  const call = fixture.find((item) => item.type === "tool.started");
+  const own = { ...call, data: { ...call?.data, parent_id: "" } };
+  const nested = { ...call, data: { ...call?.data, parent_id: "agent-1" } };
+  expect(blocks(live([fixture[0], own])).map((block) => block.kind)).toEqual(["handover"]);
+  expect(blocks(live([fixture[0], nested])).map((block) => block.kind)).not.toContain("handover");
+});
+
 test("a handed-over prompt says who wrote it", () => {
   const data = { text: "Check the parser.", command: "", at: "", from_agent: "claude" };
   expect(live([{ type: "user.message", data }]).turns[0]?.user).toMatchObject({

@@ -189,7 +189,8 @@ function Live({
   const sessions = useSyncExternalStore(store.subscribe, () => store.getSnapshot().sessions);
   const entries: readonly HandoverEntry[] =
     useSyncExternalStore(records.subscribe, records.snapshot).get(parentId) ?? NONE;
-  const [unstopped, setUnstopped] = useState<ReadonlySet<string>>(() => new Set());
+  // Each Stop pressed here, by call, until the server has answered it.
+  const [stops, setStops] = useState<ReadonlyMap<string, "sent" | "failed">>(() => new Map());
   const parent = sessions[parentId];
   const entryOf = (block: HandoverBlock) => entries.find((item) => item.callId === block.id);
   const calls = blocks.flatMap((block) => (block.kind === "handover" ? [block] : []));
@@ -233,17 +234,20 @@ function Live({
       continue;
     }
     const number = entry?.handover ?? block.handover;
+    // While a Stop is out, the other chat closes and says nothing true about its state.
+    const stop = stops.get(block.id);
+    const state = stop === "sent" ? "working" : facts.state;
     // Before the other chat exists, what needs the user is the start itself.
     const request =
-      facts.state !== "needs"
+      state !== "needs"
         ? null
         : childId
           ? services.request(childId)
           : services.request(parentId, block.id);
     items.push({
       ...facts,
-      state: facts.state,
-      line: unstopped.has(number) ? t("handover.stop_failed") : facts.line,
+      state,
+      line: !stop || !isRunning(state) ? facts.line : t(`handover.stop_${stop}`),
       id: block.id,
       from: asker,
       to: agent,
@@ -265,10 +269,13 @@ function Live({
       ...(number
         ? {
             onStop: () => {
-              setUnstopped((current) => new Set([...current].filter((item) => item !== number)));
-              records
-                .stop(parentId, number)
-                .catch(() => setUnstopped((current) => new Set([...current, number])));
+              if (stop === "sent") return;
+              setStops((current) => new Map(current).set(block.id, "sent"));
+              records.stop(parentId, number).then(
+                () =>
+                  setStops((current) => new Map([...current].filter(([id]) => id !== block.id))),
+                () => setStops((current) => new Map(current).set(block.id, "failed")),
+              );
             },
           }
         : {}),

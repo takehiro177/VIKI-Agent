@@ -130,7 +130,9 @@ function mount(
       />
     </HandoverContext.Provider>,
   );
-  return services;
+  /** What the server says from now on; drawn with the next change of either chat. */
+  const record = (over: Partial<HandoverEntry>) => map.set(PARENT, [entry(over)]);
+  return { ...services, record };
 }
 
 test("without the window's services a handover reads as a card with no buttons", () => {
@@ -212,6 +214,31 @@ test("Open and Stop act on that handover, and a failed Stop says so", async () =
   });
   expect(stop).toHaveBeenCalledWith(PARENT, "h1");
   expect(screen.getByText("Could not stop it. Try again.")).toBeTruthy();
+  services.record({ state: "finished", doneAt: "2026-01-01T00:04:00Z" });
+  const said: Block = { kind: "text", id: "a", text: "All green.", done: true };
+  act(() => services.store.update(CHILD, () => view(CHILD, [task([said], { status: "success" })])));
+  expect(document.querySelector(".handover-line")?.textContent).toBe("All green.");
+});
+
+test("a Stop that is out says so until the server answers, whatever the closing chat does", async () => {
+  let answer: () => void = () => {};
+  const stop = vi.fn(() => new Promise<void>((resolve) => (answer = resolve)));
+  const child = view(CHILD, [task([])], { cards: [asks("u1")] });
+  const services = mount(view(PARENT, [turn([handover()])]), child, [entry()], { stop });
+  const line = () => document.querySelector(".handover-line")?.textContent;
+  fireEvent.click(screen.getByRole("button", { name: "Stop: Check the parser" }));
+  fireEvent.click(screen.getByRole("button", { name: "Stop: Check the parser" }));
+  expect(stop).toHaveBeenCalledTimes(1);
+  expect(line()).toBe("Stopping…");
+  expect(screen.queryByRole("button", { name: "Allow once" })).toBeNull();
+  const ended = view(CHILD, [task([], { status: "cancelled" })]);
+  act(() => services.store.update(CHILD, () => ended));
+  expect(line()).toBe("Stopping…");
+  act(() => services.store.update(CHILD, () => ({ ...ended, closed: true })));
+  expect(line()).toBe("Stopping…");
+  services.record({ state: "stopped", doneAt: "2026-01-01T00:04:00Z" });
+  await act(async () => answer());
+  expect(line()).toBe("Stopped");
 });
 
 test("a finished handover unfolds the task, the steps and the result", () => {
@@ -280,11 +307,24 @@ test("a wait says for whom, then brings the result", () => {
   expect(screen.getByText("Result: Check the parser · 4 min")).toBeTruthy();
 });
 
-test("another agent's task is never the user's own message", () => {
-  render(<Conversation view={view(CHILD, [task([])])} nowMs={0} onOpenUrl={() => {}} />);
+test("another agent's task is never the user's own message, nor theirs to retry", () => {
+  const show = (stopped: Turn) =>
+    render(
+      <Conversation
+        view={view(CHILD, [stopped])}
+        nowMs={0}
+        onOpenUrl={() => {}}
+        onRetryTurn={() => {}}
+      />,
+    );
+  show(task([], { status: "cancelled" }));
   expect(screen.getByText("From Claude Code")).toBeTruthy();
   expect(screen.getByText("Cover the empty file.")).toBeTruthy();
   expect(document.querySelector(".user-turn")).toBeNull();
+  expect(screen.queryByRole("button", { name: /Retry/ })).toBeNull();
+  cleanup();
+  show(turn([], { status: "cancelled" }));
+  expect(screen.getByRole("button", { name: /Retry/ })).toBeTruthy();
 });
 
 test("a follow-up is its own card; the first keeps its finished state", () => {

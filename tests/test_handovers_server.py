@@ -429,6 +429,18 @@ def test_another_claude_code_works_in_the_same_folder(stage: Stage, place: str) 
         assert process.argv[process.argv.index("--permission-mode") + 1] == "manual"
 
 
+def test_the_projects_every_chat_may_edit_stay_out_of_codex(auto_stage: Stage) -> None:
+    project = auto_stage.root / "shared"
+    project.mkdir()
+    shared = trusted(service_at(auto_stage.root, auto_stage.state().store), project)
+    with auto_stage.launch("auto") as app:
+        revision = app.settings.read().document.revision
+        ticked = {"chat.workspace_ids": json.dumps([shared])}
+        app.settings.patch(str(uuid.uuid4()), revision, ticked)
+        app.ask([*BEGIN, *hand_over(task="Look around"), *read_result(), END])
+        assert json.loads(app.tool_answer(2))["handovers"][0]["state"] == "finished"
+
+
 def test_another_claude_code_runs_on_the_asking_chats_account(stage: Stage) -> None:
     with stage.launch() as app:
         app.manager.choose_account(ASKING, WORK)

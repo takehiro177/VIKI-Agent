@@ -155,10 +155,11 @@ export function childWork(
   const asks = child.turns.flatMap((turn, index) => (turn.user?.fromAgent ? [index] : []));
   const calls = entries.filter((entry) => entry.sessionId === child.sessionId);
   const at = calls.findIndex((entry) => entry.callId === callId);
-  // Counted from the end: older history may not be loaded.
+  // Counted from the end: older history may not be loaded, down to an ask's last words (-1) or
+  // nothing of it.
   const nth = at < 0 ? asks.length - 1 : asks.length - calls.length + at;
-  const start = asks[nth] ?? 0;
-  const turns: Turn[] = child.turns.slice(start, asks[nth + 1] ?? child.turns.length);
+  const end = nth < -1 ? 0 : (asks[nth + 1] ?? child.turns.length);
+  const turns: Turn[] = child.turns.slice(asks[nth] ?? 0, end);
   const blocks = turns.flatMap((turn) => turn.blocks);
   const rows = blocks.flatMap((block) =>
     block.kind === "tools" ? block.rows : block.kind === "routing" ? block.tools : [],
@@ -174,7 +175,7 @@ export function childWork(
     removed += Number(diff[2] ?? 0);
   }
   return {
-    task: turns[0]?.user?.text ?? "",
+    task: nth === -1 && asks.length > 0 ? "" : (turns[0]?.user?.text ?? ""),
     steps: rows.slice(-5).map(toolLine),
     result: blocks.findLast((block) => block.kind === "text")?.text ?? "",
     ...(changed.size > 0 ? { files: { count: changed.size, added, removed } } : {}),
@@ -250,22 +251,27 @@ export interface HandbackFacts {
   endedAt: string | null;
 }
 
-/** Who a `handover_result` call waits for, and after it, what it brought back. */
+/** Who a `handover_result` call waits for, and after it, what it brought back. A follow-up keeps
+ * its handover's number, so a call reads the newest ask made before it. */
 export function handbackFacts(
   block: HandbackBlock,
   parent: SessionView,
   entries: readonly HandoverEntry[],
   sessions: Readonly<Record<string, SessionView | undefined>>,
 ): HandbackFacts[] {
-  const calls = handoverBlocks(parent);
+  const all = parent.turns.flatMap((turn) => turn.blocks);
+  const at = all.findIndex((item) => item.kind === "handback" && item.id === block.id);
+  const before = (at < 0 ? all : all.slice(0, at)).filter((item) => item.kind === "handover");
   const named = block.done
     ? block.states.map((item) => [item.handover, cardStateOf(item.state)] as const)
     : [...new Set([...entries.filter(isOpenEntry).map((entry) => entry.handover)])].map(
         (number) => [number, null] as const,
       );
   return named.map(([number, ended]) => {
-    const call = calls.findLast((item) => item.handover === number);
-    const entry = entries.findLast((item) => item.handover === number);
+    const call = before.findLast((item) => item.handover === number);
+    const entry =
+      entries.find((item) => item.callId === call?.id) ??
+      entries.findLast((item) => item.handover === number);
     const live = liveState(sessions[entry?.sessionId ?? call?.childId ?? ""]);
     return {
       id: number,
