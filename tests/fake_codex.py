@@ -17,6 +17,8 @@ HISTORY = Path("synthetic-turns.jsonl")
 PROJECT_CWD = Path("synthetic-project-cwd.txt")
 # A thread from before item pages: thread/items/list is refused while this file exists.
 NO_ITEM_PAGES = Path("synthetic-no-item-pages")
+# What the account's usage is, as `account/rateLimits/read` answers it; refused without the file.
+LIMITS = Path("synthetic-limits.json")
 
 
 def send(**frame: object) -> None:
@@ -58,6 +60,8 @@ def open_thread(params: Frame) -> Frame:
         assert params["config"]["mcp_servers"] == {}
         assert "You are a Bot in VIKI Agent" in params["developerInstructions"]
         assert "model" not in params or params["model"] == "gpt-x"
+    elif "You are a worker." in params["developerInstructions"]:
+        assert params["config"]["mcp_servers"] == {}
     else:
         assert "mcp_servers" not in params["config"]
     reviewer = params["approvalsReviewer"]
@@ -103,7 +107,8 @@ def turn(request: Frame, params: Frame, launched: Frame) -> None:
     turn_id = str(uuid.uuid7())
     send(method="turn/started", params={"threadId": THREAD, "turn": {"id": turn_id}})
     send(id=request["id"], result={"turn": {"id": turn_id}})
-    prompt = params["input"][0]["text"]
+    # A handed-over task arrives with the app's guidance under it.
+    prompt = params["input"][0]["text"].split("\n\n[VIKI handover v1]\n")[0]
     if prompt == "Reach the usage limit":
         reach_usage_limit(turn_id, params)
         return
@@ -128,6 +133,35 @@ def turn(request: Frame, params: Frame, launched: Frame) -> None:
             if response.get("id") == req:
                 text = "Synthetic command decision " + response["result"]["decision"]
                 break
+            if "id" in response:
+                send(id=response["id"], error={"code": -32601, "message": "Unknown method"})
+        else:
+            return
+    elif prompt == "Run the tests":
+        req = str(uuid.uuid4())
+        send(
+            id=req,
+            method="item/commandExecution/requestApproval",
+            params={
+                "threadId": THREAD,
+                "turnId": turn_id,
+                "itemId": "tests",
+                "command": "npm test -- settings",
+                "cwd": params["cwd"],
+                "availableDecisions": ["accept", "decline"],
+            },
+        )
+        for line in sys.stdin:
+            response = json.loads(line)
+            if response.get("id") == req:
+                if response["result"]["decision"] == "decline":
+                    continue  # Stop declines the command first; its interrupt comes next
+                text = "Codex used ask."
+                break
+            if response.get("method") == "turn/interrupt":
+                send(id=response["id"], result={})
+                finish({"id": turn_id, "status": "interrupted", "items": []})
+                return
             if "id" in response:
                 send(id=response["id"], error={"code": -32601, "message": "Unknown method"})
         else:
@@ -223,6 +257,8 @@ def main() -> None:
                 continue
             case "account/read":
                 result = {"account": {"type": "chatgpt"}, "requiresOpenaiAuth": True}
+            case "account/rateLimits/read" if LIMITS.exists():
+                result = json.loads(LIMITS.read_text(encoding="utf-8"))
             case "model/list":
                 result = {
                     "data": [

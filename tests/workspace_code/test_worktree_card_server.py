@@ -303,7 +303,7 @@ class AutoStack:
             data = {"status": "success"} if kind == "turn.done" else {}
             envelope = {"v": 2, "type": kind, "session_id": session_id, "seq": seq,
                         "generation": "", "data": data}  # fmt: skip
-            observe(SimpleNamespace(session_id=session_id), envelope)  # type: ignore[arg-type]
+            observe(SimpleNamespace(session_id=session_id, closed=False), envelope)  # type: ignore[arg-type]
 
     def state(self, session_id: str) -> str:
         with self.stack.store._connection() as connection:  # pyright: ignore[reportPrivateUsage]
@@ -493,7 +493,7 @@ async def test_a_stop_all_before_the_cards_first_turn_interrupts_that_turn(
     assert observe is not None
     envelope = {"v": 2, "type": "turn.started", "session_id": session_id, "seq": 1,
                 "generation": "", "data": {"turn_id": str(uuid.uuid4())}}  # fmt: skip
-    observe(SimpleNamespace(session_id=session_id), envelope)  # type: ignore[arg-type]
+    observe(SimpleNamespace(session_id=session_id, closed=False), envelope)  # type: ignore[arg-type]
     async with asyncio.timeout(HANG_GUARD_S):
         while actor.interrupts == 0:
             await asyncio.sleep(0.01)

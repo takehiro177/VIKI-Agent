@@ -58,6 +58,7 @@ import {
   type DurableApi,
   DurableApiError,
 } from "./clients/conversations/durableApi";
+import type { HandoversApi } from "./clients/conversations/handoversApi";
 import type { InventoryApi } from "./clients/conversations/inventoryApi";
 import type { LimitsApi } from "./clients/conversations/limitsApi";
 import type { McpServersApi } from "./clients/conversations/mcpServersApi";
@@ -168,6 +169,7 @@ import { DecisionTab, type RequestedCall } from "./components/Context/DecisionTa
 import { type ChatPlace, ChatPlaceChip } from "./components/Conversation/ChatPlaceChip";
 import { Conversation, Reply, type SavedScroll } from "./components/Conversation/Conversation";
 import { ConversationHeader } from "./components/Conversation/ConversationHeader";
+import { ReplyContexts, renderLiveHandovers } from "./components/Conversation/Handovers";
 import { MarkdownParserContext } from "./components/Conversation/markdownParser";
 import { cutPromptNotice, RetryReview } from "./components/Conversation/RetryReview";
 import { SkillTurnActions } from "./components/Conversation/SkillTurnActions";
@@ -395,7 +397,6 @@ import {
 } from "./components/Workbench/CodeSidebar";
 import { FilePalette, isFileFinderKey } from "./components/Workbench/FilePalette";
 import type { PullChatTarget, ReviewPulls } from "./components/Workbench/PullRequest";
-import { ArtifactContext } from "./context/artifactContext";
 import {
   quoteTurn,
   type ReadOnlyConversationArchive,
@@ -475,9 +476,11 @@ import {
 } from "./state/explorerViews";
 import * as forkDrafts from "./state/forkDrafts";
 import { observeGit } from "./state/git";
+import { createHandoversStore, handoverId, useHandoverSync } from "./state/handovers";
 import { liveSessionIds, maxLiveFrom } from "./state/live";
 import {
   chatState,
+  handoverWait,
   type LiveNowLookups,
   type LiveNowRow,
   type LiveNowState,
@@ -868,6 +871,7 @@ export interface AppProps {
    * list's rows and Peek show no Stop, and a card is attributed to a run only by matching agent
    * type rather than by the request's own run id. */
   runsApi?: RunsApi;
+  handoversApi?: HandoversApi;
   vaultApi?: VaultApi;
   /** Bot memory the app keeps in its own data folder for a Bot whose vault is not ordinary. */
   appMemoryApi?: Pick<VaultApi, "entries" | "note" | "metadata">;
@@ -1936,6 +1940,7 @@ export function App({
   mcpServersApi,
   subagentsApi,
   runsApi,
+  handoversApi,
   decisions,
   skillProposals,
   excerpts,
@@ -2458,6 +2463,15 @@ export function App({
     );
   }, [appSnapshot.sessions, reviewedResults]);
   const requests = useRunRequests(runsApi, appSnapshot.sessions);
+  const handovers = useMemo(
+    () => (handoversApi ? createHandoversStore(handoversApi) : null),
+    [handoversApi],
+  );
+  const handingOf = useHandoverSync(
+    handovers,
+    viki.actions.observeHistorySession,
+    appSnapshot.sessions,
+  );
   const runGroups = useMemo(
     () => groupRuns(appSnapshot.sessions, reviewedRuns, requests),
     [appSnapshot.sessions, reviewedRuns, requests],
@@ -4520,6 +4534,17 @@ export function App({
       openSession(id, true);
     }
   }
+  /** A handover card's Open: the other chat beside the one that asked, in its own tab where
+   * there is no room for two. */
+  function openHandover(parentId: string, childId: string): void {
+    const layout = newestPanes.current;
+    const asking = organization ? groupOf(layout, parentId) : null;
+    const beside = asking && !groupOf(layout, childId);
+    if (beside) placeChat(asking.id, childId, "center");
+    // Kept open by name, not only by the card that watched it.
+    openSession(childId, true);
+    if (beside && canSplitTab(childId, "right")) splitTab(childId, "right");
+  }
   /** A tab dropped on pane `groupId`'s strip or moved by its menu: a chat as `placeChat` places
    * it, a terminal tab as `placeTerminal`, a thread tab as `placeThread`; one of this window's
    * file tabs moved there (a centre drop joins that pane's strip, as `moveTab` does). */
@@ -5171,6 +5196,7 @@ export function App({
     onScreen: chatOnScreen,
     unreadOf: (id: string) => metadata.sessions.some((row) => row.session_id === id && row.unread),
     lastShownOf: (id: string) => lastShown.current.get(id) ?? null,
+    handingOf,
   };
   const activityEntries: [string, ChatActivity][] = [];
   for (const [id, held] of Object.entries(appSnapshot.sessions)) {
@@ -5976,7 +6002,7 @@ export function App({
                 : `Using ${openRow.tool}`
             : lastBlock?.kind === "routing" && lastBlock.status === "running"
               ? "Working with an agent"
-              : "Writing";
+              : ((selectedView && handoverWait(selectedView)) ?? "Writing");
       return {
         state: "active",
         label,
@@ -8641,6 +8667,15 @@ export function App({
     if (!view || !sid || !hasContent)
       return <EmptyState tabId={organization ? (sid ?? selectedTab) : null} {...landingActions} />;
     const omitted = omittedStepsCopy(view.turns);
+    // The question before a handover is asked on that handover's own card.
+    const startCards = new Set(
+      handovers ? (view.turns.at(-1)?.blocks ?? []).flatMap(handoverId) : [],
+    );
+    // A chat that took work over says who gave it, and leads back there.
+    const asker = handovers?.askedBy(sid) ?? null;
+    const handedFrom =
+      view.turns.find((turn) => turn.user?.fromAgent)?.user?.fromAgent ??
+      (asker === null ? null : chatAgentOf(asker));
     return (
       <>
         {/* Keyed by session: the scroll box is Shell's and outlives any one conversation, so
@@ -8709,10 +8744,51 @@ export function App({
             This window cuts off part of a long sent message partway through.
           </div>
         ) : null}
-        <ArtifactContext.Provider
-          value={!codex && conversationSearch ? { api: conversationSearch, sessionId: sid } : null}
+        {handedFrom ? (
+          <div className="handed-by">
+            <AgentIcon agent={handedFrom} size={16} />
+            <span>{tf("handover.by", { agent: agentLabel(handedFrom) })}</span>
+            {asker !== null ? (
+              <button
+                type="button"
+                className="btn txt sm"
+                aria-label={t("handover.back.label")}
+                onClick={() => openSession(asker, true)}
+              >
+                {t("handover.back")}
+              </button>
+            ) : null}
+          </div>
+        ) : null}
+        <ReplyContexts
+          artifacts={
+            !codex && conversationSearch ? { api: conversationSearch, sessionId: sid } : null
+          }
+          handovers={
+            handovers
+              ? {
+                  parentId: sid,
+                  services: {
+                    store: viki.store,
+                    observe: viki.actions.observeHistorySession,
+                    records: handovers,
+                    request: (id, toolUseId) => {
+                      const from = appSnapshot.sessions[id];
+                      const card =
+                        toolUseId === undefined
+                          ? from?.cards[0]
+                          : from?.cards.find((open) => open.data.tool_use_id === toolUseId);
+                      return from && card ? renderCard(card, id, from, true) : null;
+                    },
+                    open: openHandover,
+                    openUrl: viki.actions.openUrl,
+                  },
+                }
+              : null
+          }
         >
           <Conversation
+            renderHandovers={renderLiveHandovers}
             key={view.sessionId}
             view={view}
             onOpenPrevious={previous ? () => openSidebarSession(previous) : undefined}
@@ -8816,14 +8892,16 @@ export function App({
                 }
               : {})}
           />
-        </ArtifactContext.Provider>
+        </ReplyContexts>
         {/* The cards sit inside the reply body, past VIKI's 36px face and
             its 14px gap — it is something VIKI is asking, not something the column is. The
             cards cannot live inside <Conversation/> (they can be open with no turn at all), so
             the offset is theirs to carry. BlockedCard below keeps the full width: it sits at
             column level, because it is about the session, not about a reply. */}
         <div className="card-column">
-          {view.cards.map((card) => renderCard(card, sid, view, true))}
+          {view.cards
+            .filter((card) => !startCards.has(card.data.tool_use_id))
+            .map((card) => renderCard(card, sid, view, true))}
         </div>
         {view.blocked ? (
           <BlockedCard

@@ -2849,13 +2849,15 @@ def agent_routes(
         return {
             row.worktree_id: None if service is None else service.view(row.worktree_id)
             for row in found
+            if row.worktree_id is not None
         }
 
     def chat_view(
         service: WorkerChats, row: WorkerChatRow, trees: dict[str, WorktreeView | None]
     ) -> dict[str, Any]:
         """`row` for its parent chat, with its live actor's state (`worker_read.row_view`)."""
-        return dict(row_view(row, service.session(row.session_id), trees[row.worktree_id]))
+        tree = None if row.worktree_id is None else trees[row.worktree_id]
+        return dict(row_view(row, service.session(row.session_id), tree))
 
     def tree_setup(worktree_id: str) -> str | None:
         """The tree's `setup` as `tree_list` gives it; None without the setup service or the

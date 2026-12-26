@@ -30,7 +30,7 @@ class WorkerRow(Protocol):
     @property
     def session_id(self) -> str: ...
     @property
-    def worktree_id(self) -> str: ...
+    def worktree_id(self) -> str | None: ...
     @property
     def created_at(self) -> str: ...
     @property
@@ -50,7 +50,7 @@ class ActorState(Protocol):
 
 class RowView(TypedDict):
     session_id: str
-    worktree_id: str
+    worktree_id: str | None
     worktree: str | None
     project: str | None
     state: WorkerState

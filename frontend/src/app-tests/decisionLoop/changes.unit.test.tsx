@@ -385,15 +385,17 @@ test("Decision opens a Codex worker by id with its worker permissions locked", a
   const mode = () =>
     screen.getByRole<HTMLButtonElement>("button", { name: /^Mode: Approve for me/ });
   expect(mode().disabled).toBe(true);
-  expect(mode().title).toBe("Set by worker permissions");
-  expect(mode().getAttribute("aria-label")).toBe("Mode: Approve for me. Set by worker permissions");
+  expect(mode().title).toBe("Set by Hand work to other agents in Settings");
+  expect(mode().getAttribute("aria-label")).toBe(
+    "Mode: Approve for me. Set by Hand work to other agents in Settings",
+  );
   await click(mode());
   expect(screen.queryByText("Full access")).toBeNull();
 
   const data = snapshotData();
   data.state.mode = "auto_review";
   act(() => socket.receive({ ...session, type: "session.snapshot", data }));
-  expect(mode().title).toBe("Set by worker permissions");
+  expect(mode().title).toBe("Set by Hand work to other agents in Settings");
 });
 
 test("DoRow shows today's vault-change count against the daily limit", async () => {

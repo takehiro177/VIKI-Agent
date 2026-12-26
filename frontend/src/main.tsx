@@ -33,6 +33,7 @@ import { createChatArchivesApi } from "./clients/conversations/chatArchivesApi";
 import { createContextApi } from "./clients/conversations/contextApi";
 import { createConversationSearchApi } from "./clients/conversations/conversationSearchApi";
 import { createDurableApi } from "./clients/conversations/durableApi";
+import { createHandoversApi } from "./clients/conversations/handoversApi";
 import { createInventoryApi } from "./clients/conversations/inventoryApi";
 import { createLimitsApi } from "./clients/conversations/limitsApi";
 import { createMcpServersApi } from "./clients/conversations/mcpServersApi";
@@ -122,6 +123,7 @@ const contextApi = createContextApi(token);
 const limitsApi = createLimitsApi(token);
 const subagentsApi = createSubagentsApi(token);
 const runsApi = createRunsApi(token);
+const handoversApi = createHandoversApi(token);
 const decisions = createDecisionsApi(token);
 const skillProposals = createSkillProposalsApi(token);
 const excerpts = createExcerptApi(token);
@@ -214,6 +216,7 @@ export function mountApp(
                       limitsApi={limitsApi}
                       subagentsApi={subagentsApi}
                       runsApi={runsApi}
+                      handoversApi={handoversApi}
                       decisions={decisions}
                       skillProposals={skillProposals}
                       excerpts={excerpts}

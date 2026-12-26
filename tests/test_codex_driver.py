@@ -605,7 +605,7 @@ async def test_codex_worker_uses_only_its_worktree_on_start_resume_and_turn(
         assert request["approvalPolicy"] == "on-request"
         assert request["approvalsReviewer"] == reviewer
     guidance = launch["developerInstructions"]
-    assert "AGENTS.md" in guidance and "worktree" in guidance
+    assert "AGENTS.md" in guidance and "Work only in this folder" in guidance
     assert "push" in guidance and "publish" in guidance
     config = launch["config"]
     assert config["notify"] == []

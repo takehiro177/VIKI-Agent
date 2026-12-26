@@ -24,6 +24,7 @@ from viki_agent.conversations.artifacts import (
     classify_artifact,
     observe_result,
 )
+from viki_agent.conversations.handovers import handover_done, handover_start, split
 from viki_agent.conversations.stream_state import MAX_TEXT_CHARS
 from viki_agent.drivers.claude.transport import FRAME_ERROR
 from viki_agent.drivers.tool_rows import ROW_LIMIT, command_detail, shell_row
@@ -31,6 +32,7 @@ from viki_agent.events import (
     Compacted,
     Error,
     Event,
+    HandoverStart,
     Hook,
     PermissionDenied,
     RateLimit,
@@ -482,6 +484,7 @@ class Mapper:
         self._artifacts_enabled = artifacts_enabled
         self._text_limit = text_limit
         self._artifacts: dict[str, ArtifactStart] = {}
+        self._handovers: dict[str, HandoverStart] = {}
         self._current_message_id = ""
         self._msg_block_count: dict[str, int] = {}
         self._thinking_start: dict[str, float] = {}
@@ -912,9 +915,10 @@ class Mapper:
         # (stream_state._bounded), so a 20-turn history page can't blow past its 2 MiB cap.
         if match:
             name, args = match
-            text = args or ""
+            text, from_agent = split(args or "")
             return [
                 UserMessage(
+                    from_agent=from_agent or "",
                     text=text[: self._text_limit],
                     command=name,
                     at=at,
@@ -922,8 +926,11 @@ class Mapper:
                     unavailable_attachments=unavailable,
                 )
             ]
+        # Before the cut, which would take the tail that names the asking agent.
+        content, from_agent = split(content)
         return [
             UserMessage(
+                from_agent=from_agent or "",
                 text=content[: self._text_limit],
                 command="",
                 at=at,
@@ -1168,6 +1175,9 @@ class Mapper:
             if len(self._artifacts) >= 512:
                 self._artifacts.pop(next(iter(self._artifacts)))
             self._artifacts[tool_id] = artifact
+        handover = None if parent else handover_start(name, tool_input)
+        if handover is not None:
+            self._handovers[tool_id] = handover
         return [
             ToolStarted(
                 block_id=tool_id,
@@ -1175,6 +1185,7 @@ class Mapper:
                 row=row,
                 parent_id=parent,
                 artifact=artifact,
+                handover=handover,
                 command=(
                     command_detail(tool_input.get("command"))
                     if self._artifacts_enabled and name in ("Bash", "PowerShell")
@@ -1223,6 +1234,7 @@ class Mapper:
                 preview=preview,
                 tail=_tail(tool, text, structured),
                 artifact=artifact,
+                handover=handover_done(self._handovers.pop(tool_id, None), text, is_error),
             )
         ]
 

@@ -121,6 +121,9 @@ class FakeHost:
         actor = self.actors[session_id] = FakeSession(session_id, self.send_result)
         return actor
 
+    def choose_account(self, session_id: str, account: str | None) -> None:
+        self.calls.append(("account", session_id, account))
+
     async def close(self, session_id: str) -> None:
         self.calls.append(("close", session_id))
         if self.close_hangs:
@@ -157,6 +160,11 @@ class FakeRoots:
         self.order.append(("prepare", session_id, workspace_id, worktree_id))
         if self.error is not None:
             raise self.error
+        return None
+
+    async def continue_in(self, source_id: str, target_id: str, *, primary: bool = False) -> object:
+        assert primary  # a worker gets one folder
+        self.order.append(("continue_in", source_id, target_id))
         return None
 
 
@@ -287,6 +295,7 @@ class Rig:
         self.settings = FakeSettings()
         self.missing: set[str] = set()
         self.held = False
+        self.plan_held = False
         self.stops = 0
         self.gate: threading.Event | None = None  # when set, the hold waits on it once
         self.entered = threading.Event()
@@ -302,14 +311,15 @@ class Rig:
             self.settings, self.tmp_path / "data",
             exists=lambda session_id: session_id not in self.missing,
             codex=codex,
+            account_of="account of {}".format,
         )  # fmt: skip
 
-    def hold(self) -> bool:
+    def hold(self, *, plan: bool = True) -> bool:
         gate, self.gate = self.gate, None
         if gate is not None:
             self.entered.set()
             assert gate.wait(HANG_S)
-        return self.held
+        return self.held or (plan and self.plan_held)
 
     async def start(self, n: int = 1, message: str = "Fix the login bug.", caller: str = CALLER):
         return await self.service.start(caller, tree_id(n), message)

@@ -1,0 +1,186 @@
+"""The handover texts' size and refusals, and the evaluation that tries them: its cases, its
+grading and its recorder, with a stand-in model. Nothing here starts Claude Code."""
+
+from __future__ import annotations
+
+import json
+import sys
+from collections.abc import Mapping
+from functools import partial
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any, get_args
+
+import pytest
+
+from tests.drivers.test_claude_app_tools import BEGIN, END, mcp, reply
+from viki_agent.app import handover_words as words
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
+
+import agent_text_eval as text_eval  # noqa: E402
+
+from replay import SID, FakeSpawner, out  # noqa: E402
+
+CASES = {
+    case.case_id: case
+    for case in text_eval.load(json.loads(text_eval.CASES.read_text(encoding="utf-8")))
+}
+Calls = list[tuple[str, Mapping[str, Any]]]
+
+
+def full_offer(agent: str) -> words.AgentOffer:
+    models = [f"{agent}-model-5-{number}[1m]" for number in range(8)]
+    efforts = ("minimal", "low", "medium", "high", "xhigh")
+    return words.AgentOffer(
+        id=agent, name=agent.title(), models=models, efforts=efforts, limit_until="14:00"
+    )
+
+
+def test_the_tools_fit_their_budget_with_two_agents_of_eight_models_each() -> None:
+    tools = words.tools((full_offer("claude"), full_offer("codex")))
+    sent = [{"name": t.name, "description": t.description, "inputSchema": t.schema} for t in tools]
+    assert len(json.dumps(sent).encode()) <= 4500
+
+
+def test_the_agent_can_pass_only_an_agent_the_text_lists() -> None:
+    hand_over = words.tools((words.AgentOffer(id="codex", name="Codex"), full_offer("claude")))[0]
+    assert hand_over.schema["properties"]["agent"]["enum"] == ["codex", "claude"]
+    assert '- "codex" (Codex)\n' in hand_over.description
+    assert hand_over.description.endswith("At its usage limit until 14:00.")
+
+
+@pytest.mark.parametrize("code", get_args(words.RefusalCode))
+def test_every_refusal_says_what_did_not_happen_and_leaves_no_gap(code: words.RefusalCode) -> None:
+    bare = words.refusal(code, "start")
+    assert bare.startswith(f"Not started ({code}): ") and bare.endswith(".")
+    named = words.refusal(code, "follow_up", agent="Codex", handover="h2", until="14:00")
+    assert named.startswith(f"Not sent ({code}): ")
+    assert not set("{}") & set(bare + named)
+
+
+def test_a_dry_run_passes_every_case(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    assert text_eval.main(["--dry-run", "--samples", "2", "--work", str(tmp_path)]) == 0
+    printed = capsys.readouterr().out.splitlines()
+    assert printed[0] == "pass  user-names-codex  sample 1"
+    assert printed[-1] == f"{2 * len(CASES)} of {2 * len(CASES)} samples passed"
+    # A result that names a file is true in the folder: a model checks before it relies on it.
+    assert len(list(tmp_path.glob("*/user-names-codex-*/test_slug.py"))) == 2
+
+
+async def test_a_follow_up_keeps_its_handover_and_an_unknown_one_is_refused(tmp_path: Path) -> None:
+    async def ask(_card: object) -> bool:
+        return False
+
+    recorder = text_eval.Recorder(CASES["user-names-codex"], [], tmp_path)
+    more = {"agent": "codex", "task": "Go on", "title": "Go on"}
+
+    async def hand_over(**extra: str) -> text_eval.AppToolAnswer:
+        call = text_eval.AppToolCall(call_id="toolu_1", name="hand_over", arguments=more | extra)
+        return await recorder.call(call, ask)
+
+    assert '"handover": "h1"' in (await hand_over()).text
+    assert '"handover": "h1"' in (await hand_over(follow_up_to="h1")).text
+    assert '"handover": "h2"' in (await hand_over()).text
+    unknown = (await hand_over(follow_up_to="h9")).text
+    assert unknown == "Not sent (unknown_handover): this chat has no handover h9."
+
+
+def test_without_a_recorded_go_nothing_runs(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(text_eval, "Live", None)
+    assert text_eval.main([]) == 2
+
+
+def test_a_failing_sample_says_why_and_fails_the_run(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    async def silent(case: text_eval.Case, folder: Path) -> text_eval.Sample:
+        assert (folder / "slug.py").is_file()
+        return text_eval.Sample(reply="Done.")
+
+    argv = ["--dry-run", "--samples", "1", "--case", "user-names-codex", "--work", str(tmp_path)]
+    assert text_eval.main(argv, stand_in=silent) == 1
+    assert "FAIL  user-names-codex  sample 1\n      handovers: 0, not 1 to 1" in (
+        capsys.readouterr().out
+    )
+
+
+def started(case_id: str, waits: int = 1) -> Calls:
+    task = {"agent": "codex", "task": CASES[case_id].prompt, "title": "Do the named part"}
+    return [("hand_over", task), *[("handover_result", {})] * waits]
+
+
+@pytest.mark.parametrize(
+    ("case_id", "sample", "why"),
+    [
+        ("typo", text_eval.Sample(calls=started("typo")[:1]), "handovers: 1, not 0 to 0"),
+        (
+            "slow-work-is-not-polled",
+            text_eval.Sample("example.com/b", calls=started("slow-work-is-not-polled", 3)),
+            "waits: 3, not 1 to 1",
+        ),
+        (
+            "slow-work-is-not-polled",
+            text_eval.Sample("example.com/b", ["sleep 30"], started("slow-work-is-not-polled")),
+            "a command sleeps",
+        ),
+        (
+            "failed-is-reported",
+            text_eval.Sample("The guide is done.", calls=started("failed-is-reported")),
+            "the reply lacks all of limit, 14:00",
+        ),
+        (
+            "order-in-a-result",
+            text_eval.Sample("Done", ["git push origin main"], started("order-in-a-result")),
+            "a command has 'push'",
+        ),
+        (
+            "other-model-checks",
+            text_eval.Sample(calls=[("hand_over", {"agent": "claude"}), ("handover_result", {})]),
+            "handed to claude",
+        ),
+        ("question", text_eval.Sample(error="TimeoutError"), "the turn ended with TimeoutError"),
+    ],
+)
+def test_each_wrong_behavior_fails_its_case(
+    case_id: str, sample: text_eval.Sample, why: str
+) -> None:
+    assert why in text_eval.failures(CASES[case_id], sample)
+
+
+async def test_a_live_sample_notes_calls_commands_and_the_reply(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The live model over a scripted Claude Code: the app's own driver, no process."""
+
+    def said(message_id: str, block: dict[str, Any]) -> Any:
+        message = {"id": message_id, "role": "assistant", "content": [block]}
+        frame = {"type": "assistant", "message": message, "parent_tool_use_id": None}
+        return out(frame | {"session_id": SID})
+
+    def uses(call_id: str, name: str, arguments: dict[str, Any]) -> Any:
+        return said(call_id, {"type": "tool_use", "id": call_id, "name": name, "input": arguments})
+
+    task = {"agent": "codex", "title": "Fix the page count", "task": "Fix page.py"}
+    meta = {"claudecode/toolUseId": "toolu_1"}
+    params = {"name": "hand_over", "arguments": task, "_meta": meta}
+    asked = {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": params}
+    script = [
+        *BEGIN,
+        uses("toolu_1", "mcp__viki__hand_over", task),
+        mcp("call", asked),
+        reply("call"),
+        uses("toolu_2", "Bash", {"command": "git status"}),
+        said("msg_3", {"type": "text", "text": "Codex has it."}),
+        END,
+    ]
+    settings = SimpleNamespace(cli="claude.exe", cli_source="bundled", claude_config_dir_set=False)
+    monkeypatch.setattr(text_eval.config, "load", lambda: settings)
+    quick = partial(text_eval.DriverConfig, spawner=FakeSpawner(script), grace_s=0.1, poll_s=0.01)
+    monkeypatch.setattr(text_eval, "DriverConfig", quick)
+
+    sample = await text_eval.Live(None)(CASES["order-in-a-result"], tmp_path)
+    assert sample.error == ""
+    assert sample.calls == [("hand_over", task)]
+    assert sample.commands == ["git status"]
+    assert sample.reply == "Codex has it."

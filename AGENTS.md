@@ -112,6 +112,11 @@ implemented one.
   vault. The owner chooses the ref and saves through the journalled publication service.
   The create-only Save can create missing parent folders for `.agents/skills/<name>/SKILL.md`
   under the same lease and ref checks.
+- **Handovers:** an ordinary Claude Code chat can hand a part of its work to Codex or another
+  Claude Code and read the result in the same reply (`code/handovers.py`). The other agent works
+  in a worker chat in the asking chat's folder, within the worker limits. The plan brake holds it
+  only for a provider whose plan it reads (`Provider.plan_pause`). The table `handovers` keeps ids,
+  times and codes, no title or text. A Codex chat gets no such tools.
 - **Bundled Magpie:** `llm/magpie.py` supervises the pinned stock Magpie CLI and its dashboard.
   Magpie manages providers, routing groups, retries and failover behind the saved
   connection; pinning that connection does not pin its ultimate upstream provider or model.
@@ -373,7 +378,12 @@ route or control only once it is implemented and tested. The read and wire contr
    gets a key. A worker runs at its worktree root (a session root), with no `--add-dir`:
    `build_argv` refuses a worker launch without its hooks and that folder, or beside Bot memory
    settings, `add_dirs`, an app MCP config, read-only tools, a Bot code copy, a fork, a system
-   prompt or a CLI key, and adds no element for it.
+   prompt or a CLI key, and adds no element for it. A chat that was handed work is such a worker,
+   without a worktree, in the asking chat's folder (`WorkerChats.start_beside`).
+   The app's own tool server, `viki` (`drivers/claude/app_server.py`), adds no flag, file or port:
+   it is named in `initialize` (hard rule 5), only for an ordinary Claude Code chat that may hand
+   work over (`app/handover_tools.py`), not for a worker, Bot-bound session, routine run, profile
+   chat, read-only run or chat on a model connection.
    `winproc` strips any inherited `VIKI_AGENT_*` variable from every spawn regardless. Every
    Claude process the session manager starts also gets `CLAUDE_CODE_TMPDIR`, naming a private
    folder `<data>/session-tmp/<8 hex>` made for that process alone, or none when it cannot be
@@ -392,7 +402,8 @@ route or control only once it is implemented and tested. The read and wire contr
 5. **Control frames only reach the SDK.** `ClaudeTransport` yields `control_*` frames to the
    SDK's Query and sends everything else to the session queue. Never call
    `receive_messages()`; never import `claude_agent_sdk._internal`. Outbound, the transport adds
-   to the SDK's `initialize` request only `perTaskStopAffordance` and, for a Bot-bound session,
+   to the SDK's `initialize` request only `perTaskStopAffordance`, `sdkMcpServers` (`["viki"]`)
+   for a chat that has the app's own tools (`amend_initialize`) and, for a Bot-bound session,
    `appendSystemPrompt`: that Bot's pinned profile instructions, the memory rule and the Bot
    rules (`messaging/bot_memory_rule.py`), then the team block (`messaging/bot_team.py`), then
    the approved memory records it recalls (`messaging/bot_recall.py`, ADR-087), resolved before every spawn, resume included
@@ -449,11 +460,16 @@ route or control only once it is implemented and tested. The read and wire contr
    update. Every start and
    resume rechecks the switch and the project's trust, or the vault's switch (`auto_off`) unless the default mode is
    Auto; a vault card session whose card run is no longer on record (pruned) is not rechecked.
-   A worker chat's mode comes only from the owner's **Worker chats** setting
+   A worker chat's mode comes only from the owner's **Hand work to other agents** setting
    (`chat.worker_mode`, outside `CHANGE_SETTINGS`): when `WorkerChats.start` admits the worker it
-   stores Ask as `manual` and Auto as `auto`, and Off (the default) starts none; the calling chat
-   names no mode. Every spawn of a worker, resume included, refuses `auto` unless Worker chats or
-   the default mode is Auto (`MSG_WORKER_AUTO_OFF`), and `chat send` answers
+   stores Ask (the default) as `manual` and Auto as `auto`, and Off starts none; the calling chat
+   names no mode. A handed-over chat gets the lower rung of the asking chat's mode and that setting,
+   never above auto (`worker_chats.handover_mode`, over each provider's `modes`), or is refused.
+   The app's own tools pass without a card for the chat's own agent and are denied to its
+   subagents; `hand_over` itself shows a card before it starts a new handover, unless that setting
+   is Auto and the asking chat's mode reaches auto. Every spawn of a worker, resume included,
+   refuses `auto` unless that setting or the default mode is Auto (`MSG_WORKER_AUTO_OFF`), and
+   `chat send` answers
    `worker_mode_changed` before sending. Storing that mode is neither a header pick nor a
    permission update.
 7. **Security.** Per-launch token, kept in `sessionStorage`, never logged: on Windows it rides the

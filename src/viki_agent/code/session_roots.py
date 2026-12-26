@@ -258,18 +258,23 @@ class SessionRoots:
             except RootError as exc:
                 raise FolderError(exc.code, workspace_id) from None
 
-    async def continue_in(self, source_id: str, target_id: str) -> tuple[SessionRoot, bool]:
-        """Reuse the pinned folders, including worktrees, without accepting paths from a client."""
+    async def continue_in(
+        self, source_id: str, target_id: str, *, primary: bool = False
+    ) -> tuple[SessionRoot, bool]:
+        """Reuse the pinned folders, including worktrees, without accepting paths from a client.
+        `primary` leaves the additional folders out."""
         if source_id == target_id or self._actor(target_id) is not None:
             raise RootError("session_exists")
         try:
             if await self.resolve(source_id) is None:
                 raise RootError("root_unavailable")
-            return await asyncio.to_thread(self._continue_in, source_id, target_id)
+            return await asyncio.to_thread(self._continue_in, source_id, target_id, primary)
         except StartError:
             raise RootError("root_unavailable") from None
 
-    def _continue_in(self, source_id: str, target_id: str) -> tuple[SessionRoot, bool]:
+    def _continue_in(
+        self, source_id: str, target_id: str, primary: bool
+    ) -> tuple[SessionRoot, bool]:
         if self._exists(target_id):
             raise RootError("session_exists")
         source = self._check(source_id)
@@ -280,6 +285,8 @@ class SessionRoots:
             if (tree := pinned.get("worktree_id")) is not None:
                 self._root_worktree(tree, pinned["workspace_id"])
         row: SessionRootRow = {**source, "session_id": target_id, "created_at": now_iso()}
+        if primary:
+            row.pop("additional_roots", None)
         try:
             created = self._store.put_session_root(row)
         except StateError as exc:

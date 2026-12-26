@@ -5,6 +5,7 @@ import uuid
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 
@@ -146,10 +147,15 @@ async def test_a_custom_turn_does_not_establish_subscription_login(tmp_path: Pat
         readiness=readiness,
     )
     manager.bind_model_connections(connections, gateway)
-    actor = manager.create(SID)
+    # Work goes from a local model's chat to no other agent.
+    manager.bind_workers(AsyncMock(return_value=None))
+    app_tools = Mock(refresh=AsyncMock())
+    manager.bind_app_tools(app_tools)
+    actor = manager.create(SID, agent_cli=True)
     try:
         assert await actor.send("synthetic")
         assert await actor.wait_idle(0.05)
+        app_tools.for_chat.assert_not_called()
         assert actor.started is not None and actor.started.model == row.ref
         assert _login(readiness) == "signed_out"
     finally:

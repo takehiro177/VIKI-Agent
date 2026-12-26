@@ -251,8 +251,8 @@ settings, choose whether Bots can start work on code cards.
 
 An ordinary Claude Code chat can split a change across up to three workers at once, each in
 its own worktree, then read their results. In **Settings › Chat › Worker chats**, choose
-**Claude Code** or **Codex** for new workers and set **Worker permissions** to **Ask** or
-**Auto**.
+**Claude Code** or **Codex** for new workers. **Hand work to other agents** sets whether their
+requests come to you or go through auto mode.
 
 [Worker chats](docs/decision-engine.md#chats-viki-starts)
 

@@ -730,6 +730,38 @@ describe("exports the chat Home shares", () => {
     expect(only(liveNowOf(snapshot([v]), lookups(), null)).line).toBe(cutLine(long));
   });
 
+  it("a chat that waits for handed-over work says for whom", () => {
+    const handed = (handover: string, agent: string): Block => ({
+      kind: "handover",
+      id: `call-${handover}`,
+      agent,
+      title: "Add tests",
+      model: "",
+      followUpTo: "",
+      handover,
+      childId: B,
+      status: "started",
+      refusal: "",
+    });
+    const wait = (done: boolean, states: { handover: string; state: string }[] = []): Block => ({
+      kind: "handback",
+      id: `wait-${states.length}-${done}`,
+      done,
+      states,
+    });
+    const line = (...blocks: Block[]) =>
+      chatLine(view(A, { turns: [turn({ status: "running", blocks })] }));
+    const [codex, claude] = [handed("h1", "codex"), handed("h2", "claude")];
+    expect(line(codex, wait(false))).toBe("Waiting for Codex");
+    expect(line(codex, claude, wait(false))).toBe("Waiting for Codex and Claude Code");
+    const read = wait(true, [
+      { handover: "h1", state: "finished" },
+      { handover: "h2", state: "working" },
+    ]);
+    expect(line(codex, claude, read, wait(false))).toBe("Waiting for Claude Code");
+    expect(line(codex, wait(true, [{ handover: "h1", state: "finished" }]))).not.toMatch(/Waiting/);
+  });
+
   it("turnEnd is the prompt time plus the duration, null when unknown", () => {
     expect(turnEnd(turn({ durationMs: 1000 }))).toBe(Date.parse(AT) + 1000);
     expect(turnEnd(turn({ durationMs: 0 }))).toBeNull();

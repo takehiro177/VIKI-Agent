@@ -36,7 +36,7 @@ from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import asdict, dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, Protocol
 
 from claude_agent_sdk import CLIConnectionError, ProcessError
 
@@ -45,6 +45,7 @@ from viki_agent.app.agent_grants import AgentGrants
 from viki_agent.app.diagnostics import Readiness
 from viki_agent.conversations.continuation import Continuation
 from viki_agent.conversations.stream_state import MAX_STEERS, STEER_TEXT_CHARS, StreamState
+from viki_agent.drivers.app_tools import AppTools
 from viki_agent.drivers.base import (
     AgentDriver,
     Answer,
@@ -227,6 +228,18 @@ class WorkerLaunch:
 # The worker launch of a session a worker row names, or None for any other session. Asked first
 # at every spawn of an ordinary chat; raises StartError when it can't tell.
 WorkerResolver = Callable[[str], Awaitable[WorkerLaunch | None]]
+
+
+class AppToolSource(Protocol):
+    """The app's own tools for ordinary chats (`DriverConfig.app_tools`)."""
+
+    async def refresh(self) -> None:
+        """Learn what the tools' text says before a process starts; never raises."""
+        ...
+
+    def for_chat(self, session_id: str, agent: AgentProvider) -> AppTools | None:
+        """The tools of one process of a chat of `agent`; None gives it none."""
+        ...
 
 
 def now_iso() -> str:
@@ -457,6 +470,7 @@ class SessionActor:
         account: str | None = None,
         account_resolver: AccountResolver | None = None,
         worker_resolver: WorkerResolver | None = None,
+        app_tools: AppToolSource | None = None,
         provider: AgentProvider = "claude",
         codex_history_thread: str | None = None,
         codex_mode: str = DEFAULT_CODEX_MODE,
@@ -473,6 +487,8 @@ class SessionActor:
         # or fork runs on the home holding its transcript (`_account_resolver`).
         self._account = account
         self._account_resolver = account_resolver
+        # The CLAUDE_CONFIG_DIR of the newest spawn; None on the default account.
+        self.account_home: str | None = None
         # Whether every spawn, resume included, asks for a VIKI Agent CLI key (Launch.agent_cli).
         # Kept here, not in the launch: _drop_driver rebuilds that one without it.
         self._agent_cli = agent_cli
@@ -496,6 +512,7 @@ class SessionActor:
         self._bot_code_resolver = bot_code_resolver
         # Asked at every spawn of a non-profile, writable chat, before its root (bind_workers).
         self._worker_resolver = worker_resolver
+        self._app_tools = app_tools
         self._root_resolver = root_resolver
         self._root_context = root_context
         self._folder_resolver = folder_resolver
@@ -916,6 +933,8 @@ class SessionActor:
                 log.warning("could not check worker chat %s", self.session_id, exc_info=True)
                 self._emit(Error(code="internal", message=MSG_START_FAILED, recoverable=True))
                 return False
+        if self._agent_cli and self._app_tools is not None and worker is None:
+            await self._app_tools.refresh()
         # Account resolution can leave the loop. Do it before the worktree check so a
         # removal sees the admitted process live as soon as the root resolver returns.
         try:
@@ -937,6 +956,9 @@ class SessionActor:
             except StartError as exc:
                 self._start_refused(exc)
                 return False
+        if worker is not None and cwd is None:
+            # Handed work by a chat without a root: it runs in the vault, with no other folder.
+            cwd = worker.fence.roots.cwd
         add_dirs: tuple[str, ...] = ()
         if (
             (cwd is None or self.provider == "codex")
@@ -1084,6 +1106,7 @@ class SessionActor:
                 claude_config_dir=config_dir,
                 worker=worker is not None,
             )
+            self.account_home = config_dir
             driver = self._make_driver(launch, prefs, lambda e: self._emit_from(token, e))
             if code_copy is not None:
                 # WorktreeService.create names each copy's folder by its worktree id.
@@ -2254,6 +2277,7 @@ class SessionManager:
         self._bot_fence_resolver: FenceResolver | None = None
         self._bot_code_resolver: BotCodeResolver | None = None
         self._worker_resolver: WorkerResolver | None = None
+        self._app_tools: AppToolSource | None = None
         self._root_resolver: RootResolver | None = None
         self._root_context: RootContextResolver | None = None
         self._folders: FolderResolver | None = None
@@ -2319,6 +2343,11 @@ class SessionManager:
         self._worker_resolver = resolver
         for actor in self._actors.values():
             actor._worker_resolver = resolver
+
+    def bind_app_tools(self, tools: AppToolSource) -> None:
+        """Install the app's own tools for later actors: a chat that may hold a CLI key gets them
+        in each process, but a worker, a Bot and a fork's first process never do."""
+        self._app_tools = tools
 
     async def _resolve_bot_memory(self, session_id: str) -> str | None:
         return await self._bot_memory_resolver(session_id) if self._bot_memory_resolver else None
@@ -2542,6 +2571,17 @@ class SessionManager:
                 and launch.bot_memory_settings is None
             ):
                 config = replace(config, agent_grant=self._agent_grants.issue(launch.session_id))
+            if (
+                launch.agent_cli
+                and self._app_tools is not None
+                and self._worker_resolver is not None
+                and not launch.worker
+                and launch.bot_memory_settings is None
+                and config.llm_route is None  # a local model's chat sends its work nowhere else
+            ):
+                config = replace(
+                    config, app_tools=self._app_tools.for_chat(launch.session_id, "claude")
+                )
             return ClaudeDriver(
                 launch,
                 mode=prefs.mode,
@@ -3008,6 +3048,7 @@ class SessionManager:
             account=account,
             account_resolver=self._resolve_account,
             worker_resolver=self._worker_resolver,
+            app_tools=self._app_tools,
         )
         actor._observer = self._observer
         return actor

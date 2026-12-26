@@ -1,0 +1,174 @@
+[
+  {
+    "type": "user.message",
+    "data": {
+      "text": "Share this work out.",
+      "command": "",
+      "at": "2026-09-11T00:00:00.000Z"
+    }
+  },
+  {
+    "type": "tool.started",
+    "data": {
+      "block_id": "t1",
+      "tool": "mcp__viki__hand_over",
+      "row": {
+        "head": "viki\u00b7hand_over",
+        "rest": "codex",
+        "tail": ""
+      },
+      "parent_id": "",
+      "handover": {
+        "tool": "hand_over",
+        "agent": "codex",
+        "title": "Check the parser",
+        "model": "",
+        "follow_up_to": ""
+      }
+    }
+  },
+  {
+    "type": "tool.done",
+    "data": {
+      "block_id": "t1",
+      "is_error": false,
+      "summary": "{\"handover\": \"h1\", \"agent\": \"codex\", \"chat\": \"aaaaaaaa-1111-4111-8111-111111111111\", \"state\": \"working\"}",
+      "preview": "{\"handover\": \"h1\", \"agent\": \"codex\", \"chat\": \"aaaaaaaa-1111-4111-8111-111111111111\", \"state\": \"working\"}",
+      "tail": "",
+      "handover": {
+        "handover": "h1",
+        "chat": "aaaaaaaa-1111-4111-8111-111111111111",
+        "states": [],
+        "refused": ""
+      }
+    }
+  },
+  {
+    "type": "tool.started",
+    "data": {
+      "block_id": "t2",
+      "tool": "mcp__viki__hand_over",
+      "row": {
+        "head": "viki\u00b7hand_over",
+        "rest": "claude",
+        "tail": ""
+      },
+      "parent_id": "",
+      "handover": {
+        "tool": "hand_over",
+        "agent": "claude",
+        "title": "Write the docs",
+        "model": "opus",
+        "follow_up_to": ""
+      }
+    }
+  },
+  {
+    "type": "tool.done",
+    "data": {
+      "block_id": "t2",
+      "is_error": false,
+      "summary": "{\"handover\": \"h2\", \"agent\": \"claude\", \"chat\": \"bbbbbbbb-1111-4111-8111-111111111111\", \"state\": \"working\"}",
+      "preview": "{\"handover\": \"h2\", \"agent\": \"claude\", \"chat\": \"bbbbbbbb-1111-4111-8111-111111111111\", \"state\": \"working\"}",
+      "tail": "",
+      "handover": {
+        "handover": "h2",
+        "chat": "bbbbbbbb-1111-4111-8111-111111111111",
+        "states": [],
+        "refused": ""
+      }
+    }
+  },
+  {
+    "type": "tool.started",
+    "data": {
+      "block_id": "t3",
+      "tool": "mcp__viki__hand_over",
+      "row": {
+        "head": "viki\u00b7hand_over",
+        "rest": "codex",
+        "tail": ""
+      },
+      "parent_id": "",
+      "handover": {
+        "tool": "hand_over",
+        "agent": "codex",
+        "title": "One more",
+        "model": "",
+        "follow_up_to": ""
+      }
+    }
+  },
+  {
+    "type": "tool.done",
+    "data": {
+      "block_id": "t3",
+      "is_error": true,
+      "summary": "Not started (full): 3 handed-over chats are already at work.",
+      "preview": "Not started (full): 3 handed-over chats are already at work.",
+      "tail": "",
+      "handover": {
+        "handover": "",
+        "chat": "",
+        "states": [],
+        "refused": "full"
+      }
+    }
+  },
+  {
+    "type": "tool.started",
+    "data": {
+      "block_id": "t4",
+      "tool": "mcp__viki__handover_result",
+      "row": {
+        "head": "viki\u00b7handover_result",
+        "rest": "",
+        "tail": ""
+      },
+      "parent_id": "",
+      "handover": {
+        "tool": "handover_result",
+        "agent": "",
+        "title": "",
+        "model": "",
+        "follow_up_to": ""
+      }
+    }
+  },
+  {
+    "type": "tool.done",
+    "data": {
+      "block_id": "t4",
+      "is_error": false,
+      "summary": "{\"handovers\": [{\"handover\": \"h1\", \"state\": \"finished\", \"result\": \"rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr\u2026",
+      "preview": "{\"handovers\": [{\"handover\": \"h1\", \"state\": \"finished\", \"result\": \"rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr\u2026",
+      "tail": "",
+      "handover": {
+        "handover": "",
+        "chat": "",
+        "states": [["h1", "finished"], ["h2", "failed"]],
+        "refused": ""
+      }
+    }
+  },
+  {
+    "type": "tool.started",
+    "data": {
+      "block_id": "t5",
+      "tool": "mcp__viki__handover_result",
+      "row": {
+        "head": "viki\u00b7handover_result",
+        "rest": "",
+        "tail": ""
+      },
+      "parent_id": "",
+      "handover": {
+        "tool": "handover_result",
+        "agent": "",
+        "title": "",
+        "model": "",
+        "follow_up_to": ""
+      }
+    }
+  }
+]

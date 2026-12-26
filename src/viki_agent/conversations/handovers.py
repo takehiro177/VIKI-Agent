@@ -1,0 +1,128 @@
+"""Handing a task to another agent: what the tool calls say, and the other chat's first message."""
+
+from __future__ import annotations
+
+import json
+import re
+from typing import Any, get_args
+
+from viki_agent.drivers.provider import CHAT_AGENTS, AgentProvider
+from viki_agent.events import HandoverDone, HandoverStart, HandoverTool
+
+MARKER = "\n\n[VIKI handover v1]\n"
+# Part of the v1 format: a stored message splits only while this text is unchanged.
+GUIDANCE = (
+    "An agent in VIKI Agent handed you the task above; the user did not type it. "
+    "Work only in this folder. Do not push, open pull requests or change anything on GitHub. "
+    "If something is unclear, take the smallest safe reading and say so. Your last message goes "
+    "back to that agent as the result: what you did, what you checked and what is left.\n"
+)
+
+_PREFIX = "mcp__viki__"
+_MAX_ANSWER_CHARS = 256 * 1024
+_MAX_STATES = 64
+_NUMBER = re.compile(r"h[1-9][0-9]{0,3}")
+_CHAT = re.compile(r"[A-Za-z0-9_-]{1,128}")
+# How the app's own refusals start (`app.handover_words.refusal`).
+_REFUSED = re.compile(r"Not [a-z]+ \(([a-z_]{1,32})\): ")
+_STATES = frozenset(
+    {"working", "needs_user", "finished", "failed", "limit", "stopped", "interrupted"}
+)
+
+
+def handed_over(task: str, from_agent: AgentProvider) -> str:
+    """The other chat's message: the task, then who asked and what to do with the answer."""
+    body = json.dumps({"from": from_agent}, separators=(",", ":"))
+    return task + MARKER + GUIDANCE + body
+
+
+def split(text: str) -> tuple[str, AgentProvider | None]:
+    """The task and the asking agent; `text` as it is unless the whole tail is ours."""
+    task, marker, tail = text.rpartition(MARKER)
+    if marker and tail.startswith(GUIDANCE):
+        try:
+            body = json.loads(tail[len(GUIDANCE) :])
+        except ValueError, RecursionError:
+            return text, None
+        if isinstance(body, dict) and set(body) == {"from"} and body["from"] in CHAT_AGENTS:
+            return task, body["from"]
+    return text, None
+
+
+def shown_preview(text: str) -> str:
+    """`split` for a native preview, which may be flattened to one line or cut inside the tail."""
+    task, agent = split(text)
+    if agent:
+        return task
+    task, marker, tail = text.rpartition(MARKER.strip())
+    if marker:
+        tail, guidance = " ".join(tail.split()), " ".join(GUIDANCE.split())
+        if tail and (tail.startswith(guidance) or guidance.startswith(tail)):
+            return task
+    return text
+
+
+def parse_number(value: object) -> int | None:
+    """The number in a handover's id, `h1`."""
+    return int(value[1:]) if isinstance(value, str) and _NUMBER.fullmatch(value) else None
+
+
+def _string(value: object, limit: int) -> str:
+    return value[:limit] if isinstance(value, str) else ""
+
+
+def handover_start(tool_name: str, tool_input: object) -> HandoverStart | None:
+    bare = tool_name.removeprefix(_PREFIX)
+    name = next((tool for tool in get_args(HandoverTool) if tool == bare), None)
+    if name is None:
+        return None
+    if name != "hand_over" or not isinstance(tool_input, dict):
+        return HandoverStart(tool=name)
+    return HandoverStart(
+        tool="hand_over",
+        agent=_string(tool_input.get("agent"), 32),
+        title=_string(tool_input.get("title"), 200),
+        model=_string(tool_input.get("model"), 100),
+        follow_up_to=_string(tool_input.get("follow_up_to"), 16),
+    )
+
+
+def _matched(value: object, pattern: re.Pattern[str]) -> str:
+    return value if isinstance(value, str) and pattern.fullmatch(value) else ""
+
+
+def _states(value: object) -> tuple[tuple[str, str], ...]:
+    """Every entry or none: a partly read answer would hide a handover."""
+    if not isinstance(value, list) or len(value) > _MAX_STATES:
+        return ()
+    found: list[tuple[str, str]] = []
+    for entry in value:
+        if not isinstance(entry, dict):
+            return ()
+        number, state = _matched(entry.get("handover"), _NUMBER), entry.get("state")
+        if not number or not isinstance(state, str) or state not in _STATES:
+            return ()
+        found.append((number, state))
+    return tuple(found)
+
+
+def handover_done(start: HandoverStart | None, text: str, is_error: bool) -> HandoverDone | None:
+    if start is None:
+        return None
+    if is_error:
+        refused = _REFUSED.match(text)
+        return HandoverDone(refused=refused[1] if refused else "")
+    body: Any = None
+    if len(text) <= _MAX_ANSWER_CHARS:
+        try:
+            body = json.loads(text)
+        except ValueError, RecursionError:
+            body = None
+    if not isinstance(body, dict):
+        return HandoverDone()
+    if start.tool == "handover_result":
+        return HandoverDone(states=_states(body.get("handovers")))
+    return HandoverDone(
+        handover=_matched(body.get("handover"), _NUMBER),
+        chat=_matched(body.get("chat"), _CHAT) if start.tool == "hand_over" else "",
+    )

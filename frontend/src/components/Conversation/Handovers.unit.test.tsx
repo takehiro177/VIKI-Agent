@@ -1,0 +1,297 @@
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, expect, test, vi } from "vitest";
+import type { HandoverEntry } from "../../clients/conversations/handoversApi";
+import type { HandoversStore } from "../../state/handovers";
+import { AppStore } from "../../state/store";
+import {
+  type Block,
+  type Card,
+  emptyView,
+  type HandoverBlock,
+  type SessionView,
+  type Turn,
+} from "../../state/view";
+import { Conversation } from "./Conversation";
+import { HandoverContext, renderLiveHandovers } from "./Handovers";
+
+afterEach(cleanup);
+
+const PARENT = "aaaaaaaa-0000-4000-8000-000000000001";
+const CHILD = "bbbbbbbb-0000-4000-8000-000000000002";
+
+const handover = (over: Partial<HandoverBlock> = {}): HandoverBlock => ({
+  kind: "handover",
+  id: "t1",
+  agent: "codex",
+  title: "Check the parser",
+  model: "",
+  followUpTo: "",
+  handover: "h1",
+  childId: CHILD,
+  status: "started",
+  refusal: "",
+  ...over,
+});
+
+const turn = (blocks: Block[], over: Partial<Turn> = {}): Turn => ({
+  id: "turn-1",
+  user: { text: "go", at: "2026-01-01T00:00:00Z", command: "" },
+  blocks,
+  status: "running",
+  usage: null,
+  durationMs: 0,
+  history: false,
+  ...over,
+});
+
+const view = (sessionId: string, turns: Turn[], over: Partial<SessionView> = {}): SessionView => ({
+  ...emptyView(sessionId),
+  synced: true,
+  turns,
+  ...over,
+});
+
+const entry = (over: Partial<HandoverEntry> = {}): HandoverEntry => ({
+  handover: "h1",
+  callId: "t1",
+  sessionId: CHILD,
+  agent: "codex",
+  state: "working",
+  askedAt: "2026-01-01T00:00:00Z",
+  doneAt: null,
+  givenAt: null,
+  resetsAt: null,
+  ...over,
+});
+
+const tools = (rest: string): Block => ({
+  kind: "tools",
+  id: "c-tool",
+  rows: [
+    {
+      id: "c-tool",
+      tool: "Read",
+      row: { head: "Read", rest, tail: "" },
+      done: false,
+      isError: false,
+      summary: "",
+      preview: "",
+    },
+  ],
+});
+
+const task = (blocks: Block[], over: Partial<Turn> = {}): Turn =>
+  turn(blocks, {
+    id: "child-turn",
+    user: { text: "Cover the empty file.", at: "", command: "", fromAgent: "claude" },
+    ...over,
+  });
+
+function mount(
+  parent: SessionView,
+  child: SessionView | null,
+  entries: HandoverEntry[],
+  extra: { stop?: HandoversStore["stop"] } = {},
+) {
+  const store = new AppStore();
+  store.update(PARENT, () => parent);
+  if (child) store.update(CHILD, () => child);
+  const map = new Map([[PARENT, entries]]);
+  const records: HandoversStore = {
+    subscribe: () => () => {},
+    snapshot: () => map,
+    refresh: vi.fn(async () => {}),
+    stop: extra.stop ?? vi.fn(async () => {}),
+    askedBy: () => null,
+  };
+  const answered = vi.fn();
+  const services = {
+    store,
+    observe: vi.fn(() => () => {}),
+    records,
+    answered,
+    request: vi.fn((_sessionId: string, _toolUseId?: string) => (
+      <button type="button" onClick={answered}>
+        Allow once
+      </button>
+    )),
+    open: vi.fn(),
+    openUrl: vi.fn(),
+  };
+  // The window is open, so a request can be answered.
+  Object.assign(store.getSnapshot(), { status: "open" });
+  render(
+    <HandoverContext.Provider value={{ parentId: PARENT, services }}>
+      <Conversation
+        view={parent}
+        nowMs={0}
+        onOpenUrl={() => {}}
+        renderHandovers={renderLiveHandovers}
+      />
+    </HandoverContext.Provider>,
+  );
+  return services;
+}
+
+test("without the window's services a handover reads as a card with no buttons", () => {
+  const parent = view(PARENT, [
+    turn([handover({ status: "refused", refusal: "agent_not_ready" })]),
+  ]);
+  render(<Conversation view={parent} nowMs={0} onOpenUrl={() => {}} />);
+  expect(
+    screen.getByRole("group", { name: /handed this to Codex: Check the parser/ }),
+  ).toBeTruthy();
+  expect(screen.getByText(/^Codex is not installed or not signed in$/)).toBeTruthy();
+  expect(screen.queryByRole("button", { name: /Open|Stop/ })).toBeNull();
+});
+
+test("neighbouring handovers go into one group", () => {
+  const parent = view(PARENT, [turn([handover(), handover({ id: "t2", handover: "h2" })])]);
+  render(<Conversation view={parent} nowMs={0} onOpenUrl={() => {}} />);
+  expect(screen.getByRole("group", { name: "2 handed over" })).toBeTruthy();
+});
+
+test("the card follows the other chat, which it observes", () => {
+  const services = mount(
+    view(PARENT, [turn([handover()])]),
+    view(CHILD, [task([tools("src/parser.py")])]),
+    [entry()],
+  );
+  expect(screen.getByText("Read src/parser.py …")).toBeTruthy();
+  expect(services.observe).toHaveBeenCalledWith(CHILD);
+  act(() =>
+    services.store.update(CHILD, (v) => ({ ...v, turns: [task([tools("src/lexer.py")])] })),
+  );
+  expect(screen.getByText("Read src/lexer.py …")).toBeTruthy();
+});
+
+const asks = (toolUseId: string): Card =>
+  ({ kind: "permission", data: { kind: "tool", tool_use_id: toolUseId, tool: "Bash" } }) as never;
+const settled = () => act(() => new Promise((resolve) => setTimeout(resolve, 520)));
+
+test("the other chat's request is on the card, and a press already on its way misses it", async () => {
+  const child = view(CHILD, [task([])], { cards: [asks("u1")] });
+  const services = mount(view(PARENT, [turn([handover()])]), child, [entry()]);
+  expect(services.request).toHaveBeenLastCalledWith(CHILD);
+  const allow = screen.getByRole("button", { name: "Allow once" });
+  const press = () => {
+    fireEvent.mouseDown(allow, { detail: 1 });
+    fireEvent.click(allow, { detail: 1 });
+  };
+  press();
+  expect(services.answered).not.toHaveBeenCalled();
+  await settled();
+  // A press that began too early is not for it either, however late it ends.
+  fireEvent.click(allow, { detail: 1 });
+  expect(services.answered).not.toHaveBeenCalled();
+  press();
+  expect(services.answered).toHaveBeenCalledOnce();
+});
+
+test("the question before a start is asked on that handover's card", () => {
+  const starting = handover({ status: "starting", handover: "", childId: "" });
+  const services = mount(view(PARENT, [turn([starting])], { cards: [asks("t1")] }), null, []);
+  expect(services.request).toHaveBeenLastCalledWith(PARENT, "t1");
+  expect(screen.getByRole("button", { name: "Allow once" })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: /^(Open|Stop)/ })).toBeNull();
+  cleanup();
+  const other = mount(view(PARENT, [turn([starting])], { cards: [asks("t9")] }), null, []);
+  expect(other.request).not.toHaveBeenCalled();
+  expect(screen.getAllByText("Starting").length).toBeGreaterThan(0);
+});
+
+test("Open and Stop act on that handover, and a failed Stop says so", async () => {
+  const stop = vi.fn(async () => {
+    throw new Error("no");
+  });
+  const services = mount(view(PARENT, [turn([handover()])]), null, [entry()], { stop });
+  fireEvent.click(screen.getByRole("button", { name: "Open: Check the parser" }));
+  expect(services.open).toHaveBeenCalledWith(PARENT, CHILD);
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: "Stop: Check the parser" }));
+  });
+  expect(stop).toHaveBeenCalledWith(PARENT, "h1");
+  expect(screen.getByText("Could not stop it. Try again.")).toBeTruthy();
+});
+
+test("a finished handover unfolds the task, the steps and the result", () => {
+  const child = view(CHILD, [
+    task(
+      [
+        tools("src/parser.py"),
+        { kind: "text", id: "a", text: "Added **three** tests.", done: true },
+      ],
+      {
+        status: "success",
+      },
+    ),
+  ]);
+  mount(view(PARENT, [turn([handover()])]), child, [
+    entry({ state: "finished", doneAt: "2026-01-01T00:04:00Z" }),
+  ]);
+  expect(screen.getByText("Added three tests.")).toBeTruthy();
+  expect(screen.getByText("4 min")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: /Check the parser/, expanded: false }));
+  expect(screen.getByText("Cover the empty file.")).toBeTruthy();
+  expect(screen.getByText("Read src/parser.py …")).toBeTruthy();
+});
+
+test.each([
+  ["", "cancelled", "Stopped"],
+  ["", "success", "Not started"],
+  ["declined", "success", "Not started · You said no"],
+  ["a_later_code", "success", "Not started"],
+] as const)("a call refused as %j in a reply that ended %s reads %s", (refusal, status, line) => {
+  const refused = handover({ status: "refused", refusal, childId: "", handover: "" });
+  mount(view(PARENT, [turn([refused], { status })]), null, []);
+  expect(document.querySelector(".handover-line")?.textContent).toBe(line);
+});
+
+test("the server's record wins over a stopped call's refusal", () => {
+  mount(
+    view(PARENT, [
+      turn([handover({ status: "refused", refusal: "", childId: "" })], { status: "cancelled" }),
+    ]),
+    null,
+    [entry()],
+  );
+  expect(screen.getByRole("button", { name: "Stop: Check the parser" })).toBeTruthy();
+});
+
+test("a wait says for whom, then brings the result", () => {
+  const wait: Block = { kind: "handback", id: "t9", done: false, states: [] };
+  mount(
+    view(PARENT, [turn([handover(), { kind: "text", id: "x", text: "ok", done: true }, wait])]),
+    null,
+    [entry()],
+  );
+  expect(screen.getByText("Waiting for Codex")).toBeTruthy();
+  cleanup();
+  mount(
+    view(PARENT, [
+      turn([
+        handover(),
+        { kind: "handback", id: "t9", done: true, states: [{ handover: "h1", state: "finished" }] },
+      ]),
+    ]),
+    null,
+    [entry({ state: "finished", doneAt: "2026-01-01T00:04:00Z" })],
+  );
+  expect(screen.getByText("Result: Check the parser · 4 min")).toBeTruthy();
+});
+
+test("another agent's task is never the user's own message", () => {
+  render(<Conversation view={view(CHILD, [task([])])} nowMs={0} onOpenUrl={() => {}} />);
+  expect(screen.getByText("From Claude Code")).toBeTruthy();
+  expect(screen.getByText("Cover the empty file.")).toBeTruthy();
+  expect(document.querySelector(".user-turn")).toBeNull();
+});
+
+test("a follow-up is its own card; the first keeps its finished state", () => {
+  mount(view(PARENT, [turn([handover(), handover({ id: "t2", followUpTo: "h1" })])]), null, [
+    entry({ state: "finished", doneAt: "2026-01-01T00:04:00Z" }),
+    entry({ callId: "t2" }),
+  ]);
+  expect(screen.getByText("1 working · 1 finished")).toBeTruthy();
+  expect(screen.getAllByRole("button", { name: "Stop: Check the parser" })).toHaveLength(1);
+});

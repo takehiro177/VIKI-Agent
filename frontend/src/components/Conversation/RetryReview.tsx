@@ -93,6 +93,7 @@ export function RetryReview({
   useModalFocus({ active: true, dialogRef, initialFocusRef: closeRef, onDismiss: onClose });
   const rows = retryFlags(turn);
   const agents = turn.blocks.filter((block) => block.kind === "routing");
+  const handed = turn.blocks.some((block) => block.kind === "handover");
   const user = turn.user;
   const cut = promptCut(turn);
 
@@ -129,8 +130,14 @@ export function RetryReview({
           ))}
         </>
       ) : null}
+      {handed ? (
+        <p>
+          This turn handed work to another agent. What that agent changed stays, and retrying may
+          hand the work over again.
+        </p>
+      ) : null}
       {rows.length === 0 ? (
-        incomplete || agents.length > 0 ? null : (
+        incomplete || handed || agents.length > 0 ? null : (
           <p>No tools ran in this turn.</p>
         )
       ) : (

@@ -245,6 +245,65 @@ any other version, newer ones included, its message stays in the box with a note
 > After an error, stop, disconnect, window close or restart, check **Send history**
 > in the chat header’s search panel before resending. **Restore text** opens the message for review.
 
+### Hand work to another agent
+
+In an ordinary Claude Code chat, ask for the other agent by name, for example "Have Codex write
+the tests for the parser". Claude Code hands that part over, goes on with its own part and uses
+the result in the same reply. It can also decide to hand over a long part that has its own
+files. The work can go to Codex or to another Claude Code, whichever is installed and signed in
+when the chat's process starts. After you sign in to the other agent or turn the setting on, close
+the chat and open it again.
+
+A card in the chat shows the logos of both agents, the title, the time and the other agent's newest
+step. It shows the model too when Claude Code chose one.
+
+- **When the other agent needs you:** its permission request, question or plan is on the card.
+  Answer it there, or in the other agent's own chat.
+- **Open:** shows the other agent's own chat beside this one. You can read all of it there and
+  write to it.
+- **Stop:** ends that work. What it changed so far stays in the folder.
+- **Details:** unfold the card for the task, the last steps and, at the end, the whole result.
+- **Several at once:** the cards stand together under a line with the counts. **Show more** lists
+  the ones past the third.
+
+While Claude Code waits, the chat reads "Waiting for Codex". If you write in the chat then, the
+wait ends and Claude Code reads your message first. The other agent goes on working. If the reply
+ends before the other agent does, the result stays on the card. Ask Claude Code for it in your
+next message.
+
+**Stop** in the chat also stops the work it handed over, and so does **Stop all**. Closing the
+chat's tab leaves that work running. If VIKI Agent closes first, the card reads "Stopped when
+VIKI Agent closed" and nothing starts again by itself. Ask Claude Code to send the same agent on
+with it.
+
+**Settings › Chat › Worker chats › Hand work to other agents** decides how it starts:
+
+| Choice | What happens |
+|---|---|
+| **Off** | Chats hand nothing over. |
+| **Ask** (the default) | A card asks you before the other agent starts. The other agent then asks for permissions as in **Manual** or **Ask for approval**. |
+| **Auto** | In a chat that is itself in **Auto**, the other agent starts without a card and works in **Auto** or **Approve for me**. In any other mode a card asks you first, as under **Ask**. |
+
+A follow-up to work you already allowed starts without another card. The other agent works in a
+mode no wider than the asking chat's. For example, a chat in **Manual** starts Codex in **Ask for
+approval**, whatever the setting says. Codex can edit files in the folder in each of its modes,
+as in a chat of its own. From a chat in **Plan**, only Claude Code can take work.
+
+- **Where it works:** in the same folder as your chat, at the same time. Claude Code is told to give
+  the other agent separate files, but nothing locks a file that both change.
+- **Limits:** at most 3 at once over all chats, and 12 from one chat. Worker chats count toward
+  both. Giving the same agent a follow-up doesn't count again.
+- **What it costs:** each piece of work is a chat of its own and uses that agent's plan and
+  usage limits. An agent at its limit is not started, and the card says so. When it gets there
+  midway, the card names the time the usage resets, if the agent gives one. **Pause automatic
+  starts at Claude plan usage** holds work for another Claude Code, not for Codex.
+- **Who can't hand work over:** Codex chats, chats on a model connection such as a local LLM,
+  Bots, routines, profile chats, a chat that was itself handed work, and Claude Code's own
+  subagents.
+
+[Work handed over in a chat](security.md#work-handed-over-in-a-chat) says what the other agent can
+do and what leaves your computer.
+
 ### Activity and colors
 
 The tile orb above the message box shows the chat's observed activity, with a status caption.
@@ -1693,9 +1752,11 @@ project list` shows them.
   A worktree you make with **New worktree** in the window goes in the work home, like a chat's.
 - **Worker chats:** Open **Settings › Chat › Worker chats**. Under **Worker agent**, choose
   **Claude Code** (the default) or **Codex** for new workers. Existing workers keep their agent.
-  Set **Worker permissions** to **Ask** or **Auto** to turn workers on. **Off** is the default.
-  Ask an ordinary Claude Code chat to split the work. It can start up to 3 workers at once,
-  each in a worktree it made. A Codex chat can do the work but can't start workers.
+  **Hand work to other agents** sets their permissions: **Ask**, the default, or **Auto**. **Off**
+  blocks them. Ask an ordinary Claude Code chat to split the work. It can start up to 3 workers
+  at once, each in a worktree it made. **Ask** doesn't ask before a worker starts. A Codex chat
+  can do the work but can't start workers. To have the result come back into the same reply, let
+  the chat [hand work to another agent](#hand-work-to-another-agent) instead.
   - Claude Code workers use Manual for **Ask** and auto mode for **Auto**.
   - Codex workers can edit their worktree in both modes. **Ask** sends approval requests
     to you. **Auto** lets Codex review them. Workers don't inherit **Full access**.
@@ -1704,9 +1765,9 @@ project list` shows them.
 - An upgrade leaves one [backup](troubleshooting.md#read-only-recovery-window) at the database
   version it started from. Schema 49 added worker records, 50 added lesson scores, 51 added
   actions and 55 added saved actions. Version 56 records approvals for vault cards and keeps
-  cards with recorded runs approved. An upgrade from 55 leaves
-  `app.sqlite3.v55-backup-<id>.sqlite3`. An older VIKI Agent refuses a newer database.
-  Restoring the backup loses changes made since the upgrade.
+  cards with recorded runs approved. Version 57 records work a chat hands to another agent. An
+  upgrade from 56 leaves `app.sqlite3.v56-backup-<id>.sqlite3`. An older VIKI Agent refuses a
+  newer database. Restoring the backup loses changes made since the upgrade.
 - Going back to a version before schema 49 also drops every worker's record. Don't reopen worker
   chats there. They would start as ordinary chats with a `viki-agent` key.
 

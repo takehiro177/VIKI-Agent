@@ -17,7 +17,7 @@ from tests.persistence.test_storage import (
     OTHER,
     SID,
     _after_step_49,
-    _after_steps_50_to_56,
+    _after_steps_50_to_57,
     _downgrade_worker,
     _workspace,
 )
@@ -120,24 +120,27 @@ def _read(database: Path) -> dict[str, list[Any]]:
 
 
 def test_fresh_store_is_49(tmp_path: Path) -> None:
-    assert storage.SCHEMA_VERSION == 56 and storage.WORKER_SCHEMA_STEP == 49
+    assert storage.SCHEMA_VERSION == 57 and storage.WORKER_SCHEMA_STEP == 49
     assert storage.CARD_LINK_SCHEMA_STEP == 48
     assert storage.WORKER_SCHEMAS == {"worker_chats": _DDL}
     assert storage.WORKER_INDEXES == {"worker_chats_parent": _INDEX}
     database = AppState(tmp_path / "state.json", Prefs()).database_path
     with contextlib.closing(sqlite3.connect(database)) as connection:
-        assert connection.execute("PRAGMA user_version").fetchone() == (56,)
+        assert connection.execute("PRAGMA user_version").fetchone() == (57,)
         rows = connection.execute(
             "SELECT type,name,sql FROM sqlite_schema WHERE tbl_name='worker_chats' "
             "ORDER BY type,name"
         ).fetchall()
         assert connection.execute("SELECT count(*) FROM worker_chats").fetchone() == (0,)
+    current = _DDL.replace(  # step 57 lets a worker have no worktree
+        "NOT NULL UNIQUE CHECK(", "UNIQUE CHECK(worktree_id IS NULL OR "
+    )
     # The primary key's and worktree_id's autoindexes, the parent index and the table.
     assert rows == [
         ("index", "sqlite_autoindex_worker_chats_1", None),
         ("index", "sqlite_autoindex_worker_chats_2", None),
         ("index", "worker_chats_parent", _INDEX),
-        ("table", "worker_chats", _DDL),
+        ("table", "worker_chats", current),
     ]
 
 
@@ -151,8 +154,8 @@ def test_v48_store_upgrades_with_backup(tmp_path: Path) -> None:
 
     store = AppState(tmp_path / "state.json", Prefs()).store
     with store._connection() as connection:
-        assert connection.execute("PRAGMA user_version").fetchone() == (56,)
-        assert _every_row(connection) == _after_steps_50_to_56(_after_step_49(before))
+        assert connection.execute("PRAGMA user_version").fetchone() == (57,)
+        assert _every_row(connection) == _after_steps_50_to_57(_after_step_49(before))
         assert connection.execute(
             "SELECT sql FROM sqlite_schema WHERE name='worker_chats_parent'"
         ).fetchone() == (_INDEX,)
@@ -222,7 +225,7 @@ def test_an_interrupted_migration_leaves_v48_untouched(
         assert connection.execute("PRAGMA user_version").fetchone() == (48,)
     assert not list(tmp_path.glob(".viki-migration-*"))
     AppState(tmp_path / "state.json", Prefs())  # the next open migrates cleanly
-    assert _read(database) == _after_steps_50_to_56(_after_step_49(rows))
+    assert _read(database) == _after_steps_50_to_57(_after_step_49(rows))
 
 
 def test_a_v49_store_without_the_parent_index_is_incompatible(tmp_path: Path) -> None:
@@ -243,7 +246,6 @@ def test_a_v49_store_without_the_parent_index_is_incompatible(tmp_path: Path) ->
         pytest.param({"parent_session": "short"}, id="parent-session"),
         pytest.param({"parent_session": None}, id="parent-null"),
         pytest.param({"worktree_id": "short"}, id="worktree-id"),
-        pytest.param({"worktree_id": None}, id="worktree-null"),
         pytest.param({"vault_id": "short"}, id="vault-id"),
         pytest.param({"vault_id": None}, id="vault-null"),
         pytest.param({"created_at": "2026"}, id="created-at"),

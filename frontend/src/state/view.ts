@@ -87,13 +87,45 @@ export interface NoticeBlock {
   detail: string;
 }
 
-export type Block = TextBlock | ThinkingBlock | ToolBlock | RoutingBlock | NoticeBlock;
+/** A task handed to another agent: one hand_over call. */
+export interface HandoverBlock {
+  kind: "handover";
+  id: string; // the tool call's id
+  agent: string;
+  title: string;
+  model: string;
+  followUpTo: string;
+  /** "h1" once started; "" before the answer and after a refusal. */
+  handover: string;
+  childId: string;
+  status: "starting" | "started" | "refused";
+  /** The app's code for why it was not started; "" when the refusal is not the app's. */
+  refusal: string;
+}
+
+/** One handover_result call: the asking agent waits for the others, then reads them. */
+export interface HandbackBlock {
+  kind: "handback";
+  id: string;
+  done: boolean;
+  states: readonly { handover: string; state: string }[];
+}
+
+export type Block =
+  | TextBlock
+  | ThinkingBlock
+  | ToolBlock
+  | RoutingBlock
+  | NoticeBlock
+  | HandoverBlock
+  | HandbackBlock;
 
 export interface Turn {
   earlier?: import("./chatHandoff").EarlierMessages;
   /** turn.started's turn_id; for history turns and before turn.started, a local id. */
   id: string;
-  user: import("../protocol").UserMessageData | null;
+  /** `fromAgent`: the agent that handed this task over, when no person wrote it. */
+  user: (import("../protocol").UserMessageData & { fromAgent?: AgentProvider }) | null;
   blocks: Block[];
   status: "running" | TurnStatus;
   usage: Usage | null;

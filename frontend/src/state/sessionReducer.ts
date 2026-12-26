@@ -3,11 +3,14 @@
  */
 
 import type {
+  AgentProvider,
   Envelope,
   HistoryItem,
   HistoryPage,
   NativeRequest,
   SessionSnapshot,
+  ToolDoneData,
+  ToolStartedData,
   UserMessageData,
 } from "../protocol";
 import { splitContinuation } from "./chatHandoff";
@@ -433,6 +436,7 @@ function newTurn(id: string, user: UserMessageData | null): Turn {
           text: content.text,
           command: user.command,
           at: user.at,
+          ...(user.from_agent ? { fromAgent: user.from_agent as AgentProvider } : {}),
           ...(user.attachments?.length
             ? { attachments: user.attachments.map((item) => ({ ...item })) }
             : {}),
@@ -559,6 +563,8 @@ function applyToTurns(
       return streamed(turns, "thinking", block_id, text, true, history ? null : duration_ms);
     }
     case "tool.started": {
+      const handover = item.data.parent_id ? null : handoverBlock(item.data);
+      if (handover) return pushBlock(turns, handover);
       const row: ToolRowView = {
         id: item.data.block_id,
         tool: item.data.tool,
@@ -599,6 +605,8 @@ function applyToTurns(
         row: finalRow,
         command,
       } = item.data;
+      const answered = updateBlock(turns, block_id, (block) => answerHandover(block, item.data));
+      if (answered) return answered;
       return (
         updateRow(turns, block_id, (row) => ({
           ...row,
@@ -679,6 +687,45 @@ function applyToTurns(
     default:
       return turns;
   }
+}
+
+/** The block that stands in for a handover tool's row; stop_handover keeps its row. */
+function handoverBlock({ block_id: id, handover }: ToolStartedData): Block | null {
+  if (handover?.tool === "handover_result")
+    return { kind: "handback", id, done: false, states: [] };
+  if (handover?.tool !== "hand_over") return null;
+  return {
+    kind: "handover",
+    id,
+    agent: handover.agent,
+    title: handover.title,
+    model: handover.model,
+    followUpTo: handover.follow_up_to,
+    handover: "",
+    childId: "",
+    status: "starting",
+    refusal: "",
+  };
+}
+
+/** Null for any other block, so a tool row's result falls through to the row. */
+function answerHandover(block: Block, data: ToolDoneData): Block | null {
+  if (block.kind === "handback") {
+    const states = data.handover?.states ?? [];
+    return {
+      ...block,
+      done: true,
+      states: states.map(([handover, state]) => ({ handover, state })),
+    };
+  }
+  if (block.kind !== "handover") return null;
+  if (data.is_error) return { ...block, status: "refused", refusal: data.handover?.refused ?? "" };
+  return {
+    ...block,
+    status: "started",
+    handover: data.handover?.handover ?? "",
+    childId: data.handover?.chat ?? "",
+  };
 }
 
 // A forced stop or an incomplete history page can end without a tool result.

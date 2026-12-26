@@ -1,0 +1,182 @@
+/**
+ * A Claude Code chat hands work to Codex: the card in the reply, the other chat behind it and the
+ * way back. Both agents are scripted; the server's handover service is the real one. The three
+ * cards of the last test come with scripted records, as only one Codex thread is scripted.
+ *
+ * Set `VIKI_HANDOVER_SHOTS` to a folder to keep a picture of each state.
+ */
+import type { Browser, Locator, Page } from "playwright-core";
+import { afterAll, afterEach, beforeAll, expect, test } from "vitest";
+import { appUrl, launchEdge, openApp, send } from "../../harness";
+import { type Server, startServer } from "../../server";
+import { newSidebarSession } from "../../sidebar-navigation";
+
+declare const process: { env: Record<string, string | undefined> };
+
+const TITLE = "Run the settings tests";
+let browser: Browser;
+let server: Server | undefined;
+
+beforeAll(async () => {
+  browser = await launchEdge();
+});
+afterAll(async () => {
+  await browser?.close();
+});
+afterEach(async () => {
+  await server?.stop();
+  server = undefined;
+});
+
+async function open(fixture: string): Promise<Page> {
+  server = await startServer({
+    bots: true,
+    codex: true,
+    fixture: `tests/fixtures/claude/${fixture}.jsonl`,
+  });
+  const page = await openApp(browser, { url: appUrl(server.port) });
+  await newSidebarSession(page);
+  return page;
+}
+
+async function shot(page: Page, name: string): Promise<void> {
+  const folder = process.env.VIKI_HANDOVER_SHOTS;
+  if (folder) await page.screenshot({ path: `${folder}/${name}.png` });
+}
+
+const card = (page: Page): Locator => page.getByRole("group", { name: new RegExp(TITLE) });
+/** Claude Code's last words, in the chat itself: rows and status lines repeat them. */
+const reply = (page: Page): Locator =>
+  page.locator(".turn-reply, .md, .md-plain").filter({ hasText: "Codex ran the tests." }).first();
+const button = (within: Page | Locator, name: string | RegExp): Locator =>
+  within.getByRole("button", { name });
+
+/** A request takes a press half a second after it came up. */
+async function allow(within: Page | Locator): Promise<void> {
+  await within.locator("[data-settling]").waitFor({ state: "detached" });
+  await button(within, "Allow once").click();
+}
+
+/** Sends the prompt and allows the start: the default setting asks first. */
+async function handOver(page: Page, prompt = "Hand the tests to Codex"): Promise<Locator> {
+  await send(page, prompt);
+  const handover = card(page);
+  await handover.getByText(/^May I hand this work to /).waitFor();
+  await shot(page, "ask-to-start");
+  // Strict: the question stands on that card and nowhere else.
+  await allow(page);
+  return handover;
+}
+
+test("hand over, allow on the card, open beside and back, result in the same reply", async () => {
+  const page = await open("handover");
+  const handover = await handOver(page);
+  await handover.getByText("npm test -- settings").waitFor();
+  await page.getByText("Codex needs you").waitFor();
+  await shot(page, "needs-you");
+
+  await page.reload();
+  await handover.getByText("npm test -- settings").waitFor();
+
+  await button(handover, `Open: ${TITLE}`).click();
+  await page.getByText("From Claude Code").waitFor();
+  await page.getByText("Handed over by Claude Code").waitFor();
+  await shot(page, "open-beside");
+  // The asking chat's pane is not the focused one now: its first click still counts.
+  await allow(handover);
+
+  await reply(page).waitFor();
+  await handover.getByText("Codex used ask.").waitFor();
+  await page.getByText(`Result: ${TITLE}`).waitFor();
+  await shot(page, "finished");
+  await button(handover, new RegExp(`^${TITLE}`)).click();
+  await handover.getByText("Run the tests").waitFor();
+  await shot(page, "unfolded");
+
+  await button(page, "Back to the chat that handed this over").click();
+  await reply(page).waitFor();
+  await page.reload();
+  await card(page).getByText("Codex used ask.").waitFor();
+});
+
+test("Deny starts nothing and the card says who said no", async () => {
+  const page = await open("handover-deny");
+  await send(page, "Hand the tests to Codex");
+  const handover = card(page);
+  await handover.getByText(/^May I hand this work to /).waitFor();
+  await handover.locator("[data-settling]").waitFor({ state: "detached" });
+  await button(handover, "Deny").click();
+  await handover.getByText("Not started · You said no").waitFor();
+  expect(await button(handover, /Open|Stop/).count()).toBe(0);
+  await shot(page, "declined");
+});
+
+test("Stop on the card stops that work and the reply goes on", async () => {
+  const page = await open("handover");
+  const handover = await handOver(page);
+  await handover.getByText("npm test -- settings").waitFor();
+  await button(handover, `Stop: ${TITLE}`).click();
+  await handover.getByText("Stopped").first().waitFor();
+  await reply(page).waitFor();
+  await shot(page, "stopped");
+});
+
+test("Stop in the chat stops the handed work, without Claude Code's own words", async () => {
+  const page = await open("handover-stop");
+  const handover = await handOver(page);
+  await handover.getByText("npm test -- settings").waitFor();
+  await page.locator(".composer-stop").click();
+  await handover.getByText("Stopped").first().waitFor();
+  expect(await page.getByText("The user doesn't want to proceed").count()).toBe(0);
+  await shot(page, "stopped-from-chat");
+});
+
+test("the card fits at 700 px and at zoom 1.5", async () => {
+  const page = await open("handover");
+  const handover = await handOver(page);
+  await handover.getByText("npm test -- settings").waitFor();
+  const overflows = () =>
+    handover.evaluate((element) => element.scrollWidth > element.clientWidth + 1);
+  await page.setViewportSize({ width: 700, height: 900 });
+  expect(await overflows()).toBe(false);
+  await shot(page, "width-700");
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.evaluate(() => {
+    document.documentElement.style.zoom = "1.5";
+  });
+  expect(await overflows()).toBe(false);
+  await shot(page, "zoom-150");
+});
+
+test("three at once stand in one group with their counts", async () => {
+  server = await startServer({
+    bots: true,
+    codex: true,
+    fixture: "tests/fixtures/claude/handover-three.jsonl",
+  });
+  const page = await openApp(browser, { url: appUrl(server.port) });
+  const entry = (number: number, state: string) => ({
+    handover: `h${number}`,
+    call_id: `toolu_${number}`,
+    session_id: `00000000-0000-4000-8000-00000000000${number}`,
+    agent: "codex",
+    state,
+    asked_at: new Date(Date.now() - 130_000).toISOString(),
+    done_at: state === "working" ? null : new Date().toISOString(),
+    given_at: null,
+    resets_at: state === "limit" ? Math.floor(Date.now() / 1000) + 3600 : null,
+  });
+  await page.route("**/api/v2/handovers/*", (route) =>
+    route.fulfill({
+      json: {
+        handovers: [entry(1, "failed"), entry(2, "limit"), entry(3, "interrupted")],
+        asked_by: null,
+      },
+    }),
+  );
+  await newSidebarSession(page);
+  await send(page, "Hand three checks to Codex");
+  const group = page.getByRole("group", { name: "3 handed over" });
+  await group.getByText("1 failed · 1 at a usage limit · 1 stopped").waitFor();
+  await shot(page, "three-at-once");
+});

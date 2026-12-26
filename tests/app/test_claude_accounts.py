@@ -502,4 +502,10 @@ def test_an_account_cannot_name_another_home_through_a_junction(tmp_path: Path) 
     make_junction(tmp_path / "alias", default)
     make_junction(tmp_path / "extra", other)
     entries = [_entry(str(uuid.uuid4()), tmp_path / name) for name in ("alias", "other", "extra")]
-    assert ClaudeAccounts(default, entries).homes == (default, other)
+    accounts = ClaudeAccounts(default, entries)
+    assert accounts.homes == (default, other)
+    assert [accounts.id_at(home) for home in (None, str(other), str(default / "gone"))] == [
+        "default",
+        accounts.extra[0].account_id,
+        "default",
+    ]

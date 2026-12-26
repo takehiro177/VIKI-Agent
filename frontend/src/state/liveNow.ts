@@ -22,14 +22,16 @@
  *
  * The line, the first source that has one: the waiting card (`approvalLine`'s words, a plan
  * approval, or the question itself), a start or crash error's own message, the running turn's
- * newest tool as `toolLine` words it, else Thinking or Writing, else the count of background
- * agents, else the last turn's own newest assistant text (`latestNote`), else a failed last turn's
+ * newest tool as `toolLine` words it, else the agents it waits for (`waitingFor`), else Thinking or
+ * Writing, else the count of background agents, else the last turn's own newest assistant text (`latestNote`), else a failed last turn's
  * own error text, else the newest text of an older turn. Flattened to one line and cut at `LINE_CHARS`. Callers render it as a text node only.
  */
 
 import type { SessionColor } from "../clients/conversations/sessionMetadataApi";
+import { waitingFor } from "../components/Handover/words";
 import { t, tf } from "../i18n/t";
 import type { AgentProvider } from "../protocol";
+import { isChatAgent } from "./chatAgents";
 import { approvalLine, type RunRequests, toolLine } from "./runGroups";
 import type { AppSnapshot } from "./store";
 import { latestNote } from "./threadPosts";
@@ -96,6 +98,8 @@ export interface LiveNowLookups {
   lastShownOf(sessionId: string): number | null;
   /** The chat on screen now, or null when no chat is. */
   onScreen: string | null;
+  /** Whether work this chat handed to another agent still runs. */
+  handingOf?(sessionId: string): boolean;
   /** Open requests' arrival times, for a Needs you row's `since`. */
   requests?: RunRequests;
 }
@@ -194,18 +198,22 @@ function stateOf(view: SessionView, lookups: LiveNowLookups, pinned: boolean): L
  * shown or it is marked unread. */
 export function chatState(
   view: SessionView,
-  seen: Pick<LiveNowLookups, "onScreen" | "unreadOf" | "lastShownOf">,
+  seen: Pick<LiveNowLookups, "onScreen" | "unreadOf" | "lastShownOf" | "handingOf">,
 ): Exclude<LiveNowState, "ready"> | null {
   const id = view.sessionId;
   const unseen =
     id !== seen.onScreen && (seen.unreadOf(id) || finishedSinceShown(view, seen.lastShownOf(id)));
-  return derivedState(view, unseen);
+  return derivedState(view, unseen, seen.handingOf?.(id) ?? false);
 }
 
-function derivedState(view: SessionView, unseen: boolean): Exclude<LiveNowState, "ready"> | null {
+function derivedState(
+  view: SessionView,
+  unseen: boolean,
+  handing: boolean,
+): Exclude<LiveNowState, "ready"> | null {
   if (view.cards.length > 0) return "needs";
   const last = view.turns.at(-1);
-  if (last?.status === "running" || (view.background ?? 0) > 0) return "working";
+  if (last?.status === "running" || (view.background ?? 0) > 0 || handing) return "working";
   if (view.error !== null || (last?.status === "error" && unseen)) return "failed";
   if (last?.status === "success" && unseen) return "done";
   return null;
@@ -252,6 +260,30 @@ function sinceOf(
   return ended === null ? null : new Date(ended).toISOString();
 }
 
+/** The agents whose handed-over work this chat has not read the end of. */
+function handedTo(view: SessionView): AgentProvider[] {
+  const open = new Map<string, AgentProvider>();
+  for (const block of view.turns.flatMap((turn) => turn.blocks)) {
+    if (block.kind === "handover" && block.handover && isChatAgent(block.agent)) {
+      open.set(block.handover, block.agent);
+    } else if (block.kind === "handback") {
+      for (const { handover, state } of block.states) {
+        if (state !== "working" && state !== "needs_user") open.delete(handover);
+      }
+    }
+  }
+  return [...open.values()];
+}
+
+/** "Waiting for Codex" while the chat's agent waits for work it handed over; null otherwise. */
+export function handoverWait(view: SessionView): string | null {
+  const last = view.turns.at(-1);
+  const waits =
+    last?.status === "running" &&
+    last.blocks.some((block) => block.kind === "handback" && !block.done);
+  return waits ? waitingFor(handedTo(view)) : null;
+}
+
 /** The one line a chat has to say, uncut; `cutLine` fits it to a row. Shared with the chat Home. */
 export function chatLine(view: SessionView): string {
   const first = view.cards.at(0);
@@ -261,6 +293,8 @@ export function chatLine(view: SessionView): string {
   if (last?.status === "running") {
     const tool = runningTool(last);
     if (tool) return toolLine(tool);
+    const wait = handoverWait(view);
+    if (wait) return wait;
     return presence(view) === "thinking" ? t("live_now.line.thinking") : t("live_now.line.writing");
   }
   const background = view.background ?? 0;

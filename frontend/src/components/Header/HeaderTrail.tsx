@@ -115,8 +115,8 @@ export function HeaderTrail({
           type="button"
           className="mode-chip"
           disabled
-          title="Set by worker permissions"
-          aria-label={`Mode: ${label}. Set by worker permissions`}
+          title="Set by Hand work to other agents in Settings"
+          aria-label={`Mode: ${label}. Set by Hand work to other agents in Settings`}
         >
           {label}
         </button>

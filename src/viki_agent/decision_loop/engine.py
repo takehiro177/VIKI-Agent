@@ -165,7 +165,8 @@ inputs' worker thread; a failed read fails the cycle. The holds shape only the i
 still reads its own gates just before it, as above, so an item may name a hold one cycle after
 it began or ended. `starts_held` answers the same Stop all and plan brake holds for a start outside
 the cycles (a card start): True within a cadence of a Stop all, or while the plan brake holds over
-the settings read then and `plan_reading()`; a read error is True, and it never raises.
+the settings read then and `plan_reading()`; a read error is True, and it never raises. With
+`plan=False` (work for an agent that spends another plan) only the Stop all counts.
 
 Second looks. Each cycle lists, on the event loop, one finding item (`second_looks.finding`) for
 each second look of the scope whose plan card waits (`MissionService.findings`), whatever the grants
@@ -887,14 +888,17 @@ class DecisionLoopEngine:
         knows a Stop all ran since once the count moved, even after `starts_held`'s cadence."""
         return self._stop_alls
 
-    def starts_held(self) -> bool:
+    def starts_held(self, *, plan: bool = True) -> bool:
         """Whether VIKI's own starts are held now, for a start that is not a cycle's (a card
         start): within a cadence of a Stop all, or while the plan brake holds over the newest plan
-        reading and the settings read again (no reading yet holds). Synchronous, reads the
-        settings on the calling thread, and never raises: a settings or clock error holds."""
+        reading and the settings read again (no reading yet holds). `plan=False` leaves the plan
+        out, for an agent the reading says nothing about. Synchronous, reads the settings on the
+        calling thread, and never raises: a settings or clock error holds."""
         try:
             if self._clock.monotonic() - self._stopped_at < self._cadence_s:
                 return True
+            if not plan:
+                return False
             settings = self._read_settings()
             hold = plan_hold(self._plan_reading(), settings.plan_brake, self._clock.wall())
             return hold is not None

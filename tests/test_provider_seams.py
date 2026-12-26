@@ -19,6 +19,10 @@ from viki_agent import config, workspaces
 from viki_agent.code import git_guard, outside_worktrees
 from viki_agent.conversations import artifacts
 from viki_agent.drivers import roster
+from viki_agent.drivers.claude.control import PERMISSION_MODES
+from viki_agent.drivers.claude.record import CLAUDE
+from viki_agent.drivers.codex import CODEX_MODES
+from viki_agent.drivers.codex.record import CODEX
 from viki_agent.drivers.provider import CHAT_AGENTS, AgentProvider, Provider
 from viki_agent.vaults import vault
 
@@ -90,7 +94,15 @@ HELD = {
 }
 
 # A provider this app does not have, to prove a list reads the table.
-SAMPLE = Provider(id="codex", home=".sample-agent", worker_modes=None)
+SAMPLE = Provider(
+    id="codex",
+    name="Sample",
+    home=".sample-agent",
+    worker_modes=None,
+    modes={},
+    app_tools=False,
+    plan_pause=False,
+)
 
 
 def _sources() -> list[Path]:
@@ -158,6 +170,11 @@ def test_the_table_holds_every_provider_once() -> None:
     assert get_args(AgentProvider) == CHAT_AGENTS
     assert tuple(record.id for record in roster.PROVIDERS) == CHAT_AGENTS
     assert len({record.home for record in roster.PROVIDERS}) == len(CHAT_AGENTS)
+
+
+def test_every_permission_mode_has_a_reach() -> None:
+    assert set(CLAUDE.modes) == PERMISSION_MODES
+    assert set(CODEX.modes) == set(CODEX_MODES)
 
 
 def test_an_unknown_provider_is_refused_never_run_as_claude() -> None:

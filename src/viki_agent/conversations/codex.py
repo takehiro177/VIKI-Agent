@@ -19,6 +19,7 @@ from viki_agent.catalog import (
     history_page_bytes,
 )
 from viki_agent.conversations.continuation import MARKER
+from viki_agent.conversations.handovers import shown_preview
 from viki_agent.drivers.codex.driver import history_events
 from viki_agent.drivers.codex.inventory import skill_inventory, skill_list_params
 from viki_agent.drivers.codex.transport import CodexRPC, CodexRPCError, find_cli
@@ -69,7 +70,7 @@ def _one_line(value: object) -> str:
 
 def _preview(value: object) -> str:
     # Native previews may already be a single line, or cut midway through a quotation.
-    text = value[:512] if isinstance(value, str) else ""
+    text = shown_preview(value)[:512] if isinstance(value, str) else ""
     for marker in (
         MARKER.strip(),
         "Selected projects for this conversation:",

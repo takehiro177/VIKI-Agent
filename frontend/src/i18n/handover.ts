@@ -1,0 +1,73 @@
+/**
+ * The handover card, group and result lines (`components/Handover`). Working, Needs you and Failed
+ * are Live now's (`live_now.state.*`), Stopped is the chat Home's (`chat_home.state.stopped`) and
+ * Show more is the vault's (`vault.action.show_more`).
+ */
+
+import { defineCatalog } from "./defineCatalog";
+
+export const catalog = defineCatalog({
+  en: {
+    "handover.state.starting": "Starting",
+    "handover.state.finished": "Finished",
+    "handover.state.limit": "Usage limit",
+    "handover.state.interrupted": "Stopped when VIKI Agent closed",
+    "handover.state.refused": "Not started",
+    // Why, by the server's code (app/handover_words.py `RefusalCode`).
+    "handover.refused.off": "Handing work over is off in Settings",
+    "handover.refused.not_allowed": "This chat cannot hand work over",
+    "handover.refused.plan_mode": "{agent} cannot take work from a chat in Plan mode",
+    "handover.refused.agent_not_ready": "{agent} is not installed or not signed in",
+    "handover.refused.agent_limit": "{agent} is at its usage limit",
+    "handover.refused.no_such_model": "{agent} has no such model or effort",
+    "handover.refused.full": "3 handed-over chats are already at work",
+    "handover.refused.used_up": "This chat has used its 12 handovers",
+    "handover.refused.held":
+      "Starts are on hold (Stop all, the plan-usage pause, or no plan reading yet)",
+    "handover.refused.unknown_handover": "The earlier work was not found",
+    "handover.refused.busy": "The earlier work has not ended yet",
+    "handover.refused.ended": "The earlier chat was stopped or is gone",
+    "handover.refused.mode_changed": "This chat is now in a stricter mode than the earlier work",
+    "handover.refused.too_long": "The task is empty or too long",
+    "handover.refused.declined": "You said no",
+    "handover.refused.not_sent": "{agent} did not take the task",
+    "handover.card.label": "{from} handed this to {to}: {title}",
+    "handover.pair": "{from} to {to}",
+    "handover.needs": "{agent} needs you",
+    "handover.announce.needs": "Needs you: {title}",
+    "handover.announce.state": "{agent}, {title}: {state}",
+    "handover.open": "Open",
+    "handover.open.label": "Open: {title}",
+    "handover.stop": "Stop",
+    "handover.stop.label": "Stop: {title}",
+    "handover.files.one": "{count} file",
+    "handover.files.many": "{count} files",
+    "handover.time.min": "{minutes} min",
+    "handover.time.hour": "{hours} h {minutes} min",
+    "handover.group.title": "{count} handed over",
+    "handover.group.less": "Show less",
+    "handover.count.needs.one": "{count} needs you",
+    "handover.count.needs.many": "{count} need you",
+    "handover.count.working": "{count} working",
+    "handover.count.finished": "{count} finished",
+    "handover.count.failed": "{count} failed",
+    "handover.count.limit": "{count} at a usage limit",
+    "handover.count.stopped": "{count} stopped",
+    "handover.count.refused": "{count} not started",
+    "handover.waiting": "Waiting for {agents}",
+    "handover.waiting.unnamed": "Waiting for the other agent",
+    "handover.and": "{first} and {last}",
+    "handover.result": "Result: {title}",
+    "handover.outcome": "{state}: {title}",
+    "handover.resets": "Usage resets at {time}",
+    "handover.asks": "A question: {question}",
+    "handover.stop_failed": "Could not stop it. Try again.",
+    "handover.task": "Task",
+    "handover.steps": "Last steps",
+    "handover.answer": "Result",
+    "handover.from": "From {agent}",
+    "handover.by": "Handed over by {agent}",
+    "handover.back": "Back",
+    "handover.back.label": "Back to the chat that handed this over",
+  },
+});

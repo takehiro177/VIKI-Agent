@@ -77,6 +77,13 @@ from viki_agent.app.data_api import LocationsService, ResetService, data_routes
 from viki_agent.app.diagnostics import ProviderChecks, Readiness
 from viki_agent.app.diagnostics_api import diagnostics_routes
 from viki_agent.app.exports import ExportService
+from viki_agent.app.handover_tools import (
+    AgentCheck,
+    AgentFacts,
+    HandoverTools,
+    claude_limit,
+    codex_facts,
+)
 from viki_agent.app.imports import ImportService
 from viki_agent.app.provider_login import provider_login_routes
 from viki_agent.app.settings import McpOff, SettingsError, SettingsService
@@ -113,6 +120,7 @@ from viki_agent.code.code_integration import CodeIntegration
 from viki_agent.code.code_review import CodeReview
 from viki_agent.code.code_save import CodeSaver
 from viki_agent.code.code_update import CodeUpdate
+from viki_agent.code.handovers import Handovers
 from viki_agent.code.integration_api import integration_routes
 from viki_agent.code.issues import IssueReader
 from viki_agent.code.issues_api import issue_routes
@@ -160,6 +168,7 @@ from viki_agent.conversations.conversation_search import ConversationSearch
 from viki_agent.conversations.conversation_search_api import routes as conversation_search_routes
 from viki_agent.conversations.draft_api import draft_routes
 from viki_agent.conversations.drafts import DraftService, draft_scope, require_private_store
+from viki_agent.conversations.handovers_api import handover_routes
 from viki_agent.conversations.inventory_api import SkillQuery, inventory_routes
 from viki_agent.conversations.limits_api import PlanLimits, limits_routes
 from viki_agent.conversations.mcp_api import mcp_routes
@@ -205,7 +214,13 @@ from viki_agent.drivers.claude.control import EFFORTS, PERMISSION_MODES, Launch
 from viki_agent.drivers.codex import CODEX_MODES, DEFAULT_CODEX_MODE
 from viki_agent.drivers.codex.transport import valid_reasoning_effort
 from viki_agent.drivers.provider import CHAT_AGENTS
-from viki_agent.events import ModelOption, OtherSession, SessionStarted, VaultSessions
+from viki_agent.events import (
+    ModelOption,
+    OtherSession,
+    SessionStarted,
+    TextDone,
+    VaultSessions,
+)
 from viki_agent.llm.api import connection_routes
 from viki_agent.llm.connections import PREFIX, Connections
 from viki_agent.llm.gateway import Gateway
@@ -368,6 +383,7 @@ MAX_OUTBOUND_BYTES = 4 << 20
 MAX_HISTORY_BYTES = HISTORY_PAGE_BYTES
 MAX_CODEX_BINDINGS = 4096
 RAILS_WAIT_S = 20.0
+PLAN_READING_S = 3.0  # what a handover may wait for a launch's first plan reading
 SOCKET_WRITE_TIMEOUT_S = 5.0
 # Every bounded vault-lease wait: the vault clients abort at 15 s, so a lease refused at
 # 10 s reaches the user as a typed `vault_locked`, not a timeout over a write that may land.
@@ -896,7 +912,8 @@ def worker_row_refuses(store: SessionStore, session_id: str) -> None:
 class DecisionWorkers:
     """Decision's port to the worker chats (`contracts.WorkerStops`): the running workers with
     their worktree's display name and project, read on the caller's thread, and the owner's
-    stops passed through. A worker whose tree is gone shows the tree's id and no project."""
+    stops passed through. A worker whose tree is gone shows the tree's id and no project; a chat
+    that was handed work has no tree and shows where it runs."""
 
     def __init__(self, chats: WorkerChats, trees: WorktreeService) -> None:
         self._chats = chats
@@ -905,11 +922,12 @@ class DecisionWorkers:
     def running(self) -> list[WorkerChat]:
         found: list[WorkerChat] = []
         for row in self._chats.running():
-            view = self._trees.view(row.worktree_id)
+            tree = row.worktree_id
+            view = None if tree is None else self._trees.view(tree)
             found.append(
                 WorkerChat(
                     row.session_id,
-                    row.worktree_id if view is None else view.name,
+                    view.name if view is not None else tree or "the asking chat's folder",
                     None if view is None else view.project,
                     row.created_at,
                 )
@@ -1066,6 +1084,7 @@ def create_app(
     # Built with the worktree service, after Decision's engine; the worker spawn check, bound
     # with the CLI keys, reads it at each spawn.
     worker_chats: WorkerChats | None = None
+    handovers: Handovers | None = None
     check_runner: CheckRunner | None = None
     terminals: TerminalService | None = None
     preview_windows: PreviewWindows | None = None
@@ -2077,7 +2096,7 @@ def create_app(
         if worker is not None and (
             worker_chats is None
             or profile
-            or not binding["rooted"]
+            or (not binding["rooted"] and worker.worktree_id is not None)
             or prefs["mode"] not in ("ask", "auto_review")
         ):
             raise SessionTargetUnavailable
@@ -2087,7 +2106,7 @@ def create_app(
             raise SessionTargetUnavailable
 
         async def folders(session_id: str) -> tuple[Path, ...]:
-            if profile or session_roots is None:
+            if profile or worker is not None or session_roots is None:
                 return ()
             return await session_roots.codex_folders(session_id)
 
@@ -2116,10 +2135,14 @@ def create_app(
             ):
                 raise StartError("bad_request", "This Codex chat's roots have changed.")
             if worker is not None:
+                # One handed work runs where the chat that asked runs: in its root, which may be
+                # a worktree, or in the vault when it has none.
+                own_tree = worker.worktree_id
                 if (
                     worker_chats is None
-                    or row is None
-                    or row.get("worktree_id") != worker.worktree_id
+                    or (
+                        own_tree is not None and (row is None or row.get("worktree_id") != own_tree)
+                    )
                     or extra
                 ):
                     raise StartError("bad_request", MSG_WORKERS_UNAVAILABLE)
@@ -2217,7 +2240,8 @@ def create_app(
                 # A project shares its registered root and, when admitted by ProjectService,
                 # its work-home folder. Pin ready checkouts inside it without adding any
                 # folder to the launch. A replacement invalidates a pending review.
-                selected = settings.workspace_ids() if settings is not None and not profile else ()
+                shares = settings is not None and not profile and worker is None
+                selected = settings.workspace_ids() if shares and settings is not None else ()
                 homes: list[tuple[Workspace, Path]] = []
                 for workspace_id in selected:
                     project = workspace_service.get(workspace_id, kind="code")
@@ -3076,6 +3100,9 @@ def create_app(
             except Exception:
                 logger.warning("session temp purge unavailable")
 
+        if handovers is not None:
+            # No chat outlives its launch: work an earlier one left open ended with it.
+            await asyncio.to_thread(handovers.recover)
         # Beside the first launches: a new folder never takes a name this purge deletes.
         session_temp_purge = asyncio.create_task(purge_session_temp())
         try:
@@ -3239,6 +3266,9 @@ def create_app(
                 updates_closing = (
                     None if cli_updates is None else asyncio.create_task(cli_updates.close())
                 )
+                if handovers is not None:
+                    # Before any chat closes: work still running is the next launch's to mark.
+                    await handovers.close()
                 if decision_engine is not None:
                     # First, so no cycle starts one of VIKI's chats while the chats close.
                     await decision_engine.stop()
@@ -3669,10 +3699,37 @@ def create_app(
         binding = await run_sync(manager.app_state.store.codex_session, session_id)
         if binding is None:
             return await run_sync(catalog.history, session_id)
-        if not codex_enabled or binding["scope"] != scope or not binding["rooted"]:
+        if not codex_enabled or binding["scope"] != scope:
             return HistoryPage([], None, "unreadable")
         return await codex_history.page(
             binding["thread_id"], session_id, before_uuid=None, until=None
+        )
+
+    async def last_message(session_id: str) -> str:
+        page = await worker_history(session_id)
+        texts = (event.text for event in reversed(page.events) if isinstance(event, TextDone))
+        return next(texts, "")
+
+    def account_of(session_id: str) -> str | None:
+        actor = manager.get(session_id)
+        return None if accounts is None or actor is None else accounts.id_at(actor.account_home)
+
+    async def claude_facts(fresh: bool) -> AgentFacts:
+        if fresh:
+            # Claude Code reports the plan right after the reply that holds this call. No
+            # reading yet would hold the start as the plan pause does.
+            await plan_limits.known(PLAN_READING_S)
+        models: list[dict[str, str]] = []
+        if readiness is not None:
+            with contextlib.suppress(Exception):  # an unread catalog only leaves the models out
+                models = (await run_sync(provider_view, "claude", "models"))["models"]
+        until = claude_limit(plan_limits.latest())
+        return AgentFacts(
+            ready=readiness is None or (readiness.may_spawn() and readiness.billing != "blocked"),
+            models=[model["value"] for model in models],
+            efforts=("low", "medium", "high", "xhigh", "max"),
+            limited=until is not None,
+            resets_at=until,
         )
 
     async def resolve_worker(session_id: str) -> WorkerLaunch | None:
@@ -4339,13 +4396,35 @@ def create_app(
                 if codex_enabled
                 else None,
                 claude_homes=claude_homes,
+                account_of=account_of,
             )
         decision_workers: DecisionWorkers | None = None
-        if worker_chats is not None and worktree_service is not None:
+        if worker_chats is not None and worktree_service is not None and settings is not None:
             # A worker's start and send wait out Stop all and the plan pause, as a card's
             # automatic Start does, and Decision lists and stops the running workers.
             worker_chats.bind_hold(decision_engine.starts_held, decision_engine.stop_alls)
             decision_workers = DecisionWorkers(worker_chats, worktree_service)
+            worker_settings = settings
+            handovers = Handovers(manager.app_state.store, worker_chats, last_message)
+            agents: dict[events.AgentProvider, AgentCheck] = {"claude": claude_facts}
+            if codex_enabled and codex_login is not None:
+                agents["codex"] = functools.partial(codex_facts, codex_login)
+            manager.bind_app_tools(
+                HandoverTools(
+                    handovers,
+                    agents,
+                    lambda: str(worker_settings.read().effective["chat.worker_mode"]),
+                )
+            )
+            routes.extend(
+                handover_routes(
+                    handovers,
+                    manager.app_state.store,
+                    authorized=authorized,
+                    origins=origins,
+                    workers=conversation_workers,
+                )
+            )
         routes.extend(
             decision_loop_routes(
                 DecisionLoopService(
@@ -4752,9 +4831,9 @@ def create_app(
 
     def observe(actor: SessionActor, envelope: Envelope) -> None:
         """The manager's one observer: every envelope goes to the messaging runtime first, then
-        to Decision's chat watch, Bot learning, the card-run watch, the card line and the card
-        publisher, and a turn's end schedules a Bot usage capture of its chat, even when the
-        runtime or the chat watch raised."""
+        to Decision's chat watch, Bot learning, the card-run watch, the card line, the card
+        publisher and the handovers, and a turn's end schedules a Bot usage capture of its
+        chat, even when the runtime or the chat watch raised."""
         nonlocal decision_watch_failed
         try:
             messaging_runtime.observe(actor, envelope)
@@ -4774,6 +4853,8 @@ def create_app(
                 card_line.observe(actor.session_id, envelope)
             if card_publisher is not None:  # a noted check's first turn
                 card_publisher.observe(actor.session_id, envelope)
+            if handovers is not None:
+                handovers.observe(actor.session_id, envelope, closing=actor.closed)
             if schedule_capture is not None and envelope["type"] == "turn.done":
                 schedule_capture(actor.session_id)
 

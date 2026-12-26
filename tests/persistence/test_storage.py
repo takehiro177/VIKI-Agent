@@ -985,6 +985,8 @@ _CURRENT_SCHEMA_NAMES = sorted(
         "codex_sessions",
         *storage.DECISION_SAVED_SCHEMAS,
         "card_approvals",
+        *storage.HANDOVER_SCHEMAS,
+        *storage.HANDOVER_INDEXES,
     ]
 )
 _ROUTINE_TABLES = ",".join(f"'{name}'" for name in storage.ROUTINE_SCHEMAS)
@@ -1650,7 +1652,7 @@ def test_fresh_schema_13_ddl_is_frozen(tmp_path: Path) -> None:
     store in the wild means exactly these objects and their autoindexes, so a later change takes
     its own schema step. The version literal is pinned here, so the refusals elsewhere really
     describe a store one version newer than this build's."""
-    assert SCHEMA_VERSION == 56
+    assert SCHEMA_VERSION == 57
     # What the rebuild changes is read off the shipped text rather than retyped: one CHECK each.
     for current, before, widened, narrow in (
         (
@@ -1670,7 +1672,7 @@ def test_fresh_schema_13_ddl_is_frozen(tmp_path: Path) -> None:
         assert current.replace(widened, narrow) == before
     state = AppState(tmp_path / "state.json", Prefs())
     with contextlib.closing(sqlite3.connect(state.database_path)) as connection:
-        assert connection.execute("PRAGMA user_version").fetchone() == (56,)
+        assert connection.execute("PRAGMA user_version").fetchone() == (57,)
         rows = connection.execute(
             "SELECT type,name,sql FROM sqlite_schema "
             f"WHERE tbl_name IN ({_SCHEMA_THIRTEEN_TABLES}) ORDER BY type,name"
@@ -2277,6 +2279,8 @@ _SCHEMA_SEVEN_TABLES = sorted(
             if name not in storage.PROJECT_SCHEMAS
             and name not in {"workspaces_active", "task_attempts_active", "codex_sessions"}
             and name != "card_approvals"
+            and name not in storage.HANDOVER_SCHEMAS
+            and name not in storage.HANDOVER_INDEXES
             and name not in storage.ROUTINE_SCHEMAS
             and name not in storage.BOOKMARK_SCHEMAS
             and name not in storage.DECISION_SCHEMAS
@@ -2379,8 +2383,23 @@ _V45_WORKTREE_COLUMNS = "worktree_id,workspace_id,path,branch,base_oid,state,cre
 _V46_CHECK_COLUMNS = "check_id,workspace_id,body,timeout_s,created_at"
 
 
+def _downgrade_handovers(connection: sqlite3.Connection) -> None:
+    """Undo step 57 on a current fixture: drop handovers and put worker_chats back to its
+    step-49 DDL with its rows. An older fixture is left as it is."""
+    if not connection.execute("SELECT 1 FROM sqlite_schema WHERE name='handovers'").fetchone():
+        return
+    connection.execute("DROP TABLE handovers")
+    connection.execute("ALTER TABLE worker_chats RENAME TO worker_chats_v57")
+    connection.execute(storage.WORKER_SCHEMAS["worker_chats"])
+    connection.execute("INSERT INTO worker_chats SELECT * FROM worker_chats_v57")
+    connection.execute("DROP TABLE worker_chats_v57")
+    for sql in storage.WORKER_INDEXES.values():
+        connection.execute(sql)
+
+
 def _downgrade_taint_origin(connection: sqlite3.Connection) -> None:
-    """Undo steps 54 through 56 on a current fixture, leaving older fixtures untouched."""
+    """Undo steps 54 through 57 on a current fixture, leaving older fixtures untouched."""
+    _downgrade_handovers(connection)
     connection.execute("DROP TABLE IF EXISTS card_approvals")
     connection.execute("DROP TABLE IF EXISTS decision_saved_actions")
     if any(
@@ -2391,7 +2410,7 @@ def _downgrade_taint_origin(connection: sqlite3.Connection) -> None:
 
 
 def _downgrade_codex_sessions(connection: sqlite3.Connection) -> None:
-    """Undo steps 52 through 56 so a fixture validates at 51."""
+    """Undo steps 52 through 57 so a fixture validates at 51."""
     _downgrade_taint_origin(connection)
     connection.execute("DROP TABLE IF EXISTS codex_sessions")
 
@@ -2502,14 +2521,16 @@ def _after_step_49(before: dict[str, list[Any]]) -> dict[str, list[Any]]:
     return {**before, "worker_chats": []}
 
 
-def _after_steps_50_to_56(before: dict[str, list[Any]]) -> dict[str, list[Any]]:
-    """These fixtures have no prior card runs, so step 56 adds an empty approvals table."""
+def _after_steps_50_to_57(before: dict[str, list[Any]]) -> dict[str, list[Any]]:
+    """These fixtures have no prior card runs, so step 56 adds an empty approvals table, and
+    step 57 an empty handovers table."""
     return {
         **before,
         "bot_lesson_scores": [],
         "codex_sessions": [],
         "decision_saved_actions": [],
         "card_approvals": [],
+        "handovers": [],
     }
 
 

@@ -14,6 +14,7 @@ from tests.conversations.test_session import FORK, watch
 from tests.test_agent_grants import CRASH, TURN, Spawns
 from viki_agent import session as session_module
 from viki_agent.app.agent_grants import AgentGrants
+from viki_agent.drivers.app_tools import AppTool, AppToolAnswer, AppToolCall, Ask
 from viki_agent.drivers.base import StartError
 from viki_agent.drivers.claude.control import Launch
 from viki_agent.drivers.claude.driver import ClaudeDriver, DriverConfig
@@ -270,3 +271,69 @@ def test_the_driver_issues_no_key_for_a_worker_launch(
     monkeypatch.setattr(session_module, "ClaudeDriver", lambda *_args, **_kwargs: None)
     work.manager._claude_driver(launch, Prefs(mode="manual", effort="low"), lambda _event: None)
     assert issued == []
+
+
+async def test_a_worker_without_a_root_runs_where_its_fence_is_and_gets_no_other_folder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A chat handed work by one that runs in the vault without a root record."""
+    work = Worker(tmp_path, TURN, monkeypatch)
+
+    async def nowhere(_session_id: str) -> Path | None:
+        return None
+
+    async def shared(_session_id: str) -> tuple[Path, ...]:
+        return (tmp_path / "shared",)
+
+    work.manager.bind_roots(nowhere, folders=shared)
+    actor = work.manager.create(SID)
+    seen = watch(actor)
+    assert await actor.send("hello")
+    await seen.until("turn.done")
+    [launch] = work.launches
+    assert _is_worker(work, launch) and launch.add_dirs == ()
+    await actor.close()
+
+
+class Source:
+    """The app's own tools as the manager asks for them."""
+
+    tools = (AppTool(name="hand_over", description="", schema={"type": "object"}),)
+
+    def __init__(self) -> None:
+        self.asked: list[str] = []
+
+    async def refresh(self) -> None:
+        self.asked.append("refresh")
+
+    def for_chat(self, session_id: str, agent: str) -> Source:
+        self.asked.append(session_id)
+        return self
+
+    async def call(self, call: AppToolCall, ask: Ask) -> AppToolAnswer:
+        raise AssertionError
+
+
+async def test_only_an_ordinary_chat_gets_the_apps_own_tools(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    work = Worker(tmp_path, TURN, monkeypatch)
+    source = Source()
+    work.manager.bind_app_tools(source)
+    ordinary = "22222222-2222-4222-8222-222222222222"
+    fork = "44444444-4444-4444-8444-444444444444"
+    actors = [
+        work.manager.create(SID, agent_cli=True),  # a worker
+        work.manager.create("33333333-3333-4333-8333-333333333333"),  # without a CLI key
+        work.manager.create(
+            "55555555-5555-4555-8555-555555555555", read_only_tools=True, agent_cli=True
+        ),
+        work.manager.create(ordinary, agent_cli=True),
+        work.manager.fork(ordinary, fork, agent_cli=True),
+    ]
+    for actor in actors:
+        seen = watch(actor)
+        assert await actor.send("hello")
+        await seen.until("turn.done")
+        await actor.close()
+    assert source.asked == ["refresh", ordinary, "refresh", fork]

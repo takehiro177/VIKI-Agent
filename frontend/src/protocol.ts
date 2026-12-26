@@ -256,6 +256,8 @@ export interface UserMessageData {
   text: string;
   command: string;
   at: string;
+  /** The agent that handed this task over; absent when a person wrote it. */
+  from_agent?: string;
 }
 export interface TurnStartedData {
   turn_id: string;
@@ -299,6 +301,19 @@ export interface ArtifactResult {
   source_revision: string;
   detail_ref: ArtifactDetailRef | null;
 }
+export interface HandoverStart {
+  tool: "hand_over" | "handover_result" | "stop_handover";
+  agent: string;
+  title: string;
+  model: string;
+  follow_up_to: string;
+}
+export interface HandoverDone {
+  handover: string;
+  chat: string;
+  states: readonly (readonly [string, string])[];
+  refused: string;
+}
 export interface ToolStartedData {
   block_id: string;
   tool: string;
@@ -306,6 +321,7 @@ export interface ToolStartedData {
   parent_id: string;
   artifact?: ArtifactStart;
   command?: string;
+  handover?: HandoverStart;
 }
 export interface ToolDoneData {
   block_id: string;
@@ -317,6 +333,7 @@ export interface ToolDoneData {
   tool?: string;
   row?: ToolRow;
   command?: string;
+  handover?: HandoverDone;
 }
 export interface SubagentStartedData {
   block_id: string;

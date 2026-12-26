@@ -880,23 +880,27 @@ Apart from the notice of a Bot whose delivery you turned on, VIKI does not messa
 to your phone.
 
 Ordinary Claude Code chats can start **Claude Code** or **Codex** workers, each in a worktree
-the chat made. Choose **Worker agent** and set **Worker permissions** to **Ask** or **Auto** in
-**Settings › Chat › Worker chats**. **Off**, the default, blocks new workers. Decision's grants
-and daily limits don't apply to workers. They don't count toward the two chats above. At most 3 workers run at once in all, across
-every VIKI chat, and each chat can start 12 in all. [Worker chats](security.md#worker-chats) says
-what a worker can and can't do.
+the chat made. In **Settings › Chat › Worker chats**, choose **Worker agent** and set **Hand work to
+other agents** to **Ask**, the default, or **Auto**. **Off** blocks new workers. Decision's grants
+and daily limits don't apply to workers. They don't count toward the two chats above. At most 3
+workers run at once in all, across every VIKI chat, and each chat can start 12 in all. Work a chat
+[hands to another agent](using-the-app.md#hand-work-to-another-agent) counts toward both limits, and
+**Stop all** and the holds below apply to it too. [Worker chats](security.md#worker-chats) says what
+a worker can and can't do.
 
 - **Session list:** a worker shows the **Started by VIKI** chip, like the chats Decision starts.
 - **Running chats:** each running worker gets its own row, "Worker in *worktree* — running
-  *time*", with **Open** and **Stop**. **Stop** interrupts a turn it is running and ends it for
+  *time*", with **Open** and **Stop**. Work a chat handed over reads "Worker in the asking
+  chat's folder". **Stop** interrupts a turn it is running and ends it for
   VIKI, which can send it nothing more; the chat stays open for you.
 - **Stop all:** counts the running workers and stops them too. It first notes that you pressed
   it, then stops the workers after the missions, seat runs and check runs, so a message VIKI had
   not yet sent a worker is not sent.
 - **Held:** for one check interval after **Stop all**, and while **Pause automatic starts at Claude
   plan usage** holds, VIKI can't start a worker or send one a message. After a restart there is no
-  plan reading yet, so workers wait for Claude Code's first plan usage report. Proactive VIKI's
-  **Off**, **Pause** and quiet hours don't hold workers. **Worker permissions** controls them.
+  plan reading yet, so workers wait for Claude Code's first plan usage report. The pause reads
+  Claude's plan, so it doesn't hold work a chat hands to Codex. Proactive VIKI's **Off**, **Pause**
+  and quiet hours don't hold workers. **Hand work to other agents** controls them.
 
 ### Held starts and daily limits
 

@@ -124,6 +124,30 @@ class ToolRow:
     tail: str = ""
 
 
+HandoverTool = Literal["hand_over", "handover_result", "stop_handover"]
+
+
+@dataclass(frozen=True, kw_only=True)
+class HandoverStart:
+    """A call of the app's handover tools (conversations/handovers.py reads it)."""
+
+    tool: HandoverTool
+    agent: str = ""  # hand_over only, like the three below
+    title: str = ""
+    model: str = ""
+    follow_up_to: str = ""
+
+
+@dataclass(frozen=True, kw_only=True)
+class HandoverDone:
+    """What that call answered; empty for an answer that could not be read."""
+
+    handover: str = ""  # hand_over, stop_handover
+    chat: str = ""  # hand_over: the other chat's session id
+    states: tuple[tuple[str, str], ...] = ()  # handover_result: ("h1", "finished"), ...
+    refused: str = ""  # the app's code for why it did nothing (`handover_words.RefusalCode`)
+
+
 @dataclass(frozen=True, kw_only=True)
 class Usage:
     input_tokens: int = 0
@@ -355,11 +379,24 @@ class UserMessage(Event):
     at: str = ""  # ISO 8601 timestamp
     attachments: tuple[Attachment, ...] = ()
     unavailable_attachments: tuple[UnavailableAttachment, ...] = ()
+    from_agent: str = ""  # the agent that handed this task over, "" when a person wrote it
+
+    def __post_init__(self) -> None:
+        # Here, so that every producer (the live echo, both histories) shows the task alone.
+        from viki_agent.conversations.handovers import split  # it imports this module
+
+        if not self.from_agent:
+            task, agent = split(self.text)
+            if agent:
+                object.__setattr__(self, "text", task)
+                object.__setattr__(self, "from_agent", agent)
 
     def data(self) -> dict[str, Any]:
         result: dict[str, Any] = {"text": self.text, "command": self.command, "at": self.at}
         if self.attachments:
             result["attachments"] = [attachment.data() for attachment in self.attachments]
+        if self.from_agent:
+            result["from_agent"] = self.from_agent
         if self.unavailable_attachments:
             result["unavailable_attachments"] = [
                 asdict(value) for value in self.unavailable_attachments
@@ -415,6 +452,7 @@ class ToolStarted(Event):
     parent_id: str = ""  # the Agent tool_use id when a subagent runs this tool
     artifact: ArtifactStart | None = None
     command: str | None = None  # bounded source, separate from the one-line display label
+    handover: HandoverStart | None = None
 
     def data(self) -> dict[str, Any]:
         return {key: value for key, value in asdict(self).items() if value is not None}
@@ -433,6 +471,7 @@ class ToolDone(Event):
     tool: str | None = None
     row: ToolRow | None = None
     command: str | None = None
+    handover: HandoverDone | None = None
 
     def data(self) -> dict[str, Any]:
         return {key: value for key, value in asdict(self).items() if value is not None}

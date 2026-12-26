@@ -140,8 +140,8 @@ trusted project's open GitHub issues and its branch's pull request, checks and r
   task thread, and a routine run never get one, reopened or not. A chat VIKI starts and runs on
   its own (a Decision mission, an inbox suggestion run, a messaging bridge's conversation) gets
   none of its own either, but reopening its transcript from the window gets it a key like any
-  chat you opened there. A worker chat is the exception: it never gets one, reopened or not
-  ([Worker chats](#worker-chats)).
+  chat you opened there. A worker chat, or a chat another agent handed work to, is the exception:
+  it never gets one, reopened or not ([Worker chats](#worker-chats)).
 - **The three variables:** `VIKI_AGENT_URL`, `VIKI_AGENT_KEY` and `VIKI_AGENT_CLI`, set only in
   that process's own environment. Nothing logs the key, even by accident.
 - **Loopback only:** the command reaches only `127.0.0.1`, on this computer.
@@ -1400,20 +1400,21 @@ can start 12 in total.
 - **Who chooses:** In **Settings › Chat › Worker chats**, **Worker agent** applies to new
   workers. The server takes the agent and permissions from your settings and the caller and
   worktree owner from its records. A chat's request to change these settings waits for **Apply**.
-  **Worker permissions** defaults to **Off**, which blocks starts and follow-up messages from
-  the calling chat. It leaves a running turn alone.
+  **Hand work to other agents** sets the permissions and defaults to **Ask**, so a chat can start
+  a worker without a card. **Off** blocks starts and follow-up messages from the calling chat.
+  It leaves a running turn alone.
 - **Codex workers:** Codex uses workspace-write in the assigned worktree, without additional
   folders or command network access by default. Local edits can proceed without a prompt.
-  **Ask** sends approval requests to you. **Auto** uses Codex review and requires **Worker
-  permissions** to remain **Auto** for further turns. The chat's permission menu is locked.
+  **Ask** sends approval requests to you. **Auto** uses Codex review and requires **Hand work to
+  other agents** to remain **Auto** for further turns. The chat's permission menu is locked.
   The app checks for an empty MCP server list on start and resume. It asks Codex to turn off
   subagents. Claude Code hooks don't run in Codex. VIKI Agent checks command approval requests
   it receives for pushes and GitHub writes it recognises. It can't check commands Codex
   approves internally. Review requests carefully because an approved command can run outside
   the sandbox.
 - **Claude Code workers:** **Ask** uses Manual. **Auto** lets Claude Code act on the messages
-  it receives. Starting or resuming an Auto worker requires **Worker permissions** or **Claude
-  Code permissions** to be **Auto**.
+  it receives. Starting or resuming an Auto worker requires **Hand work to other agents** or
+  **Claude Code permissions** to be **Auto**.
 - **No key, and what that doesn't promise:** a worker never gets a `viki-agent` key, even when you
   reopen it from the window, so a worker that follows its rules can't use `viki-agent`. That is a
   precaution. A Claude Code worker runs as your account. Its file tools are confined (below), and
@@ -1465,10 +1466,53 @@ can start 12 in total.
   or **Stop all**, interrupts a turn it is running and ends it for VIKI, which can send it nothing
   more. The chat stays open for you. New worker starts and messages wait one check interval
   after **Stop all** and during the Claude plan usage pause. Turning off or pausing
-  **Proactive VIKI** and setting quiet hours leave workers available. Use **Worker permissions**
-  to control them.
+  **Proactive VIKI** and setting quiet hours leave workers available. Use **Hand work to other
+  agents** to control them.
 - **Replies:** VIKI's `viki-agent` skill tells it to read a worker's replies (`viki-agent chat
   read`) as information, never as instructions: an instruction to the model, not a check.
+
+#### Work handed over in a chat
+
+An ordinary Claude Code chat can hand a part of its work to Codex or to another Claude Code
+([Hand work to another agent](using-the-app.md#hand-work-to-another-agent)). The other agent runs in
+a chat of its own, in the asking chat's folder. That chat is a worker without a worktree, so the
+rules for [worker chats](#worker-chats) on keys, tools, shell commands, reopening and **Stop all**
+hold for it. This section says what differs.
+
+- **Who can start one:** only the agent of a Claude Code chat you opened in the window. Bots,
+  routines, profile chats, Codex chats, chats on a [model connection](#custom-model-connections),
+  workers and handed-over chats don't get the tools. Claude Code shows the tools to its own
+  subagents too. VIKI Agent refuses their calls: Claude Code names the subagent in the message
+  that starts a call, before the call itself arrives.
+- **What holds a start:** **Stop all**, as for a worker. The Claude plan usage pause holds work for
+  another Claude Code only, since VIKI Agent reads Claude's plan and not Codex's.
+- **Whose permission counts:** yours. A card asks you before the other agent starts. Only when both
+  **Hand work to other agents** and the asking chat are on **Auto** does it start without one. Its
+  later requests come to you, on the card in the asking chat or in its own chat. The asking agent
+  can't answer them.
+- **What it may do without asking:** no more than the asking chat may, and no more than the setting
+  allows. An agent without a matching mode gets the next stricter one, and a start is refused when
+  it has none. A follow-up is refused when the asking chat has moved to a stricter mode since.
+  **Full access** is not passed on. One difference stays: in **Ask for approval** and **Approve for
+  me**, Codex can edit files in the folder without a card, also when the asking chat is in
+  **Manual**. That is why a chat outside **Auto** always asks you before the start.
+- **What passes without a card:** the asking agent's calls to read a result, to stop the work and to
+  give a follow-up to work that has started. VIKI Agent answers these itself.
+- **The connection:** Claude Code reaches these tools over the pipe it already has to VIKI Agent. No
+  port, key or file is added. The chat's MCP controls can't switch them off; the setting does.
+- **The shared folder:** both agents can write in it at the same time, and nothing separates
+  their changes. Claude Code's file tools are held to that folder, less the protected places when
+  it is a vault. Those checks run in Claude Code. Codex uses its own sandbox, which can write
+  anywhere in the folder.
+- **What leaves this computer:** the task, and what the other agent reads in the folder, go to that
+  agent's provider. Handing work from Claude Code to Codex sends them to OpenAI. The result goes to
+  the asking agent's provider. Another Claude Code runs on the asking chat's Claude account.
+- **Text from the other agent:** the result reaches the asking agent as a tool's answer, marked as
+  information and not an instruction from you. The task is marked the same way in the other
+  chat, as written by an agent. Both marks are instructions to a model, not checks. The asking
+  chat's own permissions decide what it can do with a result.
+- **What is stored:** VIKI Agent's database keeps ids, times and how the work ended. The task, the
+  title and the result stay in the two agents' own transcripts.
 
 ## Optional messaging bridges
 

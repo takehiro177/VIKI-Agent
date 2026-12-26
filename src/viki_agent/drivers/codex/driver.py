@@ -96,7 +96,7 @@ _VIKI_GUIDANCE = (
     "Report what you changed and how you checked it."
 )
 _WORKER_GUIDANCE = (
-    " You are a worker. Work only in this worktree. Do not push, publish, change anything "
+    " You are a worker. Work only in this folder. Do not push, publish, change anything "
     "on GitHub or delegate work. Report any needed actions to the calling chat."
 )
 

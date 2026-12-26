@@ -30,6 +30,10 @@ through the installed Codex CLI. Reopen a Codex chat from the sidebar to resume 
 When you continue with a different agent, VIKI opens a new draft with recent messages for
 review. Each chat stays tied to the history of the agent that ran it.
 
+Work a chat [hands to another agent](using-the-app.md#hand-work-to-another-agent) is a chat of its own
+in that agent's history. VIKI Agent adds a record of ids, times and how the work ended, without
+the task, title or result.
+
 ### The app's own data folder
 
 The app's own data folder holds `app.sqlite3`, images used by drafts and submitted turns, logs,
