@@ -10,7 +10,7 @@ the bound hold (`bind_hold`: Stop all, the plan pause) holding starts, or unboun
 or failing `workers_held`; a tree that is missing, not of origin `cli` or owned by another chat
 `not_your_worktree`; not `ready` `worktree_not_ready`; an active workspace that is not a persistent
 vault `vault_unavailable`; a message that is no turn `invalid_input`. Then, under one asyncio lock:
-`MAX_LIVE_WORKERS` open rows with an actor held, across every chat, `workers_full`; in one `BEGIN
+`MAX_LIVE_WORKERS` places taken across every chat (`_placed`) `workers_full`; in one `BEGIN
 IMMEDIATE` write, a row for the tree `worktree_taken` and `MAX_WORKERS_PER_CHAT` rows of the caller
 `workers_used_up`, else the row is inserted; then the root (`SessionRoots.prepare`, whose codes pass
 through), the worker's agent and mode, and creation without a CLI key. A failure before
@@ -39,9 +39,11 @@ is the caller's primary folder (none when the caller has none: both then run in 
 leaves the plan pause out for an agent whose plan it does not measure (`Provider.plan_pause`), and
 its mode is `handover_mode`'s, `plan_mode` when no mode is strict enough. A `send` is held to that
 mode of now, and so is work without questions (auto) at every later start, also the window's
-(`spawn_guard`, `check_codex`). Where `MAX_LIVE_WORKERS` are held, a start or a reopening send first
-closes one that `bind_handovers`' `spare` says has given its result. `check_beside` makes the
-refusals of such a start before the owner is asked about it.
+(`spawn_guard`, `check_codex`). Such a chat takes one of the `MAX_LIVE_WORKERS` places only while it
+works or has a process: the window holds the chats of the cards on screen, and opens each again
+that closes. When every place is taken, a start, or a send to a chat without a process, first closes
+one that has done its work (`bind_handovers`' `spare`). `check_beside` makes the refusals of such a
+start before the owner is asked about it.
 """
 
 from __future__ import annotations
@@ -143,6 +145,8 @@ class WorkerSession(Protocol):
     """What the service reaches of `SessionActor`."""
 
     @property
+    def live(self) -> bool: ...
+    @property
     def busy(self) -> bool: ...
     @property
     def waiting(self) -> bool: ...
@@ -170,7 +174,7 @@ class WorkerHost(Protocol):
         self, session_id: str, *, profile: bool | None = None, agent_cli: bool = False
     ) -> WorkerSession: ...
     def choose_account(self, session_id: str, account: str | None) -> None: ...
-    async def close(self, session_id: str) -> None: ...
+    async def close(self, session_id: str, *, idle_only: bool = False) -> None: ...
 
 
 class WorkerState(Protocol):
@@ -526,16 +530,19 @@ class WorkerChats:
         if session is not None and session.busy:
             raise WorkerError("chat_busy")
         reopened = False
-        if session is None:
+        beside = row.worktree_id is None  # the window may hold it, without a process, to show it
+        if session is None or (beside and not session.live):
             async with self._lock:
+                current = await self._read(self._row, session_id)
+                if current is None:
+                    raise WorkerError("unknown_chat")
+                self._refuse_ended(current)  # a stop or an end while the lock was waited for
                 session = self._manager.get(session_id)
-                if session is None:
-                    current = await self._read(self._row, session_id)
-                    if current is None:
-                        raise WorkerError("unknown_chat")
-                    self._refuse_ended(current)  # a stop or an end while the lock was waited for
-                    if await self._full():
+                if session is None or (beside and not session.live):
+                    if await self._full(but=session_id):
                         raise WorkerError("workers_full")
+                    session = self._manager.get(session_id)
+                if session is None:
                     if binding is None and not await asyncio.to_thread(self._exists, session_id):
                         raise WorkerError("chat_missing")
                     await check_mode(await self._send_settings(plan))
@@ -646,11 +653,11 @@ class WorkerChats:
         )
 
     def running(self) -> list[WorkerChatRow]:
-        """The open rows with an actor held, oldest first."""
+        """The open rows whose chat is at work (`_works`), oldest first."""
         return [
             row
             for row in self._guarded(self._open_rows)
-            if self._manager.get(row.session_id) is not None
+            if (held := self._manager.get(row.session_id)) is not None and self._works(row, held)
         ]
 
     def started_since(self, since: datetime) -> list[str]:
@@ -839,35 +846,47 @@ class WorkerChats:
         self._ending.setdefault(session_id, "owner")
         await self._end_quietly(session_id, "owner")
 
-    async def _live(self) -> int:
-        """Every chat's open workers with an actor held: the cap is 3 at once in all."""
+    def _works(self, row: WorkerChatRow, held: WorkerSession) -> bool:
+        """One in a worktree works for as long as its chat is open. One that was handed its work
+        does until that work has ended, and again while something runs in it."""
+        return (
+            row.worktree_id is not None
+            or held.busy
+            or held.waiting
+            or held.background
+            or not self._spare(row.session_id)
+        )
+
+    def _placed(self, row: WorkerChatRow, held: WorkerSession) -> bool:
+        return held.live or self._works(row, held)
+
+    async def _live(self, but: str = "") -> int:
+        """The places taken, over every chat but `but`: the cap is 3 at once in all."""
         rows = await self._read(self._open_rows)
         return sum(
             1
             for row in rows
-            if row.session_id not in self._ending and self._manager.get(row.session_id)
+            if row.session_id not in self._ending
+            and row.session_id != but
+            and (held := self._manager.get(row.session_id)) is not None
+            and self._placed(row, held)
         )
 
-    async def _full(self) -> bool:
-        """Whether no worker may start or reopen now, after closing one that is spare if needed.
-        Under the lock."""
-        if await self._live() < MAX_LIVE_WORKERS:
+    async def _full(self, but: str = "") -> bool:
+        """Whether no worker may start or reopen now, after closing one that is spare if needed;
+        `but` is the one that would. Under the lock."""
+        if await self._live(but) < MAX_LIVE_WORKERS:
             return False
         spare = await self._closable()
         if spare is None:
             return True
-        await self._close(spare)
-        return await self._live() >= MAX_LIVE_WORKERS
+        await self._close(spare, idle_only=True)  # the owner may have just written there
+        return await self._live(but) >= MAX_LIVE_WORKERS
 
     async def _closable(self) -> str | None:
         for row in await self._read(self._open_rows):
             held = self._manager.get(row.session_id)
-            if (
-                row.worktree_id is None
-                and held is not None
-                and not (held.busy or held.waiting or held.background)
-                and self._spare(row.session_id)
-            ):
+            if held is not None and held.live and not self._works(row, held):
                 return row.session_id
         return None
 
@@ -1031,9 +1050,9 @@ class WorkerChats:
         except Exception as exc:
             log.warning("worker chat interrupt failed: %s", type(exc).__name__)
 
-    async def _close(self, session_id: str) -> None:
+    async def _close(self, session_id: str, *, idle_only: bool = False) -> None:
         """Close the worker's actor, waiting at most `CLOSE_S`; the close goes on after."""
-        task = asyncio.ensure_future(self._manager.close(session_id))
+        task = asyncio.ensure_future(self._manager.close(session_id, idle_only=idle_only))
         self._closing.add(task)
         task.add_done_callback(self._closed)
         try:

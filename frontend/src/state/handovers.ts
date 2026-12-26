@@ -182,7 +182,11 @@ export function childWork(
   // nothing of it.
   const nth = at < 0 ? asks.length - 1 : asks.length - calls.length + at;
   const end = nth < -1 ? 0 : (asks[nth + 1] ?? child.turns.length);
-  const turns: Turn[] = child.turns.slice(asks[nth] ?? 0, end);
+  const doneAt = Date.parse(calls[at]?.doneAt ?? "");
+  let turns: Turn[] = child.turns.slice(asks[nth] ?? 0, end);
+  // What the user writes there once the work has ended is their own talk with that agent.
+  const talk = turns.findIndex((turn) => Date.parse(turn.user?.at ?? "") > doneAt);
+  if (talk >= 0) turns = turns.slice(0, talk);
   const blocks = turns.flatMap((turn) => turn.blocks);
   const rows = blocks.flatMap((block) =>
     block.kind === "tools" ? block.rows : block.kind === "routing" ? block.tools : [],

@@ -201,6 +201,42 @@ async def test_auto_starts_when_workers_may_run_on_auto(
     await actor.close()
 
 
+@pytest.mark.parametrize("mode", ["auto", "manual"])
+async def test_a_worker_that_runs_already_answers_to_the_rule_at_each_message(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: str
+) -> None:
+    work = Worker(tmp_path, [*TURN, *TURN], monkeypatch, mode=mode)
+    actor = work.manager.create(SID)
+    seen = watch(actor)
+    assert await actor.send("hello")
+    await seen.until("turn.done")
+    work.auto_allowed = False  # the setting or the asking chat left Auto
+    assert await actor.send("hello") is (mode == "manual")
+    if mode == "auto":
+        assert (await seen.until("error"))["data"]["message"] == MSG_WORKER_AUTO_OFF
+        assert actor.live and seen.types.count("user.message") == 1
+        work.auto_allowed = True
+        assert await actor.send("hello")
+    await seen.until("turn.done", count=2)
+    assert len(work.launches) == 1  # the same process all along
+    await actor.close()
+
+
+async def test_an_ordinary_chat_that_runs_is_not_asked_about_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    work = Worker(tmp_path, [*TURN, *TURN], monkeypatch, mode="auto")
+    work.rows = set()
+    actor = work.manager.create(SID)
+    seen = watch(actor)
+    assert await actor.send("hello")
+    await seen.until("turn.done")
+    assert await actor.send("hello")
+    await seen.until("turn.done", count=2)
+    assert work.calls.count(("worker", SID)) == 1
+    await actor.close()
+
+
 @pytest.mark.parametrize(
     ("failure", "code"),
     [

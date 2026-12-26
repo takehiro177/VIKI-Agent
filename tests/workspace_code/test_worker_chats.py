@@ -71,11 +71,13 @@ def tree_id(n: int) -> str:
 
 class FakeSession:
     """`SessionActor` as the service reaches it: `send` records and answers `send_result` (a
-    truthy answer starts a turn), `interrupt` counts and raises `interrupt_error` when set."""
+    truthy answer starts a process and a turn), `interrupt` counts and raises `interrupt_error`
+    when set."""
 
     def __init__(self, session_id: str, send_result: bool | None = True) -> None:
         self.session_id = session_id
         self.send_result = send_result
+        self.live = False
         self.busy = False
         self.waiting = False
         self.background = False
@@ -86,7 +88,7 @@ class FakeSession:
     async def send(self, text: str) -> bool | None:
         self.sent.append(text)
         if self.send_result:
-            self.busy = True
+            self.live = self.busy = True
         return self.send_result
 
     async def interrupt(self) -> None:
@@ -104,6 +106,7 @@ class FakeHost:
         self.send_result: bool | None = True
         self.create_error: Exception | None = None
         self.close_hangs = False
+        self.before_close: Callable[[FakeSession], None] = lambda _actor: None
 
     def get(self, session_id: str) -> FakeSession | None:
         return self.actors.get(session_id)
@@ -125,11 +128,14 @@ class FakeHost:
     def choose_account(self, session_id: str, account: str | None) -> None:
         self.calls.append(("account", session_id, account))
 
-    async def close(self, session_id: str) -> None:
+    async def close(self, session_id: str, *, idle_only: bool = False) -> None:
         self.calls.append(("close", session_id))
         if self.close_hangs:
             await asyncio.Event().wait()
-        self.actors.pop(session_id, None)
+        if (actor := self.actors.get(session_id)) is not None:
+            self.before_close(actor)
+            if not (idle_only and actor.busy):
+                del self.actors[session_id]
 
 
 class FakeState:
@@ -421,7 +427,7 @@ async def test_worker_rechecks_permissions_after_waiting_for_the_lock(
         rig.store.create_codex_session(sid, "scope", None, STAMP, mode="auto_review")
         rig.store.bind_codex_thread(sid, uid(800))
 
-    async def live() -> int:
+    async def live(_but: str) -> int:
         # The last capacity check runs under the lock, after the account and admission checks.
         if change == "off":
             rig.settings.worker_mode = "off"

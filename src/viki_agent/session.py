@@ -490,6 +490,7 @@ class SessionActor:
         self._account_resolver = account_resolver
         # The CLAUDE_CONFIG_DIR of the newest spawn; None on the default account.
         self.account_home: str | None = None
+        self._runs_worker = False  # its process was started as a worker's
         # Whether every spawn, resume included, asks for a VIKI Agent CLI key (Launch.agent_cli).
         # Kept here, not in the launch: _drop_driver rebuilds that one without it.
         self._agent_cli = agent_cli
@@ -872,6 +873,28 @@ class SessionActor:
             self._guard(expected_generation, current)
             return result
 
+    async def _ask_worker(self) -> tuple[bool, WorkerLaunch | None]:
+        """This session's worker launch, None for an ordinary chat; False when it can't be told,
+        which is reported here."""
+        if self._worker_resolver is None or self._profile or self._launch.read_only_tools:
+            return True, None
+        try:
+            return True, await self._worker_resolver(self.session_id)
+        except StateError as exc:
+            self.report_state_error(exc)
+        except StartError as exc:
+            self._start_refused(exc)
+        except Exception:
+            log.warning("could not check worker chat %s", self.session_id, exc_info=True)
+            self._emit(Error(code="internal", message=MSG_START_FAILED, recoverable=True))
+        return False, None
+
+    def _auto_refused(self, worker: WorkerLaunch | None, mode: str) -> bool:
+        if worker is None or worker.auto_allowed or mode != "auto":
+            return False
+        self._start_refused(StartError("bad_request", MSG_WORKER_AUTO_OFF))
+        return True
+
     async def _start(self, *, interrupt_revision: int, explicit_send: bool = False) -> bool:
         if self._closed or self._interrupt_revision != interrupt_revision:
             # A closed session or an invocation captured before Stop cannot start a process.
@@ -897,6 +920,11 @@ class SessionActor:
             if self.started is None or self.started.additional_folders != latest:
                 await self._retire(finish_cleanup=True)
             if self._closed or self._interrupt_revision != interrupt_revision:
+                return False
+        if self.live and self._runs_worker and explicit_send:
+            # What lets a worker work without asking can end while its process waits.
+            told, worker = await self._ask_worker()
+            if not told or self._auto_refused(worker, self._stream.state["mode"]):
                 return False
         if self.live:
             # A running process keeps the launch it was checked with: drift is
@@ -929,26 +957,11 @@ class SessionActor:
         ):
             self._emit(SessionBlocked(reason="live_elsewhere", holder=holder))
             return False
-        worker: WorkerLaunch | None = None
-        if (
-            self._worker_resolver is not None
-            and not self._profile
-            and not self._launch.read_only_tools
-        ):
-            # Asked first, so no await enters between the root check below and going live. A
-            # possible worker never starts without its hooks: any failure refuses the spawn.
-            try:
-                worker = await self._worker_resolver(self.session_id)
-            except StateError as exc:
-                self.report_state_error(exc)
-                return False
-            except StartError as exc:
-                self._start_refused(exc)
-                return False
-            except Exception:
-                log.warning("could not check worker chat %s", self.session_id, exc_info=True)
-                self._emit(Error(code="internal", message=MSG_START_FAILED, recoverable=True))
-                return False
+        # Asked first, so no await enters between the root check below and going live. A
+        # possible worker never starts without its hooks: any failure refuses the spawn.
+        told, worker = await self._ask_worker()
+        if not told:
+            return False
         if self._agent_cli and self._app_tools is not None and worker is None:
             await self._app_tools.refresh(self.session_id)
         # Account resolution can leave the loop. Do it before the worktree check so a
@@ -1042,8 +1055,7 @@ class SessionActor:
             except StateError as exc:
                 self.report_state_error(exc)
                 return False
-        if worker is not None and prefs.mode == "auto" and not worker.auto_allowed:
-            self._start_refused(StartError("bad_request", MSG_WORKER_AUTO_OFF))
+        if self._auto_refused(worker, prefs.mode):
             return False
         if not self._admit(self):
             self._emit(
@@ -1123,6 +1135,7 @@ class SessionActor:
                 worker=worker is not None,
             )
             self.account_home = config_dir
+            self._runs_worker = worker is not None
             driver = self._make_driver(launch, prefs, lambda e: self._emit_from(token, e))
             if code_copy is not None:
                 # WorktreeService.create names each copy's folder by its worktree id.

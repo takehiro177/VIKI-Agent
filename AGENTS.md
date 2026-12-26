@@ -471,9 +471,9 @@ route or control only once it is implemented and tested. The read and wire contr
    never above auto (`worker_chats.handover_mode`, over each provider's `modes`), or is refused.
    The app's own tools pass without a card for the chat's own agent and are denied to its
    subagents; `hand_over` itself shows a card before it starts a new handover, unless that setting
-   is Auto and the asking chat's mode reaches auto. Every spawn of a worker, resume included,
-   refuses `auto` unless that setting or the default mode is Auto (`MSG_WORKER_AUTO_OFF`), and
-   `chat send` answers
+   is Auto and the asking chat's mode reaches auto. Every spawn of a worker, resume included, and
+   every message to one that runs refuse `auto` unless that setting or the default mode is Auto
+   (`MSG_WORKER_AUTO_OFF`), and `chat send` answers
    `worker_mode_changed` before sending. For a handed-over chat both `auto` and Codex's
    `auto_review` also need the asking chat to reach auto at that moment (`_auto_beside`). Storing
    that mode is neither a header pick nor a permission update.
