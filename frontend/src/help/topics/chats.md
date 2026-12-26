@@ -90,19 +90,19 @@ The terminal button beside **New session** opens a menu with:
 
 To use GitHub Copilot CLI with VIKI, choose your active vault under **Run in** and select **GitHub Copilot CLI**. The terminal opens at the vault root, where Copilot can read `AGENTS.md` if present. Ordinary and protected vaults are eligible. Read-only vaults and Chat only are excluded. Shells and agents run with your account permissions and can edit files outside chat approval controls.
 
-Each agent shows its own icon, from its maker's site. A terminal tab shows a state mark: **Working**, **Needs input**, **Ready** or **Ended**. VIKI Agent keeps at most 16 terminals, ended ones included; at the limit, end or close one first. **End terminal** in a tab's menu, or in the row's menu in **Live now**, stops it. **Open terminal** in a worktree's **⋯ More** menu on its page starts a **Shell** tab there.
+Each agent shows its own icon, from its maker's site. A terminal tab shows a state mark: **Working**, **Needs input**, **Ready** or **Ended**. VIKI Agent keeps at most 16 terminals, ended ones included; at the limit, end or close one first. **End terminal** in a tab's menu, or in the menu of its row in the left sidebar, stops it. **Open terminal** in a worktree's **⋯ More** menu on its page starts a **Shell** tab there.
 
 ## Find a past chat
 
-Reopen a Claude Code or Codex chat from the sidebar. To search Claude Code transcripts, press **Search sessions** (`Ctrl`+`K`, or `⌘`+`K` on macOS). Results cover titles, your messages and finished replies. Use the arrow keys to move through results and `Enter` to open the chat.
+Reopen a Claude Code or Codex chat from the sidebar. Press **Search sessions** (`Ctrl`+`K`, or `⌘`+`K` on macOS) to go to a live chat, the longest wait first, or to search Claude Code transcripts. Results cover titles, your messages and finished replies. Use the arrow keys to move through results and `Enter` to open the chat.
 
-## Live now
+## What needs you comes first
 
-**Live now** sits at the top of the left list, under the row of icons. It shows only while it has rows. It holds your chats, Bots' chats (also listed under their Bot in the **Bots** section), task threads, Bot-thread turns, routine runs and open terminals that need you, are working (background agents included), have failed, or finished since you last opened them. A chat another program holds is left out. Its header counts the rows that need you or failed. A chat's row leads with its agent's logo, or with its saved connection's letter, and a terminal's row with its agent's icon; Bot and routine rows keep their own icons.
+The top of the left sidebar lists your live work in groups. **Needs you** holds everything that waits for you: chats that ask or stopped, terminals that wait or failed, shared Bot threads, Kanban cards that are blocked, in review, stopped or waiting for your first Start, routines that could not run, and changes VIKI proposes. **Finished** holds chats that finished since you last opened them, **Working** what still runs, and **Terminals** the ones at their prompt. A chat another program holds is left out.
 
-While a chat is in **Live now**, it is not in the list below. It goes back to its place there, with its pin, date group and color label, once it has settled and you have seen it. The chat on screen keeps its place until you open another chat or leave Chat.
+The longest wait comes first, and each row says how long it has been in its group. A row keeps its place until its group changes, and **Needs you** stays in view while the rest scrolls. Under **Needs you** a second line says what the row waits for; for the other rows, point at the row to read it. Select a row to open it. Its menu (⋯) shows while you point at the row: a chat has the same actions as in the list below, with **Stop** while a reply runs, and a terminal has **End terminal**.
 
-Rows that need you or failed come first, then the rest by title. A row shows a state mark, the title, and the time it entered its state when the window knows it. Under the title you see the Bot's name, the routine's name or the folder, and one line on what the chat is doing or waiting for. Point at the line to read more of it, up to 120 characters. Select a row to open that chat. Its actions button (⋯) offers **Stop** while a reply runs, and **Close session**. A terminal's menu offers **End terminal** instead of **Close session**. Below 800 px wide, where the list is a drawer, the button that opens it shows a dot and how many rows wait for you.
+While a chat is in these groups, it is not in the dated list below. It goes back there, with its pin, date group and color label, once it has settled and you have seen it. The chat on screen keeps its place until you open another chat or leave Chat. Below 800 px wide, where the list is a drawer, the button that opens it shows a dot and how many rows need you.
 
 ## Tidy the list
 

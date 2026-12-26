@@ -1,7 +1,7 @@
 # Coding agent icons
 
 VIKI Agent shows each coding agent's own site icon beside its name: in the terminal menu
-beside **New session**, on the agent's terminal tab, in **Live now**, in search and in the
+beside **New session**, on the agent's terminal tab, in the live list, in search and in the
 README's list of supported agents. Each icon comes from the agent maker's own site and is
 used only to identify that agent. Product names, logos and icons are trademarks of their
 respective owners; VIKI Agent is not affiliated with, endorsed by or sponsored by them.

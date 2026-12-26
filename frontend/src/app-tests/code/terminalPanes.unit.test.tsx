@@ -297,8 +297,6 @@ test("a restored terminal tab draws nothing before the first list, then its row 
   const mark = tab.querySelector(".session-tab-label + .session-tab-mark .state-mark");
   expect(mark?.getAttribute("data-state")).toBe("working");
   expect(mark?.textContent).toBe("Working");
-  expect(document.querySelector('[data-pin-for="t1"]')).toBeNull();
-  expect(document.querySelector(`[data-pin-for="${A}"]`)).not.toBeNull();
   expect(selectedChat()).toBe(A);
 });
 

@@ -5,13 +5,18 @@
  * ordered and deduplicated there). This component only renders that merge and wires each row's
  * click to the callback App supplies; it holds no merge logic of its own.
  *
+ * `others` are the waiting rows that have no request, thread or proposal row here (a stopped chat,
+ * a terminal, a Kanban card, a routine). They follow the requests and count as urgent as those do.
+ * `total` is the window's one count of what needs the user, which App takes from the left rail's
+ * list: the heading, the region's name and the pulse use it.
+ *
  * A thread row has no actions, waiting text or Stop of its own: its one button reads
  * `shell.needs_you.thread` ("{bot} needs you in {thread}") once `bot` resolves, else the generic
  * `shell.needs_you.thread_plain`; an empty title falls back to `bots.thread.untitled`, the same
  * fallback the thread view itself shows. Clicking it calls `onOpenThread` with the row's
  * `threadId`; omitted, the row still renders but the click is a no-op.
  *
- * Hidden entirely when there is nothing to show: `count === 0`.
+ * Hidden entirely when there is nothing to show: `total === 0`.
  *
  * A native row can carry its own actions: `actions` (the caller's own "Allow once"/"Deny" for a
  * `kind: "tool"` permission, via RequestActions — App gives one to every such card whose chat is
@@ -37,7 +42,7 @@
  *
  * A row leaving must not strand focus on the page, and must not hand it to a control that
  * answers or stops another request: a key already on its way down would act on a row the user
- * was not looking at. Every native, thread and proposal row has a keyed wrapper whose
+ * was not looking at. Every native, other, thread and proposal row has a keyed wrapper whose
  * layout-effect cleanup moves focus to the next row's own `button.need`, which only opens it,
  * then the previous row's, then Open Approvals. If the last row leaves, a queued microtask
  * preserves the existing run-row or rail fallback after the whole section unmounts.
@@ -58,6 +63,7 @@ import {
 import type { Key } from "../../i18n";
 import { t, tf } from "../../i18n/t";
 import { hasRequestPreview, type NativeDecision } from "../../state/decisions";
+import type { LiveNowRow } from "../../state/liveNow";
 import type { NeedRow, NeedsYou as NeedsYouData, ProposalNeed } from "../../state/needsYou";
 import { runKey } from "../../state/runGroups";
 import { visibleLine } from "../Cards/visibleText";
@@ -129,6 +135,11 @@ function chipWord(item: ProposalNeed): string {
   return t(`decisions.chip.${item.state}` as Key);
 }
 
+/** A proposal row's meta line: where it comes from and what it is. */
+export function proposalLine(item: ProposalNeed): string {
+  return `${sourceOf(item)} · ${chipWord(item)}`;
+}
+
 const FOCUSABLE = "button, a[href], input, select, textarea, [tabindex]";
 
 /** `el` itself when it is focusable, else the first focusable element inside it; `null` for
@@ -174,7 +185,7 @@ function NeedRowFocus({
 }: {
   children: ReactNode;
   runKeyOf?: string | null;
-  kind: "native" | "thread" | "proposal";
+  kind: "native" | "other" | "thread" | "proposal";
 }): ReactElement {
   const rootRef = useRef<HTMLDivElement>(null);
   const keyRef = useRef(runKeyOf);
@@ -194,6 +205,10 @@ function NeedRowFocus({
 
 export interface NeedsYouProps {
   needs: NeedsYouData;
+  /** How many things need the user, the window's one count. */
+  total: number;
+  /** Rows that need the user and are in `total` but have no row in `needs`. */
+  others?: readonly LiveNowRow[];
   selectedId: string | null;
   labelOf: (sessionId: string) => string;
   onOpenApprovals?: () => void;
@@ -221,6 +236,8 @@ export interface NeedsYouProps {
 
 export function NeedsYou({
   needs,
+  total,
+  others = [],
   selectedId,
   labelOf,
   onOpenApprovals,
@@ -249,14 +266,14 @@ export function NeedsYou({
     return () => clearInterval(id);
   }, [active]);
   const now = Math.max(nowMs, tick);
-  const previousCount = useRef(needs.count);
+  const previousTotal = useRef(total);
   const [pulse, setPulse] = useState(0);
   useEffect(() => {
-    if (needs.count > previousCount.current) setPulse((value) => value + 1);
-    previousCount.current = needs.count;
-  }, [needs.count]);
+    if (total > previousTotal.current) setPulse((value) => value + 1);
+    previousTotal.current = total;
+  }, [total]);
 
-  if (needs.count === 0) return null;
+  if (total === 0) return null;
 
   function chatLabel(sessionId: string): string {
     return sessionId === selectedId ? "this chat" : labelOf(sessionId);
@@ -290,12 +307,12 @@ export function NeedsYou({
   const natives = needs.rows.filter((row): row is NativeRow => row.kind === "native");
   const threads = needs.rows.filter((row): row is ThreadRow => row.kind === "thread");
   const proposals = needs.rows.filter((row): row is ProposalRow => row.kind === "proposal");
-  const urgent = natives.length > 0;
+  const urgent = natives.length > 0 || others.length > 0;
 
   return (
     <section
       className="rail-section needs-you"
-      aria-label={tf("shell.needs_you.region" as Key, { n: needs.count })}
+      aria-label={tf("shell.needs_you.region" as Key, { n: total })}
     >
       <div
         className={`needs-you-band ${urgent ? "needs-you-band--urgent" : "needs-you-band--subdued"}`}
@@ -307,7 +324,7 @@ export function NeedsYou({
           <span
             className={`rail-section-count ${urgent ? "attention-count" : "rail-section-count--dim"}`}
           >
-            {needs.count}
+            {total}
           </span>
           {onOpenApprovals ? (
             <button type="button" className="need-open" onClick={onOpenApprovals}>
@@ -355,6 +372,23 @@ export function NeedsYou({
             })}
           </div>
         ) : null}
+        {others.length > 0 ? (
+          <div className="needs-you-other-group" data-need-group="other">
+            {others.map((row) => (
+              <NeedRowFocus key={row.key} kind="other">
+                <button
+                  type="button"
+                  className="need"
+                  data-need="other"
+                  onClick={() => row.onOpen()}
+                >
+                  <span className="need-title">{row.title}</span>
+                  <span className="need-meta">{row.line}</span>
+                </button>
+              </NeedRowFocus>
+            ))}
+          </div>
+        ) : null}
         {threads.length > 0 ? (
           <div className="needs-you-thread-group" data-need-group="thread">
             {threads.map((row) => (
@@ -383,7 +417,7 @@ export function NeedsYou({
                   onClick={() => onOpenProposal(row.item)}
                 >
                   <span className="need-title">{row.item.title}</span>
-                  <span className="need-meta">{`${sourceOf(row.item)} · ${chipWord(row.item)}`}</span>
+                  <span className="need-meta">{proposalLine(row.item)}</span>
                 </button>
               </NeedRowFocus>
             ))}

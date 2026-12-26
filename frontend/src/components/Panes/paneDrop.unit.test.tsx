@@ -84,6 +84,7 @@ function Harness({
     <div data-testid="pane" onDragOver={onDragOver} onDragLeave={onDragLeave} onDrop={handleDrop}>
       <PaneDropOverlay zone={zone} />
       <div className="session-tabs" data-testid="strip" />
+      <button type="button" className="tab-list-button" data-testid="list" />
     </div>
   );
 }
@@ -98,7 +99,7 @@ function mount(
   const pane = view.getByTestId("pane");
   pane.getBoundingClientRect = () => ({ ...RECT }) as DOMRect;
   return {
-    strip: view.getByTestId("strip"),
+    over: (id: string) => view.getByTestId(id),
     pane,
     overlay: () => view.container.querySelector(".pane-drop"),
   };
@@ -114,28 +115,31 @@ test("a foreign drag type is ignored: no zone, browser default not prevented", (
   expect(overlay()).toBeNull();
 });
 
-test("dragging over a nested tab strip clears the zone and leaves it to the strip", () => {
-  const { pane, strip, overlay } = mount(vi.fn());
-  fireEvent(
-    pane,
-    drag("dragover", {
-      dataTransfer: fakeTransfer(CHAT_DRAG_TYPE, UUID_A),
-      clientX: 90,
-      clientY: 50,
-    }),
-  );
-  expect(overlay()?.getAttribute("data-zone")).toBe("right");
-  const notPrevented = fireEvent(
-    strip,
-    drag("dragover", {
-      dataTransfer: fakeTransfer(CHAT_DRAG_TYPE, UUID_A),
-      clientX: 90,
-      clientY: 50,
-    }),
-  );
-  expect(notPrevented).toBe(true);
-  expect(overlay()).toBeNull();
-});
+test.each(["strip", "list"])(
+  "dragging over a nested tab strip's %s clears the zone and leaves it to the strip",
+  (id) => {
+    const { pane, over, overlay } = mount(vi.fn());
+    fireEvent(
+      pane,
+      drag("dragover", {
+        dataTransfer: fakeTransfer(CHAT_DRAG_TYPE, UUID_A),
+        clientX: 90,
+        clientY: 50,
+      }),
+    );
+    expect(overlay()?.getAttribute("data-zone")).toBe("right");
+    const notPrevented = fireEvent(
+      over(id),
+      drag("dragover", {
+        dataTransfer: fakeTransfer(CHAT_DRAG_TYPE, UUID_A),
+        clientX: 90,
+        clientY: 50,
+      }),
+    );
+    expect(notPrevented).toBe(true);
+    expect(overlay()).toBeNull();
+  },
+);
 
 test("edges() decides which axes are live, using the element's own rect", () => {
   const { pane, overlay } = mount(vi.fn(), () => ({ row: false, column: true }));
@@ -185,7 +189,7 @@ test("a drop with a canonical UUID calls onDrop with the hovered zone, once", ()
 });
 
 test("leaving the pane clears the zone; leaving to a child inside it does not", () => {
-  const { pane, strip, overlay } = mount(vi.fn());
+  const { pane, over, overlay } = mount(vi.fn());
   fireEvent(
     pane,
     drag("dragover", {
@@ -195,7 +199,7 @@ test("leaving the pane clears the zone; leaving to a child inside it does not", 
     }),
   );
   expect(overlay()).not.toBeNull();
-  fireEvent(pane, drag("dragleave", { relatedTarget: strip }));
+  fireEvent(pane, drag("dragleave", { relatedTarget: over("strip") }));
   expect(overlay()).not.toBeNull();
   fireEvent(pane, drag("dragleave", { relatedTarget: document.body }));
   expect(overlay()).toBeNull();

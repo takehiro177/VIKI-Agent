@@ -46,6 +46,8 @@
  */
 
 import type { OpenRequest } from "../clients/conversations/runsApi";
+import type { Key } from "../i18n";
+import { t, tf } from "../i18n/t";
 import type { PermissionRequestedData } from "../protocol";
 import type { RoutingBlock, SessionView, ToolRowView } from "./view";
 
@@ -274,15 +276,39 @@ export function runLine(row: RunRow): string {
   return row.block.summary ?? "";
 }
 
-/** `runLine`'s words for pending permission requests: the first one's tool and summary, plus
- * how many more are waiting. Live now (liveNow.ts) words a chat's own waiting card the same way.
- * "" for none. */
+/** What each tool's request asks to do. A tool with no words here is named instead. */
+const ASK: Readonly<Record<string, Key>> = {
+  Bash: "live_now.ask.run",
+  PowerShell: "live_now.ask.run",
+  Shell: "live_now.ask.run",
+  "Codex command": "live_now.ask.run",
+  Read: "live_now.ask.read",
+  Edit: "live_now.ask.change",
+  NotebookEdit: "live_now.ask.change",
+  Write: "live_now.ask.write",
+  Grep: "live_now.ask.search",
+  Glob: "live_now.ask.search",
+  WebFetch: "live_now.ask.open",
+  WebSearch: "live_now.ask.web",
+  Agent: "live_now.ask.agent",
+  Task: "live_now.ask.agent",
+  Workflow: "live_now.ask.agent",
+};
+
+/** `runLine`'s words for pending permission requests: what the first one asks to do, plus how
+ * many more are waiting. Live now (liveNow.ts) words a chat's own waiting card the same way. ""
+ * for none. */
 export function approvalLine(requests: readonly PermissionRequestedData[]): string {
   const first = requests.at(0);
   if (!first) return "";
-  const more = requests.length - 1;
-  const suffix = more > 0 ? ` (+${more} more)` : "";
-  return `Waiting for approval · ${first.tool} ${first.summary}${suffix}`;
+  const known = ASK[first.tool];
+  // An MCP tool is `mcp__server__name`; a Codex command's summary is its folder.
+  const what = known
+    ? (first.host_command ?? first.summary)
+    : first.tool.replace(/^mcp__/, "").replace("__", " · ");
+  const ask = what ? tf(known ?? "live_now.ask.use", { what }) : t("live_now.line.approval");
+  const count = requests.length - 1;
+  return count > 0 ? tf("live_now.ask.more", { ask, count }) : ask;
 }
 
 /** `runLine`'s words for one tool row: its head and rest, trailing " …" while it is not done.

@@ -6,6 +6,7 @@
  */
 import type { AppProps } from "../../../src/App";
 import { type fakeRest, fakeViki } from "../../../src/accept/m3b/fakes";
+import type { SettingsView } from "../../../src/clients/app/shellApi";
 import type { BotCardRun, BotRow, BotsApi } from "../../../src/clients/messaging/botsApi";
 import type {
   NativeAssetsApi,
@@ -81,8 +82,9 @@ const prepared = {
   started: false,
 };
 
-/** An active, ordinary vault, the way a Bot's chat needs it; `values` are stored settings. */
-export function vaultShell(values: Record<string, unknown> = {}) {
+/** An active, ordinary vault, the way a Bot's chat needs it; `values` are stored settings, and
+ * `keys` the specs of any that `settingsFixture` does not hold. */
+export function vaultShell(values: Record<string, unknown> = {}, keys: SettingsView["keys"] = {}) {
   const workspace = workspaceFixture({
     policy: "ordinary",
     root_physical_id: "12:34",
@@ -106,8 +108,9 @@ export function vaultShell(values: Record<string, unknown> = {}) {
   });
   // No vault tiles while the scratch folder is shared.
   if (capabilities.workspace) capabilities.workspace.shared_scratch = false;
+  const settings = settingsFixture({ "onboarding.completed": true, ...values });
   return fakeShellApi({
-    settings: settingsFixture({ "onboarding.completed": true, ...values }),
+    settings: { ...settings, keys: { ...settings.keys, ...keys } },
     capabilities,
     workspaces: {
       ...listingFixture([workspace]),

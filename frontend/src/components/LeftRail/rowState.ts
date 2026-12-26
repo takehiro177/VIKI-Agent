@@ -34,7 +34,7 @@ export interface RowContext {
 /** The view the app holds for this row, or null when there is none or it is closed —
  * `unsavedWork()` treats a closed view the same way, for the same reason (session.py leaves a
  * closed session's last turn status as it was, so a mid-turn close must not read as held). */
-function heldView(row: SessionRow, ctx: RowContext): SessionView | null {
+function heldView(row: Pick<SessionRow, "session_id">, ctx: RowContext): SessionView | null {
   const view = ctx.app.sessions[row.session_id];
   if (!view || view.closed) return null;
   return view;
@@ -73,7 +73,7 @@ function runningState(turns: Turn[]): RowState {
   return state;
 }
 
-export function rowState(row: SessionRow, ctx: RowContext): RowState {
+export function rowState(row: Pick<SessionRow, "session_id">, ctx: RowContext): RowState {
   const view = heldView(row, ctx);
   const elsewhere = ctx.elsewhere.has(row.session_id);
   if (!view) return elsewhere ? "elsewhere" : "plain";
