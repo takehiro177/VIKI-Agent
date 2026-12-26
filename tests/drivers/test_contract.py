@@ -1,9 +1,10 @@
 """What every chat driver promises, whichever agent it runs (`viki_agent/drivers/base.py`).
 
-Each test runs once per agent in `agents.AGENTS`, and `keeps_promises` checks every chat after its
-test. What an agent cannot do stands in its `gaps` with the reason: a test marked `offering` leaves
-that agent out, and a gap that shows in the events is asserted, so closing one fails here until its
-entry goes. No driver can take a turn back, so nothing here asks for it.
+Each test runs once per agent in `agents.KINDS`, and `keeps_promises` checks every chat after its
+test. One of them is a Codex Bot, whose own checks can stop its turn. What an agent cannot do stands
+in its `gaps` with the reason: a test marked `offering` leaves that agent out, and a gap that shows
+in the events is asserted, so closing one fails here until its entry goes. No driver can take a turn
+back, so nothing here asks for it.
 """
 
 from __future__ import annotations
@@ -21,11 +22,13 @@ from tests.drivers.agents import (
     AGENTS,
     CHAT,
     COPY,
+    KINDS,
     RESETS_AT,
     STEER,
     Agent,
     Chat,
     CodexAgent,
+    CodexBotAgent,
     Gap,
     Run,
     Turn,
@@ -58,14 +61,14 @@ HANG_GUARD_S = 30  # ends a test that hangs; no test waits this long for real wo
 OPTIONAL = {p for p in vars(base).values() if is_protocol(p) and p is not AgentDriver}
 
 
-@pytest.fixture(params=AGENTS, ids=lambda agent: agent.name)
+@pytest.fixture(params=KINDS, ids=lambda agent: agent.__name__)
 def agent(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Agent:
     return request.param(monkeypatch, tmp_path)
 
 
 def offering(what: Gap) -> pytest.MarkDecorator:
-    able = [agent for agent in AGENTS if what not in agent.gaps]
-    return pytest.mark.parametrize("agent", able, ids=lambda agent: agent.name, indirect=True)
+    able = [agent for agent in KINDS if what not in agent.gaps]
+    return pytest.mark.parametrize("agent", able, ids=lambda agent: agent.__name__, indirect=True)
 
 
 @asynccontextmanager
@@ -92,14 +95,23 @@ def keeps_promises(run: Run) -> None:
     assert len(run.of(TurnDone)) <= run.sent and not run.of(TurnStarted)
     # No request waits for an answer once its turn has ended or its chat has closed.
     assert not run.overdue and not run.driver.pending()
-    # A failed turn is followed by its reason, and only a failed turn or a forced stop is.
+    # A failed turn is followed by its reason, and only a failed turn or a forced stop is. The one
+    # exception: a turn a Bot's checks stop gives its reason first, then ends as cancelled.
     ends: list[tuple[str, list[str]]] = []
+    checked: list[str] = []
     for event in run.events:
         if isinstance(event, TurnDone):
+            assert not checked or event.status == "cancelled"
+            checked.clear()
             ends.append((event.status, []))
         elif isinstance(event, Error):
             assert event.message
-            ends[-1][1].append(event.code)
+            if event.message.startswith("VIKI Agent stopped this turn: "):
+                assert isinstance(run.agent, CodexBotAgent) and not checked
+                checked.append(event.code)
+            else:
+                ends[-1][1].append(event.code)
+    assert not checked
     for status, reasons in ends:
         if status == "error":
             assert len(reasons) == 1 or (not reasons and "failure reason" in run.agent.gaps)
@@ -230,10 +242,10 @@ async def test_closing_a_busy_chat_ends_its_process(agent: Agent, stays: bool) -
 async def test_a_request_waits_for_one_answer_and_the_agent_hears_it(
     agent: Agent, allow: bool
 ) -> None:
-    async with chatting(agent, Turn(asks="git push origin main")) as run:
-        await run.send("Publish it")
+    async with chatting(agent, Turn(asks="git fetch origin")) as run:
+        await run.send("Look for changes")
         card = await run.until(PermissionRequested)
-        assert "git push origin main" in f"{card.summary}\n{card.host_command}"
+        assert "git fetch origin" in f"{card.summary}\n{card.host_command}"
         assert run.driver.busy and run.driver.pending() == [card.tool_use_id]
         answer = PermissionAnswer(allow=allow)
         assert not run.driver.respond("another card", answer)
@@ -259,6 +271,21 @@ async def test_a_request_is_withdrawn_with_its_turn(agent: Agent, by: str) -> No
         assert run.of(RequestCancelled) == [RequestCancelled(tool_use_id=card.tool_use_id)]
         assert not run.driver.respond(card.tool_use_id, PermissionAnswer(allow=True))
         assert not run.heard("answer") and not run.of(RequestAnswered)
+
+
+async def test_a_bots_checks_stop_a_turn_and_the_chat_goes_on(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    async with chatting(
+        CodexBotAgent(monkeypatch, tmp_path), Turn(ends="unchecked"), Turn()
+    ) as run:
+        await run.send("Sum it up")
+        assert (await run.until(TurnDone)).status == "cancelled"
+        (reason,), (end,) = run.of(Error), run.of(TurnDone)
+        assert reason.code == "bad_request" and reason.recoverable
+        assert run.events.index(reason) < run.events.index(end) and len(run.heard("stop")) == 1
+        await run.send("Go on")
+        assert (await run.until(TurnDone, 2)).status == "success"
 
 
 async def test_a_failed_turn_says_why_and_the_chat_goes_on(agent: Agent) -> None:
@@ -293,7 +320,8 @@ async def test_a_crash_ends_the_turn_and_the_chat(agent: Agent) -> None:
         await run.send("Sum it up")
         await run.until(TextDelta)
         run.child.process.exit(3)
-        assert (await run.until(Error)).code == "crashed"
+        crash = await run.until(Error)
+        assert crash.code == "crashed" and crash.recoverable  # the owner may send it again
         assert run.of(TurnDone)[0].status == "error"
         assert not run.driver.alive and not run.driver.busy
         await run.driver.interrupt()

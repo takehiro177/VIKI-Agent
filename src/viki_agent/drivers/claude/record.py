@@ -4,4 +4,9 @@ from __future__ import annotations
 
 from viki_agent.drivers.provider import Provider
 
-CLAUDE = Provider(id="claude", home=".claude", worker_modes={"ask": "manual", "auto": "auto"})
+CLAUDE = Provider(
+    id="claude",
+    home=".claude",
+    worker_modes={"ask": "manual", "auto": "auto"},
+    watches_bot_chats=True,
+)

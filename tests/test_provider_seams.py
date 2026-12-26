@@ -90,7 +90,7 @@ HELD = {
 }
 
 # A provider this app does not have, to prove a list reads the table.
-SAMPLE = Provider(id="codex", home=".sample-agent", worker_modes=None)
+SAMPLE = Provider(id="codex", home=".sample-agent", worker_modes=None, watches_bot_chats=False)
 
 
 def _sources() -> list[Path]:

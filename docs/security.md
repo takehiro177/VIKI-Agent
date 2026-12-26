@@ -42,15 +42,16 @@ In ordinary chats, VIKI asks Codex to check the working folder's applicable `AGE
 instructions and keeps local Codex project configuration untrusted.
 If signing in again fails, VIKI shows a sign-in error. **Ready** can still refer to the previous account.
 
-**Full access** is the default for ordinary Codex chats and Codex Bot chats, including in
-protected and read-only vaults, chats without a folder, projects and worktrees.
+**Full access** is the default for ordinary Codex chats, including in protected and
+read-only vaults, chats without a folder, projects and worktrees. [Codex Bot chats](#bots-and-routine-results)
+start in **Full access** with VIKI Agent's Bot checks on.
 With Full access, commands can access the network, local services and files outside the
 selected folders with your account's permissions.
 Codex can make changes without an approval prompt. VIKI's vault policy and recovery journal
 apply to saves made by VIKI itself. They do not restrict or record Codex's own file writes.
 [Codex workers](#worker-chats) use a separate permission setting and can't select Full access.
 
-Under **Settings › Chat › Codex permissions**, choose **Ask for approval** or **Approve
+For ordinary chats, under **Settings › Chat › Codex permissions**, choose **Ask for approval** or **Approve
 for me** to run commands in a sandbox with network access off. Both choices
 allow writes in the working folder and shared projects. For extra access, **Ask for approval**
 sends requests to you and **Approve for me** uses Codex's own reviewer. An approved command
@@ -714,7 +715,8 @@ the card through Claude Code's permissions, as in their other chats.
   **Automatic Card Publish** in
   [Pull request writes from the window](#pull-request-writes-from-the-window)). The instruction not to push is
   a request to the model. Every Claude Code Bot session, including a routine run, also has
-  a push guard. This is a
+  a push guard. [Codex Bots](#bots-and-routine-results) use the same checks in **Full access**
+  and **Ask for approval**. For Claude Code, the guard is a
   `PreToolUse` hook that runs before each tool call whose input has a `command`
   (`messaging/push_guard.py`, `messaging/shell_paths.py`). It reads only the command's text, and
   it refuses what it recognises: `git push` in the spellings it recognises (`git -C <dir> push`,
@@ -730,6 +732,9 @@ the card through Claude Code's permissions, as in their other chats.
   and no body options, and similar); and a shell command that names the vault's `memory/`,
   `bot-memory/`, `system/memory/`, any `.claude` folder, an instruction file, the data folder's Bot
   memory area, VIKI Agent's data folder or Claude Code's own homes (see the next two items).
+  Once a Bot's chat has read web or MCP content, or if VIKI Agent cannot tell, the guard also
+  refuses a command that names an `.agents` or `.codex` folder in the vault. Until then, card runs
+  included, commands can read the skills there, and can also change files there.
   The guard can refuse a command but can't grant permission. It refuses commands over 100,000
   characters and any command whose check fails or takes over 20 seconds.
 
@@ -764,8 +769,8 @@ the card through Claude Code's permissions, as in their other chats.
   branch, so protect other important branches on GitHub too.
 - **VIKI Agent's data folder:** the data folder (`<data>`: `%LOCALAPPDATA%\viki-agent` on Windows,
   `~/Library/Application Support/viki-agent` on macOS, `$XDG_DATA_HOME/viki-agent` on Linux)
-  holds the app's database and settings. In every Claude Code Bot session, a shell command
-  that names it is refused with "Shell commands can't touch VIKI Agent's data folder. Say in your reply what should
+  holds the app's database and settings. In every Claude Code Bot session and in the two
+  [checked Codex Bot modes](#bots-and-routine-results), a shell command that names it is refused with "Shell commands can't touch VIKI Agent's data folder. Say in your reply what should
   change.", and a file-tool write in it is refused with "Bots can't write in VIKI Agent's data
   folder. Say in your reply what should change." (`messaging/bot_fence.py`). Without this, an auto
   session could change the settings that turn auto on. `<data>/session-tmp/`, where each Claude
@@ -787,7 +792,7 @@ the card through Claude Code's permissions, as in their other chats.
   after links and spellings are resolved. The id is the session's own, never read from the path,
   so another session's plan file, a subfolder and any other name stay refused; a tainted Bot and a
   worker chat get no exception, and `~/.claude.json` has no `plans` folder. A worktree's own
-  `.claude` folder and instruction files are not these folders and stay writable. Like the rest of
+  `.claude`, `.agents` and `.codex` folders and instruction files are not these folders and stay writable. Like the rest of
   the guard, this is a rail: a path built at run time or reached through a link gets past it.
 - **A code card's worktree:** Start on a code card on Kanban makes one worktree, a Bot worktree linked
   to the card. Only a session whose task, check or fix run the window claimed before it started
@@ -1429,9 +1434,11 @@ can start 12 in total.
   permissions** to remain **Auto** for further turns. The chat's permission menu is locked.
   The app checks for an empty MCP server list on start and resume. It asks Codex to turn off
   subagents. Claude Code hooks don't run in Codex. VIKI Agent checks command approval requests
-  it receives for pushes and GitHub writes it recognises. It can't check commands Codex
-  approves internally. Review requests carefully because an approved command can run outside
-  the sandbox.
+  it receives for pushes and GitHub writes it recognises. If Codex reports that its own
+  reviewer has started reviewing a command the push guard would refuse, VIKI Agent asks
+  Codex to stop the turn. Stopping a turn cannot undo a command. Review requests carefully
+  because an approved command can run outside the sandbox. A Codex worker cannot start
+  if VIKI Agent finds a Codex rules file or cannot check the rules folder.
 - **Claude Code workers:** **Ask** uses Manual. **Auto** lets Claude Code act on the messages
   it receives. Starting or resuming an Auto worker requires **Worker permissions** or **Claude
   Code permissions** to be **Auto**.
@@ -1772,9 +1779,51 @@ A Bot has its own reopenable conversation with [the agent you choose](bots.md#ch
 - Codex Bot chats send the Bot's instructions and team roster to Codex. In shared threads,
   handoffs can pass results to a Bot using a different provider. VIKI omits approved memory
   records, sets the project instruction file budget to zero and checks for an empty MCP
-  server list before sending. New Codex Bot chats start with **Full access** regardless of
-  the default for ordinary chats. Codex can change files and use the network without asking.
-  To change permissions for one chat, use its header before sending or between turns.
+  server list before sending. A Codex Bot cannot start if VIKI Agent finds a Codex rules
+  file or cannot check the rules folder.
+
+### Codex Bot permissions
+
+Use the chat header to change permissions before sending or between turns. The choice
+stays with the chat when you reopen it.
+
+- **Full access** is the starting mode for every new Codex Bot chat, regardless of your
+  default for ordinary chats. The Bot can use the network and change files with your
+  account's permissions, including in protected and read-only vaults. VIKI Agent checks
+  each command and file change Codex requests and answers without asking you.
+- **Ask for approval** runs the same checks first. You get an approval card for each
+  request that passes. Review the command and folder or the proposed edits before deciding.
+- **Approve for me** turns off VIKI Agent's Bot checks on commands and file changes.
+  Codex reviews eligible requests and can still ask you to decide.
+
+In the two checked modes, VIKI Agent uses the same command and file checks as for a
+Claude Code Bot. It refuses pushes and GitHub changes it recognises, and protects Bot
+memory, your memory records, VIKI Agent's data and Claude Code's settings. After the
+Bot reads web content, the checks also refuse edits to instruction files, `.claude`,
+`.agents` and `.codex` folders and learned memory. In a card run that VIKI Agent started,
+they refuse those edits from the start. A third refusal in one turn cancels the turn.
+
+Commands follow a slightly different rule. A command that names instruction files, a
+`.claude` folder or learned memory in the vault is refused in every chat. A command that
+names an `.agents` or `.codex` folder there is refused only after the Bot reads web
+content, because Codex reads the vault's skills with commands. Until then, a command can
+also change files in those two folders, even in a card run.
+
+Codex sends each command inside a call to a shell, such as PowerShell or Bash. VIKI Agent
+reads the script in that call and checks it. It refuses a shell call written any other
+way. It also refuses a command whose working folder is a place the command could not name.
+If Codex changes an edit after showing it, VIKI Agent declines that edit.
+
+If VIKI Agent cannot set up the checks or Codex reports different approval settings,
+the chat cannot start. If Codex reports an unchecked command running or a file change
+completing in a checked mode, VIKI Agent asks Codex to stop the turn. That cannot undo
+changes already made.
+
+The checks read command text. They cannot predict what a script will do or review tools
+that run on the provider's side, such as web search. They see input typed into a running
+program only after it was sent. VIKI Agent then checks each piece and the whole line, and
+stops the turn if it finds something it refuses or a line over 8,192 characters. It does
+not follow keys that edit the line, such as Backspace.
 
 ### Bot memory
 
@@ -1818,8 +1867,8 @@ Claude Code's effective settings.
   (`<data>`, except `<data>/session-tmp/`), and, once the session or its
   Bot thread has used `WebFetch`, `WebSearch`, an MCP tool, or Claude Code's built-in
   `ListMcpResourcesTool` or `ReadMcpResourceTool` (which also read MCP server text, without the
-  `mcp__` prefix), also into `system/memory/`, any `.claude` folder or an instruction file. On
-  Windows, VIKI Agent also refuses, in every session, a target whose raw or resolved path carries
+  `mcp__` prefix), also into `system/memory/`, any `.claude`, `.agents` or `.codex` folder or an
+  instruction file. On Windows, VIKI Agent also refuses, in every session, a target whose raw or resolved path carries
   a spelling NTFS would otherwise rewrite on creation (a stream name such as
   `CLAUDE.local.md::$DATA`, or a trailing dot or space such as `CLAUDE.md.`), or whose raw or
   resolved drive is not a plain drive letter: a vault is always rooted at a plain drive letter, so
@@ -1832,8 +1881,8 @@ Claude Code's effective settings.
   inspect shell commands; the push guard below does.
 - **Card-run fence:** a session with a card run that VIKI Agent started (a task, check, fix or
   routine row of `card_runs`, live or ended, bound at any time: `card_runs.app_card_run`) is
-  refused the places a marked session is refused, `system/memory/`, any `.claude` folder and an
-  instruction file, with its own message (`MSG_CARD_RUN`). Binding alone adds no mark. Taint's message wins
+  refused the places a marked session is refused, `system/memory/`, any `.claude`, `.agents` or
+  `.codex` folder and an instruction file, with its own message (`MSG_CARD_RUN`). Binding alone adds no mark. Taint's message wins
   when both hold, and a Bot's own plan file stays open unless the session is tainted. The write
   fence reads the rows at each write and keeps the answer once it is true, so a run tied to its
   card after its first turn is fenced from its next write; a read that fails refuses the write.

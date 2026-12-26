@@ -89,7 +89,9 @@ Bots need an active vault. **Start with VIKI (recommended)** adds the team when 
 ### Is anything VIKI Agent does sandboxed?
 Claude Code uses its own permissions and hooks. Ordinary Codex chats and Codex Bot chats
 default to **Full access** even in protected and read-only vaults. They can use files and
-the network with your account’s permissions. To sandbox an ordinary chat, choose
+the network with your account’s permissions. VIKI Agent checks Bot commands and file
+changes in **Full access** and **Ask for approval**. **Approve for me** turns off those
+Bot checks. To sandbox an ordinary chat, choose
 **Ask for approval** or **Approve for me** in the chat header or under **Settings** › **Chat** ›
 **Codex permissions**. Codex workers always start in a sandbox. Choose who reviews their
 requests under **Settings** › **Chat** › **Worker chats**.

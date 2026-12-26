@@ -25,3 +25,6 @@ class Provider:
     # The provider's own permission mode for each choice of **Worker chats**, "ask" and "auto";
     # None when it cannot run a worker chat.
     worker_modes: Mapping[str, str] | None
+    # Whether Bot learning watches its Bot chats from their start, with the Bot's own app servers
+    # and the lessons it was given. If not, the recorder reads the chat's events as they come.
+    watches_bot_chats: bool
