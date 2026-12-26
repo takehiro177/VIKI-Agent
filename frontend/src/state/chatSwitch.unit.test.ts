@@ -1,5 +1,6 @@
 import { act, renderHook } from "@testing-library/react";
 import { expect, test, vi } from "vitest";
+import { type CommandInput, DurableApiError } from "../clients/conversations/durableApi";
 import type { AgentProvider, ChatPart } from "../protocol";
 import { FAKE_GENERATION, fakeDurable } from "../testDurable";
 import { type SwitchDraft, switchBlocked, useChatSwitch } from "./chatSwitch";
@@ -47,7 +48,14 @@ const FRESH: SwitchDraft = { agent: "codex", key: "choices", back: false };
 /** A window with the chat `source`, whose next message is typed. `quick`: that message shows in
  * its new session as soon as it is sent. */
 async function chat(
-  options: { parts?: ChatPart[]; views?: SessionView[]; draft?: SwitchDraft; quick?: boolean } = {},
+  options: {
+    parts?: ChatPart[];
+    views?: SessionView[];
+    draft?: SwitchDraft;
+    quick?: boolean;
+    /** A send that the window remembers from before a reload. */
+    earlier?: CommandInput;
+  } = {},
 ) {
   const store = new AppStore();
   for (const view of [SOURCE, ...(options.views ?? [])]) store.update(view.sessionId, () => view);
@@ -68,7 +76,17 @@ async function chat(
     return receipt;
   };
   const submit = vi.spyOn(durable, "submitCommand");
-  const editors = createEditorStore(durable, { storage: null });
+  const { earlier } = options;
+  const stored = new Map(
+    earlier ? [[`viki.editor.pending.${earlier.session_id}`, JSON.stringify(earlier)]] : [],
+  );
+  const editors = createEditorStore(durable, {
+    storage: {
+      getItem: (key) => stored.get(key) ?? null,
+      setItem: (key, value) => void stored.set(key, value),
+      removeItem: (key) => void stored.delete(key),
+    },
+  });
   await editors.ensure("source");
   editors.edit("source", "Keep going");
   const actions = {
@@ -392,4 +410,187 @@ test("an agent whose session does not start goes on in a new one, no freer than 
   // The earlier session stays readable: it holds messages of this chat.
   expect(actions.closeSession.mock.calls).toEqual([["source"]]);
   hook.unmount();
+});
+
+const BACK: SwitchDraft = { agent: "codex", key: "first", back: true };
+const EARLIER: CommandInput = {
+  command_id: "11111111-1111-4111-8111-111111111111",
+  session_id: "first",
+  generation: FAKE_GENERATION,
+  draft_revision: 1,
+};
+/** The way back to `first`, whose box still waits for a send from before a reload. */
+async function reloadedBack(state: "accepted" | "unknown" | "not_dispatched" | "missing") {
+  const window = await chat({
+    parts: PARTS,
+    views: [{ ...emptyView("first"), ...open, mode: "ask" }],
+    quick: true,
+    earlier: EARLIER,
+  });
+  const { durable, editors } = window;
+  await durable.saveDraft("first", 0, "Keep going");
+  if (state !== "missing")
+    durable.commands.set(EARLIER.command_id, {
+      ...EARLIER,
+      state,
+      reason: state === "accepted" ? "" : "start_failed",
+      created_at: "",
+      updated_at: "",
+      bytes: 10,
+      text: "Keep going",
+    });
+  editors.edit("source", "Do something else");
+  const request = { ...window.request, draft: BACK, text: "Do something else" };
+  return { ...window, request, words: (id: string) => editors.getSnapshot().editors[id]?.text };
+}
+
+test.each(["unknown", "not_dispatched", "missing"] as const)(
+  "a send from before a reload never stands in for the next one (%s)",
+  async (state) => {
+    const { hook, durable, onSent, request, words } = await reloadedBack(state);
+    await act(async () => {
+      expect(await hook.result.current.send(request)).toEqual({ targetId: "first" });
+    });
+    const [post, ...more] = durable.submissions;
+    expect(more).toEqual([]);
+    expect(post?.command_id).not.toBe(EARLIER.command_id);
+    expect(durable.commands.get(post?.command_id ?? "")?.text).toBe("Do something else");
+    expect(onSent.mock.calls).toEqual([["first"]]);
+    expect([words("source"), words("first")]).toEqual(["", ""]);
+    hook.unmount();
+  },
+);
+
+test("while a send from before a reload is on its way, the next one waits in its box", async () => {
+  const { hook, durable, onSent, request, words } = await reloadedBack("accepted");
+  await act(async () => {
+    expect(await hook.result.current.send(request)).toEqual({
+      note: expect.stringMatching(/^An earlier message to Codex is still on its way/),
+    });
+  });
+  expect(durable.submissions).toEqual([]);
+  expect(onSent).not.toHaveBeenCalled();
+  expect(words("source")).toBe("Do something else");
+  expect(hook.result.current.switching.size).toBe(0);
+  hook.unmount();
+});
+
+test.each([
+  ["a new session", FRESH],
+  ["the way back", BACK],
+] as const)(
+  "a message that never arrived goes out again under its own id (%s)",
+  async (_where, draft) => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const window = await chat({
+      parts: PARTS,
+      views: [{ ...emptyView("first"), ...open, mode: "ask" }],
+      quick: true,
+    });
+    const { hook, submit, durable, request } = window;
+    const lost = new DurableApiError(503, "unavailable");
+    submit.mockRejectedValueOnce(lost).mockRejectedValueOnce(lost);
+    let result: unknown;
+    await act(async () => {
+      const sending = hook.result.current.send({ ...request, draft }).then((end) => {
+        result = end;
+      });
+      await vi.advanceTimersByTimeAsync(10_000);
+      await sending;
+    });
+    expect(result).toHaveProperty("targetId");
+    expect(new Set(submit.mock.calls.map(([input]) => input.command_id)).size).toBe(1);
+    expect(durable.submissions).toHaveLength(1);
+    hook.unmount();
+    vi.useRealTimers();
+  },
+);
+
+test("a message that no one takes ends with a note, and the next try can go out", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  const window = await chat({
+    parts: PARTS,
+    views: [{ ...emptyView("first"), ...open, mode: "ask" }],
+    quick: true,
+  });
+  const { hook, submit, durable, editors, onSent, request } = window;
+  submit.mockRejectedValue(new DurableApiError(503, "unavailable"));
+  const send = async () => {
+    let result: unknown;
+    await act(async () => {
+      const sending = hook.result.current.send({ ...request, draft: BACK }).then((end) => {
+        result = end;
+      });
+      await vi.advanceTimersByTimeAsync(20_000);
+      await sending;
+    });
+    return result;
+  };
+  expect(await send()).toEqual({ note: expect.stringMatching(/^Couldn’t confirm that your/) });
+  expect(hook.result.current.switching.size).toBe(0);
+  expect(editors.getSnapshot().editors.source?.text).toBe("Keep going");
+  expect(onSent).not.toHaveBeenCalled();
+
+  submit.mockRestore(); // the store works again
+  expect(await send()).toEqual({ targetId: "first" });
+  expect(durable.submissions).toHaveLength(1);
+  hook.unmount();
+  vi.useRealTimers();
+});
+
+test("a session that starts in place of one whose mode was never shown waits for a second Send", async () => {
+  const { store, hook, durable, actions, started, request } = await chat({
+    parts: PARTS,
+    views: [emptyView("first")],
+  });
+  actions.prepareTarget.mockImplementationOnce(async () => {
+    store.update("first", (view) => ({ ...view, openRefused: "unavailable" }));
+    return null as never;
+  });
+  await act(async () => {
+    expect(await hook.result.current.send({ ...request, draft: BACK })).toEqual({
+      note: expect.stringMatching(/^Codex can’t go on in its earlier session/),
+    });
+  });
+  expect([durable.submissions, started]).toEqual([[], []]);
+  expect(hook.result.current.nextAgents.get("source")).toMatchObject({
+    agent: "codex",
+    back: false,
+  });
+  hook.unmount();
+});
+
+test("words typed in a chat that went on elsewhere go along, except the ones it was sent", async () => {
+  const mark = { ...original, id: "echo", earlier: { messages: [], left_out: 0 } };
+  for (const [typed, kept] of [
+    ["Do something else", "Do something else"],
+    ["Keep going", ""],
+  ] as const) {
+    const { hook, editors, durable } = await chat({
+      parts: PARTS,
+      views: [
+        {
+          ...emptyView("first"),
+          ...open,
+          turns: [{ ...mark, user: { text: "Keep going", command: "", at: "" } }],
+        },
+      ],
+      earlier: EARLIER,
+    });
+    await durable.saveDraft("first", 0, "Keep going");
+    durable.commands.set(EARLIER.command_id, {
+      ...EARLIER,
+      state: "unknown",
+      reason: "native_unconfirmed",
+      created_at: "",
+      updated_at: "",
+      bytes: 10,
+      text: "Keep going",
+    });
+    editors.edit("source", typed);
+    await act(async () => hook.result.current.follow("source", "first"));
+    const { source, first } = editors.getSnapshot().editors;
+    expect([source?.text, first?.text, first?.pendingCommand]).toEqual(["", kept, null]);
+    hook.unmount();
+  }
 });

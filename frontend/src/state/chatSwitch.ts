@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import { type RootsApi, RootsApiError } from "../clients/code/rootsApi";
 import type { CommandReceipt, DurableApi } from "../clients/conversations/durableApi";
-import { t } from "../i18n/t";
+import { t, tf } from "../i18n/t";
 import type { ChatPart } from "../protocol";
-import type { ChatAgent, ContinuationPlace } from "./chatAgents";
+import { agentLabel, type ChatAgent, type ContinuationPlace } from "./chatAgents";
 import { canChangeAgent, carriesContext } from "./chatHandoff";
 import type { AgentChange } from "./chatParts";
 import { type EditorStore, trimTrailingNewlines } from "./editors";
@@ -53,6 +53,8 @@ export function switchBlocked(source: SessionView, place: ContinuationPlace) {
 
 /** How long the record of a message that went out may be ahead of the message itself. */
 const ECHO_MS = 1000;
+/** How often a message without a record goes out again, under the same id. */
+const TRIES = 4;
 
 /** What a person reads of a turn. */
 function words(turn: Turn | undefined): string {
@@ -177,6 +179,27 @@ export function useChatSwitch(
       if (back && !switching.has(id) && cannotOpen(sessions[key])) choose(id, freshDraft(agent));
   });
 
+  /** The chat of `from` goes on in `to` without a send of this window's: another window changed
+   * the agent, or a message from before a reload did. Words typed here go along, unless they are
+   * that message. The box of `to` was hidden, and may still wait for it. */
+  async function follow(from: string, to: string): Promise<void> {
+    if (switching.has(from)) return;
+    const box = (id: string) => editors.getSnapshot().editors[id];
+    const words = box(from)?.text ?? "";
+    await editors.ensure(to);
+    if (box(to)?.pendingCommand) {
+      await editors.recoverPending(to);
+      editors.releaseAccepted(to);
+    }
+    const { turns = [] } = viki.store.getSnapshot().sessions[to] ?? {};
+    const sent = turns.findLast((turn) => turn.earlier)?.user?.text;
+    const held = box(to)?.text;
+    if (held && held !== sent) return;
+    if (words && trimTrailingNewlines(words) !== sent) editors.edit(to, words);
+    else if (held) editors.edit(to, "");
+    if (words) clearIfUnchanged(editors, from, words);
+  }
+
   function setChange(id: string, change: AgentChange | null) {
     setSwitching((previous) => {
       const next = new Map(previous);
@@ -201,6 +224,11 @@ export function useChatSwitch(
       }
       // A session that starts in place of an earlier one keeps to the mode shown for that.
       const shown = draft.back ? viki.store.getSnapshot().sessions[draft.key]?.mode : undefined;
+      if (draft.back && !shown) {
+        // None was shown yet: the message box names the new session's mode before anything goes out.
+        choose(id, freshDraft(draft.agent));
+        return { note: tf("chat.agent.starts_new", { agent: agentLabel(draft.agent) }) };
+      }
       const mode = shown ? reportedMode(shown) : request.mode;
       return (await attempt(request, crypto.randomUUID(), mode)) ?? failed;
     } finally {
@@ -319,13 +347,11 @@ export function useChatSwitch(
         );
       };
       if (!admit()) return failed;
-      await editors.ensure(targetId);
-      // A session that the chat left has a box too, which nobody sees. It can still be saving that
-      // its words were sent, or have kept them when the app ended before that.
-      if (back) await editors.flush(targetId);
+      if (!back) await editors.ensure(targetId);
+      else if (!(await editors.renew(targetId)))
+        return { note: tf("chat.agent.on_its_way", { agent: agentLabel(draft.agent) }) };
       const box = editors.getSnapshot().editors[targetId];
-      if (!admit() || box?.status !== "saved" || (!back && box.text) || box.attachments.length)
-        return failed;
+      if (!admit() || box?.status !== "saved" || box.text || box.attachments.length) return failed;
       mark = newestMark(view());
       unwatch = viki.store.subscribe(() => {
         if (echoed()) goOn();
@@ -347,13 +373,23 @@ export function useChatSwitch(
       if (receipt?.chat) parts = receipt.chat;
       // An agent can take long to start. The chat stays as it is until its message is out, or its
       // record says how it ended.
+      let tries = 0;
       while (!sent && mounted.current) {
         if (receipt?.state === "not_dispatched") {
           editors.releaseCompleted(targetId, command);
           return back && receipt.reason === "start_failed" ? null : failed;
         }
         const ended = receipt?.state === "unknown";
-        if (!ended) receipt = await durable.getCommand(command).catch(() => null);
+        if (!ended) receipt = (await durable.getCommand(command).catch(() => null)) ?? receipt;
+        if (!receipt && !sent) {
+          // It never arrived, or its answer got lost. The server takes an id once, so the same one
+          // may go out again. A refusal is an answer too: nothing waits then.
+          if (tries === TRIES) return { note: t("chat.agent.unconfirmed") };
+          tries += 1;
+          receipt = await editors.retryPending(targetId);
+          if (!receipt && !sent && !editors.getSnapshot().editors[targetId]?.pendingCommand)
+            return failed;
+        }
         if (sent || receipt?.state === "not_dispatched") continue;
         await new Promise<void>((resolve) => {
           wake = resolve;
@@ -385,5 +421,5 @@ export function useChatSwitch(
     }
   }
 
-  return { nextAgents, switching, delivered, choose, draftFor, send };
+  return { nextAgents, switching, delivered, choose, draftFor, follow, send };
 }

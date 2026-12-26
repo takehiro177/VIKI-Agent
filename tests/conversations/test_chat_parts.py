@@ -83,7 +83,8 @@ class Chats:
         child = str(uuid.uuid4())
         with self.store._connection(write=True) as connection:
             connection.execute(
-                "INSERT INTO worker_chats VALUES (?,?,?,?,?,NULL,NULL)",
+                "INSERT INTO worker_chats "
+                "(session_id,parent_session,worktree_id,vault_id,created_at) VALUES (?,?,?,?,?)",
                 (child, parent, tree, OTHER, NOW),
             )
             if tree is None:
