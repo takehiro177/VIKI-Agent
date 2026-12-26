@@ -502,6 +502,7 @@ import {
   createHandoversStore,
   handoverBlocks,
   isOpenEntry,
+  movedRecords,
   NO_RECORDS,
   useHandoverSync,
 } from "./state/handovers";
@@ -2581,19 +2582,21 @@ export function App({
   const { nextAgents, switching, delivered } = chatSwitch;
   // A chat whose agent changed is one row and has one label, its newest session's.
   const { listing: restSnapshot, views: chatViews, newestOf } = chats;
-  const handoverRecords = handovers?.snapshot() ?? NO_RECORDS;
+  /** A chat's row stays the same row, in its place, when its agent changes. */
+  const rowKeyOf = (id: string) => chatRowKey(chats.keyOf(id));
+  const readRecords = handovers?.snapshot() ?? NO_RECORDS;
+  const handoverRecords = useMemo(
+    () => movedRecords(readRecords, newestOf),
+    [readRecords, newestOf],
+  );
   // The work it handed over stays with it too: the server moves it there, and the list says so
   // at the next read.
   const askers = useMemo(() => {
     const found = askingChats(restSnapshot.sessions, handoverRecords);
     return new Map([...found].map(([id, asker]) => [id, newestOf(asker)]));
   }, [restSnapshot.sessions, handoverRecords, newestOf]);
-  const handingOf = useHandoverSync(
-    handovers,
-    viki.actions.observeHistorySession,
-    chatViews,
-    askers,
-  );
+  useHandoverSync(handovers, viki.actions.observeHistorySession, chatViews, askers);
+  const handingOf = (id: string) => handoverRecords.get(id)?.some(isOpenEntry) ?? false;
   const sessionLabel = useCallback(
     (
       id: string,
@@ -4390,7 +4393,7 @@ export function App({
       const node = botNodeOf(id);
       // A file tab shares this branch (it has no chat); it keeps the plain row it always had.
       if (fileOf(panes.layout.files, id)) {
-        return { ...row, title, ...stateMark(state, chatRowKey(id)) };
+        return { ...row, title, ...stateMark(state, rowKeyOf(id)) };
       }
       const chat = chatRunsOn(id);
       const asker = askerOf(id);
@@ -4416,7 +4419,7 @@ export function App({
           />
         ),
         ...(chat.runsOn ? { hint: `${node?.name ?? "VIKI"} · ${chat.runsOn}` } : {}),
-        ...stateMark(state, chatRowKey(id)),
+        ...stateMark(state, rowKeyOf(id)),
       };
     }
     const terminal = terminalRowOf(id);
@@ -5783,7 +5786,7 @@ export function App({
   const colorOf = (sessionId: string) =>
     metadata.sessions.find((row) => row.session_id === sessionId)?.color ?? null;
   const chatRow = (session: LiveNowSession): LiveNowRow => ({
-    key: chatRowKey(session.sessionId),
+    key: rowKeyOf(session.sessionId),
     sessionId: session.sessionId,
     kind: session.kind,
     state: session.state,
@@ -7810,10 +7813,15 @@ export function App({
     }
   }
 
+  /** Nothing starts from a chat that was asked for a check: it only reads. */
+  function canFork(id: string): boolean {
+    return CHAT_CAPABILITIES[chatAgentOf(id)].fork && !handovers?.reads(id);
+  }
+
   /** The row menu's Fork and BlockedCard's onFork both land here: select the source (so the
    * user types the fork's opening message into a conversation they can see) and arm the send. */
   function armFork(sourceId: string): void {
-    if (!CHAT_CAPABILITIES[chatAgentOf(sourceId)].fork) return;
+    if (!canFork(sourceId)) return;
     setDrawer(null);
     const existing = forks.editors.get(sourceId);
     const kept = forkDrafts.prune(forks, (id) => id === existing || hasForkContent(id));
@@ -7912,8 +7920,10 @@ export function App({
 
   /** Another chat handed this one its work. */
   function wasHanded({ sessionId, codexWorker, turns }: SessionView): boolean {
-    const told = codexWorker || turns.some((turn) => turn.user?.fromAgent);
-    return Boolean(told || askers.has(sessionId) || handovers?.askedBy(sessionId));
+    if (codexWorker || askers.has(sessionId)) return true;
+    // A fork of such a chat has its messages too, but is a chat of its own: ask the record first.
+    const asker = handovers?.askedBy(sessionId);
+    return asker === undefined ? turns.some((turn) => turn.user?.fromAgent) : asker !== null;
   }
 
   function switchPlace(source: SessionView): ContinuationPlace {
@@ -8983,10 +8993,11 @@ export function App({
       handovers && view.cards.length > 0 ? handoverBlocks(view).map((block) => block.id) : [],
     );
     // A chat that took work over says who gave it, and leads back there.
-    const asker = handovers?.askedBy(sid) ?? null;
-    const handedFrom =
-      view.turns.find((turn) => turn.user?.fromAgent)?.user?.fromAgent ??
-      (asker === null ? null : chatAgentOf(asker));
+    const asker = askers.get(sid) ?? handovers?.askedBy(sid) ?? null;
+    const handedFrom = wasHanded(view)
+      ? (view.turns.find((turn) => turn.user?.fromAgent)?.user?.fromAgent ??
+        (asker === null ? null : chatAgentOf(asker)))
+      : null;
     return (
       <>
         {/* Keyed by the chat's first session, which stays when its agent changes: the scroll box is
@@ -12408,6 +12419,7 @@ export function App({
 
   // What a chat's row can do, the same in the dated list and in Live now.
   const sessionMenu = {
+    canFork,
     onFork: (sessionId: string) => {
       if (view === "chat" || navigate({ view: "chat" }, undefined, sidebarModalOrigin()))
         armFork(sessionId);
@@ -12538,7 +12550,7 @@ export function App({
         {...(testWait ? { testWait } : {})}
         {...(onStop ? { onStop } : {})}
         {...(onClose ? { onClose } : {})}
-        {...(kind === "chat" && onClose && CHAT_CAPABILITIES[chatRunsOn(sessionId).provider].fork
+        {...(kind === "chat" && onClose && canFork(sessionId)
           ? { onFork: () => sessionMenu.onFork(sessionId) }
           : {})}
       />
@@ -12548,7 +12560,7 @@ export function App({
   const handedOverOf = (askerId: string): ReactNode => {
     const ids = handedOver.under.get(askerId);
     if (!ids) return null;
-    const key = `handed:${askerId}`;
+    const key = `handed:${chats.keyOf(askerId)}`;
     const open = foldOpen(folds, key, false);
     return (
       <HandedOver

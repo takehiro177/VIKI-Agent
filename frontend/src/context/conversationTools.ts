@@ -1,4 +1,7 @@
 import { type AssetsApi, AssetsApiError } from "../clients/media/assetsApi";
+import { tf } from "../i18n/t";
+import type { AgentProvider } from "../protocol";
+import { agentLabel } from "../state/chatAgents";
 import { promptCut, rejoinPrompt, type SessionView } from "../state/view";
 import { type Attachment, parseAttachments } from "../turnInput";
 
@@ -33,6 +36,8 @@ export function quoteTurn(target: ConversationTarget, text: string): QuoteDraft 
 
 export interface ArchiveTurn extends ConversationTarget {
   readonly role: "user" | "assistant";
+  /** The agent that wrote this message, not the user. JSON has no field for it: its text says it. */
+  readonly from?: AgentProvider;
   readonly text: string;
   readonly createdAt?: string;
   readonly attachments?: readonly Attachment[];
@@ -191,6 +196,8 @@ export function parseReadOnlyArchiveJson(json: string): ReadOnlyConversationArch
   }
 }
 
+const writtenBy = (agent: AgentProvider) => tf("handover.from", { agent: agentLabel(agent) });
+
 function refuseCutPrompt(archive: ReadOnlyConversationArchive): void {
   if (archive.promptCut) throw new ArchiveParseError("a selected prompt was cut short");
 }
@@ -205,7 +212,7 @@ export function exportConversationArchive(archive: ReadOnlyConversationArchive):
     turns: archive.turns.map((turn) => ({
       turn_id: turn.turnId,
       role: turn.role,
-      text: turn.text,
+      text: turn.from ? `${writtenBy(turn.from)}\n\n${turn.text}` : turn.text,
       ...(turn.createdAt ? { created_at: turn.createdAt } : {}),
       ...(turn.attachments ? { attachments: turn.attachments } : {}),
     })),
@@ -237,6 +244,7 @@ export function selectedArchive(
       turns.push({
         ...target,
         role: "user",
+        ...(turn.user.fromAgent ? { from: turn.user.fromAgent } : {}),
         text: prompt,
         ...(turn.user.at && Number.isFinite(Date.parse(turn.user.at))
           ? { createdAt: new Date(turn.user.at).toISOString() }
@@ -324,7 +332,8 @@ export function exportConversationMarkdown(archive: ReadOnlyConversationArchive)
     "",
   ];
   for (const turn of archive.turns) {
-    lines.push(`## ${turn.role === "user" ? "You" : "VIKI"}`, "", turn.text, "");
+    const by = turn.from ? writtenBy(turn.from) : turn.role === "user" ? "You" : "VIKI";
+    lines.push(`## ${by}`, "", turn.text, "");
     if (turn.attachments?.length)
       lines.push(
         `Attachments: ${turn.attachments.map((item) => `${item.name} (${item.asset_id})`).join(", ")}`,

@@ -108,8 +108,9 @@ thread name or preview from Codex. If neither is available, VIKI can show the la
 received or the start of your first message. You can still open a chat listed as <strong>Codex chat</strong>.</p>
 <p>To change agents, open the agent menu and choose <strong>Continue with Codex</strong> or <strong>Continue with
 Claude Code</strong>. Your draft stays as you typed it. You can choose the new agent&#x27;s model and
-effort before you send. It stays one chat, with one tab and one row in the sidebar. A line shows
-where the agent changed, and each reply shows the logo of the agent that wrote it.</p>
+effort before you send. It stays one chat, with one tab and one row in the sidebar. The row shows
+both logos, the present agent&#x27;s first. In the chat a line shows where the agent changed, and each
+reply shows the logo of the agent that wrote it.</p>
 <p>On the next <strong>Send</strong>, VIKI passes what the selected agent has not seen of the chat as background:
 the whole chat the first time, and what came after its last reply when you go back to it. Going
 back resumes that agent&#x27;s own session. Failed and stopped replies are labelled as such. Up to
@@ -118,10 +119,11 @@ message, then the newest ones. It leaves out images and attached vault excerpts.
 <p>The chat keeps its trusted folders. The permission mode belongs to the agent: its default from
 <strong>Settings</strong> the first time, and the mode it had when you go back to it. The line above the
 message box names the agent and its mode before you send.</p>
-<p>Finish the active turn and handle pending approvals first, and wait for agents that work in the
-background. Commands that the agent you leave runs in the background stop with the change. Use
-plain text for the first message after a change. Retry, edit, fork and <strong>Select for export</strong> work
-on the messages since the last change.
+<p>Finish the active turn and handle pending approvals first, and wait for the agent&#x27;s own subagents
+in the background. Work the chat <a href="#hand-work-to-another-agent">handed over</a> goes along: you need not
+wait for it, and its result comes back to the agent you changed to. Commands that the agent you
+leave runs in the background stop with the change. Use plain text for the first message after a
+change. Retry, edit, fork and <strong>Select for export</strong> work on the messages since the last change.
 Each agent keeps its own native history. <a href="bots.html#choose-an-agent-for-a-bot">Bot chats</a> and
 chats that were <a href="#hand-work-to-another-agent">handed work</a> keep their original agent. Profile
 previews and routine runs use Claude Code.</p>

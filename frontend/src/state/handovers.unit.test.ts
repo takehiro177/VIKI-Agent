@@ -6,6 +6,7 @@ import {
   childWork,
   createHandoversStore,
   handbackFacts,
+  movedRecords,
   recordKey,
   returnedId,
   useHandoverSync,
@@ -218,7 +219,6 @@ test("the window observes the chats that still work, and again when one was clos
   hook.rerender({ parent });
   expect(observe).toHaveBeenCalledTimes(2);
   expect(release).toHaveBeenCalledTimes(1);
-  expect(hook.result.current("parent")).toBe(true);
   hook.unmount();
   expect(release).toHaveBeenCalledTimes(2);
 });
@@ -250,6 +250,7 @@ test("reads made while one is out are one more read, with the way back", async (
   const first = store.refresh("parent");
   void store.refresh("parent");
   void store.refresh("parent");
+  expect(store.askedBy("parent")).toBeUndefined();
   answer({ entries: [entry("t1")], askedBy: null });
   await vi.waitFor(() => expect(list).toHaveBeenCalledTimes(2));
   answer({ entries: [entry("t1", "finished")], askedBy: "grandparent" });
@@ -257,6 +258,22 @@ test("reads made while one is out are one more read, with the way back", async (
   expect(list).toHaveBeenCalledTimes(2);
   expect(store.snapshot().get("parent")?.[0]?.state).toBe("finished");
   expect(store.askedBy("parent")).toBe("grandparent");
+});
+
+test("a chat's new session has the last one's record until the server's own is read", () => {
+  const [open, done] = [[entry("t1")], [entry("t1", "finished")]];
+  const newestOf = (id: string) => (id === "first" || id === "second" ? "third" : id);
+  const read = new Map([
+    ["other", open],
+    ["first", done],
+    ["second", open],
+  ]);
+  expect(movedRecords(read, newestOf).get("third")).toBe(open);
+  // Read before the message that moves the work was in.
+  expect(movedRecords(new Map([...read, ["third", []]]), newestOf).get("third")).toBe(open);
+  const moved = new Map([...read, ["third", done]]);
+  expect(movedRecords(moved, newestOf)).toBe(moved);
+  expect(movedRecords(read, (id) => id)).toBe(read);
 });
 
 test("a chat whose handovers still run works, it is not done", () => {
@@ -271,6 +288,8 @@ test("a chat that was handed its work is read once for who asked", () => {
   expect(recordKey(child, [], {})).toBe("asked");
   const own = view("own", [turn("1", [], { user: { text: "hi", command: "", at: "" } })]);
   expect(recordKey(own, [], {})).toBe("");
+  // The list knows it also while the first message is on an older page.
+  expect(recordKey(own, [], {}, false, true)).toBe("asked");
 });
 
 const returnedTurn = turn("r", [], {

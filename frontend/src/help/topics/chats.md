@@ -18,7 +18,7 @@ VIKI Agent runs up to 30 sessions at once by default, including chats from eithe
 
 ## Resume a chat or change agents
 
-Select a conversation in the sidebar to resume it with its agent and history. To change agents, open the agent menu and choose **Continue with Codex** or **Continue with Claude Code**. Your draft stays as you typed it, and it stays one chat: a line shows where the agent changed, and each reply shows the logo of the agent that wrote it.
+Select a conversation in the sidebar to resume it with its agent and history. To change agents, open the agent menu and choose **Continue with Codex** or **Continue with Claude Code**. Your draft stays as you typed it, and it stays one chat: a line shows where the agent changed, and each reply shows the logo of the agent that wrote it. Work the chat handed over goes along, and its result comes back to the agent you changed to.
 
 On your next **Send**, VIKI shares what the selected agent has not seen of the chat: the whole chat the first time, and what came after its last reply when you go back to it. Failed and stopped replies are labelled as such. Up to 128 KiB goes along; from a longer chat, your last message, its reply and your first message go first, then the newest ones. VIKI leaves out images, attached vault excerpts and the automatic spoken-answer request on voice messages. Use plain text for the first message. Choose **New chat** to start without earlier messages.
 

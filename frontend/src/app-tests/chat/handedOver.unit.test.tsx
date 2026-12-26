@@ -654,22 +654,41 @@ const bothAgents = (): Partial<AppProps> => ({
 
 test("the cards, what was looked at and the work go along with a change of agent made here", async () => {
   const durable = fakeDurable();
-  const { socket } = mount([listed(ASKER), handed(ONE), handed(TWO)], {
+  const stop = vi.fn(() => new Promise<HandoverEntry>(() => {}));
+  const { socket } = mount([listed(ASKER), listed(OTHER), handed(ONE), handed(TWO)], {
     ...organized(),
     durable,
     ...bothAgents(),
+    handoversApi: {
+      list: async (asked) => ({ entries: record.get(asked) ?? [], askedBy: null }),
+      stop,
+      give: async () => {},
+    },
   });
   await settled();
-  report(socket, [ASKER, ONE]);
-  await openRow(ASKER);
+  report(socket, [ASKER, OTHER, ONE]);
+  const other = chat(socket, OTHER);
+  other.start();
+  other.write("Plan the trip", { at: "2025-01-01T10:05:00.000Z" });
   const asker = chat(socket, ASKER);
   asker.start();
   asker.write("Fix the settings page");
+  await openRow(ASKER);
   asker.handOver(ONE);
   asker.handOver(TWO);
   enter(ASKER, TWO, "finished");
   asker.end();
   await settled();
+  await press(blockLine());
+  const list = shown(".live-now");
+  expect(list).toEqual([
+    "[Working 2]",
+    "Fix the settings page",
+    "\t2 handed over by Fix the settings page to Codex · 1 at work",
+    "\tAdd settings tests",
+    "\tWrite the help page",
+    "Plan the trip",
+  ]);
 
   fireEvent.change(screen.getByRole("textbox", { name: "Message" }), {
     target: { value: "Go on" },
@@ -677,7 +696,7 @@ test("the cards, what was looked at and the work go along with a change of agent
   await press(await screen.findByRole("button", { name: "Agent: Claude Code" }));
   await press(screen.getByRole("menuitem", { name: /Continue with Codex/ }));
   await press(screen.getByRole("button", { name: "Send" }));
-  const known = [ASKER, ONE, TWO] as unknown[];
+  const known = [ASKER, OTHER, ONE, TWO] as unknown[];
   const NEW = await waitFor(() => {
     const opened = socket.sent.find(
       (message) => message.type === "session.open" && !known.includes(message.session_id),
@@ -689,12 +708,23 @@ test("the cards, what was looked at and the work go along with a change of agent
   next.synced("codex");
   await waitFor(() => expect(durable.submissions).toHaveLength(1));
   record = new Map([[NEW, record.get(ASKER) ?? []]]);
-  next.write("Go on", { earlier: { messages: [], left_out: 0 } });
+  next.write("Go on", {
+    at: "2025-01-01T10:10:00.000Z",
+    earlier: { messages: [], left_out: 0 },
+  });
   asker.say("session.closed", { reason: "user" });
-  report(socket, [NEW, ONE], 3);
+  report(socket, [NEW, OTHER, ONE], 3);
   await settled();
 
-  expect(document.querySelectorAll(".handover")).toHaveLength(2);
+  // The list still names the first session as the one that asked. The row keeps its place and its
+  // block stays open.
+  expect(shown(".live-now")).toEqual(list);
+  const [card, ...cards] = document.querySelectorAll<HTMLElement>(".handover");
+  expect(cards).toHaveLength(1);
+  await press(
+    within(card as HTMLElement).getByRole("button", { name: "Stop: Add settings tests" }),
+  );
+  expect(stop.mock.calls).toEqual([[NEW, "h1"]]);
   expect(groups()).toEqual([
     ["Working 1", "Add settings tests"],
     ["Ready for review 1", "Write the help page"],
@@ -740,4 +770,48 @@ test("a chat that was handed its work stays with its agent, and the menu says wh
   const other = screen.getByRole("menuitem", { name: /Continue with Claude Code/ });
   expect(other.getAttribute("aria-disabled")).toBe("true");
   expect(other.textContent).toContain("This chat was handed its work, so it stays with its agent.");
+});
+
+test("a fork of handed-over work is a chat of its own", async () => {
+  const { socket } = mount([listed(ASKER), listed(OTHER)], { ...organized(), ...bothAgents() });
+  await settled();
+  await openRow(OTHER);
+  const fork = chat(socket, OTHER);
+  fork.synced("codex");
+  fork.write("Write the tests", { from_agent: "claude" });
+  fork.text("Done.");
+  fork.end();
+  await settled();
+  expect(document.querySelector(".handed-by")).toBeNull();
+  await press(await screen.findByRole("button", { name: "Agent: Codex" }));
+  const other = screen.getByRole("menuitem", { name: /Continue with Claude Code/ });
+  expect(other.getAttribute("aria-disabled")).not.toBe("true");
+});
+
+test("a chat that was asked for a check has no Fork", async () => {
+  const own = { provider: "claude" } as const;
+  const { socket } = mount([listed(ASKER), handed(ONE, ASKER, own), handed(TWO, ASKER, own)], {
+    ...organized(),
+    handoversApi: {
+      list: async (asked) => ({ entries: [], askedBy: ASKER, reads: asked === ONE }),
+      stop: vi.fn(),
+      give: async () => {},
+    },
+  });
+  await settled();
+  report(socket, [ONE, TWO]);
+  for (const item of [ONE, TWO]) chat(socket, item).synced("claude");
+  await settled();
+  await press(blockLine());
+  const forks: boolean[] = [];
+  for (const item of [ONE, TWO]) {
+    const trigger = liveRow(item)?.querySelector<HTMLElement>(".sess-menu");
+    trigger?.focus();
+    fireEvent.keyDown(trigger as HTMLElement, { key: "ArrowDown" });
+    const items = await screen.findAllByRole("menuitem");
+    expect(items.map((entry) => entry.textContent)).toContain("Close session");
+    forks.push(items.some((entry) => entry.textContent === "Fork"));
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
+  }
+  expect(forks).toEqual([false, true]);
 });

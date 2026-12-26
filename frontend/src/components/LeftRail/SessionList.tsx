@@ -30,6 +30,8 @@ import { StateMark } from "./StateMark";
 import type { TestWait } from "./useTestWaits";
 
 export interface SessionRowMenu {
+  /** Omitted: every chat whose agent can. */
+  canFork?: (sessionId: string) => boolean;
   onFork: (sessionId: string) => void;
   onCloseSession: (sessionId: string) => void;
 }
@@ -251,6 +253,7 @@ export function SessionList({
     const hasMenu = !organized && menu !== undefined && live;
     const folder = folderOf?.(id) ?? null;
     const provider = session.provider ?? "claude";
+    const forks = menu?.canFork?.(id) ?? CHAT_CAPABILITIES[provider].fork;
     const agents = rowAgents(provider, session.parts);
     const before = agents.slice(1);
     const agentWords = before.length ? agentsWords(agents) : agentLabel(provider);
@@ -327,9 +330,7 @@ export function SessionList({
                 {...(testWait ? { testWait } : {})}
                 {...(live && menu
                   ? {
-                      ...(CHAT_CAPABILITIES[session.provider ?? "claude"].fork
-                        ? { onFork: () => menu.onFork(id) }
-                        : {}),
+                      ...(forks ? { onFork: () => menu.onFork(id) } : {}),
                       onClose: () => menu.onCloseSession(id),
                     }
                   : {})}
@@ -377,11 +378,7 @@ export function SessionList({
           // biome-ignore lint/a11y/useKeyWithClickEvents: keyboard reaches the items themselves
           <div onClick={(event) => event.stopPropagation()}>
             <RowMenu
-              {...(!CHAT_CAPABILITIES[session.provider ?? "claude"].fork
-                ? {}
-                : {
-                    onFork: () => act(id, menu.onFork),
-                  })}
+              {...(forks ? { onFork: () => act(id, menu.onFork) } : {})}
               onClose={() => act(id, menu.onCloseSession)}
               archived={archived}
               // exactOptionalPropertyTypes: omit the key entirely rather than pass `undefined`.

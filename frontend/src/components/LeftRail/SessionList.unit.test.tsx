@@ -258,6 +258,13 @@ test("the ⋯ opens the row menu without opening the session, and each item name
   expect(onOpen).not.toHaveBeenCalled();
 });
 
+test("a row whose chat cannot be forked has no Fork", () => {
+  const { container } = mount({ menu: { ...menuProps(), canFork: () => false } });
+  fireEvent.click(container.querySelector(".sess-menu") as HTMLElement);
+  const items = [...container.querySelectorAll(".row-menu .mi")].map((item) => item.textContent);
+  expect(items).toEqual(["Close session"]);
+});
+
 test("menu keys do not open the session", () => {
   for (const key of ["Enter", " "]) {
     const onOpen = vi.fn();

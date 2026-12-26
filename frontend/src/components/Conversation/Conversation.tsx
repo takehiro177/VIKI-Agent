@@ -1161,7 +1161,7 @@ export function Conversation({
             <SourcesStrip turn={turn} sessionId={sessionId} />
             {turn.status !== "running" && (menuOffered || retryable || extraActions) ? (
               <div className="turn-actions">
-                {selecting && onSelectTurn ? (
+                {selecting && onSelectTurn && !part ? (
                   <label className="turn-select">
                     <input
                       type="checkbox"

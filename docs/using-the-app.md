@@ -130,8 +130,9 @@ received or the start of your first message. You can still open a chat listed as
 
 To change agents, open the agent menu and choose **Continue with Codex** or **Continue with
 Claude Code**. Your draft stays as you typed it. You can choose the new agent's model and
-effort before you send. It stays one chat, with one tab and one row in the sidebar. A line shows
-where the agent changed, and each reply shows the logo of the agent that wrote it.
+effort before you send. It stays one chat, with one tab and one row in the sidebar. The row shows
+both logos, the present agent's first. In the chat a line shows where the agent changed, and each
+reply shows the logo of the agent that wrote it.
 
 On the next **Send**, VIKI passes what the selected agent has not seen of the chat as background:
 the whole chat the first time, and what came after its last reply when you go back to it. Going
@@ -143,10 +144,11 @@ The chat keeps its trusted folders. The permission mode belongs to the agent: it
 **Settings** the first time, and the mode it had when you go back to it. The line above the
 message box names the agent and its mode before you send.
 
-Finish the active turn and handle pending approvals first, and wait for agents that work in the
-background. Commands that the agent you leave runs in the background stop with the change. Use
-plain text for the first message after a change. Retry, edit, fork and **Select for export** work
-on the messages since the last change.
+Finish the active turn and handle pending approvals first, and wait for the agent's own subagents
+in the background. Work the chat [handed over](#hand-work-to-another-agent) goes along: you need not
+wait for it, and its result comes back to the agent you changed to. Commands that the agent you
+leave runs in the background stop with the change. Use plain text for the first message after a
+change. Retry, edit, fork and **Select for export** work on the messages since the last change.
 Each agent keeps its own native history. [Bot chats](bots.md#choose-an-agent-for-a-bot) and
 chats that were [handed work](#hand-work-to-another-agent) keep their original agent. Profile
 previews and routine runs use Claude Code.

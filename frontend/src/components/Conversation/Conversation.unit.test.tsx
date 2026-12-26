@@ -1388,6 +1388,12 @@ test("an earlier part offers what works everywhere, and the newest one the rest"
       "Select for export",
     ],
   ]);
+  cleanup();
+  const { container: ticking } = render(<Conversation {...props} selecting />);
+  const boxes = [...ticking.querySelectorAll(".turn")].map(
+    (turn) => turn.querySelectorAll(".turn-select-box").length,
+  );
+  expect(boxes).toEqual([0, 0, 1]);
 });
 
 test("the change stands below the last turn while its message is on its way", () => {
