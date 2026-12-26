@@ -32,7 +32,7 @@ import time
 import unicodedata
 from collections.abc import Callable, Collection, Iterable, Iterator
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager, nullcontext, suppress
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal, NamedTuple
@@ -92,9 +92,6 @@ _IMPORT = re.compile(rf"@(?=((?:\\ |\S){{1,{_IMPORT_CHARS}}}))")
 _STORED_AS = frozenset({"core.autocrlf", "core.eol", "core.filemode", "core.symlinks"})
 _MOVED = "moved"  # in place of a digest: no longer the file that was looked at
 _WORK = ".work"  # after `dest`'s name: where `make` builds, on the same volume
-# The copy holds another entry at a file's name or on its way: `CHANGES.diff`, the other of two
-# names that this disk takes for one, or what the folder has there now. The file is passed over.
-_NO_ROOM = (FileExistsError, FileNotFoundError, NotADirectoryError)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -388,6 +385,20 @@ def _at(folder: Path, path: str) -> str:
     return os.path.join(osfs.long_path(folder), *path.split("/"))
 
 
+@contextmanager
+def _room(copy: Path, path: str) -> Iterator[None]:
+    """Pass `path` over when the copy holds another entry at its name, or a file on its way:
+    `CHANGES.diff`, the other of two names that this disk takes for one, or what the folder has
+    there now."""
+    try:
+        yield
+    except FileExistsError, FileNotFoundError, NotADirectoryError:
+        parts = path.split("/")
+        *above, own = (_at(copy, "/".join(parts[:end])) for end in range(1, len(parts) + 1))
+        if not os.path.lexists(own) and not any(map(os.path.isfile, above)):
+            raise
+
+
 def _read(look: _Look, path: str) -> bytes:
     """A file's bytes, or for a link its target's name: a link is never followed. `OSError` unless
     it is the very file `look` saw, so none is read through a link that has since taken its place
@@ -624,7 +635,7 @@ def _build(look: _Look, base: str | None, work: Path) -> ReviewCopy:
 
     def copy(path: str) -> int:
         data = _read(look, path)
-        with suppress(*_NO_ROOM):
+        with _room(new, path):
             with osfs.open_new_private(_at(new, path)) as target:
                 target.write(data)
             return 1
@@ -632,13 +643,13 @@ def _build(look: _Look, base: str | None, work: Path) -> ReviewCopy:
 
     taken = [path for path in look.files if path not in orders and not _left_out(path)]
     for folder in {path.rpartition("/")[0] for path in taken}:
-        with suppress(*_NO_ROOM):
+        with _room(new, folder):
             os.makedirs(_at(new, folder), exist_ok=True)
     with ThreadPoolExecutor(COPY_WORKERS) as pool:
         files = sum(pool.map(copy, taken))
     for path, text in orders.items():
         where = _at(new, path)
-        with suppress(*_NO_ROOM):
+        with _room(new, path):
             os.makedirs(os.path.dirname(where), exist_ok=True)
             # Opening a folder as a file is a `PermissionError` on Windows.
             if text is not None and not os.path.isdir(where):

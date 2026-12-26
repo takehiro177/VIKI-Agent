@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import threading
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -135,20 +136,25 @@ async def test_a_copy_waits_until_the_sweep_of_its_launch_is_over(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     root, copies = _base_repo(tmp_path), _folders(tmp_path)
-    entered, leave = threading.Event(), threading.Event()
+    entered, leave, copying = threading.Event(), threading.Event(), threading.Event()
     sweep = ReviewFolders._sweep  # pyright: ignore[reportPrivateUsage]
+    make = review_copy.make
 
     def held(self: ReviewFolders) -> None:
         entered.set()
         assert leave.wait(30)
         sweep(self)
 
+    def told(*args: Any, **kwargs: Any) -> ReviewCopy:
+        copying.set()
+        return make(*args, **kwargs)
+
     monkeypatch.setattr(ReviewFolders, "_sweep", held)
+    monkeypatch.setattr(review_copy, "make", told)
     copies.sweep()
     making = asyncio.create_task(copies.make(SESSION, root, None))
     assert await asyncio.to_thread(entered.wait, 30)
-    await asyncio.sleep(0.2)
-    assert not making.done() and not copies.folder(SESSION).exists()
+    assert not await asyncio.to_thread(copying.wait, 0.5)
     leave.set()
     await making
     assert (copies.folder(SESSION) / CHANGES).is_file()
