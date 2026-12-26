@@ -88,18 +88,19 @@ afterEach(() => {
 
 test("final admission cancels after draft preparation without inventing a pending command", async () => {
   vi.useFakeTimers();
-  const lookup = deferred<CommandReceipt | null>();
-  const api = fakeApi({ getDraftCommand: vi.fn(() => lookup.promise) });
+  const saved = deferred<Draft>();
+  const api = fakeApi();
+  vi.mocked(api.saveDraft).mockImplementationOnce(() => saved.promise);
   const storage = memoryStorage();
   const store = createEditorStore(api, { storage });
   await store.ensure(A);
   store.edit(A, "captured request");
   let allowed = true;
   const sending = store.submit(A, G, undefined, undefined, undefined, () => allowed);
-  await vi.waitFor(() => expect(api.getDraftCommand).toHaveBeenCalled(), WAIT);
+  await vi.waitFor(() => expect(api.saveDraft).toHaveBeenCalled(), WAIT);
   store.edit(A, "newer words");
   allowed = false;
-  lookup.resolve(null);
+  saved.resolve(draft(A, 1, "captured request"));
   expect(await sending).toBeNull();
   expect(api.submitCommand).not.toHaveBeenCalled();
   expect(store.getSnapshot().editors[A]).toMatchObject({
@@ -130,24 +131,6 @@ test("final admission follows synchronous publication and keeps a newer-text bac
     pendingCommand: null,
     submitting: false,
     backupKey: expect.any(String),
-  });
-});
-
-test("final admission does not discard an already submitted revision binding", async () => {
-  vi.useFakeTimers();
-  const prior = receipt({ command_id: B, session_id: A, generation: G, draft_revision: 1 });
-  const api = fakeApi({ getDraftCommand: vi.fn(async () => prior) });
-  const store = createEditorStore(api, { storage: null });
-  await store.ensure(A);
-  store.edit(A, "accepted elsewhere");
-  const admit = vi.fn(() => false);
-  expect(await store.submit(A, G, undefined, undefined, undefined, admit)).toBeNull();
-  expect(admit).not.toHaveBeenCalled();
-  expect(api.submitCommand).not.toHaveBeenCalled();
-  expect(store.getSnapshot().editors[A]).toMatchObject({
-    acceptedUncleared: true,
-    lastReceipt: prior,
-    pendingCommand: { command_id: B },
   });
 });
 
@@ -833,16 +816,26 @@ test("newer text is backed up before a captured older submission overwrites its 
   expect(store.getSnapshot().editors[A]?.text).toBe("newer");
 });
 
-test("a previous command for the saved revision blocks a fresh ID", async () => {
+test("a revision that was already sent binds that send, and no lookup precedes the submit", async () => {
   const prior = receipt({ command_id: B, session_id: A, generation: G, draft_revision: 1 });
-  const api = fakeApi({
+  const api: DurableApi = fakeApi({
     getDraft: vi.fn(async (key) => draft(key, 1, "hello")),
-    getDraftCommand: vi.fn(async () => prior),
+    getDraftCommand: vi.fn(async () => {
+      expect(api.submitCommand).toHaveBeenCalledTimes(1);
+      return prior;
+    }),
+    submitCommand: vi.fn(async () => {
+      throw new DurableApiError(409, "draft_already_submitted");
+    }),
+    getCommand: vi.fn(async () => {
+      throw new DurableApiError(404, "not_found");
+    }),
   });
   const store = createEditorStore(api, { storage: null });
   await store.ensure(A);
   expect(await store.submit(A, G)).toBeNull();
-  expect(api.submitCommand).not.toHaveBeenCalled();
+  expect(await store.submit(A, G)).toBeNull();
+  expect(api.submitCommand).toHaveBeenCalledTimes(1);
   expect(store.getSnapshot().editors[A]).toMatchObject({
     text: "hello",
     acceptedUncleared: true,
@@ -850,14 +843,10 @@ test("a previous command for the saved revision blocks a fresh ID", async () => 
   });
 });
 
-test("atomic other-window 409 binds the winning receipt after both earlier lookups missed", async () => {
+test("atomic other-window 409 binds the winning receipt", async () => {
   const winner = receipt({ command_id: B, session_id: A, generation: G, draft_revision: 1 });
-  let lookups = 0;
   const api = fakeApi({
-    getDraftCommand: vi.fn(async () => {
-      lookups += 1;
-      return lookups === 1 ? null : winner;
-    }),
+    getDraftCommand: vi.fn(async () => winner),
     submitCommand: vi.fn(async () => {
       throw new DurableApiError(409, "draft_already_submitted");
     }),

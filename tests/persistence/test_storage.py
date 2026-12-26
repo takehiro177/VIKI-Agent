@@ -19,7 +19,7 @@ import pytest
 from viki_agent import domain, protection, storage
 from viki_agent.conversations import approvals, commands
 from viki_agent.state import MAX_MODEL_BYTES, MAX_SESSION_ID_BYTES, AppState, Prefs
-from viki_agent.storage import APPLICATION_ID, SCHEMA_VERSION, StateError
+from viki_agent.storage import APPLICATION_ID, SCHEMA_VERSION, SessionStore, StateError
 
 SID = "00000000-0000-4000-8000-000000000001"
 OTHER = "00000000-0000-4000-8000-000000000002"
@@ -878,6 +878,62 @@ def test_unknown_schema_three_is_refused_without_backup(tmp_path: Path) -> None:
     assert failure.value.code == "incompatible"
     assert database.read_bytes() == before
     assert not list(tmp_path.glob("*.v3-backup-*"))
+
+
+def test_a_shared_read_sees_writes_made_meanwhile_and_ends_with_its_block(tmp_path: Path) -> None:
+    store = SessionStore(tmp_path / "app.sqlite3", dict)
+    count = "SELECT count(*) FROM settings_probe"
+    with store._connection() as alone:  # noqa: SLF001
+        before = alone.execute("SELECT count(*) FROM sessions").fetchone()[0]
+    with store.shared_read():
+        with store._connection() as first:  # noqa: SLF001
+            first.row_factory = sqlite3.Row
+            with store._connection() as nested:  # noqa: SLF001
+                assert nested is first
+                assert type(nested.execute("SELECT 1").fetchone()) is tuple
+            assert type(first.execute("SELECT 1").fetchone()) is sqlite3.Row
+        with store._connection(write=True) as writer:  # noqa: SLF001
+            assert writer is not first
+            writer.execute("INSERT INTO sessions (session_id, mode, effort) VALUES ('s', 'm', 'e')")
+        with store._connection() as later:  # noqa: SLF001
+            assert later.execute("SELECT count(*) FROM sessions").fetchone()[0] == before + 1
+        with pytest.raises(StateError), store._connection() as broken:  # noqa: SLF001
+            broken.execute(count)
+    with store._connection() as after:  # noqa: SLF001
+        assert after is not first
+
+
+def test_a_store_whose_schema_holds_a_blob_is_incompatible(tmp_path: Path) -> None:
+    path = tmp_path / "app.sqlite3"
+    store = SessionStore(path, dict)
+    connection = sqlite3.connect(path)
+    connection.execute("PRAGMA writable_schema=ON")
+    connection.execute("UPDATE sqlite_schema SET sql=CAST(sql AS BLOB) WHERE name='sessions'")
+    connection.commit()
+    connection.close()
+
+    with pytest.raises(StateError) as refused, store._connection():  # noqa: SLF001
+        pass
+
+    assert refused.value.code == "incompatible"
+
+
+def test_a_store_check_reads_its_shape_in_one_statement(tmp_path: Path) -> None:
+    """One statement is one snapshot (`test_storage_busy.py`, t8). It is also what keeps a check
+    short: every statement and every fetched row gives up the interpreter lock, and a check that
+    fetched a row per schema object took a second whenever another thread was busy."""
+    path = tmp_path / "app.sqlite3"
+    store = SessionStore(path, dict)
+    connection = sqlite3.connect(path, isolation_level=None)
+    ran: list[str] = []
+    connection.set_trace_callback(ran.append)
+    try:
+        store._validate(connection)  # noqa: SLF001 - own module, own test
+    finally:
+        connection.close()
+
+    # SQLite reports a statement's own inner steps, its pragma functions, as `--` comments.
+    assert [sql for sql in ran if not sql.startswith("--")] == [storage._STORE_SHAPE]  # noqa: SLF001
 
 
 @pytest.mark.parametrize("origin", ["fresh", 1, 2, 3, 4])
