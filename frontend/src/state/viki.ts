@@ -17,6 +17,8 @@ export interface Actions {
   openSession(sessionId: string): void;
   openExistingSession(sessionId: string): void;
   observeHistorySession?(sessionId: string): () => void;
+  /** A chat this window shows stays when the card or thread that brought it in lets it go. */
+  keepSession?(sessionId: string): void;
   newSession(
     sessionId?: string,
     expectedModel?: string | null,
@@ -277,7 +279,11 @@ export function createViki(options: VikiOptions): Viki {
       if (!released && before === store.getSnapshot()) return;
       const live = new Set(message.data.live);
       for (const id of closing) if (!live.has(id)) closing.delete(id);
-      for (const id of live) if (!closing.has(id)) trackSession(id);
+      for (const id of live)
+        if (!closing.has(id)) {
+          observed.delete(id);
+          trackSession(id);
+        }
       return;
     }
     if (message.type === "kanban.changed") {
@@ -367,9 +373,14 @@ export function createViki(options: VikiOptions): Viki {
         if (!observers.delete(lease)) return;
         if (observers.size === 0 && historyObservers.get(id) === observers) {
           historyObservers.delete(id);
-          if (observed.has(id) && !explicit.has(id)) untrack(id, true);
+          // A chat the window follows stays, unless its history could not be read: the next
+          // observer reads it anew.
+          if (!explicit.has(id) && (observed.has(id) || view(id)?.historyError)) untrack(id, true);
         }
       };
+    },
+    keepSession(id) {
+      if (tracked.has(id)) explicit.add(id);
     },
     async prepareTarget(sessionId) {
       const epoch = client.connectionId;
