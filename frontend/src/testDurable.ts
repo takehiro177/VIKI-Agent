@@ -140,6 +140,7 @@ export function fakeDurable(): FakeDurable {
       busy: false,
       live: true,
     }),
+    getChatParts: async (session_id) => [{ session_id, provider: "claude", model: null }],
     async getDraftCommand(sessionId, draftRevision) {
       const found = [...commands.values()]
         .filter(

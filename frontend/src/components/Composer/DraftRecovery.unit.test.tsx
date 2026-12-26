@@ -41,6 +41,7 @@ function api(): DurableApi {
     saveDraft: vi.fn(),
     clearDraft: vi.fn(),
     getTarget: vi.fn(),
+    getChatParts: vi.fn(),
     getDraftCommand: vi.fn(async () => null),
     submitCommand: vi.fn(),
     getCommand: vi.fn(async () => receipt({ state: "unknown", reason: "native_unconfirmed" })),

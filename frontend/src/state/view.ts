@@ -157,6 +157,9 @@ export interface Turn {
   asked?: true;
   /** A history page's oldest turn only: how many tool steps the server left out of it. */
   omittedSteps?: number;
+  /** Set on a turn of an earlier part of a chat whose agent changed (chatParts.ts): the session
+   * that holds it, whose agent wrote it. */
+  part?: { sessionId: string; provider: AgentProvider };
 }
 
 /** When the turn was asked for; undefined for one the CLI opened by itself. */

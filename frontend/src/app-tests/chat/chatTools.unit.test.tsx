@@ -8,7 +8,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { App, type AppProps } from "../../App";
-import { fakeRest, fakeViki, sessionRow } from "../../accept/m3b/fakes";
+import { fakeRest, fakeViki, GENERATION, sessionRow } from "../../accept/m3b/fakes";
 import type { ChatArchivesApi } from "../../clients/conversations/chatArchivesApi";
 import type { ConversationSearchApi } from "../../clients/conversations/conversationSearchApi";
 import type { SessionMetadataApi } from "../../clients/conversations/sessionMetadataApi";
@@ -253,4 +253,114 @@ test("two panes: the focused pane's header gets the search button before Session
   fireEvent.click(button);
   expect(button.getAttribute("aria-expanded")).toBe("true");
   expect(panel.hidden).toBe(false);
+});
+
+/** One chat in one tab, made of these sessions: PANE_A is Claude Code's and the newest. */
+async function mountChat(sessions: string[], extra: Partial<AppProps> = {}) {
+  window.sessionStorage.setItem(PANES_STORAGE_KEY, serializeLayout(openTab(singlePane(), PANE_A)));
+  const parts = sessions.map((session_id) => ({
+    session_id,
+    provider: session_id === PANE_A ? ("claude" as const) : ("codex" as const),
+    model: null,
+  }));
+  const row = { session_id: PANE_A, title: "Both", ...(parts.length > 1 ? { parts } : {}) };
+  const rest = fakeRest({ sessions: [sessionRow(row)] });
+  const { viki, socket } = fakeViki();
+  const { container } = render(
+    <App
+      viki={viki}
+      rest={rest}
+      durable={fakeDurable()}
+      organization={organization()}
+      {...toolsProps()}
+      {...extra}
+    />,
+  );
+  act(() => socket.open());
+  await waitFor(() => expect(rest.calls).toContain("rails"));
+  return { container, socket };
+}
+
+test.each([
+  {
+    chat: "that Claude Code took over",
+    sessions: [PANE_B, PANE_A],
+    says: "An export of this chat holds the messages since Claude Code took over. Earlier ones can’t be selected.",
+  },
+  { chat: "of one agent", sessions: [PANE_A], says: undefined },
+])("the export panel of a chat $chat", async ({ sessions, says }) => {
+  const { container } = await mountChat(sessions);
+  fireEvent.click(searchButton());
+  const line = within(panelOf(container)).queryByText(/^An export of this chat/);
+  expect(line?.textContent).toBe(says);
+});
+
+test("a search hit from before the chat went to Codex and back is shown", async () => {
+  const said = (text: string, more: object = {}) => ({
+    type: "user.message" as const,
+    data: { text, command: "", at: `at ${text}`, ...more },
+  });
+  const saved = [
+    said("First question"),
+    said("Back again", { earlier: { messages: [], left_out: 0 } }),
+  ];
+  const conversationSearch: ConversationSearchApi = {
+    ...pendingSearch(),
+    search: async (_id, _query, request_id) => ({
+      hits: [
+        {
+          role: "user",
+          at: "",
+          snapshot: { before: "", match: "First", after: " question" },
+          anchor: {
+            kind: "native_entry",
+            entry_uuid: PANE_B,
+            mapped_index: 0,
+            source_revision: "r",
+          },
+        },
+      ],
+      state: "ready",
+      reason: "",
+      coverage: "complete",
+      request_id,
+    }),
+    anchor: async (_id, _anchor, request_id) => ({
+      request_id,
+      state: "ready",
+      reason: "",
+      events: saved,
+      anchor_turn_index: 0,
+      older_before_uuid: null,
+      newer_after_uuid: null,
+      coverage: "complete",
+    }),
+  };
+  const { container, socket } = await mountChat([PANE_A, PANE_B, PANE_A], { conversationSearch });
+  act(() =>
+    socket.receive({
+      v: 2,
+      session_id: PANE_A,
+      generation: GENERATION,
+      request_id: "",
+      seq: 1,
+      type: "history.page",
+      data: { events: saved, next_before_uuid: null },
+    }),
+  );
+  const shown = () =>
+    [...container.querySelectorAll(".user-turn")].map((message) => message.textContent);
+  // Codex's messages between the two are not loaded yet.
+  expect(shown()).toEqual(["Back again"]);
+
+  fireEvent.click(searchButton());
+  fireEvent.change(screen.getByRole("textbox", { name: "Search conversation" }), {
+    target: { value: "First" },
+  });
+  fireEvent.click(await screen.findByRole("button", { name: "First question" }));
+  await waitFor(() => expect(shown()).toEqual(["First question", "Back again"]));
+  expect(document.activeElement?.querySelector(".user-turn")?.textContent).toBe("First question");
+  expect(screen.queryByText("Earlier messages in this chat")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Return to latest" }));
+  expect(screen.queryByText(/Newer history is omitted/)).toBeNull();
 });

@@ -9,7 +9,7 @@ export const catalog = defineCatalog({
     "chat.agent.continue.claude": "Continue with Claude Code",
     "chat.agent.continue.codex": "Continue with Codex",
     "chat.agent.continue_detail":
-      "This conversation goes along with your next message. Only its text is shared.",
+      "This chat goes on here with {agent}, which gets the text it has not seen.",
     "chat.agent.new": "New chat with {agent}",
     "chat.agent.limit.title": "{agent} has reached its usage limit",
     "chat.agent.limit.title_model": "{agent} has reached its usage limit for {model}",
@@ -28,9 +28,18 @@ export const catalog = defineCatalog({
     "chat.agent.no_context":
       "No completed exchange is available to continue. Wait for a reply or start a new chat.",
     "chat.agent.message": "Talk to {assistant}…",
-    "chat.agent.next": "Your next message and the text of this conversation will go to {agent}.",
-    "chat.agent.full_history": "Open the full earlier chat",
+    "chat.agent.next":
+      "Your next message goes to {agent}, with the text of this chat it has not seen.",
+    "chat.agent.changed": "{to} took over from {from}.",
+    "chat.agent.changed_model": "{to}, with {model}, took over from {from}.",
     "chat.agent.earlier": "Earlier messages in this chat",
+    "chat.agent.earlier_gone":
+      "The full messages can’t be read any more. This is what {agent} was told of them.",
+    "chat.agent.earlier_elsewhere":
+      "The full messages are in another chat. This is what {agent} was told of them.",
+    "chat.agent.gone": "Some messages here can’t be read any more.",
+    "chat.agent.export":
+      "An export of this chat holds the messages since {agent} took over. Earlier ones can’t be selected.",
     "chat.agent.earlier_more_one": "1 more message is not shown here.",
     "chat.agent.earlier_more": "{count} more messages are not shown here.",
   },

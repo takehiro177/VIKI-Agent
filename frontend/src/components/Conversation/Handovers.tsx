@@ -53,6 +53,8 @@ export interface HandoverServices {
 
 export const HandoverContext = createContext<{
   parentId: string;
+  /** The chat with its earlier parts, when its agent changed. */
+  chat?: SessionView;
   services: HandoverServices;
 } | null>(null);
 
@@ -177,12 +179,14 @@ function Live({
   turn,
   asker,
   parentId,
+  chat,
   services,
 }: {
   blocks: HandoverBlock[] | [HandbackBlock];
   turn: Turn;
   asker: AgentProvider;
   parentId: string;
+  chat?: SessionView;
   services: HandoverServices;
 }) {
   const { store, records, observe } = services;
@@ -192,7 +196,7 @@ function Live({
   // Each Stop pressed here, by call, until the server has answered it.
   const [stops, setStops] = useState<ReadonlyMap<string, "sent" | "failed">>(() => new Map());
   const [gives, setGives] = useState<ReadonlyMap<string, "sent" | "failed">>(() => new Map());
-  const parent = sessions[parentId];
+  const parent = chat ?? sessions[parentId];
   const busy = parent?.turns.at(-1)?.status === "running";
   useEffect(() => {
     if (busy) setGives(new Map());
@@ -277,7 +281,7 @@ function Live({
         ? { children: <Unfolded work={work} openUrl={services.openUrl} /> }
         : {}),
       ...(childId ? { onOpen: () => services.open(parentId, childId) } : {}),
-      ...(entry?.held && !busy && give !== "sent"
+      ...(entry?.held && !turn.part && !busy && give !== "sent"
         ? {
             onGive: () => {
               setGives((current) => new Map(current).set(block.id, "sent"));

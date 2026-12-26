@@ -822,20 +822,34 @@ test(
     await chooseCodex();
     const sent = await send(durable, "A question in the second chat", 1);
     const id = sent.session_id;
-    sessions.push(sessionRow({ session_id: id, provider: "codex", title: "Native destination" }));
+    const rows = () =>
+      [...document.querySelectorAll(".sess[data-session-id]")].map((row) => [
+        row.getAttribute("data-session-id"),
+        row.getAttribute("title"),
+      ]);
     await act(async () => {
       socket.receive(
         frame(id, 1, "user.message", {
           text: "A question in the second chat",
           command: "",
           at: "",
+          earlier: { messages: [], left_out: 0 },
         }),
       );
       socket.receive(frame(id, 2, "turn.done", COMPLETED));
     });
-    expect(document.querySelector(`.sess[data-session-id="${id}"]`)?.getAttribute("title")).toBe(
-      title,
-    );
+    // The chat's one row goes on under the new session, before the list says so and after.
+    expect(rows()).toEqual([[id, title]]);
+    const parts = [
+      { session_id: EDIT_TURN, provider: "claude" as const, model: null },
+      { session_id: id, provider: "codex" as const, model: null },
+    ];
+    sessions.splice(0, 1, sessionRow({ session_id: id, provider: "codex", title, parts }));
+    await act(async () => {
+      socket.receive(frame(id, 3, "turn.started", { turn_id: "more" }));
+      socket.receive(frame(id, 4, "turn.done", COMPLETED));
+    });
+    expect(rows()).toEqual([[id, title]]);
   },
   TEST_HANG_GUARD_MS,
 );
@@ -1009,12 +1023,25 @@ test(
     expect(message().value).toBe(text);
     expect(screen.getByText(REPLY, { selector: ".reply p" })).toBeTruthy();
     expect(durable.submissions).toHaveLength(1);
+    // The next one is answered once Codex has it, with a record that can never say more.
+    let answer = () => {};
+    const dispatched = new Promise<void>((resolve) => {
+      answer = resolve;
+    });
+    posted.mockImplementationOnce(async (input, context) => {
+      const receipt = await submit(input, context);
+      await dispatched;
+      return { ...receipt, state: "unknown", reason: "native_unconfirmed" };
+    });
     const retry = await send(durable, text, 2);
     expect(retry.session_id).not.toBe(durable.submissions[0]?.session_id);
     expect(posted.mock.calls[1]?.[1]).toEqual(posted.mock.calls[0]?.[1]);
     expect(posted.mock.calls[1]?.[1]?.session_id).toBe(EDIT_TURN);
     expect(socket.sent.some((item) => item.type === "session.set_mode")).toBe(false);
-    await screen.findByRole("button", { name: "Open the full earlier chat" }, WAIT);
+    // Codex is still starting. The chat stays on screen, and the message waits below the change.
+    expect(screen.getByText(REPLY, { selector: ".reply p" })).toBeTruthy();
+    expect(screen.getByText("Codex took over from Claude Code.")).toBeTruthy();
+    expect(screen.getByText(text, { selector: ".outgoing-text" })).toBeTruthy();
     act(() => {
       socket.receive(
         frame(retry.session_id, 1, "user.message", {
@@ -1027,13 +1054,24 @@ test(
       socket.receive(frame(retry.session_id, 2, "text.done", { block_id: "reply", text: "Done" }));
       socket.receive(frame(retry.session_id, 3, "turn.done", COMPLETED));
     });
-    await screen.findByText("Earlier messages in this chat", {}, WAIT);
-    expect(screen.getByText(REPLY, { selector: ".earlier-answer p" })).toBeTruthy();
-    expect(screen.getByText("3 more messages are not shown here.")).toBeTruthy();
+    // The same chat goes on. Nothing is quoted: the messages themselves are above.
+    expect(await screen.findByText("Done", { selector: ".reply p" }, WAIT)).toBeTruthy();
+    expect(screen.getByText(REPLY, { selector: ".reply p" })).toBeTruthy();
+    expect(screen.getAllByText("Codex took over from Claude Code.")).toHaveLength(1);
+    expect(screen.queryByText("Earlier messages in this chat")).toBeNull();
+    expect(document.querySelector(".outgoing-turn")).toBeNull();
+    expect(
+      [...document.querySelectorAll(".reply-agent")].map((agent) => agent.textContent),
+    ).toEqual(["Claude Code", "Codex"]);
     expect(message().value).toBe("");
-    fireEvent.click(screen.getByRole("button", { name: "Open the full earlier chat" }));
-    await screen.findByText(REPLY, { selector: ".reply p" }, WAIT);
-    expect(message().value).toBe("");
+    // The message itself shows, so nothing asks what became of its send, now or later.
+    expect(document.querySelector(".draft-status")).toBeNull();
+    await act(async () => answer());
+    await waitFor(() => expect(document.querySelector(".agent-chip[disabled]")).toBeNull(), WAIT);
+    expect(document.querySelector(".draft-status")).toBeNull();
+    expect(socket.sent.filter((item) => item.type === "session.close").at(-1)?.session_id).toBe(
+      EDIT_TURN,
+    );
   },
   TEST_HANG_GUARD_MS,
 );

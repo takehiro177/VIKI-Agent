@@ -1,38 +1,45 @@
 import { useEffect, useRef, useState } from "react";
 import { type RootsApi, RootsApiError } from "../clients/code/rootsApi";
-import type { DurableApi } from "../clients/conversations/durableApi";
+import type { CommandReceipt, DurableApi } from "../clients/conversations/durableApi";
 import { t } from "../i18n/t";
+import type { ChatPart } from "../protocol";
 import type { ChatAgent, ContinuationPlace } from "./chatAgents";
 import { canChangeAgent, carriesContext } from "./chatHandoff";
+import type { AgentChange } from "./chatParts";
 import { type EditorStore, trimTrailingNewlines } from "./editors";
+import { OUTGOING_CHECK_MS } from "./outgoing";
 import { noteRoot } from "./sessionRoots";
+import type { ChatPartsOfWindow } from "./useChatParts";
 import type { SessionView, Turn } from "./view";
 import type { Viki } from "./viki";
-
-interface Link {
-  parent: string;
-  title: string;
-  generation: string;
-  seq: number;
-}
 
 export interface SwitchDraft {
   agent: ChatAgent;
   /** An unsent switch reads fresh defaults and holds choices independently of its source. */
   key: string;
+  /** The agent wrote in this chat before, in the session `key`: the chat goes back to it, with
+   * the choices it has. */
+  back: boolean;
 }
 
 interface Switch {
   source: SessionView;
-  title: string;
+  draft: SwitchDraft;
+  change: AgentChange;
   text: string;
   place: ContinuationPlace;
   rootsApi: RootsApi | undefined;
   mode: string | undefined;
   current: () => boolean;
   savePreferences?: (id: string) => Promise<boolean>;
+  /** Starts the new agent's session. */
   onOpen: (id: string) => void;
+  /** The message went out, and the chat goes on in `id`: called with the update that shows it. */
+  onSent: (id: string) => void;
 }
+
+/** `null`: the agent's earlier session could not go on. */
+type Outcome = { note: string } | { targetId: string } | null;
 
 export function switchBlocked(source: SessionView, place: ContinuationPlace) {
   if (!canChangeAgent(source)) return t("chat.agent.wait");
@@ -41,6 +48,9 @@ export function switchBlocked(source: SessionView, place: ContinuationPlace) {
   if (place.kind === "unavailable") return t(`chat.agent.continue.${place.kind}`);
   return undefined;
 }
+
+/** How long the record of a message that went out may be ahead of the message itself. */
+const ECHO_MS = 1000;
 
 /** What a person reads of a turn. */
 function words(turn: Turn | undefined): string {
@@ -107,33 +117,39 @@ function clearIfUnchanged(editors: EditorStore, id: string, text: string) {
   void editors.flush(id);
 }
 
+/** A draft goes along with its chat. The words just sent do not. */
+function carryDraft(editors: EditorStore, from: string, to: string, sent: string) {
+  const text = editors.getSnapshot().editors[from]?.text ?? "";
+  editors.edit(to, trimTrailingNewlines(text) === sent ? "" : text);
+  clearIfUnchanged(editors, from, text);
+}
+
+const newestMark = (view: SessionView | undefined) =>
+  view?.turns.findLast((turn) => turn.earlier && !turn.history)?.id;
+
+const cannotOpen = (view: SessionView | undefined) =>
+  Boolean(view?.openRefused) || view?.historyError === "transcript_missing";
+
 /** Only an explicit send allocates the destination. Leave an undelivered message on the
  * source, and keep uncertain command IDs attached to their original destination. */
-export function useChatSwitch(viki: Viki, editors: EditorStore, durable: DurableApi) {
-  const [continuations, setLinks] = useState<ReadonlyMap<string, Link>>(() => new Map());
+export function useChatSwitch(
+  viki: Viki,
+  editors: EditorStore,
+  durable: DurableApi,
+  chats: Pick<ChatPartsOfWindow, "partsOf" | "changed">,
+) {
   const [nextAgents, setAgents] = useState<ReadonlyMap<string, SwitchDraft>>(() => new Map());
-  const [switching, setSwitching] = useState<ReadonlySet<string>>(() => new Set());
-  const awaiting = useRef(new Map<string, { parent: string; generation: string; text: string }>());
-
-  // The durable service can acknowledge a slow start before it emits the first turn.
-  // Leave the source recoverable until the echo arrives. Never re-post on a notification.
-  useEffect(
-    () =>
-      viki.store.subscribe(() => {
-        if (!awaiting.current.size) return;
-        const { sessions } = viki.store.getSnapshot();
-        for (const [id, held] of awaiting.current) {
-          const target = sessions[id];
-          if (!target || target.generation !== held.generation || target.error || target.closed)
-            awaiting.current.delete(id);
-          else if (target.turns.some((turn) => turn.earlier)) {
-            awaiting.current.delete(id);
-            clearIfUnchanged(editors, held.parent, held.text);
-          }
-        }
-      }),
-    [editors, viki],
-  );
+  /** The change that each chat's message is making right now. */
+  const [switching, setSwitching] = useState<ReadonlyMap<string, AgentChange>>(() => new Map());
+  /** Commands whose message shows in its chat. Their record never says more than "unconfirmed". */
+  const [delivered, setDelivered] = useState<ReadonlySet<string>>(() => new Set());
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
 
   function choose(id: string, draft: SwitchDraft | null) {
     setAgents((previous) => {
@@ -143,21 +159,63 @@ export function useChatSwitch(viki: Viki, editors: EditorStore, durable: Durable
       return next;
     });
   }
+  const freshDraft = (agent: ChatAgent) => ({ agent, key: crypto.randomUUID(), back: false });
 
-  async function send(request: Switch) {
-    const { source, title, text, place, rootsApi, current } = request;
+  /** The chat's next message goes to `agent`: in its own session if it wrote here before. */
+  function draftFor(id: string, agent: ChatAgent): SwitchDraft {
+    const own = chats.partsOf(id)?.findLast((part) => part.provider === agent);
+    if (!own) return freshDraft(agent);
+    viki.actions.openExistingSession(own.session_id);
+    return { agent, key: own.session_id, back: true };
+  }
+  // One that cannot be opened: its agent starts anew, and the message box shows that at once.
+  useEffect(() => {
+    const { sessions } = viki.store.getSnapshot();
+    for (const [id, { agent, key, back }] of nextAgents)
+      if (back && !switching.has(id) && cannotOpen(sessions[key])) choose(id, freshDraft(agent));
+  });
+
+  function setChange(id: string, change: AgentChange | null) {
+    setSwitching((previous) => {
+      const next = new Map(previous);
+      if (change) next.set(id, change);
+      else next.delete(id);
+      return next;
+    });
+  }
+
+  async function send(request: Switch): Promise<NonNullable<Outcome>> {
+    const { source, draft, change, place } = request;
     const id = source.sessionId;
-    const original = editors.getSnapshot().editors[id];
-    const refused = (note: string) => ({ note }) as const;
-    const failed = () => refused(t("chat.agent.failed"));
+    const failed = { note: t("chat.agent.failed") };
     const blocked = switchBlocked(source, place);
-    if (blocked) return refused(blocked);
-    if (!source.generation) return failed();
-    const continuation = { session_id: id, generation: source.generation };
-    // Continuations use the destination agent's default unless its draft overrides it.
-    const mode = request.mode;
-    const targetId = crypto.randomUUID();
-    if (!editors.capacityAvailable(targetId)) return failed();
+    if (blocked) return { note: blocked };
+    if (!source.generation) return failed;
+    setChange(id, change);
+    try {
+      if (draft.back) {
+        const outcome = await attempt(request, draft.key, undefined);
+        if (outcome) return outcome;
+      }
+      // A session that starts in place of an earlier one keeps to the mode shown for that.
+      const shown = draft.back ? viki.store.getSnapshot().sessions[draft.key]?.mode : undefined;
+      const mode = shown ? reportedMode(shown) : request.mode;
+      return (await attempt(request, crypto.randomUUID(), mode)) ?? failed;
+    } finally {
+      setChange(id, null);
+    }
+  }
+
+  async function attempt(
+    request: Switch,
+    targetId: string,
+    mode: string | undefined,
+  ): Promise<Outcome> {
+    const { source, draft, change, text, place, rootsApi, current } = request;
+    const back = targetId === draft.key;
+    const id = source.sessionId;
+    const failed = { note: t("chat.agent.failed") };
+    if (!editors.capacityAvailable(targetId)) return failed;
     const view = () => viki.store.getSnapshot().sessions[targetId];
     const stillHere = () => {
       const live = viki.store.getSnapshot().sessions[id];
@@ -170,41 +228,82 @@ export function useChatSwitch(viki: Viki, editors: EditorStore, durable: Durable
           words(live.turns.at(-1)) === words(source.turns.at(-1)))
       );
     };
-    setSwitching((previous) => new Set(previous).add(id));
-    let retain = false;
+    const before = chats.partsOf(id) ?? [{ session_id: id, provider: change.from, model: null }];
+    let parts: readonly ChatPart[] = [
+      ...before,
+      { session_id: targetId, provider: change.to, model: null },
+    ];
+    // An error from before this attempt says nothing about it.
+    const old = view()?.error ?? null;
+    const newError = () => (view()?.error ?? null) !== old;
+    let mark: string | undefined;
+    const echoed = () => ![undefined, mark].includes(newestMark(view()));
+    let sent = false;
     let openedGeneration: string | undefined;
     let staged = false;
+    let unwatch = () => {};
+    let wake = () => {};
+    // All in the update that shows the message in its own session, so that nothing on screen moves.
+    const goOn = () => {
+      if (sent || !mounted.current) return;
+      sent = true;
+      unwatch();
+      wake();
+      const { pendingCommand } = editors.getSnapshot().editors[targetId] ?? {};
+      if (pendingCommand && echoed())
+        setDelivered((ids) => new Set(ids).add(pendingCommand.command_id));
+      carryDraft(editors, id, targetId, text);
+      const newest = parts.at(-1);
+      const model = newest?.model ?? view()?.info?.model ?? change.model;
+      chats.changed(
+        viki.store.getSnapshot().sessions[id] ?? source,
+        newest
+          ? [
+              ...parts.slice(0, -1),
+              { ...newest, model: model === "default" ? null : model || null },
+            ]
+          : parts,
+      );
+      choose(id, null);
+      setChange(id, null);
+      request.onSent(targetId);
+      // The session left behind has nothing to run any more. Its messages stay readable.
+      void viki.actions.closeSession(id);
+    };
     try {
-      if (place.kind === "project") {
-        const recorded = place.root.additional_workspace_ids?.length
-          ? await rootsApi?.copyForContinuation?.(targetId, id)
-          : await rootsApi?.record({
-              session_id: targetId,
-              workspace_id: place.root.workspace_id,
-              worktree_id: place.root.worktree_id,
-            });
-        if (
-          recorded?.session_id !== targetId ||
-          recorded.workspace_id !== place.root.workspace_id ||
-          recorded.worktree_id !== place.root.worktree_id ||
-          JSON.stringify(recorded.additional_workspace_ids ?? []) !==
-            JSON.stringify(place.root.additional_workspace_ids ?? []) ||
-          JSON.stringify(recorded.additional_worktree_ids ?? []) !==
-            JSON.stringify(place.root.additional_worktree_ids ?? [])
-        )
-          return refused(t("chat.agent.continue.unavailable"));
-        noteRoot(recorded);
+      if (!back) {
+        if (place.kind === "project") {
+          const recorded = place.root.additional_workspace_ids?.length
+            ? await rootsApi?.copyForContinuation?.(targetId, id)
+            : await rootsApi?.record({
+                session_id: targetId,
+                workspace_id: place.root.workspace_id,
+                worktree_id: place.root.worktree_id,
+              });
+          if (
+            recorded?.session_id !== targetId ||
+            recorded.workspace_id !== place.root.workspace_id ||
+            recorded.worktree_id !== place.root.worktree_id ||
+            JSON.stringify(recorded.additional_workspace_ids ?? []) !==
+              JSON.stringify(place.root.additional_workspace_ids ?? []) ||
+            JSON.stringify(recorded.additional_worktree_ids ?? []) !==
+              JSON.stringify(place.root.additional_worktree_ids ?? [])
+          )
+            return { note: t("chat.agent.continue.unavailable") };
+          noteRoot(recorded);
+        }
+        if (!stillHere()) return failed;
+        if (request.savePreferences) {
+          if (!(await request.savePreferences(targetId)) || !stillHere()) return failed;
+        }
+        request.onOpen(targetId);
       }
-      if (!stillHere()) return failed();
-      if (request.savePreferences) {
-        if (!(await request.savePreferences(targetId)) || !stillHere()) return failed();
-      }
-      request.onOpen(targetId);
       const target = await viki.actions.prepareTarget(targetId);
       openedGeneration = target?.generation;
-      if (target?.session_id !== targetId || !stillHere() || view()?.error) return failed();
+      if (!stillHere()) return failed;
+      if (target?.session_id !== targetId || newError()) return back ? null : failed;
       if (mode && !(await confirmMode(viki, targetId, mode)))
-        return refused(t("chat.agent.mode_failed"));
+        return { note: t("chat.agent.mode_failed") };
       const admit = () => {
         const live = view();
         return (
@@ -212,74 +311,77 @@ export function useChatSwitch(viki: Viki, editors: EditorStore, durable: Durable
           live?.generation === target.generation &&
           live.synced &&
           !live.closed &&
-          !live.error &&
-          !live.turns.length &&
+          !newError() &&
+          (back ? canChangeAgent(live) : !live.turns.length) &&
           (!mode || reportedMode(live.mode) === mode)
         );
       };
-      if (!admit()) return failed();
+      if (!admit()) return failed;
       await editors.ensure(targetId);
-      const draft = editors.getSnapshot().editors[targetId];
-      if (!admit() || !draft || draft.status !== "saved" || draft.text || draft.attachments.length)
-        return failed();
+      // A session that the chat left has a box too, which nobody sees. It can still be saving that
+      // its words were sent, or have kept them when the app ended before that.
+      if (back) await editors.flush(targetId);
+      const box = editors.getSnapshot().editors[targetId];
+      if (!admit() || box?.status !== "saved" || (!back && box.text) || box.attachments.length)
+        return failed;
+      mark = newestMark(view());
+      unwatch = viki.store.subscribe(() => {
+        if (echoed()) goOn();
+      });
       editors.edit(targetId, text);
       staged = true;
-      let receipt = await editors.submit(targetId, target.generation, text, [], [], admit, {
-        continuation,
-      });
-      if (!receipt && !editors.getSnapshot().editors[targetId]?.pendingCommand) return failed();
-      if (receipt?.state === "accepted" && !view()?.turns.length) {
-        // A single read catches a failed start that settled during the draft clear.
-        receipt = await durable.getCommand(receipt.command_id).catch(() => receipt);
-      }
-      if (receipt?.state === "not_dispatched") {
-        editors.releaseCompleted(targetId, receipt.command_id);
-        return failed();
-      }
-      retain = true;
-      if (original && trimTrailingNewlines(original.text) === text) {
-        if (view()?.turns.some((turn) => turn.earlier) || receipt?.reason === "native_unconfirmed")
-          clearIfUnchanged(editors, id, original.text);
-        else
-          awaiting.current.set(targetId, {
-            parent: id,
-            generation: target.generation,
-            text: original.text,
-          });
-      }
-      choose(id, null);
-      setLinks((previous) =>
-        new Map(previous).set(targetId, {
-          parent: id,
-          title,
-          generation: continuation.generation,
-          seq: source.seq,
-        }),
+      let receipt: CommandReceipt | null = await editors.submit(
+        targetId,
+        target.generation,
+        text,
+        [],
+        [],
+        admit,
+        { continuation: { session_id: id, generation: source.generation ?? "" } },
       );
-      return { targetId, accepted: Boolean(receipt) };
+      const command =
+        receipt?.command_id ?? editors.getSnapshot().editors[targetId]?.pendingCommand?.command_id;
+      if (!command) return sent ? { targetId } : failed;
+      if (receipt?.chat) parts = receipt.chat;
+      // An agent can take long to start. The chat stays as it is until its message is out, or its
+      // record says how it ended.
+      while (!sent && mounted.current) {
+        if (receipt?.state === "not_dispatched") {
+          editors.releaseCompleted(targetId, command);
+          return back && receipt.reason === "start_failed" ? null : failed;
+        }
+        const ended = receipt?.state === "unknown";
+        if (!ended) receipt = await durable.getCommand(command).catch(() => null);
+        if (sent || receipt?.state === "not_dispatched") continue;
+        await new Promise<void>((resolve) => {
+          wake = resolve;
+          setTimeout(resolve, ended ? ECHO_MS : OUTGOING_CHECK_MS);
+        });
+        if (ended) goOn();
+      }
+      return { targetId };
     } catch (error) {
-      if (error instanceof RootsApiError) return refused(t("chat.agent.continue.unavailable"));
-      return failed();
+      if (sent) return { targetId };
+      return error instanceof RootsApiError
+        ? { note: t("chat.agent.continue.unavailable") }
+        : failed;
     } finally {
+      unwatch();
       // A refused or stale switch must not leave a second draft or an idle Claude process.
       const unused = view();
+      if (!sent && staged) clearIfUnchanged(editors, targetId, text);
       if (
-        !retain &&
+        !sent &&
+        !back &&
         unused &&
         !unused.turns.length &&
         !unused.cards.length &&
-        (unused.openRefused || unused.generation === openedGeneration)
-      ) {
-        if (staged) clearIfUnchanged(editors, targetId, text);
-        if (unused.synced || unused.openRefused) void viki.actions.closeSession(targetId);
-      }
-      setSwitching((previous) => {
-        const next = new Set(previous);
-        next.delete(id);
-        return next;
-      });
+        (unused.openRefused || unused.generation === openedGeneration) &&
+        (unused.synced || unused.openRefused)
+      )
+        void viki.actions.closeSession(targetId);
     }
   }
 
-  return { continuations, nextAgents, switching, choose, send };
+  return { nextAgents, switching, delivered, choose, draftFor, send };
 }

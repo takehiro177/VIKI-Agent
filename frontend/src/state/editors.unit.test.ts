@@ -67,6 +67,7 @@ function fakeApi(overrides: Partial<DurableApi> = {}): DurableApi {
     saveDraft: vi.fn(async (key, revision, text) => draft(key, revision + 1, text)),
     clearDraft: vi.fn(async (key, revision) => draft(key, revision + 1, "")),
     getTarget: vi.fn(),
+    getChatParts: vi.fn(),
     getDraftCommand: vi.fn(async () => null),
     submitCommand: vi.fn(async (input) => receipt(input)),
     getCommand: vi.fn(),
