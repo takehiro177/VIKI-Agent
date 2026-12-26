@@ -338,8 +338,11 @@ warning if your changes cannot be saved.
 - **Dictation:** when available, puts recognized words into the box for review. It does not send
   them.
 - **More actions (⋯):** under each finished turn, holds **Quote into draft**,
-  **New chat with this turn**, **Edit in a new chat** and **Select for export**. A selected turn
-  shows Selected for export.
+  **New chat with this turn**, **Edit in a new chat** and **Select for export**.
+- **Selecting turns to export:** **Select for export**, or **Select turns to export** in the chat's
+  row menu, puts a checkbox on each finished turn and shows a bar with **Select all**,
+  **Export Markdown** and **Export JSON with attachments**. **Close selection** (×) or `Esc` clears
+  the selection; `Esc` here does not stop a running reply.
 - **Resizing the box:** drag the line above the message box to resize it. Double-click the line, or
   press Enter on it, to reset its height.
 
@@ -819,10 +822,10 @@ Press `Ctrl`+`K` (⌘+`K` on macOS) to search session titles and the text you an
   transcript.
 
 The search button in the chat header, or `Ctrl`+`F` (⌘+`F` on macOS), opens the chat's own tools
-under the header. `Esc` closes them. With them you can:
+under the header. **Close** (×) or `Esc` closes them. With them you can:
 
 - search this conversation
-- select turns to export
+- export the selected turns
 - import a read-only copy
 
 In the code editor, `Ctrl`+`F` searches the file instead.

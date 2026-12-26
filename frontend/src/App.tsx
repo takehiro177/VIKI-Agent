@@ -172,7 +172,11 @@ import { MarkdownParserContext } from "./components/Conversation/markdownParser"
 import { cutPromptNotice, RetryReview } from "./components/Conversation/RetryReview";
 import { SkillTurnActions } from "./components/Conversation/SkillTurnActions";
 import { EmptyState, HistoryNote } from "./components/Conversation/States";
-import { ArchivePreview, ArchiveTools } from "./components/ConversationTools/ConversationTools";
+import {
+  ArchivePreview,
+  ArchiveTools,
+  SelectionBar,
+} from "./components/ConversationTools/ConversationTools";
 import { RevisionSearch } from "./components/ConversationTools/RevisionSearch";
 // The component itself fixes the name `DataView`; it shadows the unrelated
 // global (a typed-array view constructor this file never uses), as its own module does.
@@ -806,6 +810,11 @@ function focusOnMount(element: HTMLElement | null): void {
 function isTextEntryTarget(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement) || isTerminalTarget(target)) return false;
   return target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable;
+}
+
+/** A turn's export checkbox is an input, but Escape there leaves selection mode. */
+function isTurnSelectBox(target: EventTarget | null): boolean {
+  return target instanceof HTMLElement && target.classList.contains("turn-select-box");
 }
 
 /** True for xterm's hidden textarea: the keydown target while a terminal's screen has the keyboard. */
@@ -1989,7 +1998,16 @@ export function App({
   const [terminalStarting, setTerminalStarting] = useState<string | null>(null);
   const [terminalRefused, setTerminalRefused] = useState<string | null>(null);
   const [newMenuOpen, setNewMenuOpen] = useState(false);
-  const [exportSessionId, setExportSessionId] = useState<string | null>(null);
+  // Selection mode entered from the row menu; a ticked turn also turns it on.
+  const [selectMode, setSelectMode] = useState(false);
+  const selectionBar = useRef<HTMLElement | null>(null);
+  // Focus that can only land after the next commit mounts its target.
+  const [focusWanted, setFocusWanted] = useState<"composer" | "selection" | null>(null);
+  useEffect(() => {
+    if (!focusWanted) return;
+    (focusWanted === "composer" ? focusedMessageBox() : selectionBar.current)?.focus();
+    setFocusWanted(null);
+  }, [focusWanted]);
   const exportTools = useRef<HTMLElement | null>(null);
   const [toolsOpen, setToolsOpen] = useState(false);
   const toolsButton = useRef<HTMLButtonElement | null>(null);
@@ -2969,6 +2987,7 @@ export function App({
   const [agentsSection, setAgentsSection] = useState<AgentsSectionId>("profiles");
   const attemptedForks = useRef(new Set<string>());
   const sendingKeys = useRef(new Set<string>());
+  const [sendingFork, setSendingFork] = useState<string | null>(null);
   // A draft can become an open session before its first mode is confirmed.
   const firstModes = useRef(new Map<string, { generation: string | null; mode: string }>());
   const [modePending, setModePending] = useState<ReadonlySet<string>>(() => new Set());
@@ -3220,7 +3239,7 @@ export function App({
           event.altKey ||
           event.metaKey ||
           event.shiftKey ||
-          isTextEntryTarget(event.target) ||
+          (isTextEntryTarget(event.target) && !isTurnSelectBox(event.target)) ||
           event.target instanceof HTMLSelectElement
         )
           return;
@@ -3293,6 +3312,11 @@ export function App({
     );
   }
 
+  function clearSelection(): void {
+    setSelectedTurns(new Set());
+    setSelectMode(false);
+  }
+
   /** Every deliberate selection goes through here, so the window remembers one thing and one
    * thing only: what the user last chose to look at. */
   function select(sessionId: string | null, draftTab?: string): void {
@@ -3314,7 +3338,7 @@ export function App({
     if (selectionRef.current !== sessionId) {
       setCardTarget(null);
       selectCodeRequest(null);
-      setSelectedTurns(new Set());
+      clearSelection();
       setTurnJump(undefined);
       setHistoryGap(null);
       setRefusalNote(null);
@@ -3643,12 +3667,6 @@ export function App({
     metadata.sessions,
     metadata.update,
   ]);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: openTools reads only the stable exportTools ref and setToolsOpen; taking it as a dependency would re-run this effect on every render.
-  useEffect(() => {
-    if (!exportSessionId || exportSessionId !== selectedId) return;
-    openTools("panel");
-    setExportSessionId(null);
-  }, [exportSessionId, selectedId]);
   selectionRef.current = selectedId;
 
   // The token this window was launched with is dead and no reconnect will revive it. Everything
@@ -6411,6 +6429,43 @@ export function App({
   // capabilities report `app.mode: recovery` has exactly one view.
   const recovery = shellSnapshot.recovery;
   const view: View = recovery ? "recovery" : nav.view;
+  const selecting = selectMode || selectedTurns.size > 0;
+  // The bar acts on the replies it ticks. A code preview over the chat, or a file, terminal or
+  // thread tab in front of it, hides them: the bar goes, the selection stays.
+  const codePreviewShown = Boolean(codeApi && codeRequest);
+  const messagesGroup = !drawnPanes
+    ? undefined
+    : visibleMultiPanes
+      ? paneGroups(panes.layout).find(
+          (group) => group.id === (panes.layout.focusedChat ?? panes.layout.focused),
+        )
+      : focusedGroup(panes.layout);
+  const front = messagesGroup?.active ?? null;
+  const sideTabInFront =
+    front !== null &&
+    !panes.layout.drafts?.[front] &&
+    (Boolean(fileOf(panes.layout.files, front)) || isTerminalTab(front) || isThreadTab(front));
+  const selectionShown =
+    selecting &&
+    !codePreviewShown &&
+    !sideTabInFront &&
+    Boolean(archives && assets && selectedView) &&
+    view === "chat" &&
+    !recovery &&
+    !archiveOpen &&
+    !staleWindow;
+  const selectionArchive =
+    selectedView && selectedTurns.size
+      ? selectedArchive(selectedView, selectedTurns, headerTitle)
+      : undefined;
+  function selectAllTurns(): void {
+    const finished = selectedView?.turns.filter((turn) => turn.status !== "running") ?? [];
+    setSelectedTurns(new Set(finished.map((turn) => turn.id)));
+  }
+  function exitSelection(): void {
+    clearSelection();
+    setFocusWanted("composer");
+  }
   useEffect(() => {
     if (view !== "bots") setSeatRequest(null);
     if (view !== "agents") setProfileFocus(null);
@@ -7468,6 +7523,10 @@ export function App({
   commandRef.current = onCommand;
 
   escapeRef.current = () => {
+    if (selectionShown) {
+      exitSelection();
+      return true;
+    }
     const active = document.activeElement;
     if (
       isTextEntryTarget(active) ||
@@ -7501,7 +7560,7 @@ export function App({
       view !== "chat" ||
       staleWindow ||
       archiveOpen ||
-      (codeApi && codeRequest) ||
+      codePreviewShown ||
       !archives ||
       !assets ||
       !conversationSearch ||
@@ -7509,7 +7568,7 @@ export function App({
       (target instanceof HTMLElement && target.closest(".code-preview, .code-editor"))
     )
       return false;
-    openTools("field");
+    openTools();
     return true;
   };
 
@@ -7593,6 +7652,16 @@ export function App({
     }
     openSession(sourceId);
     setForks(fork.state);
+    setFocusWanted("composer");
+  }
+
+  /** Disarms the fork. Its editor keeps what was typed for it, so choosing Fork again shows it.
+   * A fork whose send has begun cannot be cancelled. */
+  function cancelFork(sourceId: string, forkId: string): void {
+    // Enter and the click can land in one batch, before the button has rendered disabled.
+    if (sendingKeys.current.has(forkId)) return;
+    setForks((current) => forkDrafts.cancel(current, sourceId));
+    setFocusWanted("composer");
   }
 
   /** Opens `text` in a NEW editor, keeping the current one. False when this window has no editor
@@ -7980,26 +8049,28 @@ export function App({
   }
 
   /** Shows the chat's tools panel at once: its `hidden` DOM property flips synchronously, ahead
-   * of the `toolsOpen` render React otherwise defers, so focus can land the same tick — the
-   * search field for a Ctrl+F or "Select turns to export", or the panel itself when there is no
-   * search field to focus. */
-  function openTools(focus: "field" | "panel"): void {
+   * of the `toolsOpen` render React otherwise defers, so Ctrl+F lands in the search field the
+   * same tick, or on the panel itself when there is no search field. */
+  function openTools(): void {
     const panel = exportTools.current;
     if (!panel) return;
     panel.hidden = false;
     setToolsOpen(true);
-    const field =
-      focus === "field"
-        ? panel.querySelector<HTMLInputElement>(".conversation-search input")
-        : null;
-    (field ?? panel).focus();
+    (panel.querySelector<HTMLInputElement>(".conversation-search input") ?? panel).focus();
+  }
+
+  function closeTools(): void {
+    setToolsOpen(false);
+    toolsButton.current?.focus();
   }
 
   function revealSessionExport(sessionId: string): void {
     if (!archives || !assets || !navigate({ view: "chat" }, undefined, sidebarModalOrigin()))
       return;
     openSession(sessionId, true);
-    if (selectionRef.current === sessionId) setExportSessionId(sessionId);
+    if (selectionRef.current !== sessionId) return;
+    setSelectMode(true);
+    setFocusWanted("selection");
   }
 
   async function handleSend(text: string, key = editorKey, id = selectedId): Promise<boolean> {
@@ -8063,6 +8134,8 @@ export function App({
       return false;
     }
     sendingKeys.current.add(key);
+    // A ref renders nothing, and the fork note's Cancel has to show that the send has begun.
+    if (forkArmed) setSendingFork(key);
     if (excerptParts.length > 0) pendingExcerptEditors.current.add(key);
     const shown = outgoingOf(text, attachments.length, viki.store.getSnapshot().sessions[key]);
     outgoing.show(key, shown);
@@ -8237,6 +8310,7 @@ export function App({
     } finally {
       if (!sent) outgoing.drop(key);
       sendingKeys.current.delete(key);
+      setSendingFork((current) => (current === key ? null : current));
       pendingExcerptEditors.current.delete(key);
     }
   }
@@ -8775,6 +8849,7 @@ export function App({
             {...(archives && main
               ? {
                   selectedTurns,
+                  selecting,
                   onSelectTurn: (id: string, selected: boolean) =>
                     setSelectedTurns((current) => {
                       const next = new Set(current);
@@ -14512,7 +14587,17 @@ export function App({
           />
         ) : null}
         {forkArmed ? (
-          <div className="fork-note jp">Your next message starts a fork of "{headerTitle}".</div>
+          <div className="fork-note jp">
+            Your next message starts a fork of "{headerTitle}".{" "}
+            <button
+              type="button"
+              className="btn txt sm"
+              disabled={sendingFork === key}
+              onClick={() => id && cancelFork(id, key)}
+            >
+              Cancel
+            </button>
+          </div>
         ) : null}
         {focused && selectedIdState && !selectedId && !forkArmedFrom ? (
           <div className="closed-editor jp">
@@ -14767,6 +14852,7 @@ export function App({
           onStop={() => {
             if (selectedId) viki.actions.interrupt(selectedId);
           }}
+          {...(focused && selectionShown ? { onExitSelection: exitSelection } : {})}
           lastPrompt={lastPrompt}
           commands={commands}
           skillSource={skillSource}
@@ -15094,10 +15180,15 @@ export function App({
                   )
                     return;
                   event.preventDefault();
-                  setToolsOpen(false);
-                  toolsButton.current?.focus();
+                  closeTools();
                 }}
               >
+                <div className="conversation-tools-head">
+                  <h2>{archives && assets ? "Find, select and export" : "Send history"}</h2>
+                  <button type="button" aria-label="Close" title="Close" onClick={closeTools}>
+                    ×
+                  </button>
+                </div>
                 {!archiveOpen ? (
                   <DraftRecovery
                     key="draft-recovery"
@@ -15132,7 +15223,7 @@ export function App({
                             return result.view;
                           });
                           if (!target) return false;
-                          setSelectedTurns(new Set());
+                          clearSelection();
                           setHistoryGap(
                             page.newer_after_uuid
                               ? { session: selectedView.sessionId, generation }
@@ -15158,7 +15249,7 @@ export function App({
                               historyRequestId: null,
                             }));
                             setHistoryGap(null);
-                            setSelectedTurns(new Set());
+                            clearSelection();
                             setTurnJump(undefined);
                             viki.actions.reloadHistory(selectedView.sessionId);
                           }}
@@ -15173,16 +15264,24 @@ export function App({
                   <ArchiveTools
                     api={archives}
                     assets={assets}
-                    archive={
-                      selectedView && selectedTurns.size
-                        ? selectedArchive(selectedView, selectedTurns, headerTitle)
-                        : undefined
-                    }
+                    archive={selectionArchive}
                     onImport={setArchiveOpen}
                     recordMissing={selectedView?.historyError === "transcript_missing"}
                   />
                 )}
               </section>
+            ) : null}
+            {selectionShown && assets ? (
+              <SelectionBar
+                key={selectedView?.sessionId}
+                barRef={selectionBar}
+                count={selectedTurns.size}
+                archive={selectionArchive}
+                assets={assets}
+                recordMissing={selectedView?.historyError === "transcript_missing"}
+                onSelectAll={selectAllTurns}
+                onClose={exitSelection}
+              />
             ) : null}
             {appReadiness}
             {railSaveNotice}
