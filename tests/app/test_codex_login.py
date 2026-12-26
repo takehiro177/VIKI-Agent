@@ -349,9 +349,11 @@ async def test_limits_clear_on_native_account_changes_and_sign_out(
 async def test_an_in_flight_limit_cannot_resurface_after_a_new_sign_in(
     client: tuple[Script, CodexLogin, httpx.AsyncClient],
 ) -> None:
-    script, _, window = client
+    script, codex, window = client
     script.signed_in = True
     script.usage = {"rateLimits": {"primary": SHORT, "secondary": WEEKLY}}
+    await window.get(LIMITS, headers=BEARER)
+    assert codex.known_limits is not None
     script.usage_entered = asyncio.Event()
     script.usage_resume = asyncio.Event()
     previous = asyncio.create_task(window.get(LIMITS, headers=BEARER))
@@ -362,6 +364,7 @@ async def test_an_in_flight_limit_cannot_resurface_after_a_new_sign_in(
             "five_hour_limit": None,
             "weekly_limit": None,
         }
+        assert codex.known_limits is None  # another account may sign in
         login = script.instances[-1]
         login.complete()
         await asyncio.wait_for(login.closed.wait(), HANG_GUARD_S)

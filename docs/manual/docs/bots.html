@@ -337,10 +337,15 @@ uses Codex, remove images before sending. VIKI keeps the draft so you can retry.
 notification or follow-up sent to a Bot chat uses that chat&#x27;s agent. Linking a task or
 shared thread to a Kanban card leaves its agent and permissions in place.</p>
 <p>New Codex Bot chats start with <strong>Full access</strong>, even if you chose a different default for
-ordinary chats. The Bot can run commands, use the network and change files anywhere your
-account can, without asking first. This includes protected and read-only vaults. To change
-permissions for this chat, select <strong>Full access</strong> in its header before sending or between
-turns. VIKI remembers that choice when you reopen the chat.</p>
+ordinary chats. The Bot can use the network and change files with your account&#x27;s permissions,
+including in protected and read-only vaults. VIKI Agent checks each command and file change
+Codex requests and answers without asking you.</p>
+<p>Choose <strong>Ask for approval</strong> to see a card for each request that passes the checks. In
+<strong>Approve for me</strong>, VIKI Agent&#x27;s Bot checks on commands and file changes are off. Codex
+reviews eligible requests and can still ask you to decide.
+<a href="security.html#codex-bot-permissions">What the checks cover</a></p>
+<p>Use the chat header to change permissions before sending or between turns. VIKI remembers
+that choice when you reopen the chat.</p>
 <p>A Codex Bot uses the app&#x27;s Codex sign-in. If its selected model or thinking level becomes
 unavailable, VIKI stops before sending. Update the Bot and start a new task thread to try a
 different choice. A Codex Bot receives its saved
@@ -1113,11 +1118,12 @@ excludes it, even after a restart. In both cases the write restrictions still ap
 The Learning card lists marked chats under <strong>Sessions with writing restrictions</strong>.
 Use <strong>Clear</strong> only after checking the chat.</p>
 <h3 id="the-write-fence">The write fence</h3>
+<p>For Codex, see <a href="security.html#codex-bot-permissions">Codex Bot permissions</a>.</p>
 <p>Every Claude Code Bot chat, task thread, Bot-thread turn and routine run starts with a write fence: Claude
 Code asks VIKI Agent, through a <code>PreToolUse</code> hook, before its <code>Write</code>, <code>Edit</code>, <code>MultiEdit</code> and
 <code>NotebookEdit</code> tools run. The fence refuses a write into <code>memory/</code>, <code>bot-memory/</code> or the data
-folder&#x27;s Bot memory area, and, in a marked chat, also into <code>system/memory/</code>, any <code>.claude</code>
-folder, or a file named <code>CLAUDE.md</code>, <code>CLAUDE.local.md</code>, <code>AGENTS.md</code>, <code>AGENTS.override.md</code> or
+folder&#x27;s Bot memory area, and, in a marked chat, also into <code>system/memory/</code>, any <code>.claude</code>,
+<code>.agents</code> or <code>.codex</code> folder, or a file named <code>CLAUDE.md</code>, <code>CLAUDE.local.md</code>, <code>AGENTS.md</code>, <code>AGENTS.override.md</code> or
 <code>GEMINI.md</code>. A task thread, check, fix or routine run that VIKI Agent started for a Kanban card is
 refused the same places as a marked chat, from its first write after the run is tied to the card,
 without being marked. On Windows, it also refuses, in every chat, a target whose raw or resolved path
@@ -1141,7 +1147,9 @@ that turns on Git&#x27;s <code>ext::</code> transport (<code>protocol.ext.allow<
 but <code>never</code>, <code>GIT_ALLOW_PROTOCOL</code> naming <code>ext</code>), a <code>gh</code> command outside a read-only list and a
 shell command naming <code>memory/</code>, <code>bot-memory/</code>, <code>system/memory/</code>, a <code>.claude</code> folder or an
 instruction file; an error, a command over 100,000 characters and a check that runs past 20
-seconds refuse. A shell command that names VIKI Agent&#x27;s data folder
+seconds refuse. In a marked chat it also refuses a shell command naming an <code>.agents</code> or <code>.codex</code>
+folder in the vault. In any other chat, a card run included, commands can read and change files
+there. A shell command that names VIKI Agent&#x27;s data folder
 (<code>%LOCALAPPDATA%\viki-agent</code> on Windows, <code>~/Library/Application Support/viki-agent</code> on macOS,
 <code>$XDG_DATA_HOME/viki-agent</code> on Linux) is refused too, and so is a file-tool write in it; the
 fence leaves <code>session-tmp/</code> under it open. Bot worktrees live beside it, in <code>&lt;data&gt;-worktrees</code>.

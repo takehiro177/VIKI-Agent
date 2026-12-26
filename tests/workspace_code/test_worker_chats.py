@@ -71,13 +71,16 @@ def tree_id(n: int) -> str:
 
 class FakeSession:
     """`SessionActor` as the service reaches it: `send` records and answers `send_result` (a
-    truthy answer starts a turn), `interrupt` counts and raises `interrupt_error` when set."""
+    truthy answer starts a process and a turn), `interrupt` counts and raises `interrupt_error`
+    when set."""
 
     def __init__(self, session_id: str, send_result: bool | None = True) -> None:
         self.session_id = session_id
         self.send_result = send_result
+        self.live = False
         self.busy = False
         self.waiting = False
+        self.background = False
         self.sent: list[str] = []
         self.interrupts = 0
         self.interrupt_error: Exception | None = None
@@ -85,7 +88,7 @@ class FakeSession:
     async def send(self, text: str) -> bool | None:
         self.sent.append(text)
         if self.send_result:
-            self.busy = True
+            self.live = self.busy = True
         return self.send_result
 
     async def interrupt(self) -> None:
@@ -103,6 +106,7 @@ class FakeHost:
         self.send_result: bool | None = True
         self.create_error: Exception | None = None
         self.close_hangs = False
+        self.before_close: Callable[[FakeSession], None] = lambda _actor: None
 
     def get(self, session_id: str) -> FakeSession | None:
         return self.actors.get(session_id)
@@ -121,11 +125,17 @@ class FakeHost:
         actor = self.actors[session_id] = FakeSession(session_id, self.send_result)
         return actor
 
-    async def close(self, session_id: str) -> None:
+    def choose_account(self, session_id: str, account: str | None) -> None:
+        self.calls.append(("account", session_id, account))
+
+    async def close(self, session_id: str, *, idle_only: bool = False) -> None:
         self.calls.append(("close", session_id))
         if self.close_hangs:
             await asyncio.Event().wait()
-        self.actors.pop(session_id, None)
+        if (actor := self.actors.get(session_id)) is not None:
+            self.before_close(actor)
+            if not (idle_only and actor.busy):
+                del self.actors[session_id]
 
 
 class FakeState:
@@ -157,6 +167,11 @@ class FakeRoots:
         self.order.append(("prepare", session_id, workspace_id, worktree_id))
         if self.error is not None:
             raise self.error
+        return None
+
+    async def continue_in(self, source_id: str, target_id: str, *, primary: bool = False) -> object:
+        assert primary  # a worker gets one folder
+        self.order.append(("continue_in", source_id, target_id))
         return None
 
 
@@ -287,6 +302,7 @@ class Rig:
         self.settings = FakeSettings()
         self.missing: set[str] = set()
         self.held = False
+        self.plan_held = False
         self.stops = 0
         self.gate: threading.Event | None = None  # when set, the hold waits on it once
         self.entered = threading.Event()
@@ -302,14 +318,15 @@ class Rig:
             self.settings, self.tmp_path / "data",
             exists=lambda session_id: session_id not in self.missing,
             codex=codex,
+            account_of="account of {}".format,
         )  # fmt: skip
 
-    def hold(self) -> bool:
+    def hold(self, *, plan: bool = True) -> bool:
         gate, self.gate = self.gate, None
         if gate is not None:
             self.entered.set()
             assert gate.wait(HANG_S)
-        return self.held
+        return self.held or (plan and self.plan_held)
 
     async def start(self, n: int = 1, message: str = "Fix the login bug.", caller: str = CALLER):
         return await self.service.start(caller, tree_id(n), message)
@@ -410,7 +427,7 @@ async def test_worker_rechecks_permissions_after_waiting_for_the_lock(
         rig.store.create_codex_session(sid, "scope", None, STAMP, mode="auto_review")
         rig.store.bind_codex_thread(sid, uid(800))
 
-    async def live() -> int:
+    async def full(_but: str = "") -> bool:
         # The last capacity check runs under the lock, after the account and admission checks.
         if change == "off":
             rig.settings.worker_mode = "off"
@@ -420,9 +437,9 @@ async def test_worker_rechecks_permissions_after_waiting_for_the_lock(
             rig.settings.worker_agent = "claude"
         else:
             rig.settings.worker_mode = "ask"
-        return 0
+        return False
 
-    monkeypatch.setattr(rig.service, "_live", live)
+    monkeypatch.setattr(rig.service, "_full", full)
     attempt = rig.service.send(CALLER, sid, "More") if reopen else rig.start()
     if reopen and change == "agent":
         assert await attempt == "sent"

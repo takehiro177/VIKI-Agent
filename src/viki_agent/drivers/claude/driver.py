@@ -22,6 +22,8 @@ and the mapper (frames → events), and adds what the protocol needs on top:
   once as `not_logged_in` after the turn ends, with the process kept running — per Anthropic's
   docs, one sign-in re-authenticates every session on the machine;
 - the context percentage on every `turn.done`, and a whitelisted snapshot of the same reply;
+- the app's own tools (`DriverConfig.app_tools`, `app_server.py`): allowed without a card for the
+  chat's own agent, refused to a subagent, and asked about only when the app itself asks;
 - on request, that snapshot plus a fresh, whitelisted MCP status (`inventory`);
 - the CLI's own start report (`start_facts`): the version and permission mode its initialize
   reply names, its model menu and, for a launch with an app `--mcp-config`, the dynamic MCP
@@ -62,6 +64,7 @@ from claude_agent_sdk import (
 )
 
 from viki_agent.app.agent_grants import AgentGrant
+from viki_agent.drivers.app_tools import AppToolCall, AppToolCard, AppTools
 from viki_agent.drivers.base import (
     MCP_STATUSES,
     Answer,
@@ -73,6 +76,9 @@ from viki_agent.drivers.base import (
     StartError,
     StartFacts,
 )
+from viki_agent.drivers.claude.app_server import MSG_NOT_OWN, AppServer
+from viki_agent.drivers.claude.app_server import PREFIX as APP_PREFIX
+from viki_agent.drivers.claude.app_server import SERVER as APP_SERVER
 from viki_agent.drivers.claude.context_report import context_report, failed_report
 from viki_agent.drivers.claude.control import ClaudeControl, Launch, build_argv
 from viki_agent.drivers.claude.mapper import (
@@ -275,6 +281,8 @@ class DriverConfig:
     # This process's private temp folder (`CLAUDE_CODE_TMPDIR`), joining the environment after
     # the grant's variables; released once the process has ended (_close_control, _on_exit).
     session_temp: TempFolder | None = None
+    # The app's own tools in this chat; None leaves the process exactly as it is without them.
+    app_tools: AppTools | None = None
 
 
 def check_billing(info: Mapping[str, Any]) -> None:
@@ -732,6 +740,18 @@ def _file_change(tool: str, tool_input: Mapping[str, Any]) -> str:
     return _cut_change(head, low, total)
 
 
+def _app_tool_card(card: AppToolCard, tool_use_id: str) -> PermissionRequested:
+    if len(card.text) > CARD_TEXT_LIMIT:
+        raise _CardTooLong
+    return PermissionRequested(
+        tool_use_id=tool_use_id,
+        kind="tool",
+        tool=card.label,
+        summary=card.text,
+        question=card.question,
+    )
+
+
 def card_text(tool: str, tool_input: dict[str, Any], vault: str) -> tuple[str, str | None]:
     """A tool permission card's `summary` and `file_change`, from the request's own arguments.
 
@@ -838,6 +858,11 @@ class ClaudeDriver:
             effort=effort,
             model=route.connection.model if route else model,
         )
+        self._app = (
+            AppServer(config.app_tools, self._ask_app_tool)
+            if config.app_tools is not None
+            else None
+        )
         self._transport = ClaudeTransport(
             argv,
             cwd=self._cwd,
@@ -858,12 +883,14 @@ class ClaudeDriver:
             grace_s=config.grace_s,
             poll_s=config.poll_s,
             append_system_prompt=launch.append_system_prompt,
+            sdk_mcp_servers=(APP_SERVER,) if self._app else (),
         )
         self._control = ClaudeControl(
             self._transport,
             self._can_use_tool,
             control_timeout_s=config.control_timeout_s,
             hooks=launch.hooks,
+            app_server=self._app.config if self._app else None,
         )
         self._mcp_lock = asyncio.Lock()  # one MCP switch or reconnect at a time
         self._pump_task: asyncio.Task[None] | None = None
@@ -952,7 +979,14 @@ class ClaudeDriver:
         reasons = dict(cast(Mapping[str, str], snapshot["reasons"]))
         if status_reason is not None:
             reasons["mcp_servers"] = status_reason
-        return {**snapshot, "mcp_servers": rows, "reasons": reasons}
+        found = {**snapshot, "mcp_servers": rows, "reasons": reasons}
+        if self._app is not None:
+            # The app's own tools are no server the user added. The context report counts them.
+            for part, key in (("mcp_servers", "name"), ("mcp_tools", "server")):
+                entries = cast(list[dict[str, object]] | None, found[part])
+                if entries is not None:
+                    found[part] = [entry for entry in entries if entry[key] != APP_SERVER]
+        return found
 
     async def context(self) -> dict[str, object]:
         """The context report from the last turn's context read, or a `not_observed` one when no
@@ -1220,13 +1254,13 @@ class ClaudeDriver:
 
         Raises McpControlError. First, with no frame written: not_running (not alive, closing or
         overflowed), unknown_server (a read-only launch), busy (a turn is running), managed (an
-        app server, when this launch has an `--mcp-config`). Then, one call at a time, a fresh
-        MCP status: timeout, not_running, or refused (an error reply or an off-shape status);
-        unknown_server if it does not list `name`; busy if a turn began meanwhile. Then the call,
-        bounded by MCP_TOGGLE_TIMEOUT_S: timeout, not_running, not_approved, blocked, or for
-        any other error reply refused (a disable) or not_connected (an enable: the CLI saved it
-        before it tried to connect). A CancelledError propagates; nothing is logged, and no
-        CLI text is kept.
+        app server, when this launch has an `--mcp-config` or the app's own tools). Then, one call
+        at a time, a fresh MCP status: timeout, not_running, or refused (an error reply or an
+        off-shape status); unknown_server if it does not list `name`; busy if a turn began
+        meanwhile. Then the call, bounded by MCP_TOGGLE_TIMEOUT_S: timeout, not_running,
+        not_approved, blocked, or for any other error reply refused (a disable) or not_connected (an
+        enable: the CLI saved it before it tried to connect). A CancelledError propagates; nothing
+        is logged, and no CLI text is kept.
         """
         await self._mcp_call(name, enabled)
 
@@ -1268,6 +1302,8 @@ class ClaudeDriver:
     async def close(self) -> None:
         """End the process gracefully; claude flushes its transcript first."""
         self._closing = True
+        if self._app is not None:
+            self._app.close()
         self._permission_inputs.clear()
         await self._settle_stop()
         self._cancel_stop()
@@ -1283,6 +1319,8 @@ class ClaudeDriver:
 
     def _enqueue_frame(self, frame: dict[str, Any], source_bytes: int) -> None:
         """Admission never awaits capacity, so output cannot hold the SDK control reader."""
+        if self._app is not None:
+            self._app.sees(frame)
         if frame.get("type") == EXIT:
             self._frames.put_nowait((frame, 0))
         elif not self._overflowed:
@@ -1303,6 +1341,8 @@ class ClaudeDriver:
         if self._overflowed:
             return
         self._overflowed = True
+        if self._app is not None:
+            self._app.close()
         self._permission_inputs.clear()
         # A permission reply may already be waiting on the stdin lock. Revoke readiness
         # synchronously so that no queued allow/user write can cross this terminal boundary.
@@ -1715,6 +1755,8 @@ class ClaudeDriver:
             task.cancel()
 
     async def _stop(self) -> None:
+        if self._app is not None:
+            self._app.cancel()
         try:
             await self._control.interrupt()
         except ProcessError, CLIConnectionError:
@@ -1733,6 +1775,8 @@ class ClaudeDriver:
         if self._busy:
             raise McpControlError("busy")
         if self._launch.mcp_config is not None and name.startswith(SERVER_PREFIX):
+            raise McpControlError("managed")
+        if self._app is not None and name == APP_SERVER:
             raise McpControlError("managed")
         async with self._mcp_lock:
             try:
@@ -1841,6 +1885,27 @@ class ClaudeDriver:
     async def _can_use_tool(
         self, tool: str, tool_input: dict[str, Any], ctx: ToolPermissionContext
     ) -> PermissionResult:
+        if self._app is not None and self._app.holds(tool):
+            if ctx.agent_id or not self._app.owns(ctx.tool_use_id):
+                return PermissionResultDeny(message=MSG_NOT_OWN)
+            return PermissionResultAllow()
+        return await self._ask_owner(tool, tool_input, ctx)
+
+    async def _ask_app_tool(self, call: AppToolCall, card: AppToolCard) -> bool:
+        """`Ask` for one running call of the app's own tools."""
+        ctx = ToolPermissionContext(tool_use_id=call.call_id)
+        answer = await self._ask_owner(APP_PREFIX + call.name, dict(call.arguments), ctx, card)
+        return isinstance(answer, PermissionResultAllow)
+
+    async def _ask_owner(
+        self,
+        tool: str,
+        tool_input: dict[str, Any],
+        ctx: ToolPermissionContext,
+        app_card: AppToolCard | None = None,
+    ) -> PermissionResult:
+        """Show the request's card, or the app's own for one of its tools, and wait for the
+        owner's answer."""
         # A request with no tool-use id gets its own, so no two cards ever share a key.
         tool_use_id = ctx.tool_use_id or f"viki-card-{uuid.uuid4()}"
         if self._overflowed or self._closing:
@@ -1862,7 +1927,11 @@ class ClaudeDriver:
             )
             return PermissionResultDeny(message=MSG_COMMAND_LIMIT)
         try:
-            card = self._card(tool, tool_input, ctx, tool_use_id)
+            card = (
+                self._card(tool, tool_input, ctx, tool_use_id)
+                if app_card is None
+                else _app_tool_card(app_card, tool_use_id)
+            )
         except _CardTooLong as refusal:
             # As for an over-long command: no card offers Allow for a request shown in part.
             self._enqueue_card(RequestCancelled(tool_use_id=tool_use_id))

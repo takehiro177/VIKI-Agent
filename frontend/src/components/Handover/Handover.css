@@ -1,0 +1,317 @@
+/* A handover card, the group header over several, and the lines where the asking agent waits and
+   receives. Every state keeps the same height except needs (the request), an ended reason and an
+   unfolded card. */
+.handover {
+  container: handover / inline-size;
+  margin-top: 8px;
+  padding: 12px;
+  border: 1px solid var(--b2);
+  border-radius: 12px;
+  background: var(--g2);
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--t1);
+  min-width: 0;
+}
+
+/* The second ring is a shadow, so the accent border does not move what is inside. */
+.handover[data-state="needs"] {
+  border-color: var(--or);
+  box-shadow: 0 0 0 1px var(--or);
+}
+
+.handover:focus-visible {
+  outline: 2px solid var(--or);
+  outline-offset: 2px;
+}
+
+.handover-head {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 8px;
+}
+
+.agent-pair {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 20px;
+  color: var(--t3);
+}
+
+.handover-names {
+  display: flex;
+  align-items: baseline;
+  gap: 0 8px;
+  min-width: 0;
+}
+
+.handover-unfold {
+  padding: 0;
+  border: none;
+  border-radius: 4px;
+  background: none;
+  font: inherit;
+  color: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+
+.handover-title,
+.handover-who {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.handover-title {
+  flex: 0 1 auto;
+  font-weight: 500;
+  color: var(--t0);
+}
+
+/* The title gives way last: a long one still leaves the agent's name readable. */
+.handover-who {
+  flex: 0 100 auto;
+  min-width: 8em;
+  color: var(--t3);
+}
+
+.handover-unfold > .ico {
+  flex: none;
+  align-self: center;
+  color: var(--t3);
+}
+
+.handover-unfold[aria-expanded="true"] > .ico {
+  transform: rotate(90deg);
+}
+
+.handover-unfold:focus-visible {
+  outline: 2px solid var(--or);
+  outline-offset: 2px;
+}
+
+.handover-meta {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 0 8px;
+  min-height: 20px;
+  font-variant-numeric: tabular-nums;
+  color: var(--t3);
+}
+
+.handover-added {
+  color: var(--file-add);
+}
+
+.handover-removed {
+  color: var(--chat-failure, var(--t1));
+}
+
+/* The buttons stay at the top of this row and at its end, whatever the line beside them says. */
+.handover-body {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.handover-line,
+.handover-request {
+  flex: 1;
+  min-width: 0;
+}
+
+/* The chat's own request card, without the frame: this card is around it, and its state mark says
+   what the chip says. */
+.handover-request .card {
+  margin-top: 0;
+  padding: 0;
+  border: none;
+  background: none;
+}
+
+.handover-request .card-head > .chip {
+  display: none;
+}
+
+/* Too new to be what a pointer was aimed at (Handovers.tsx `Request`). */
+.handover-request [data-settling] .card-actions {
+  opacity: 0.6;
+}
+
+.handover-request .card-question {
+  margin-top: 6px;
+  font-size: 14px;
+  line-height: 20px;
+}
+
+.handover-line {
+  min-height: 20px;
+  padding: 6px 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--t2);
+}
+
+.handover[data-state="starting"] .handover-line,
+.handover[data-state="working"] .handover-line {
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+/* Why it ended is read whole, up to four lines. */
+.handover:is(
+  [data-state="failed"],
+  [data-state="limit"],
+  [data-state="stopped"],
+  [data-state="interrupted"],
+  [data-state="refused"]
+) .handover-line {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.handover-line strong {
+  font-weight: 500;
+  color: var(--t0);
+}
+
+.handover-buttons {
+  flex: none;
+  display: flex;
+  gap: 8px;
+}
+
+.handover-more {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--hair);
+  overflow-wrap: anywhere;
+}
+
+/* Narrow: the marks, files and time take the first row, so the title has the whole width. */
+@container handover (width < 440px) {
+  .handover-head {
+    grid-template-columns: auto minmax(0, 1fr);
+    row-gap: 4px;
+  }
+
+  .handover-line {
+    padding: 0;
+  }
+
+  .handover-meta {
+    grid-column: 2;
+    grid-row: 1;
+  }
+
+  .handover-names {
+    grid-column: 1 / -1;
+    flex-direction: column;
+    align-items: flex-start;
+  }
+
+  .handover-unfold {
+    position: relative;
+    padding-inline-end: 16px;
+  }
+
+  .handover-title,
+  .handover-who {
+    flex: none;
+    max-width: 100%;
+  }
+
+  .handover-unfold > .ico {
+    position: absolute;
+    inset-inline-end: 0;
+    top: 4px;
+  }
+
+  .handover-body {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .handover-buttons {
+    justify-content: flex-end;
+  }
+}
+
+.handover-group {
+  margin-top: 12px;
+}
+
+.handover-group-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 8px;
+  font-size: 13px;
+  line-height: 24px;
+  color: var(--t0);
+}
+
+.handover-group-head strong {
+  font-weight: 500;
+}
+
+.handover-counts {
+  color: var(--t3);
+}
+
+.handover-logos {
+  display: flex;
+  padding-inline-start: 6px;
+}
+
+.handover-logos > span {
+  display: flex;
+  margin-inline-start: -6px;
+  padding: 2px;
+  border: 1px solid var(--b2);
+  border-radius: 999px;
+  background: var(--g2);
+}
+
+.handover-fold {
+  margin-top: 4px;
+}
+
+.handback {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin-top: 8px;
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--t2);
+  overflow-wrap: anywhere;
+}
+
+.handback > .state-mark {
+  height: 20px;
+}
+
+@media (forced-colors: active) {
+  .handover[data-state="needs"] {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+
+  .handover:focus-visible,
+  .handover-unfold:focus-visible {
+    outline: 2px solid Highlight;
+  }
+}

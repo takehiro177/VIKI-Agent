@@ -1,6 +1,6 @@
 r"""Vault places in shell commands: which Bot shell commands name the vault's memory, Bot memory,
-`.claude` folders or instruction files, the app's data folder or Claude Code's own homes, read
-from the command text.
+agent folders (`.claude`, `.agents`, `.codex`) or instruction files, the app's data folder or
+Claude Code's own homes, read from the command text.
 
 Pure and lexical: no filesystem access, so no link, junction or short-name resolution. It reads
 every token of `push_guard`'s variants (the command and its expansion variants, each split both
@@ -11,8 +11,11 @@ cut from each segment, as Windows stores the name.
 - An absolute path (a drive, a `\\?\` or `\??\` prefix stripped, Git Bash `/c/...` and
   `/proc/cygdrive/c/...`, Cygwin or WSL drives, a root-relative `\x` on the working folder's drive,
   `~`) refuses with `MSG_VAULT` when it lies in `<vault>/bot-memory`, `<vault>/memory`,
-  `<vault>/system/memory` or the app's Bot memory area, or under the vault in a `.claude` folder or
-  an instruction file (`bot_fence.INSTRUCTION_NAMES`).
+  `<vault>/system/memory` or the app's Bot memory area, or under the vault in an agent folder or
+  an instruction file (`bot_fence.INSTRUCTION_NAMES`). The agent folders are `.claude` and, only
+  for a session tainted by web or MCP content, `.agents` and `.codex` (`bot_fence.CODEX_FOLDERS`):
+  Codex reads the vault's skills through the shell. So a command of an untainted session can also
+  change files there, which the write fence refuses to a card run's file tools.
 - It refuses with `MSG_DATA` when it is or lies in the app's data folder (`<data>`, the parent of
   the Bot memory area: the database and its journal, settings, logs, run files), except under
   `<data>/session-tmp`, where each Claude process's own temp folder is made: the hook cannot tell
@@ -20,8 +23,8 @@ cut from each segment, as Windows stores the name.
 - It refuses with `MSG_CLAUDE_HOME` when it is or lies in one of Claude Code's homes
   (`FenceRoots.claude_homes`: `~/.claude`, `~/.claude.json`, the app's Claude home and each
   account's folder), every test below that names the data folder naming a home too, with no
-  folder left open. They are a list apart from the vault's places, so a worktree's own `.claude`
-  folder and instruction files are not refused.
+  folder left open. They are a list apart from the vault's places, so a worktree's own agent
+  folders and instruction files are not refused.
 - A relative path that holds a separator is read against the hook's working folder (the
   session's own folder when the hook names none), so `memory/x` refuses there when that folder is
   the vault. A bare word (`memory`, `AGENTS.md`, `*.md`) is not read as a path (D-3).
@@ -44,9 +47,9 @@ cut from each segment, as Windows stores the name.
   folder's parent with a last segment (a glob too) the folder's name starts with, or with a
   separator after it (`.../Local/viki-ag{e,x}nt`, `.../vik?{-agent,}`, `.../Local/[v]iki-agent`),
   or when its literal tail
-  (after the last expanded segment) has a segment matching `memory`, `bot-memory`, `.claude` or an
-  instruction file name, or names the data folder (`%LOCALAPPDATA%\viki-agent\x`: its name first
-  in a word holding a separator or glued right after an expansion's end or a path's separator
+  (after the last expanded segment) has a segment matching `memory`, `bot-memory`, an agent folder
+  or an instruction file name, or names the data folder (`%LOCALAPPDATA%\viki-agent\x`: its name
+  first in a word holding a separator or glued right after an expansion's end or a path's separator
   (`${D}viki-agent`, `%D%viki-agent`, `$(echo d/)viki-agent`, `d/{viki-agent,x}`), or after
   its parent's name; the name as a command word, the first of a command or of a `$(` or backtick
   substitution, is the app's command, `$(viki-agent kanban list)`; when glue follows the word, a
@@ -68,7 +71,10 @@ cut from each segment, as Windows stores the name.
   groups walks at most `BRACE_STEPS` pieces: past that, a word holding a separator, a `~` or a
   drive refuses with `MSG_TOO_LONG`, and any other (`{1..1000}`) is read only as above.
 
-It cannot see a path built at run time, a character written by its code in `$'...'`, a bare
+`folder_reason` holds a command's own working folder to the same places. Codex names one with
+each request and is judged by it too; Claude Code's hooks are judged by the text alone.
+
+The text cannot show a path built at run time, a character written by its code in `$'...'`, a bare
 name, a `cd` into a protected folder, or a command run on a folder that holds one
 (`rm -r <vault>`). It does not promise to follow every way a shell can rewrite a word. The write
 fence still guards the file tools.
@@ -80,7 +86,7 @@ import functools
 import itertools
 import os
 import re
-from collections.abc import Iterable, Iterator, Sequence
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass
 from fnmatch import fnmatchcase
 from typing import TYPE_CHECKING
@@ -103,6 +109,8 @@ if TYPE_CHECKING:
 
 # A place: its root (`c:` for a drive, `` for a POSIX root), then its segments, all folded.
 type _Place = tuple[str, ...]
+# Why a word is refused, or None: the word, then `judge`'s flags in `_word_judge`.
+type _Judge = Callable[[str, bool, bool, bool, bool, bool], str | None]
 
 _EXPANDS = frozenset("$%@`")
 _PREFIXES = ("//?/", "//./", "/??/")
@@ -740,31 +748,31 @@ def _bash_readings(word: _BashWord, budget: _Budget) -> list[str] | None:
     return braces.expand(0, len(word.kinds))
 
 
-def vault_reason(command: str, roots: FenceRoots, cwd: str | None) -> str | None:
-    """Why a Bot may not run this shell command, or None. `cwd` is the hook's working folder.
-    Either variant refusing refuses; roots it cannot read as absolute paths refuse."""
-    if len(command) > MAX_COMMAND:
-        return MSG_TOO_LONG
+def _word_judge(
+    roots: FenceRoots, cwd: str | None, tainted: bool
+) -> tuple[_Judge, list[str]] | None:
+    """How one word is judged against the kept places, and the names in their roots that hold a
+    space. None when a root is no absolute path it can read."""
     # Read at call time, so bot_fence can import this module.
-    from viki_agent.messaging.bot_fence import INSTRUCTION_NAMES
+    from viki_agent.messaging.bot_fence import AGENT_FOLDERS, CODEX_FOLDERS, INSTRUCTION_NAMES
 
     vault, app_memory = _place(roots.vault), _place(roots.app_memory)
     base = (_place(cwd) if cwd else None) or _place(roots.cwd)
     if vault is None or app_memory is None or base is None or len(app_memory) < 3:
-        return MSG_GUARD_FAILED
+        return None
     data = app_memory[:-1]
     # The places kept beside the vault's, each with its refusal and the one folder under it
     # left open: the data folder but its `session-tmp`, and Claude Code's homes. A home is a
-    # separate list, so a worktree's own `.claude` folder stays ordinary work.
+    # separate list, so a worktree's own agent folders stay ordinary work.
     kept: list[tuple[_Place, str | None, str]] = [(data, SESSION_TMP, MSG_DATA)]
     for path in roots.claude_homes:
         claude_home = _place(path)
         if claude_home is None or len(claude_home) < 2:
-            return MSG_GUARD_FAILED
+            return None
         kept.append((claude_home, None, MSG_CLAUDE_HOME))
     home = os.path.expanduser("~")
     folders = [app_memory, *(vault + folder for folder in _FOLDERS)]
-    inside = INSTRUCTION_NAMES | {".claude"}
+    inside = INSTRUCTION_NAMES | (AGENT_FOLDERS if tainted else AGENT_FOLDERS - CODEX_FOLDERS)
     marks = inside | {"memory", "bot-memory"}
 
     def protected(place: _Place) -> bool:
@@ -850,6 +858,30 @@ def vault_reason(command: str, roots: FenceRoots, cwd: str | None) -> str | None
         for s in (*vault, *app_memory, *(s for root, _, _ in kept[1:] for s in root))
         if any(ch.isspace() for ch in s)
     ]
+    return judge, spaced
+
+
+def folder_reason(folder: str, roots: FenceRoots, *, tainted: bool = True) -> str | None:
+    """Why a Bot may not run a command in this working folder, or None: it is or lies in a place
+    `vault_reason` refuses to name. A folder it cannot read as an absolute path refuses."""
+    found = _word_judge(roots, folder, tainted)
+    if found is None or _place(folder) is None:
+        return MSG_GUARD_FAILED
+    return found[0](folder, False, True, False, False, False)
+
+
+def vault_reason(
+    command: str, roots: FenceRoots, cwd: str | None, *, tainted: bool = True
+) -> str | None:
+    """Why a Bot may not run this shell command, or None. `cwd` is the hook's working folder;
+    `tainted` (the session read web or MCP content) also keeps the vault's `.agents` and `.codex`
+    folders. Either variant refusing refuses; roots it cannot read as absolute paths refuse."""
+    if len(command) > MAX_COMMAND:
+        return MSG_TOO_LONG
+    found = _word_judge(roots, cwd, tainted)
+    if found is None:
+        return MSG_GUARD_FAILED
+    judge, spaced = found
     variants = expansion_variants(command)
     for variant, tick_splits in itertools.product(variants, (False, True)):
         known: frozenset[str] | None = None

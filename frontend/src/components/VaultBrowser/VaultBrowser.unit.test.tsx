@@ -519,6 +519,130 @@ describe("VaultBrowser", () => {
       "---\ntitle: One\n---\nChanged",
       "a".repeat(64),
     );
+    expect(read.note).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([false, true])(
+    "loads a fresh tail on a same-size change, pending draft %s",
+    async (draft) => {
+      const ref = "big.md";
+      const bounds = { size: 3_000_000, start: 2_000_000, end: 3_000_000, reason: null };
+      const notePage = vi
+        .fn()
+        .mockResolvedValueOnce({ ...bounds, text: "First tail", version: "v1" })
+        .mockResolvedValue({ ...bounds, text: "New tail", version: "v2" });
+      const api = vaultApi({
+        entries: vi.fn(async () => scan([{ ref, title: "Big" }])),
+        note: vi.fn().mockRejectedValue(new Error("note_too_large")),
+        noteVersion: vi.fn().mockResolvedValue("v2"),
+        notePage,
+      });
+      render(
+        <VaultBrowser workspaceId={W1} api={api} write={write(writeApi())} onOpenUrl={vi.fn()} />,
+      );
+      await debounce();
+      await act(async () => fireEvent.click(screen.getByRole("button", { name: "Big" })));
+      expect(screen.getByText("First tail")).toBeTruthy();
+      if (draft) {
+        fireEvent.click(screen.getByRole("button", { name: "New note" }));
+        fireEvent.change(screen.getByRole("textbox", { name: "Markdown" }), {
+          target: { value: "A draft to keep" },
+        });
+        await act(async () => window.dispatchEvent(new Event("focus")));
+        expect(screen.getByDisplayValue("A draft to keep")).toBeTruthy();
+        expect(notePage).toHaveBeenCalledTimes(1);
+        fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+      }
+      await act(async () => window.dispatchEvent(new Event("focus")));
+      expect(notePage).toHaveBeenCalledTimes(2);
+      expect(notePage).toHaveBeenLastCalledWith(W1, ref, undefined, expect.any(AbortSignal));
+      expect(screen.getByText("New tail")).toBeTruthy();
+      expect(screen.queryByText("First tail")).toBeNull();
+    },
+  );
+
+  it("shows a large selection in pages without offering note edits or excerpts", async () => {
+    const ref = "big.md";
+    const notePage = vi.fn().mockResolvedValue({
+      text: "## Literal heading",
+      size: 3_000_000,
+      start: 2_000_000,
+      end: 3_000_000,
+      reason: null,
+    });
+    const api = vaultApi({
+      entries: vi.fn(async () => scan([{ ref, title: "Big" }])),
+      note: vi.fn().mockRejectedValue(new Error("note_too_large")),
+      notePage,
+    });
+    render(
+      <VaultBrowser workspaceId={W1} api={api} write={write(writeApi())} onOpenUrl={vi.fn()} />,
+    );
+    await debounce();
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Big" })));
+    expect(notePage).toHaveBeenCalledWith(W1, ref, undefined, expect.any(AbortSignal));
+    expect(screen.getByText("## Literal heading", { selector: "pre" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Edit note" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Attach excerpt" })).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Back to notes" }));
+    expect(screen.queryByText("## Literal heading")).toBeNull();
+  });
+
+  it("keeps a dirty editor and the original hash if the note grew too large", async () => {
+    const ref = "one.md";
+    const notePage = vi.fn();
+    const pending = deferred<string>();
+    const noteVersion = vi.fn().mockReturnValue(pending.promise);
+    const api = vaultApi({
+      entries: vi.fn(async () => scan([{ ref, title: "One" }])),
+      note: vi
+        .fn()
+        .mockResolvedValueOnce({ ...note(ref, "Original"), version: "v1" })
+        .mockRejectedValue(new Error("note_too_large")),
+      notePage,
+      noteVersion,
+    });
+    const saveNote = vi.fn<VaultWriteApi["saveNote"]>().mockResolvedValue({
+      operation_id: W2,
+      status: "conflict",
+      cleanup_pending: false,
+    });
+    render(
+      <VaultBrowser
+        workspaceId={W1}
+        api={api}
+        write={write(writeApi({ saveNote }))}
+        onOpenUrl={vi.fn()}
+      />,
+    );
+    await debounce();
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "One" })));
+    window.dispatchEvent(new Event("focus"));
+    expect(noteVersion).toHaveBeenCalledOnce();
+    fireEvent.click(screen.getByRole("button", { name: "Edit note" }));
+    const editor = screen.getByRole("textbox", { name: "Markdown" }) as HTMLTextAreaElement;
+    fireEvent.change(editor, { target: { value: "Changed locally" } });
+    expect(noteVersion.mock.calls[0]?.[2].aborted).toBe(true);
+    await act(async () => pending.resolve("v2"));
+    await act(async () => vi.advanceTimersByTimeAsync(30_000));
+    expect(noteVersion).toHaveBeenCalledOnce();
+    expect(api.note).toHaveBeenCalledOnce();
+    expect(screen.getByDisplayValue("Changed locally")).toBe(editor);
+    for (let i = 0; i < 2; i++) {
+      await act(async () => fireEvent.click(screen.getByRole("button", { name: "Save note" })));
+      expect(saveNote).toHaveBeenLastCalledWith(
+        W1,
+        4,
+        "12:34",
+        ref,
+        "Changed locally",
+        "a".repeat(64),
+      );
+      expect(editor.value).toBe("Changed locally");
+      expect(screen.getByRole("alert").textContent).toContain("Your draft is still here.");
+      expect(notePage).not.toHaveBeenCalled();
+    }
   });
 
   it("keeps the draft on an edit conflict, re-reads the note, and leaves no lock", async () => {
@@ -816,7 +940,8 @@ describe("VaultBrowser", () => {
       target: { value: "local" },
     });
     await act(async () => fireEvent.click(screen.getByRole("button", { name: "Save note" })));
-    expect(screen.getByRole("alert").textContent).toBe(`${copy} Your draft is still here.`);
+    const saveCopy = code === "note_too_large" ? "This note is too large to save." : copy;
+    expect(screen.getByRole("alert").textContent).toBe(`${saveCopy} Your draft is still here.`);
   });
 
   it.each(READ_ONLY_TARGET_CASES)(

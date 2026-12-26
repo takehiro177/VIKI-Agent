@@ -21,6 +21,7 @@ from claude_agent_sdk import ClaudeSDKError
 
 from tests.conversations.test_session import interrupt_ack, interrupt_in
 from viki_agent import protection, winproc
+from viki_agent.app.settings import McpOff
 from viki_agent.drivers.base import (
     AgentDriver,
     ContextDriver,
@@ -40,6 +41,7 @@ from viki_agent.drivers.codex import driver as codex_driver
 from viki_agent.drivers.codex import transport as codex_transport
 from viki_agent.drivers.codex.driver import CodexDriver
 from viki_agent.events import AgentProvider, Event, SessionStarted, TurnDone
+from viki_agent.messaging.bot_fence import FenceRoots, WriteFence
 
 from replay import (
     SID,
@@ -72,15 +74,16 @@ Heard = Literal["prompt", "answer", "stop", "model", "chat", "folder"]
 class Turn:
     """What the agent does with one prompt: it says something, and it may then ask to run a
     command and meet a message sent while it works, before it ends. `late`: it takes a moment to
-    pick the prompt up."""
+    pick the prompt up. It ends `unchecked` when it runs a command it never asked about, which
+    stops a checked Bot's turn."""
 
     says: str = "Done."
     late: bool = False
     asks: str | None = None
     steer: Literal["takes", "refuses"] | None = None
-    ends: Literal["done", "failed", "signed out", "limit", "stopped", "ignores stop", "never"] = (
-        "done"
-    )
+    ends: Literal[
+        "done", "failed", "signed out", "limit", "stopped", "ignores stop", "unchecked", "never"
+    ] = "done"
 
     @property
     def waits_for_answer(self) -> bool:
@@ -343,7 +346,12 @@ class CodexAgent(Agent):
         "copy": "the app copies only Claude Code chats",
     }
     gone = SendError
+    policy = "on-request"
     disk_full = False
+
+    def as_bot(self, folder: Path) -> dict[str, Any]:
+        """What the driver is given besides, for a Bot."""
+        return {}
 
     def start(self, chat: Chat) -> Run:
         home = self._root / "data" / "codex"
@@ -367,6 +375,7 @@ class CodexAgent(Agent):
             save_thread=save,
             emit=run.emit,
             mode=self.mode,
+            **self.as_bot(folder),
         )
         return run
 
@@ -426,7 +435,7 @@ class CodexAgent(Agent):
             "thread": thread,
             "cwd": folder,
             "model": "gpt-x",
-            "approvalPolicy": "on-request",
+            "approvalPolicy": self.policy,
             "approvalsReviewer": "user",
             "sandbox": {
                 "type": "workspaceWrite",
@@ -440,6 +449,8 @@ class CodexAgent(Agent):
             yield from self._call("thread/resume", {"result": begun}, threadId=THREAD)
         else:
             yield from self._call("thread/start", {"result": begun})
+        if isinstance(self, CodexBotAgent):
+            yield from self._call("mcpServerStatus/list", {"result": {"data": []}})
         for number, turn in enumerate(chat.turns, 1):
             yield from self._turn(turn, number)
 
@@ -486,7 +497,10 @@ class CodexAgent(Agent):
             yield from self._call("turn/interrupt", threadId=THREAD, turnId=native)
             return
         end: Frame = {"id": native, "status": "completed"}
-        if turn.ends == "stopped":
+        if turn.ends == "unchecked":
+            ran = {"type": "commandExecution", "id": f"cmd-{number}", "status": "completed"}
+            yield tell("item/completed", turnId=native, item=ran)
+        if turn.ends in ("stopped", "unchecked"):
             yield from self._call("turn/interrupt", {"result": {}}, threadId=THREAD, turnId=native)
             end["status"] = "interrupted"
         elif turn.ends == "done":
@@ -515,4 +529,24 @@ def _holds(got: Any, want: Any) -> bool:
     return got == want
 
 
+class CodexBotAgent(CodexAgent):
+    """The same agent run for a Bot, whose requests VIKI Agent's checks judge before the owner."""
+
+    policy = "untrusted"
+
+    def as_bot(self, folder: Path) -> dict[str, Any]:
+        rules = self._root / "system" / "rules"
+        self._patch.setattr(codex_transport, "_system_rules", lambda: rules)
+        fence = WriteFence(
+            FenceRoots(folder, folder, self._root / "data" / "bot-memory"),
+            tainted=lambda: False,
+            mark=lambda _: None,
+            mcp_off=lambda: McpOff(all=False, names=frozenset()),
+            own=frozenset(),
+        )
+        return {"bot_prompt": "Review notes.", "guard": fence}
+
+
 AGENTS: tuple[type[Agent], ...] = (ClaudeAgent, CodexAgent)
+# Every kind of chat the promises hold for.
+KINDS = (*AGENTS, CodexBotAgent)

@@ -774,13 +774,13 @@ test("Worker chats has a shared card and saves the worker agent and permissions 
   expect(card.closest(".provider-pair")).toBeNull();
   const agent = within(card).getByRole<HTMLSelectElement>("combobox", {
     name: "Worker agent",
-    description: /new worker chats.*keep their agent/i,
+    description: /viki-agent command.*keep their agent/i,
   });
   expect(agent.value).toBe("claude");
   expect([...agent.options].map((option) => option.text)).toEqual(["Claude Code", "Codex"]);
   const mode = within(card).getByRole<HTMLSelectElement>("combobox", {
-    name: "Worker permissions",
-    description: /Codex.*local edits.*approval requests/i,
+    name: "Hand work to other agents",
+    description: /hand part of its work.*never Full access/i,
   });
   expect(mode.value).toBe("off");
   expect([...mode.options].map((option) => option.text)).toEqual(["Ask", "Auto", "Off"]);

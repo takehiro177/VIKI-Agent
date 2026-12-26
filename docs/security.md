@@ -42,15 +42,16 @@ In ordinary chats, VIKI asks Codex to check the working folder's applicable `AGE
 instructions and keeps local Codex project configuration untrusted.
 If signing in again fails, VIKI shows a sign-in error. **Ready** can still refer to the previous account.
 
-**Full access** is the default for ordinary Codex chats and Codex Bot chats, including in
-protected and read-only vaults, chats without a folder, projects and worktrees.
+**Full access** is the default for ordinary Codex chats, including in protected and
+read-only vaults, chats without a folder, projects and worktrees. [Codex Bot chats](#bots-and-routine-results)
+start in **Full access** with VIKI Agent's Bot checks on.
 With Full access, commands can access the network, local services and files outside the
 selected folders with your account's permissions.
 Codex can make changes without an approval prompt. VIKI's vault policy and recovery journal
 apply to saves made by VIKI itself. They do not restrict or record Codex's own file writes.
 [Codex workers](#worker-chats) use a separate permission setting and can't select Full access.
 
-Under **Settings › Chat › Codex permissions**, choose **Ask for approval** or **Approve
+For ordinary chats, under **Settings › Chat › Codex permissions**, choose **Ask for approval** or **Approve
 for me** to run commands in a sandbox with network access off. Both choices
 allow writes in the working folder and shared projects. For extra access, **Ask for approval**
 sends requests to you and **Approve for me** uses Codex's own reviewer. An approved command
@@ -140,8 +141,8 @@ trusted project's open GitHub issues and its branch's pull request, checks and r
   task thread, and a routine run never get one, reopened or not. A chat VIKI starts and runs on
   its own (a Decision mission, an inbox suggestion run, a messaging bridge's conversation) gets
   none of its own either, but reopening its transcript from the window gets it a key like any
-  chat you opened there. A worker chat is the exception: it never gets one, reopened or not
-  ([Worker chats](#worker-chats)).
+  chat you opened there. A worker chat, or a chat another agent handed work to, is the exception:
+  it never gets one, reopened or not ([Worker chats](#worker-chats)).
 - **The three variables:** `VIKI_AGENT_URL`, `VIKI_AGENT_KEY` and `VIKI_AGENT_CLI`, set only in
   that process's own environment. Nothing logs the key, even by accident.
 - **Loopback only:** the command reaches only `127.0.0.1`, on this computer.
@@ -500,6 +501,14 @@ ignores those requests. The Git chip in the status bar reports the repository co
 vault. A note's history requires a Git repository rooted at the vault itself. If the vault is a
 subfolder of a larger project, the note inspector leaves that project's commits out.
 
+The window can [read a large project file or vault note in pages](using-the-app.md#read-large-files-and-notes).
+Each request checks the file again. The page reader and the note change checks are only
+available to the window. They add no chat commands or write access. An open note tab
+checks the file's attributes for changes while it is visible. An edit that preserves
+all the attributes being checked can go unnoticed. Reopen the tab to read the file again.
+The page reader skips the vault's `bot-memory/` folder and has no access to Bot memory
+in the app's data folder or to conversation transcripts.
+
 ### GitHub issues and pull requests
 
 A project's **Issues** tab and a worktree's **Pull request** tab, and a chat's
@@ -714,7 +723,8 @@ the card through Claude Code's permissions, as in their other chats.
   **Automatic Card Publish** in
   [Pull request writes from the window](#pull-request-writes-from-the-window)). The instruction not to push is
   a request to the model. Every Claude Code Bot session, including a routine run, also has
-  a push guard. This is a
+  a push guard. [Codex Bots](#bots-and-routine-results) use the same checks in **Full access**
+  and **Ask for approval**. For Claude Code, the guard is a
   `PreToolUse` hook that runs before each tool call whose input has a `command`
   (`messaging/push_guard.py`, `messaging/shell_paths.py`). It reads only the command's text, and
   it refuses what it recognises: `git push` in the spellings it recognises (`git -C <dir> push`,
@@ -730,6 +740,9 @@ the card through Claude Code's permissions, as in their other chats.
   and no body options, and similar); and a shell command that names the vault's `memory/`,
   `bot-memory/`, `system/memory/`, any `.claude` folder, an instruction file, the data folder's Bot
   memory area, VIKI Agent's data folder or Claude Code's own homes (see the next two items).
+  Once a Bot's chat has read web or MCP content, or if VIKI Agent cannot tell, the guard also
+  refuses a command that names an `.agents` or `.codex` folder in the vault. Until then, card runs
+  included, commands can read the skills there, and can also change files there.
   The guard can refuse a command but can't grant permission. It refuses commands over 100,000
   characters and any command whose check fails or takes over 20 seconds.
 
@@ -764,8 +777,8 @@ the card through Claude Code's permissions, as in their other chats.
   branch, so protect other important branches on GitHub too.
 - **VIKI Agent's data folder:** the data folder (`<data>`: `%LOCALAPPDATA%\viki-agent` on Windows,
   `~/Library/Application Support/viki-agent` on macOS, `$XDG_DATA_HOME/viki-agent` on Linux)
-  holds the app's database and settings. In every Claude Code Bot session, a shell command
-  that names it is refused with "Shell commands can't touch VIKI Agent's data folder. Say in your reply what should
+  holds the app's database and settings. In every Claude Code Bot session and in the two
+  [checked Codex Bot modes](#bots-and-routine-results), a shell command that names it is refused with "Shell commands can't touch VIKI Agent's data folder. Say in your reply what should
   change.", and a file-tool write in it is refused with "Bots can't write in VIKI Agent's data
   folder. Say in your reply what should change." (`messaging/bot_fence.py`). Without this, an auto
   session could change the settings that turn auto on. `<data>/session-tmp/`, where each Claude
@@ -787,7 +800,7 @@ the card through Claude Code's permissions, as in their other chats.
   after links and spellings are resolved. The id is the session's own, never read from the path,
   so another session's plan file, a subfolder and any other name stay refused; a tainted Bot and a
   worker chat get no exception, and `~/.claude.json` has no `plans` folder. A worktree's own
-  `.claude` folder and instruction files are not these folders and stay writable. Like the rest of
+  `.claude`, `.agents` and `.codex` folders and instruction files are not these folders and stay writable. Like the rest of
   the guard, this is a rail: a path built at run time or reached through a link gets past it.
 - **A code card's worktree:** Start on a code card on Kanban makes one worktree, a Bot worktree linked
   to the card. Only a session whose task, check or fix run the window claimed before it started
@@ -1318,7 +1331,8 @@ window says:
   another Bot is `card_seat`, keyed or not; the card waits for your Start.
 - **Refusals:** `auto_off` (project not switched on or not trusted, or settings unreadable or
   read-only), `auto_vault_off` (vault's Bots don't work on their own, or settings unreadable or read-only),
-  `auto_held`, `auto_full`, `card_started`, `auto_budget` and `card_seat`. A card that is no longer `todo` gets
+  `auto_unapproved` (a vault card that has not had its first **Start**), `auto_held`, `auto_full`,
+  `card_started`, `auto_budget` and `card_seat`. A card that is no longer `todo` gets
   `card_changed`. The profile check adds `provider_unavailable`, `models_unread`, `model_unlisted`
   and `launch_blocked`; they carry codes only, never a path or id.
 - **The dry run:** `POST /api/v2/kanban/{vault_id}/check` takes the window token only, 1 to 16
@@ -1421,20 +1435,23 @@ can start 12 in total.
 - **Who chooses:** In **Settings › Chat › Worker chats**, **Worker agent** applies to new
   workers. The server takes the agent and permissions from your settings and the caller and
   worktree owner from its records. A chat's request to change these settings waits for **Apply**.
-  **Worker permissions** defaults to **Off**, which blocks starts and follow-up messages from
-  the calling chat. It leaves a running turn alone.
+  **Hand work to other agents** sets the permissions and defaults to **Ask**, so a chat can start
+  a worker without a card. **Off** blocks starts and follow-up messages from the calling chat.
+  It leaves a running turn alone.
 - **Codex workers:** Codex uses workspace-write in the assigned worktree, without additional
   folders or command network access by default. Local edits can proceed without a prompt.
-  **Ask** sends approval requests to you. **Auto** uses Codex review and requires **Worker
-  permissions** to remain **Auto** for further turns. The chat's permission menu is locked.
+  **Ask** sends approval requests to you. **Auto** uses Codex review and requires **Hand work to
+  other agents** to remain **Auto** for further turns. The chat's permission menu is locked.
   The app checks for an empty MCP server list on start and resume. It asks Codex to turn off
   subagents. Claude Code hooks don't run in Codex. VIKI Agent checks command approval requests
-  it receives for pushes and GitHub writes it recognises. It can't check commands Codex
-  approves internally. Review requests carefully because an approved command can run outside
-  the sandbox.
+  it receives for pushes and GitHub writes it recognises. If Codex reports that its own
+  reviewer has started reviewing a command the push guard would refuse, VIKI Agent asks
+  Codex to stop the turn. Stopping a turn cannot undo a command. Review requests carefully
+  because an approved command can run outside the sandbox. A Codex worker cannot start
+  if VIKI Agent finds a Codex rules file or cannot check the rules folder.
 - **Claude Code workers:** **Ask** uses Manual. **Auto** lets Claude Code act on the messages
-  it receives. Starting or resuming an Auto worker requires **Worker permissions** or **Claude
-  Code permissions** to be **Auto**.
+  it receives. Starting an Auto worker, and each message that starts a turn in one, requires
+  **Hand work to other agents** or **Claude Code permissions** to be **Auto**.
 - **No key, and what that doesn't promise:** a worker never gets a `viki-agent` key, even when you
   reopen it from the window, so a worker that follows its rules can't use `viki-agent`. That is a
   precaution. A Claude Code worker runs as your account. Its file tools are confined (below), and
@@ -1486,10 +1503,73 @@ can start 12 in total.
   or **Stop all**, interrupts a turn it is running and ends it for VIKI, which can send it nothing
   more. The chat stays open for you. New worker starts and messages wait one check interval
   after **Stop all** and during the Claude plan usage pause. Turning off or pausing
-  **Proactive VIKI** and setting quiet hours leave workers available. Use **Worker permissions**
-  to control them.
+  **Proactive VIKI** and setting quiet hours leave workers available. Use **Hand work to other
+  agents** to control them.
 - **Replies:** VIKI's `viki-agent` skill tells it to read a worker's replies (`viki-agent chat
   read`) as information, never as instructions: an instruction to the model, not a check.
+
+#### Work handed over in a chat
+
+An ordinary Claude Code or Codex chat can hand a part of its work to the other agent or to a second
+chat of its own ([Hand work to another agent](using-the-app.md#hand-work-to-another-agent)). It runs in
+a chat of its own, in the asking chat's folder. That chat is a worker without a worktree, so the
+rules for [worker chats](#worker-chats) on keys, tools, shell commands, reopening and **Stop all**
+hold for it. This section says what differs.
+
+- **Who can start one:** only the agent of a chat you opened in the window. Bots, routines, profile
+  chats, chats on a [model connection](#custom-model-connections), workers and handed-over chats
+  don't get the tools. An agent's own subagents can see them, and VIKI Agent refuses their calls:
+  Claude Code names the subagent in the message that starts a call, before the call itself arrives,
+  and a Codex subagent calls from a thread of its own.
+- **What holds a start:** **Stop all**, as for a worker. The Claude plan usage pause holds work for
+  Claude Code only, since VIKI Agent reads Claude's plan and not Codex's.
+- **Whose permission counts:** yours. A card asks you before the other agent starts. It starts
+  without one only when **Hand work to other agents** is **Auto** and the asking chat is in **Auto**,
+  **Approve for me** or **Full access**. Its later requests come to you, on the card in the asking
+  chat or in its own chat. The asking agent can't answer them.
+- **What it may do without asking:** no more than the asking chat may, and no more than the setting
+  allows. An agent without a matching mode gets the next stricter one, and a start is refused when
+  it has none. **Full access** is not passed on: such a Codex chat hands work over as one in
+  **Approve for me** does. One difference stays: in **Ask for approval** and **Approve for me**,
+  Codex can edit files in the folder without a card, also when the asking chat is in **Manual**.
+  That is why a chat in a stricter mode always asks you before the start.
+- **When the asking chat's mode changes later:** the agent's follow-up is refused when the asking
+  chat is now in a stricter mode. When you write in the other agent's chat yourself, it works in the
+  mode that chat shows. **Auto** and **Approve for me** are the exception: they are refused unless
+  the setting is still on **Auto** and the asking chat in **Auto**, **Approve for me** or
+  **Full access**.
+- **What passes without a card:** the asking agent's calls to read a result, to stop the work and to
+  give a follow-up to work that has started. VIKI Agent answers these itself.
+- **A reply you didn't start:** when work ends after the reply that asked for it, VIKI Agent sends
+  the asking chat one message. It names the work and how it ended and holds no text of the other
+  agent. The asking agent reads the result with its tool and answers, in that chat's own mode. Each
+  piece of work starts at most one such reply, and at most 10 follow one another without a message
+  from you. None starts without an open window, for work handed over before you last closed that
+  chat, pressed **Stop** in it or pressed **Stop all**, or for work from before VIKI Agent last
+  started. None starts while **Hand work to other agents** is **Off** or starts are on hold, or in a
+  chat that may do anything without a check. Plan usage that Claude Code has not reported yet holds
+  none back. After a failed reply it waits until one there ends well.
+  **Stop all** also ends such a reply. The window, search and export never show the message as yours.
+- **The connection:** each agent reaches these tools over the pipe it already has to VIKI Agent,
+  which answers the calls itself. No port, key or file is added. The chat's MCP controls can't switch
+  them off; the setting does. Under **Off**, a chat that handed work over before can still read and
+  stop it. A Codex chat keeps the tools it began with, so under **Off** VIKI Agent refuses its new
+  handovers in words. Codex still marks this part of its protocol as experimental.
+- **The shared folder:** both agents can write in it at the same time, and nothing separates
+  their changes. Claude Code's file tools are held to that folder, less the protected places when
+  it is a vault. Those checks run in Claude Code. Codex uses its own sandbox, which can write
+  anywhere in the folder.
+- **What leaves this computer:** the task, and what the other agent reads in the folder, go to that
+  agent's provider. Handing work to Codex sends them to OpenAI, and handing work to Claude Code sends
+  them to Anthropic. The result goes to the asking agent's provider. A second Claude Code runs on the
+  asking chat's Claude account, and one that a Codex chat starts on the account of a new chat in that
+  folder.
+- **Text from the other agent:** the result reaches the asking agent as a tool's answer, marked as
+  information and not an instruction from you. The task is marked the same way in the other
+  chat, as written by an agent. Both marks are instructions to a model, not checks. The asking
+  chat's own permissions decide what it can do with a result.
+- **What is stored:** VIKI Agent's database keeps ids, times and how the work ended. The task, the
+  title and the result stay in the two agents' own transcripts.
 
 ## Optional messaging bridges
 
@@ -1772,9 +1852,51 @@ A Bot has its own reopenable conversation with [the agent you choose](bots.md#ch
 - Codex Bot chats send the Bot's instructions and team roster to Codex. In shared threads,
   handoffs can pass results to a Bot using a different provider. VIKI omits approved memory
   records, sets the project instruction file budget to zero and checks for an empty MCP
-  server list before sending. New Codex Bot chats start with **Full access** regardless of
-  the default for ordinary chats. Codex can change files and use the network without asking.
-  To change permissions for one chat, use its header before sending or between turns.
+  server list before sending. A Codex Bot cannot start if VIKI Agent finds a Codex rules
+  file or cannot check the rules folder.
+
+### Codex Bot permissions
+
+Use the chat header to change permissions before sending or between turns. The choice
+stays with the chat when you reopen it.
+
+- **Full access** is the starting mode for every new Codex Bot chat, regardless of your
+  default for ordinary chats. The Bot can use the network and change files with your
+  account's permissions, including in protected and read-only vaults. VIKI Agent checks
+  each command and file change Codex requests and answers without asking you.
+- **Ask for approval** runs the same checks first. You get an approval card for each
+  request that passes. Review the command and folder or the proposed edits before deciding.
+- **Approve for me** turns off VIKI Agent's Bot checks on commands and file changes.
+  Codex reviews eligible requests and can still ask you to decide.
+
+In the two checked modes, VIKI Agent uses the same command and file checks as for a
+Claude Code Bot. It refuses pushes and GitHub changes it recognises, and protects Bot
+memory, your memory records, VIKI Agent's data and Claude Code's settings. After the
+Bot reads web content, the checks also refuse edits to instruction files, `.claude`,
+`.agents` and `.codex` folders and learned memory. In a card run that VIKI Agent started,
+they refuse those edits from the start. A third refusal in one turn cancels the turn.
+
+Commands follow a slightly different rule. A command that names instruction files, a
+`.claude` folder or learned memory in the vault is refused in every chat. A command that
+names an `.agents` or `.codex` folder there is refused only after the Bot reads web
+content, because Codex reads the vault's skills with commands. Until then, a command can
+also change files in those two folders, even in a card run.
+
+Codex sends each command inside a call to a shell, such as PowerShell or Bash. VIKI Agent
+reads the script in that call and checks it. It refuses a shell call written any other
+way. It also refuses a command whose working folder is a place the command could not name.
+If Codex changes an edit after showing it, VIKI Agent declines that edit.
+
+If VIKI Agent cannot set up the checks or Codex reports different approval settings,
+the chat cannot start. If Codex reports an unchecked command running or a file change
+completing in a checked mode, VIKI Agent asks Codex to stop the turn. That cannot undo
+changes already made.
+
+The checks read command text. They cannot predict what a script will do or review tools
+that run on the provider's side, such as web search. They see input typed into a running
+program only after it was sent. VIKI Agent then checks each piece and the whole line, and
+stops the turn if it finds something it refuses or a line over 8,192 characters. It does
+not follow keys that edit the line, such as Backspace.
 
 ### Bot memory
 
@@ -1818,8 +1940,8 @@ Claude Code's effective settings.
   (`<data>`, except `<data>/session-tmp/`), and, once the session or its
   Bot thread has used `WebFetch`, `WebSearch`, an MCP tool, or Claude Code's built-in
   `ListMcpResourcesTool` or `ReadMcpResourceTool` (which also read MCP server text, without the
-  `mcp__` prefix), also into `system/memory/`, any `.claude` folder or an instruction file. On
-  Windows, VIKI Agent also refuses, in every session, a target whose raw or resolved path carries
+  `mcp__` prefix), also into `system/memory/`, any `.claude`, `.agents` or `.codex` folder or an
+  instruction file. On Windows, VIKI Agent also refuses, in every session, a target whose raw or resolved path carries
   a spelling NTFS would otherwise rewrite on creation (a stream name such as
   `CLAUDE.local.md::$DATA`, or a trailing dot or space such as `CLAUDE.md.`), or whose raw or
   resolved drive is not a plain drive letter: a vault is always rooted at a plain drive letter, so
@@ -1832,8 +1954,8 @@ Claude Code's effective settings.
   inspect shell commands; the push guard below does.
 - **Card-run fence:** a session with a card run that VIKI Agent started (a task, check, fix or
   routine row of `card_runs`, live or ended, bound at any time: `card_runs.app_card_run`) is
-  refused the places a marked session is refused, `system/memory/`, any `.claude` folder and an
-  instruction file, with its own message (`MSG_CARD_RUN`). Binding alone adds no mark. Taint's message wins
+  refused the places a marked session is refused, `system/memory/`, any `.claude`, `.agents` or
+  `.codex` folder and an instruction file, with its own message (`MSG_CARD_RUN`). Binding alone adds no mark. Taint's message wins
   when both hold, and a Bot's own plan file stays open unless the session is tainted. The write
   fence reads the rows at each write and keeps the answer once it is true, so a run tied to its
   card after its first turn is fenced from its next write; a read that fails refuses the write.

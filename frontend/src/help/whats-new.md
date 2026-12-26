@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Agents hand work to each other.** Ask a Claude Code chat to have Codex do a part, or a new Codex chat to have Claude Code do one. It shows as a card with both logos, you answer the other agent's requests there, and the result comes back into the same reply, or by itself when that reply has ended. **Hand work to other agents** in Settings › Chat replaces **Worker permissions** and is **Ask** until you choose something else.
 - **What needs you comes first.** The left sidebar lists your live work as **Needs you**, **Finished** and **Working**, the longest first, and each row says how long. Kanban cards, Bot threads, terminals and routines that wait for you are in the same list, and one number counts them all.
 - **Answer in one place.** **Decide** opens the Decision page on what waits, the longest first. Answer a chat's question, plan or permission there and the next one opens; a double click or a held key never answers the next one, and a half-made answer stays while you look elsewhere. What VIKI suggests is listed under it, and the settings are on the page's second tab.
 - **More tabs in view.** Chat tabs shrink again. With four or more, **All** at the end of the strip lists every tab and can close the ones with nothing new. **Pin** and **Rename…** are in each tab's menu.
@@ -10,6 +11,8 @@
 - **Manage from a chat.** Ask a chat to edit, pause or delete a routine, create or delete a Bot, or change a Bot's profile. Deleting and higher-risk changes wait for your Apply.
 - **Faster chats.** In an open or new chat, your message appears as soon as you send it. Long chats open and scroll with less work, and large chats slow the rest of the app less.
 - **Auto mode blocks.** When auto mode judges a chat's action unsafe, the blocked line now stays after you reopen the chat and says how to try again.
+- **Large files and notes.** Read project text files over 1 MiB and vault notes over 2 MiB in pages. The last page opens first. Choose Older or Newer to move through the text.
+- **Codex Bots.** VIKI Agent checks commands and file changes in Full access and Ask for approval. Choose Approve for me to let Codex review requests without these checks.
 - **Chat replies.** Claude Code and Codex keep recent tool calls and open results in view between steps.
 - **Chat activity.** Each step has its own icon and says what it did, and a long run of steps sums up in one sentence.
 - **Worker chats.** Choose Claude Code or Codex for new workers in Settings › Chat › Worker chats.

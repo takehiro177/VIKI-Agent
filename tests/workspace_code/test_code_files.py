@@ -13,7 +13,7 @@ from typing import Any, BinaryIO
 import pytest
 
 from tests.app.test_workspaces import COMMAND, make_junction, service_at
-from viki_agent import osfs
+from viki_agent import osfs, text_pages
 from viki_agent.code import code_files
 from viki_agent.code.code_files import CodeError, CodeFiles, Entry, is_private, split_ref
 
@@ -155,6 +155,7 @@ def test_refused_refs_never_touch_the_filesystem(monkeypatch: pytest.MonkeyPatch
             assert code(files.resolve, workspace_id, ref, want="dir") == expected, ref
             assert code(files.tree, workspace_id, ref) == expected, ref
             assert code(files.read, workspace_id, ref) == expected, ref
+            assert code(files.read_page, workspace_id, ref, None) == expected, ref
 
 
 # --- workspace --------------------------------------------------------------------------
@@ -169,6 +170,7 @@ def test_unknown_ids_and_vault_ids_are_unknown(tmp_path: Path) -> None:
     files = CodeFiles(service)
     for workspace_id in (str(uuid.uuid4()), vault.workspace_id):
         assert code(files.read, workspace_id, "note.md") == "unknown_workspace"
+        assert code(files.read_page, workspace_id, "note.md", None) == "unknown_workspace"
         assert code(files.tree, workspace_id) == "unknown_workspace"
         assert code(files.resolve, workspace_id, "note.md", want="file") == "unknown_workspace"
 
@@ -178,6 +180,7 @@ def test_a_vanished_root_is_unavailable(repo: Repo) -> None:
     root.rename(root.with_name("moved"))
     assert code(lambda: files.tree(workspace_id)) == "root_unavailable"
     assert code(files.read, workspace_id, "a.py") == "root_unavailable"
+    assert code(files.read_page, workspace_id, "a.py", None) == "root_unavailable"
 
 
 # --- tree -------------------------------------------------------------------------------
@@ -252,6 +255,9 @@ def test_links_are_listed_as_links_and_an_outside_link_is_refused(
     assert code(lambda: files.tree(workspace_id, "out")) == "invalid_path"
     assert code(lambda: files.read(workspace_id, "gitlink/config")) == "private_path"
     assert files.read(workspace_id, "inner/a.py").text == "print(1)\n"
+    assert code(files.read_page, workspace_id, "out/secret.txt", None) == "invalid_path"
+    assert code(files.read_page, workspace_id, "gitlink/config", None) == "private_path"
+    assert files.read_page(workspace_id, "inner/a.py", None).text == "print(1)\n"
 
 
 # --- read -------------------------------------------------------------------------------
@@ -361,8 +367,9 @@ def test_read_refuses_directories_and_missing_files(repo: Repo) -> None:
 
 
 @pytest.mark.parametrize("replacement", ["parent", "root", "private", "file"])
+@pytest.mark.parametrize("stage", ["preview", "head", "window"])
 def test_final_open_refuses_a_replaced_path_before_reading_bytes(
-    tmp_path: Path, repo: Repo, monkeypatch: pytest.MonkeyPatch, replacement: str
+    tmp_path: Path, repo: Repo, monkeypatch: pytest.MonkeyPatch, replacement: str, stage: str
 ) -> None:
     files, workspace_id, root = repo
     directory = root / "src"
@@ -404,7 +411,10 @@ def test_final_open_refuses_a_replaced_path_before_reading_bytes(
         *,
         follow_symlinks: bool = True,
         pre_read: Callable[[int], None] | None = None,
+        offset: int = 0,
     ) -> bytes:
+        if stage == "window" and limit == text_pages.SNIFF_BYTES:
+            return real_read(path, limit, follow_symlinks=follow_symlinks, pre_read=pre_read)
         if replacement == "root":
             old_root = tmp_path / "old-root"
             root.rename(old_root)
@@ -422,13 +432,18 @@ def test_final_open_refuses_a_replaced_path_before_reading_bytes(
         else:
             directory.rename(tmp_path / "old-src")
             link_dir(directory, outside)
-        if pre_read is None:
-            return real_read(path, limit, follow_symlinks=follow_symlinks)
-        return real_read(path, limit, follow_symlinks=follow_symlinks, pre_read=pre_read)
+        return real_read(
+            path, limit, follow_symlinks=follow_symlinks, pre_read=pre_read, offset=offset
+        )
 
     monkeypatch.setattr(osfs, "read_regular", swap)
-    assert code(files.read, workspace_id, "src/a.txt") in ("invalid_path", "private_path")
-    assert reads == []
+    if stage == "preview":
+        refusal = code(files.read, workspace_id, "src/a.txt")
+    else:
+        refusal = code(files.read_page, workspace_id, "src/a.txt", None)
+    assert refusal in ("invalid_path", "private_path")
+    # The second read, of 1 byte, confirms the end of the file.
+    assert reads == ([len(b"inside\n") + 1, 1] if stage == "window" else [])
 
 
 def test_a_smaller_read_limit_never_hashes_a_partial_file_and_charges_no_stat_only_refusal(

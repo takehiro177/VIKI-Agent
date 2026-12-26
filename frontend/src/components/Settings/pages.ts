@@ -52,7 +52,7 @@ export const CHAT_DEFAULTS = [
   { agent: "codex", keys: ["chat.codex_mode", "chat.codex_model", "chat.codex_effort"] },
 ] as const;
 export const CLAUDE_SIGN_IN = ["chat.claude_accounts", "chat.other_sign_in"];
-export const WORKER_KEYS = ["chat.worker_agent", "chat.worker_mode"];
+export const WORKER_KEYS = ["chat.worker_mode", "chat.worker_agent"];
 const CHAT_AGENT_KEYS = [
   "chat.default_agent",
   ...CHAT_DEFAULTS.flatMap(({ keys }) => [...keys]),

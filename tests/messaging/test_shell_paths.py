@@ -1,6 +1,7 @@
-"""Vault places in shell commands: which commands name the vault's memory, Bot memory, `.claude`
-folders or instruction files. Fixture roots are fake paths, never a real folder: a Windows-style
-set (`C:/vault`) and a POSIX-style set (`/vault`), both read as text on every platform."""
+"""Vault places in shell commands: which commands name the vault's memory, Bot memory, `.claude`,
+`.agents` or `.codex` folders or instruction files. Fixture roots are fake paths, never a real
+folder: a Windows-style set (`C:/vault`) and a POSIX-style set (`/vault`), both read as text on
+every platform."""
 
 from __future__ import annotations
 
@@ -21,7 +22,7 @@ from viki_agent.messaging.push_guard import (
     MSG_TOO_LONG,
     MSG_VAULT,
 )
-from viki_agent.messaging.shell_paths import BRACE_WORD, vault_reason
+from viki_agent.messaging.shell_paths import BRACE_WORD, folder_reason, vault_reason
 
 WIN = "C:/vault"
 WIN_WT = "C:/work/wt"
@@ -233,6 +234,8 @@ WIN_ALLOWED = [
     ("git -C C:/work/wt add AGENTS.md src/x.py", WIN),
     ("git -C C:/work/wt add C:/work/wt/.claude/rules/x.md", WIN),
     ("cat /c/work/wt/.claude/settings.json", WIN),
+    ("cat C:/work/wt/.agents/skills/x/SKILL.md", WIN),
+    ("cat .codex/config.toml", WIN_WT),
     # Ordinary notes and Kanban cards.
     ("cat C:/vault/notes/x.md", WIN),
     ("cat C:/vault/kanban/card.md", WIN),
@@ -284,6 +287,32 @@ POSIX_ALLOWED = [
     ("cat memory/x", POSIX_WT),
     ("ls /vault", POSIX),
 ]
+
+
+# Codex's own folders, refused only once the session read web or MCP content.
+CODEX_FOLDERS = [
+    ("cat C:/vault/.agents/skills/x/SKILL.md", WIN, WIN_ROOTS),
+    (r"type C:\vault\notes\.Codex\config.toml", WIN, WIN_ROOTS),
+    ("cat .codex/config.toml", WIN, WIN_ROOTS),
+    ("cat .agents/skills/x/SKILL.md", WIN, WIN_ROOTS),
+    ("cat $V/.agents/skills/x/SKILL.md", WIN, WIN_ROOTS),
+    ("cat /vault/.agents/skills/x/SKILL.md", POSIX, POSIX_ROOTS),
+    ("cat .codex/config.toml", POSIX, POSIX_ROOTS),
+]
+
+
+@pytest.mark.parametrize(("command", "cwd", "roots"), CODEX_FOLDERS)
+def test_codex_folders_are_refused_only_in_a_marked_session(
+    command: str, cwd: str, roots: FenceRoots
+) -> None:
+    assert vault_reason(command, roots, cwd, tainted=False) is None
+    assert vault_reason(command, roots, cwd, tainted=True) == MSG_VAULT
+    assert vault_reason(command, roots, cwd) == MSG_VAULT  # the default errs safe
+
+
+@pytest.mark.parametrize("command", ["cat memory/x", "cat .claude/x", "cat notes/GEMINI.md"])
+def test_the_other_places_are_refused_in_every_session(command: str) -> None:
+    assert vault_reason(command, WIN_ROOTS, WIN, tainted=False) == MSG_VAULT
 
 
 @pytest.mark.parametrize(("command", "cwd"), WIN_DENIED)
@@ -468,6 +497,46 @@ HOME_ALLOWED = [
     "cat D:/claude-work-notes/x.md",
     "cat D:/my accounts.txt",
 ]
+
+
+# A command's own working folder, against a vault, its data folder and Claude Code's homes.
+FOLDERS = [
+    ("C:/vault/memory", MSG_VAULT),
+    (r"C:\VAULT\Memory\sub", MSG_VAULT),
+    ("C:/vault/bot-memory/b1", MSG_VAULT),
+    ("C:/vault/system/memory", MSG_VAULT),
+    ("C:/data/bot-memory/w1", MSG_VAULT),
+    ("C:/vault/.claude", MSG_VAULT),
+    ("C:/vault/notes/.agents/skills", MSG_VAULT),
+    ("C:/vault/.codex", MSG_VAULT),
+    ("C:/vault/notes/../memory", MSG_VAULT),
+    (r"\\?\C:\vault\memory", MSG_VAULT),
+    ("C:/vault/MEMORY~1", MSG_VAULT),
+    ("C:/data", MSG_DATA),
+    ("C:/data/logs", MSG_DATA),
+    ("C:/data/session-tmp/../logs", MSG_DATA),
+    ("D:/claude-work", MSG_CLAUDE_HOME),
+    ("D:/my accounts/second/hooks", MSG_CLAUDE_HOME),
+    ("C:/vault", None),
+    ("C:/vault/notes", None),
+    ("C:/vault/system", None),
+    ("C:/data/session-tmp/ab12cd34", None),
+    ("C:/work/wt/.claude", None),
+    ("C:/work/wt/.agents", None),
+    # No absolute path to judge.
+    ("", MSG_GUARD_FAILED),
+    ("notes", MSG_GUARD_FAILED),
+    (r"\\server\share\vault", MSG_GUARD_FAILED),
+]
+
+
+@pytest.mark.parametrize(("folder", "reason"), FOLDERS)
+def test_a_working_folder_is_held_to_the_same_places(folder: str, reason: str | None) -> None:
+    homes = (Path("D:/claude-work"), Path("D:/my accounts/second"))
+    roots = FenceRoots(Path(WIN), Path(WIN), Path("C:/data/bot-memory"), homes)
+    assert folder_reason(folder, roots) == reason
+    codex = ".agents" in folder or ".codex" in folder
+    assert folder_reason(folder, roots, tainted=False) == (None if codex else reason)
 
 
 @pytest.mark.parametrize("cwd", [HOME_TREE, HOME_VAULT])

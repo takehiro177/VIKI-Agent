@@ -232,7 +232,7 @@ KEYS: Mapping[str, SettingSpec] = {
         "chat.worker_agent", "enum", CHAT_AGENTS, "claude", "next_session", False
     ),
     "chat.worker_mode": _spec(
-        "chat.worker_mode", "enum", ("ask", "auto", "off"), "off", "now", False
+        "chat.worker_mode", "enum", ("ask", "auto", "off"), "ask", "now", False
     ),
     # Read once at launch (`accounts.ClaudeAccounts`): the extra Claude homes, a JSON array of
     # `{"id", "label", "folder"}` (`_claude_accounts`). 8 entries of at most 1172 canonical

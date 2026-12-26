@@ -27,6 +27,9 @@ Test-only directives, usable as "out" frames:
                                                        emit nothing; RuntimeError without a
                                                        cwd, or for a name holding / \\ : or
                                                        equal to ".."
+  {"type": "fake.tool_result", "request_id": "r"}      emit the user frame Claude Code writes for
+                                                       an app tool's call: what the client answered
+                                                       to the MCP request `r`, under `tool_use_id`
 
 Options: `farewell` frames are written when stdin closes (a turn finishing during shutdown);
 `ignore_eof` makes a claude that does not exit when stdin closes.
@@ -239,6 +242,8 @@ class Replayer:
             self._out(self._encode({"type": "fake.spawned", "pid": pid}))
         elif kind == "fake.touch":
             self._touch(frame["name"], frame["text"])
+        elif kind == "fake.tool_result":
+            self._out(self._encode(self._tool_result(frame)))
         else:
             if kind == "control_response":
                 frame = json.loads(json.dumps(frame))
@@ -247,6 +252,19 @@ class Replayer:
             self._out(self._encode(frame))
             if kind == "result":
                 self._mark_session()
+
+    def _tool_result(self, frame: Frame) -> Frame:
+        answers = (seen["response"] for seen in self.seen if seen.get("type") == "control_response")
+        [reply] = [a["response"] for a in answers if a["request_id"] == frame["request_id"]]
+        result = reply["mcp_response"]["result"]
+        block = {
+            "type": "tool_result",
+            "tool_use_id": frame["tool_use_id"],
+            "content": result["content"][0]["text"],
+            "is_error": result["isError"],
+        }
+        message = {"role": "user", "content": [block]}
+        return {"type": "user", "message": message, "parent_tool_use_id": None}
 
     def _touch(self, name: str, text: str) -> None:
         if self._cwd is None or name == ".." or any(ch in name for ch in "/\\:"):
