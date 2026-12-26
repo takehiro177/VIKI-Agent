@@ -98,6 +98,16 @@ test("hand over, allow on the card, open beside and back, result in the same rep
   await handover.getByText("Run the tests").waitFor();
   await shot(page, "unfolded");
 
+  // With the other chat in front, a reload and a window with room for one chat keep it there.
+  await page.locator(".composer textarea").last().click();
+  await page.reload();
+  await reply(page).waitFor();
+  await page.setViewportSize({ width: 700, height: 900 });
+  await reply(page).waitFor({ state: "detached" });
+  await page.getByText("Handed over by Claude Code").waitFor();
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await reply(page).waitFor();
+
   await button(page, "Back to the chat that handed this over").click();
   await reply(page).waitFor();
   await page.reload();

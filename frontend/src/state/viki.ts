@@ -81,6 +81,9 @@ export function createViki(options: VikiOptions): Viki {
   const tracked = new Set<string>();
   const explicit = new Set<string>();
   const historyObservers = new Map<string, Set<object>>();
+  // Ids whose view an observer brought in. Only that view goes with its last observer: the window
+  // follows every live chat anyway, and may show one in a tab it restored.
+  const observed = new Set<string>();
   // Closing/untracking a target cannot widen its admission on a later global update.
   const existingOnly = new Set<string>();
   const closing = new Set<string>();
@@ -123,6 +126,7 @@ export function createViki(options: VikiOptions): Viki {
     tracked.delete(id);
     explicit.delete(id);
     historyObservers.delete(id);
+    observed.delete(id);
     client.untrack(id, detach);
     store.remove(id);
   }
@@ -355,12 +359,15 @@ export function createViki(options: VikiOptions): Viki {
       }
       const lease = {};
       observers.add(lease);
-      if (!tracked.has(id)) trackSession(id, true);
+      if (!tracked.has(id)) {
+        observed.add(id);
+        trackSession(id, true);
+      }
       return () => {
         if (!observers.delete(lease)) return;
         if (observers.size === 0 && historyObservers.get(id) === observers) {
           historyObservers.delete(id);
-          if (!explicit.has(id)) untrack(id, true);
+          if (observed.has(id) && !explicit.has(id)) untrack(id, true);
         }
       };
     },

@@ -21,6 +21,14 @@ function connected() {
   return { viki, socket, sockets };
 }
 
+const CLOSED = {
+  v: 2,
+  type: "session.closed",
+  generation: GENERATION,
+  seq: 1,
+  data: { reason: "requested" },
+};
+
 afterEach(() => vi.useRealTimers());
 
 test("history leases release the last ephemeral view and ignore its late frames", () => {
@@ -207,6 +215,38 @@ test("only retained history leases reconnect, and stale frames cannot hydrate a 
   expect(viki.client.subscriptionId(kept)).toBe(newest);
   expect(newest).not.toBe(currentSubscription);
   newRelease?.();
+  viki.client.close();
+});
+
+test("a live chat the window follows stays when its history lease releases", () => {
+  const { viki, socket } = connected();
+  const id = crypto.randomUUID();
+  let seq = 0;
+  const listed = (live: string[]) => {
+    seq += 1;
+    socket.receive({
+      ...CLOSED,
+      type: "vault.sessions",
+      session_id: "",
+      request_id: "",
+      seq,
+      data: { others: [], live },
+    });
+  };
+  listed([id]);
+  socket.synchronize(id);
+  const requestId = viki.client.subscriptionId(id);
+  viki.actions.observeHistorySession?.(id)();
+  expect(viki.client.subscriptionId(id)).toBe(requestId);
+  expect(viki.store.getSnapshot().sessions[id]?.synced).toBe(true);
+
+  // Once it closed, a new observer brings its view back, and takes it away again.
+  socket.receive({ ...CLOSED, session_id: id, request_id: requestId });
+  listed([]);
+  expect(viki.store.getSnapshot().sessions[id]).toBeUndefined();
+  viki.actions.observeHistorySession?.(id)();
+  expect(viki.store.getSnapshot().sessions[id]).toBeUndefined();
+  expect(socket.sent.at(-1)).toMatchObject({ type: "session.detach", session_id: id });
   viki.client.close();
 });
 
