@@ -238,7 +238,7 @@ test("a suggestion shows its card and the notice, and passes its buttons to the 
   const act = vi.fn();
   const feedback = vi.fn();
   const launcher = store([idea("i1", "Two tasks are due")], { act, feedback, error: "x" });
-  mount({ launcher, notice: "Nothing to open." });
+  mount({ launcher, notice: { text: "Nothing to open.", itemKey: "i1" } });
   expect(title().textContent).toBe("VIKI suggests");
   const alerts = screen.getAllByRole("alert").map((node) => node.textContent);
   expect(alerts).toEqual(["Couldn't save your feedback.", "Nothing to open."]);
@@ -248,6 +248,21 @@ test("a suggestion shows its card and the notice, and passes its buttons to the 
     "later",
     undefined,
   );
+});
+
+test("a notice shows under the suggestion it is about, and the panel's own under none", () => {
+  const launcher = store([idea("i1", "Two tasks are due"), idea("i2", "Three notes wait")]);
+  const view = mount({ rows: [asking("a")], launcher });
+  const lines = ["line a", "Two tasks are due", "Three notes wait"];
+  const alerts = () =>
+    lines.map((line) => {
+      fireEvent.click(entry(line));
+      return screen.queryByRole("alert")?.textContent;
+    });
+  view.update({ notice: { text: "Couldn't start.", itemKey: "i1" } });
+  expect(alerts()).toEqual([undefined, "Couldn't start.", undefined]);
+  view.update({ notice: { text: "Couldn't save that change.", itemKey: null } });
+  expect(alerts()).toEqual([undefined, undefined, undefined]);
 });
 
 test("an answer opens the next entry once the chat's requests are gone", async () => {
@@ -292,6 +307,16 @@ test("a refused answer stays with its own note", async () => {
   await act(async () => void fireEvent.click(button("Allow once")));
   expect(title().textContent).toBe("title perm-a");
   expect(screen.getByText(/delivery result is unknown/)).toBeTruthy();
+});
+
+test("work on the card after a refused answer counts: when it ends elsewhere, the page says so", async () => {
+  onAnswer.mockImplementation(async () => "rejected");
+  const view = mount({ rows: [asking("perm-a", "permission"), asking("b")] });
+  await act(async () => void fireEvent.click(button("Allow once")));
+  button("Allow once").focus();
+  view.update({ rows: [asking("b")] });
+  expect(title().textContent).toBe("title perm-a");
+  expect(screen.getByText(/^This one no longer waits/)).toBeTruthy();
 });
 
 test("an answer to one of two requests stays and takes the focus to the heading", async () => {

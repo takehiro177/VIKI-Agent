@@ -482,7 +482,11 @@ import {
 } from "./state/explorerViews";
 import * as forkDrafts from "./state/forkDrafts";
 import { observeGit } from "./state/git";
-import { createLauncherItems, type LauncherItemsStore } from "./state/launcherItems";
+import {
+  createLauncherItems,
+  type LauncherItemsStore,
+  type LauncherNotice,
+} from "./state/launcherItems";
 import { liveSessionIds, maxLiveFrom } from "./state/live";
 import {
   chatRowKey,
@@ -1457,7 +1461,7 @@ interface DecisionLauncherProps {
   onStarted: (sessionIds: string) => void;
   /** Where the Decision page finds what this lists. */
   items: LauncherItemsStore;
-  onNotice: (text: string | null) => void;
+  onNotice: (notice: LauncherNotice | null) => void;
   /** VIKI's chat, drawn at the open panel's foot. */
   renderChat: (view: LauncherView | null, checking: boolean, refresh: () => void) => ReactNode;
 }
@@ -1567,6 +1571,10 @@ function DecisionLauncher({
     onOpen();
   }
 
+  function notify(text: string, item?: ItemView): void {
+    onNotice({ text, itemKey: item?.item_key ?? null });
+  }
+
   /** One work start's request. Its promise is handed back through the panel to ItemCard, which
    * keeps the button disabled until it settles: a second click while the first is in flight
    * would only be refused `busy`, and read as a failure while the first one runs. */
@@ -1580,7 +1588,7 @@ function DecisionLauncher({
         observe("acted", [item.item_key]);
         refresh();
       },
-      (error: unknown) => onNotice(workRefusal(start, error)),
+      (error: unknown) => notify(workRefusal(start, error), item),
     );
   }
 
@@ -1594,17 +1602,18 @@ function DecisionLauncher({
             observe("acted", [item.item_key]);
             refresh();
           },
-          (error: unknown) => onNotice(startRefusal(error)),
+          (error: unknown) => notify(startRefusal(error), item),
         );
     }
     if (action.type === "draft_chat") {
       const skill = item.candidate === "skill_suggest";
       return (skill ? onDraftSkill : onDraftChat)(action).then((inserted) => {
         if (!inserted) {
-          onNotice(
+          notify(
             skill
               ? "Could not verify this skill for the current vault chat. Check the chat and refresh."
               : t("pulls.draft_busy"),
+            item,
           );
           return;
         }
@@ -1645,21 +1654,21 @@ function DecisionLauncher({
       if (action.routine_id)
         void api
           .stopSeat(action.routine_id)
-          .then(refresh, () => onNotice("VIKI couldn't stop that Bot."));
+          .then(refresh, () => notify("VIKI couldn't stop that Bot.", item));
       return;
     }
     if (action.type === "stop_checks") {
       if (action.workspace_id)
         void api
           .stopChecks(action.workspace_id)
-          .then(refresh, () => onNotice("VIKI couldn't stop those checks."));
+          .then(refresh, () => notify("VIKI couldn't stop those checks.", item));
       return;
     }
     if (action.type === "stop_mission") {
       if (action.mission_id)
         void api
           .stopMission(action.mission_id)
-          .then(refresh, () => onNotice("VIKI couldn't stop that chat."));
+          .then(refresh, () => notify("VIKI couldn't stop that chat.", item));
       return;
     }
     onClose();
@@ -1674,12 +1683,12 @@ function DecisionLauncher({
       return;
     }
     if (!writable) {
-      onNotice("Couldn't save that change.");
+      notify("Couldn't save that change.");
       return;
     }
     onNotice(null);
     void patch(launcherMenuChanges(choice, new Date())).then(refresh, () =>
-      onNotice("Couldn't save that change."),
+      notify("Couldn't save that change."),
     );
   }
 
@@ -1694,7 +1703,7 @@ function DecisionLauncher({
     onNotice(null);
     void api
       .preference({ name: "review_seen" })
-      .then(refresh, () => onNotice("Couldn't save that change."));
+      .then(refresh, () => notify("Couldn't save that change."));
   }
 
   // The Decision page lists the same items from the same reads (`launcherItems.ts`), and its
@@ -8551,7 +8560,7 @@ export function App({
   // after a refused action, and the chats the launcher view says VIKI started (space-joined),
   // which the session list marks. Whether its panel is open is `launcherOpen`, above.
   const [decisionWindowId] = useState(() => crypto.randomUUID());
-  const [launcherNotice, setLauncherNotice] = useState<string | null>(null);
+  const [launcherNotice, setLauncherNotice] = useState<LauncherNotice | null>(null);
   const [vikiStarted, setVikiStarted] = useState("");
   const vikiStartedIds = useMemo(() => new Set(vikiStarted.split(" ")), [vikiStarted]);
   // Capabilities identify the active workspace before the listing arrives. Using a temporary
@@ -8724,7 +8733,7 @@ export function App({
       <>
         {launcherNotice ? (
           <p className="dloop-error" role="alert">
-            {launcherNotice}
+            {launcherNotice.text}
           </p>
         ) : null}
         <LauncherChat

@@ -26,7 +26,7 @@ import {
   queueIdeas,
   type ShownEntry,
 } from "../../state/decisionQueue";
-import type { LauncherItems, LauncherItemsStore } from "../../state/launcherItems";
+import type { LauncherItems, LauncherItemsStore, LauncherNotice } from "../../state/launcherItems";
 import { howLong } from "../../state/shortAge";
 import { useOverflowing } from "../Cards/DecisionText";
 import { Markdown } from "../Conversation/Markdown";
@@ -39,8 +39,8 @@ export interface DecisionQueueProps {
   rows: readonly QueueRow[];
   covered: Covered;
   launcher: LauncherItemsStore;
-  /** Why an item's button did nothing, or null. */
-  notice: string | null;
+  /** Shown under the item whose button it was. */
+  notice: LauncherNotice | null;
   /** The open cards of a chat, answerable. `onSend` is called as an answer is sent. */
   cardsOf(sessionId: string, onSend: () => void): ReactNode;
   messageOf(sessionId: string): string;
@@ -73,7 +73,7 @@ type Entry =
 const identityOf = (entry: Entry) => `${entry.key} ${entry.row?.asks?.requests.join(" ") ?? ""}`;
 
 export function DecisionQueue(props: DecisionQueueProps): ReactElement {
-  const { rows, covered, launcher, nowMs, focusSerial } = props;
+  const { rows, covered, launcher, notice, nowMs, focusSerial } = props;
   const store = useSyncExternalStore(launcher.subscribe, launcher.get);
   const items = store?.items ?? null;
   const ideas = items ? queueIdeas(items, covered) : [];
@@ -201,6 +201,8 @@ export function DecisionQueue(props: DecisionQueueProps): ReactElement {
       onKeyDown={onKeyDown}
       onFocus={(event) => {
         tabbed.current = event.target.matches(":focus-visible");
+        // Back at work on the cards: an answer that was sent from here did not end them.
+        if (cards.current?.contains(event.target)) sent.current = "";
       }}
     >
       <List
@@ -254,7 +256,9 @@ export function DecisionQueue(props: DecisionQueueProps): ReactElement {
               />
             </div>
           ) : null}
-          {props.notice ? <p role="alert">{props.notice}</p> : null}
+          {notice && notice.itemKey === shown?.item?.item_key ? (
+            <p role="alert">{notice.text}</p>
+          ) : null}
           {next ? (
             <button
               type="button"

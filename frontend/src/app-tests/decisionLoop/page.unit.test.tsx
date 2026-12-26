@@ -122,6 +122,82 @@ test("the rail opens the Decision page on what waits; its second tab reads the p
   expect(pageHeading()).toBeNull();
 });
 
+/** The chat asks whether it may write `a.md`. */
+const permission = (sessionId: string) =>
+  ({
+    v: 2,
+    generation: GENERATION,
+    request_id: "",
+    type: "permission.requested",
+    session_id: sessionId,
+    seq: 1,
+    data: {
+      tool_use_id: "tu-1",
+      kind: "tool",
+      tool: "Write",
+      summary: "a.md",
+      question: "",
+      reason: "",
+      agent: "",
+      plan: "",
+    },
+    native_request: { runtime_id: GENERATION, request_id: "req-1", turn_id: REQUEST },
+  }) as Envelope;
+
+/** The Decision page's lines, from the top. */
+const listed = () =>
+  [...document.querySelectorAll(".dqueue-entry-line")].map((line) => line.textContent);
+
+test("a start that fails says so on the page, under its own suggestion", async () => {
+  const api = createFakeDecisionLoopApi();
+  mount({ decisionApi: api });
+  await settled();
+  await click(sidebar().getByRole("button", { name: "Decision" }));
+  await settled();
+  const start = decisionLoopExamples().launcher.items.find(
+    (item) => item.candidate === "seat_start",
+  );
+  if (!start) throw new Error("the example launcher lacks the seat item");
+  const list = within(screen.getByRole("navigation", { name: "What waits" }));
+  await click(list.getByText(start.what));
+  vi.spyOn(performance, "now").mockReturnValue(performance.now() + OPEN_HOLD_MS);
+  api.fail("startSeat", "unavailable");
+  await click(screen.getByRole("button", { name: "Start" }));
+  await settled();
+  expect(screen.getByRole("alert").textContent).toBe("VIKI couldn't start that Bot.");
+  const other = listed().find((line) => line !== start.what) ?? "";
+  await click(list.getByText(other));
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
+test("a suggestion about a chat goes only while that chat waits above it", async () => {
+  const data = decisionLoopExamples();
+  const [first] = data.launcher.items;
+  if (!first) throw new Error("the example launcher has no items");
+  const about = (chat: string) => ({
+    ...first,
+    item_key: chat,
+    candidate: "chat_waiting" as const,
+    what: `about ${chat}`,
+    evidence: [],
+    actions: [{ type: "open_chat" as const, label: "Open", primary: true, session_id: chat }],
+  });
+  data.launcher.items = [about("asking-chat"), about("quiet-chat")];
+  const { viki, socket } = mount({ decisionApi: createFakeDecisionLoopApi(data) });
+  await settled();
+  await click(sidebar().getByRole("button", { name: "Decision" }));
+  await settled();
+  expect(listed()).toEqual(["about asking-chat", "about quiet-chat"]);
+  await act(async () => {
+    viki.actions.openSession("quiet-chat");
+    viki.actions.openSession("asking-chat");
+  });
+  await act(async () => socket.receive(permission("asking-chat")));
+  expect(listed()).toHaveLength(2);
+  expect(listed()[0]).toContain("a.md");
+  expect(listed()[1]).toBe("about quiet-chat");
+});
+
 test("the page lists what the launcher lists, less what already waits, and sends its feedback as the page's", async () => {
   const api = createFakeDecisionLoopApi();
   const { viki, socket } = mount({ decisionApi: api });
@@ -135,8 +211,6 @@ test("the page lists what the launcher lists, less what already waits, and sends
   const [first] = items.filter((item) => item.candidate !== "approvals");
   const approval = items.find((item) => item.candidate === "approvals");
   if (!first || !approval) throw new Error("the example launcher lacks items");
-  const listed = () =>
-    [...document.querySelectorAll(".dqueue-entry-line")].map((line) => line.textContent);
   expect(listed()).toEqual(items.map((item) => item.what));
   expect(reads()).toHaveLength(before);
 
@@ -144,27 +218,7 @@ test("the page lists what the launcher lists, less what already waits, and sends
   await act(async () => {
     viki.actions.openSession("asking-chat");
   });
-  await act(async () => {
-    socket.receive({
-      v: 2,
-      generation: GENERATION,
-      request_id: "",
-      type: "permission.requested",
-      session_id: "asking-chat",
-      seq: 1,
-      data: {
-        tool_use_id: "tu-1",
-        kind: "tool",
-        tool: "Write",
-        summary: "a.md",
-        question: "",
-        reason: "",
-        agent: "",
-        plan: "",
-      },
-      native_request: { runtime_id: GENERATION, request_id: "req-1", turn_id: REQUEST },
-    } as Envelope);
-  });
+  await act(async () => socket.receive(permission("asking-chat")));
   expect(listed()[0]).toContain("a.md");
   expect(listed().slice(1)).toEqual(
     items.filter((item) => item !== approval).map((item) => item.what),

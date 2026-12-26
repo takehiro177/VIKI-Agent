@@ -23,6 +23,13 @@ export interface LauncherItems {
   retry(): void;
 }
 
+/** Why a press in the launcher or on one of its items did nothing. */
+export interface LauncherNotice {
+  text: string;
+  /** The item whose button it was; null for the panel's own controls. */
+  itemKey: string | null;
+}
+
 export interface LauncherItemsStore {
   get(): LauncherItems | null;
   set(next: LauncherItems | null): void;
