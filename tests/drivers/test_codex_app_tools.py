@@ -37,7 +37,7 @@ from tests.test_codex_driver import (
 from viki_agent import protection
 from viki_agent.conversations.codex import CodexConversations
 from viki_agent.drivers.app_tools import AppToolAnswer, AppToolCall, Ask
-from viki_agent.drivers.base import PermissionAnswer, StartError
+from viki_agent.drivers.base import PermissionAnswer, StartError, SteerRefused
 from viki_agent.drivers.codex.driver import CodexDriver, history_events
 from viki_agent.events import (
     Error,
@@ -170,6 +170,23 @@ class Chat:
         }
         self.says({"id": f"ask-{number}", "method": "item/tool/call", "params": params})
 
+    def reads(self, text: str) -> None:
+        """The agent is given a message that joined its turn."""
+        content = [{"type": "text", "text": text, "text_elements": []}]
+        self.tells("item/started", item={"type": "userMessage", "id": "m-2", "content": content})
+
+    async def steers(self, text: str, *, read_first: bool = False, refused: bool = False) -> None:
+        """The user writes into the turn; Codex accepts it, or not."""
+        steering = asyncio.create_task(self.driver.steer(TurnInput(text), "steer"))
+        await self.until(lambda: self.heard[-1].get("method") == "turn/steer")
+        if read_first:
+            self.reads(text)
+        refusal = {"error": {"code": -32600, "message": "synthetic"}}
+        self.says(
+            {"id": self.heard[-1]["id"], **(refusal if refused else {"result": {"turnId": TURN}})}
+        )
+        await steering
+
     def ends(self, status: str = "completed", turn: str = TURN) -> None:
         self.tells("turn/completed", turn={"id": turn, "status": status, "items": []})
 
@@ -287,6 +304,27 @@ async def test_two_calls_at_once_each_get_their_own_answer(
         assert chat.reply(1) is None
         release["call-1"].set()
         assert await chat.answer(1) == told("call-1")
+
+
+async def test_a_call_id_already_at_work_is_refused_and_the_first_call_is_answered(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    release = asyncio.Event()
+
+    async def answer(call: AppToolCall, ask: Ask) -> AppToolAnswer:
+        await release.wait()
+        return AppToolAnswer("done")
+
+    tools = Tools(answer)
+    async with Chat(tmp_path, monkeypatch, tools) as chat:
+        await chat.begins()
+        chat.calls(1)
+        await chat.until(tools.started.is_set)
+        chat.calls(2, callId="call-1")
+        assert (await chat.answer(2))["contentItems"][0]["text"].startswith("Not done:")
+        release.set()
+        assert await chat.answer(1) == told("done")
+        assert len(tools.calls) == 1
 
 
 @pytest.mark.parametrize(
@@ -537,14 +575,40 @@ async def test_a_steer_leaves_a_waiting_call_waiting(
         await chat.begins()
         chat.calls()
         await chat.until(tools.started.is_set)
-        steering = asyncio.create_task(chat.driver.steer(TurnInput("Also the docs"), "steer"))
-        await chat.until(lambda: chat.heard[-1].get("method") == "turn/steer")
-        chat.says({"id": chat.heard[-1]["id"], "result": {"turnId": TURN}})
-        await steering
+        await chat.steers("Also the docs")
         assert chat.of(SteerEnded) == [SteerEnded(steer_id="steer", outcome="started")]
         assert tools.ended == [] and chat.reply() is None
         release.set()
         assert await chat.answer() == told("done")
+
+
+@pytest.mark.parametrize("given", ["not yet", "after the answer", "before the answer"])
+async def test_one_call_says_that_its_agent_has_a_message_to_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, given: str
+) -> None:
+    tools = Tools()
+    async with Chat(tmp_path, monkeypatch, tools) as chat:
+        await chat.begins()
+        await chat.steers("Also the docs", read_first=given == "before the answer")
+        if given == "after the answer":
+            chat.reads("Also the docs")
+        for number in (1, 2):  # the first answer brings the message with it
+            chat.calls(number)
+            await chat.answer(number)
+        assert [call.unread for call in tools.calls] == [given == "not yet", False]
+
+
+async def test_a_refused_message_leaves_nothing_to_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    tools = Tools()
+    async with Chat(tmp_path, monkeypatch, tools) as chat:
+        await chat.begins()
+        with pytest.raises(SteerRefused):
+            await chat.steers("Also the docs", refused=True)
+        chat.calls()
+        await chat.answer()
+        assert not tools.calls[0].unread
 
 
 @pytest.mark.parametrize(

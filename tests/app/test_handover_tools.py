@@ -87,7 +87,9 @@ class Service:
         self.did.append((call_id, number, task))
         return view()
 
-    async def wait(self, caller: str, numbers: tuple[int, ...] | None) -> Any:
+    async def wait(
+        self, caller: str, numbers: tuple[int, ...] | None, *, unread: bool = False
+    ) -> Any:
         self.did.append((numbers,))
         return self.found
 
@@ -269,6 +271,19 @@ async def test_no_tools_when_it_is_off_or_nobody_is_ready(
     chat.facts = AgentFacts()
     await chat.app.refresh(CHAT)
     assert chat.app.for_chat(CHAT, "claude") is None
+
+
+async def test_the_offer_says_nothing_of_a_limit(chat: Chat) -> None:
+    """A Codex chat reads this text for as long as it lives. The refusal of a start names the
+    limit, with the time that holds then."""
+    offers = []
+    for limited in (False, True):
+        chat.facts = replace(chat.facts, limited=limited, resets_at=int(time.time()) + 600)
+        await chat.app.refresh(CHAT)
+        offered = chat.app.for_chat(CHAT, "codex")
+        assert offered is not None
+        offers.append(offered.tools)
+    assert offers[0] == offers[1]
 
 
 async def test_a_chat_that_starts_keeps_its_tools_while_the_app_looks_for_another(

@@ -9,7 +9,7 @@ import { agentLabel, isChatAgent } from "./chatAgents";
 import { chatLine, cutLine } from "./liveNow";
 import { toolLine } from "./runGroups";
 import { noteLine } from "./threadPosts";
-import type { Block, HandbackBlock, HandoverBlock, SessionView, Turn } from "./view";
+import type { HandbackBlock, HandoverBlock, SessionView, Turn } from "./view";
 import type { Actions } from "./viki";
 
 export interface HandoversStore {
@@ -86,9 +86,6 @@ export function createHandoversStore(api: HandoversApi): HandoversStore {
 export const handoverBlocks = (view: SessionView): HandoverBlock[] =>
   view.turns.flatMap((turn) => turn.blocks.filter((block) => block.kind === "handover"));
 
-/** The call a block stands for, when it hands work over. */
-export const handoverId = (block: Block): string[] => (block.kind === "handover" ? [block.id] : []);
-
 export const isOpenEntry = (entry: HandoverEntry): boolean =>
   entry.state === "working" || entry.state === "needs_user";
 
@@ -132,6 +129,8 @@ export function recordKey(
   const parts = view.turns.flatMap(turnKey);
   // A chat that was handed its work is read once, for the way back.
   if (parts.length === 0) return view.turns[0]?.user?.fromAgent ? "asked" : "";
+  // A message sent into a reply splits it: the part that ends may hold no handover.
+  parts.push(`${view.turns.at(-1)?.status}`);
   const children = new Set([
     ...entries.map((entry) => entry.sessionId),
     ...handoverBlocks(view).map((block) => block.childId),
@@ -231,6 +230,15 @@ export interface CardFacts {
   endedAt: string | null;
 }
 
+/** How the reply that `turn` is a part of goes: a message sent into it splits it, and its last
+ * part ends with it. */
+function replyStatus(turn: Turn, parent: SessionView | undefined): Turn["status"] {
+  const turns = parent?.turns ?? [];
+  let at = turns.findIndex((item) => item.id === turn.id);
+  while (at >= 0 && turns[at]?.steered && turns[at + 1]) at += 1;
+  return (turns[at] ?? turn).status;
+}
+
 export function cardFacts(
   block: HandoverBlock,
   turn: Turn,
@@ -241,23 +249,23 @@ export function cardFacts(
 ): CardFacts {
   const times = { startedAt: entry?.askedAt ?? null, endedAt: entry?.doneAt ?? null };
   const live = liveState(child);
+  const reply = replyStatus(turn, parent);
   let state: HandoverState | null;
   if (entry) {
     state = isOpenEntry(entry) ? (live ?? cardStateOf(entry.state)) : cardStateOf(entry.state);
   } else if (block.status === "refused") {
-    state = !block.refusal && turn.status === "cancelled" ? "stopped" : "refused";
+    state = !block.refusal && reply === "cancelled" ? "stopped" : "refused";
   } else if (block.status === "starting") {
     const asks = parent?.cards.some((card) => card.data.tool_use_id === block.id);
     state = asks
       ? "needs"
-      : turn.status === "running"
+      : reply === "running"
         ? "starting"
-        : turn.status === "cancelled"
+        : reply === "cancelled"
           ? "stopped"
           : "failed";
   } else {
-    state =
-      live ?? readBack(parent, block.handover) ?? (turn.status === "running" ? "working" : null);
+    state = live ?? readBack(parent, block.handover) ?? (reply === "running" ? "working" : null);
   }
   let line = "";
   if (state === "refused") line = refusedLine(block.refusal, block.agent);

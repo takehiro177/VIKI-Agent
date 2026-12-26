@@ -165,16 +165,19 @@ def test_claude_code_works_asks_and_its_result_is_in_the_same_reply(
 
 
 @pytest.mark.usefixtures("waits")
-def test_a_message_the_owner_adds_ends_the_wait(stage: Stage) -> None:
+@pytest.mark.parametrize("before", [False, True], ids=["while it waits", "before it waits"])
+def test_a_message_the_owner_adds_ends_the_wait(stage: Stage, before: bool) -> None:
     async def accept() -> TurnInput:
         return TurnInput("Also the docs")
 
     async def intent() -> None: ...
 
     with stage.launch() as app, codex_chat(app) as chat:
-        chat.write(START, READ)
+        chat.write(START, *["HOLD"] * before, READ)
         app.allow_start()
         app.until("needs_user")
+        if before:
+            app.event("thinking.delta")
         asking = app.actor(ASKING)
         app.on_loop(
             lambda: asking.send_command(

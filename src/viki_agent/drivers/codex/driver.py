@@ -426,20 +426,23 @@ def _finished_item(item: Object, block_id: str, *, command_output: str = "") -> 
     return None
 
 
-def _user_message(item: Object, turn: Object) -> UserMessage | HandoverReturned:
+def _message_text(item: Object) -> str:
     contents = item.get("content")
-    parts = (
-        [_text(part.get("text")) for part in contents if _object(part).get("type") == "text"]
-        if isinstance(contents, list)
-        else []
+    if not isinstance(contents, list):
+        return ""
+    return "\n".join(
+        _text(part.get("text")) for part in contents if _object(part).get("type") == "text"
     )
+
+
+def _user_message(item: Object, turn: Object) -> UserMessage | HandoverReturned:
     at = ""
     started_ms = _count(item.get("startedAtMs"))
     seconds = started_ms / 1000 if started_ms else _count(turn.get("startedAt"))
     if seconds:
         with suppress(ValueError, OSError, OverflowError):
             at = datetime.fromtimestamp(seconds, UTC).isoformat()
-    text = "\n".join(parts)
+    text = _message_text(item)
     if back := returned(text):
         return replace(back, at=at)
     return UserMessage(text=text, at=at)
@@ -506,6 +509,7 @@ class _Turn:
     spent: RateLimit | None = None
     stopping: bool = False
     steering: bool = False
+    unread: list[str] = field(default_factory=list)  # steers its agent has not been given yet
     interruption: asyncio.Task[None] | None = None
     completion: Object | None = None
 
@@ -995,6 +999,7 @@ class CodexDriver:
         ):
             raise SteerRefused
         turn.steering = True
+        turn.unread.append(text)  # before the call: the message's item can overtake the answer
         try:
             result = await self._rpc.call(
                 "turn/steer",
@@ -1008,6 +1013,8 @@ class CodexDriver:
                 raise CodexRPCError("protocol")
             self._emit(SteerEnded(steer_id=steer_id, outcome="started"))
         except CodexRPCError as exc:
+            with suppress(ValueError):
+                turn.unread.remove(text)
             if exc.reason == "refused":
                 raise SteerRefused from None
             raise SendError("provider_disconnected", str(exc)) from None
@@ -1171,11 +1178,6 @@ class CodexDriver:
             return {"permissions": {}, "scope": "turn"}
         if method == "item/tool/call":
             turn = self._edit_turn()
-            call = AppToolCall(
-                call_id=_identifier(params.get("callId")),
-                name=_text(params.get("tool")),
-                arguments=_object(params.get("arguments")),
-            )
             # A subagent calls under its own thread, a script left by an ended turn under that one.
             own = (
                 turn is not None
@@ -1183,6 +1185,14 @@ class CodexDriver:
                 and params.get("threadId") == self._thread_id
                 and params.get("turnId") == turn.id
             )
+            call = AppToolCall(
+                call_id=_identifier(params.get("callId")),
+                name=_text(params.get("tool")),
+                arguments=_object(params.get("arguments")),
+                unread=own and turn is not None and bool(turn.unread),
+            )
+            if call.unread and turn is not None:
+                turn.unread.clear()  # its agent gets them with this answer
             return self._app_calls.request(call, own=own)
         return None
 
@@ -1584,6 +1594,8 @@ class CodexDriver:
         if not block_id or block_id in turn.finalized:
             return
         kind = item.get("type")
+        if kind == "userMessage" and (text := _message_text(item)) in turn.unread:
+            turn.unread.remove(text)
         if not completed and self._guard is not None and kind in ("webSearch", "mcpToolCall"):
             self._guard.note("web" if kind == "webSearch" else "mcp")
         if completed:

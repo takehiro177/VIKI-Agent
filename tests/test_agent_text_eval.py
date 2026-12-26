@@ -36,9 +36,7 @@ Calls = list[tuple[str, Mapping[str, Any]]]
 def full_offer(agent: str) -> words.AgentOffer:
     models = [f"{agent}-model-5-{number}[1m]" for number in range(8)]
     efforts = ("minimal", "low", "medium", "high", "xhigh")
-    return words.AgentOffer(
-        id=agent, name=agent.title(), models=models, efforts=efforts, limit_until="14:00"
-    )
+    return words.AgentOffer(id=agent, name=agent.title(), models=models, efforts=efforts)
 
 
 def test_the_tools_fit_their_budget_with_two_agents_of_eight_models_each() -> None:
@@ -51,7 +49,7 @@ def test_the_agent_can_pass_only_an_agent_the_text_lists() -> None:
     hand_over = words.tools((words.AgentOffer(id="codex", name="Codex"), full_offer("claude")))[0]
     assert hand_over.schema["properties"]["agent"]["enum"] == ["codex", "claude"]
     assert '- "codex" (Codex)\n' in hand_over.description
-    assert hand_over.description.endswith("At its usage limit until 14:00.")
+    assert hand_over.description.endswith("; effort minimal, low, medium, high, xhigh")
 
 
 @pytest.mark.parametrize("code", get_args(words.RefusalCode))

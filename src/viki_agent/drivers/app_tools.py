@@ -39,6 +39,8 @@ class AppToolCall:
     call_id: str  # the tool call's id in the agent's own transcript
     name: str
     arguments: Mapping[str, Any]
+    # The user wrote into this reply, and the agent reads it only once this call is answered.
+    unread: bool = False
 
 
 @dataclass(frozen=True)

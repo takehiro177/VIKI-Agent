@@ -174,7 +174,6 @@ class HandoverTools:
             name=provider(agent).name,
             models=[model for model in facts.models if model != USUAL][:MAX_LISTED],
             efforts=facts.efforts,
-            limit_until=clock_time(facts.resets_at) if facts.limited else "",
         )
 
 
@@ -197,7 +196,7 @@ class ChatTools:
                     return await self._start(call, ask)
                 return await self._follow_up(call, follow)
             case "handover_result":
-                return await self._result(call.arguments.get("handovers"))
+                return await self._result(call.arguments.get("handovers"), call.unread)
             case "stop_handover":
                 return await self._stop(call.arguments.get("handover"))
             case _:
@@ -248,7 +247,7 @@ class ChatTools:
             return _refusal(exc, "follow_up", agent=name, handover=_short(follow))
         return self._started(view)
 
-    async def _result(self, named: object) -> AppToolAnswer:
+    async def _result(self, named: object, unread: bool) -> AppToolAnswer:
         numbers: list[int] = []
         wrong = ""
         try:
@@ -256,7 +255,9 @@ class ChatTools:
                 wrong = _short(item)
                 numbers.append(_known(item))
                 await self._app.handovers.view(self._session_id, numbers[-1])
-            found = await self._app.handovers.wait(self._session_id, tuple(numbers) or None)
+            found = await self._app.handovers.wait(
+                self._session_id, tuple(numbers) or None, unread=unread
+            )
         except (HandoverRefused, _Refused) as exc:
             return _refusal(exc, "result", handover=wrong)
         shown = share([text for _view, text in found])

@@ -124,7 +124,9 @@ def turn(request: Frame, params: Frame, launched: Frame) -> None:
     if prompt == "Reach the usage limit":
         reach_usage_limit(turn_id, params)
         return
-    script = [line for line in prompt.splitlines() if line == "LATE" or line.startswith("CALL ")]
+    script = [
+        line for line in prompt.splitlines() if line in ("HOLD", "LATE") or line.startswith("CALL ")
+    ]
     if script:
         make_calls(turn_id, params, script)
         return
@@ -242,8 +244,9 @@ def finish(ended: Frame, **told: object) -> None:
 
 def make_calls(turn_id: str, params: Frame, script: list[str]) -> None:
     """Call the app's tools in order (`CALL <tool> <json arguments>`), then say what the last one
-    answered. The turn ends early at `LATE`, with the call above it still waiting, or at a Stop.
-    As the real Codex does, it then ends that call's item as failed and never names its request."""
+    answered. At `HOLD` the model still writes: a message joins the turn, and the model is not given
+    it yet. The turn ends early at `LATE`, with the call above it still waiting, or at a Stop. As
+    the real Codex does, it then ends that call's item as failed and never names its request."""
 
     def tell(method: str, item: Frame) -> None:
         send(method=method, params={"threadId": THREAD, "turnId": turn_id, "item": item})
@@ -258,6 +261,11 @@ def make_calls(turn_id: str, params: Frame, script: list[str]) -> None:
     items: list[Frame] = [{"type": "userMessage", "content": params["input"]}]
     text = ""
     for line, following in zip(script, [*script[1:], ""], strict=True):
+        if line == "HOLD":
+            tell("item/started", {"type": "reasoning", "id": "synthetic-hold"})
+            steer = json.loads(sys.stdin.readline())
+            send(id=steer["id"], result={"turnId": turn_id})
+            continue
         _, tool, arguments = line.split(" ", 2)
         call: Frame = {"tool": tool, "arguments": json.loads(arguments), "namespace": None}
         item = {"type": "dynamicToolCall", "id": f"exec-{uuid.uuid4()}", **call}

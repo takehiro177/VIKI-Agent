@@ -269,7 +269,8 @@ step. It shows the model too when the chat's agent chose one.
   Answer it there, or in the other agent's own chat.
 - **Open:** shows the other agent's own chat beside this one. You can read all of it there and
   write to it. It works in the mode it shows. **Auto** and **Approve for me** work only while the
-  chat that asked is in **Auto** too.
+  setting below is on **Auto** and the chat that asked is in **Auto**, **Approve for me** or
+  **Full access**.
 - **Stop:** ends that work. What it changed so far stays in the folder.
 - **Details:** unfold the card for the task, the last steps and, at the end, the whole result.
 - **Give to this chat:** starts a reply that reads a result which still waits (below).
@@ -287,10 +288,10 @@ plan like any other. The result waits on the card instead, with **Give to this c
 - you pressed **Stop** in the chat, or **Stop all**, after the work had ended;
 - you closed the chat, or VIKI Agent has started again since;
 - no VIKI Agent window was open when the work ended, or the chat's last reply had failed;
-- **Hand work to other agents** is **Off**, or your Claude plan usage is at its limit or at the one
-  you set in **Pause automatic starts at Claude plan usage**;
-- the chat is a Codex chat in **Full access**, where nothing would check what a result leads it to
-  do;
+- **Hand work to other agents** is **Off**;
+- in a Claude Code chat, your plan usage is at its limit or at the one you set in **Pause automatic
+  starts at Claude plan usage**;
+- a Codex chat is in **Full access**, where nothing would check what a result leads it to do;
 - 10 such replies have started since your last message.
 
 One click brings back every result that waits in the chat. Except after a stop, a closed chat or a
