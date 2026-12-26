@@ -30,6 +30,7 @@ export const catalog = defineCatalog({
     "decision_queue.open.routine": "Open routine",
     "decision_queue.message": "Its last message",
     "decision_queue.decided": "You decided before:",
+    "decision_queue.why": "Why now: {why}",
     "decision_queue.show_all": "Show all",
     "decision_queue.show_less": "Show less",
     "decision_queue.next": "Next: {line} ›",

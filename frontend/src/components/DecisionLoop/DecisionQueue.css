@@ -202,6 +202,11 @@
   color: var(--t2);
 }
 
+/* A line of its own: this is where VIKI says that an item goes against the decision. */
+.dqueue-decided-why {
+  flex-basis: 100%;
+}
+
 .dqueue-decided .btn {
   padding-inline: 0;
   font-weight: 500;

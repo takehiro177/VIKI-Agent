@@ -419,6 +419,7 @@ function Decided({
       >
         {note.ref?.replace(/^.*\//, "").replace(/\.md$/, "")}
       </button>
+      <span className="dqueue-decided-why">{tf("decision_queue.why", { why: item.why })}</span>
     </p>
   ));
 }

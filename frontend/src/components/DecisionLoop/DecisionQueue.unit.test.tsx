@@ -520,6 +520,7 @@ test("a Kanban card says what was decided before about it, and opens that note",
   const about = (ref: string): ItemView => ({
     ...idea("about", "A card needs your decision"),
     candidate: "card_needs_you",
+    why: "It waits for your review. This may go against a decision you made.",
     evidence: [
       { label: "Decided: Rows stay", workspace_id: "w1", ref: "decisions/Rows stay.md" },
       { label: "The card", workspace_id: "w1", ref },
@@ -533,7 +534,9 @@ test("a Kanban card says what was decided before about it, and opens that note",
   };
   const launcher = store([about("kanban/retry.md")], { act: opened });
   const view = mount({ rows: [card], covered, launcher });
-  expect(screen.getByText(/You decided before:/).textContent).toContain("Rows stay");
+  const said = screen.getByText(/You decided before:/).textContent;
+  expect(said).toContain("Rows stay");
+  expect(said).toContain("Why now: It waits for your review. This may go against a decision");
   fireEvent.click(button("Rows stay"));
   expect(opened.mock.calls[0]?.[0]).toMatchObject({
     type: "open_note",
