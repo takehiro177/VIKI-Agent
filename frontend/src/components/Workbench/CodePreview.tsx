@@ -19,6 +19,7 @@ import { CodeRecovery, type CodeRecoveryApi } from "./CodeRecovery";
 import { type CodeOpenRequest, type CodeQuote, codeFolderKey } from "./CodeSidebar";
 import { DiffView } from "./DiffView";
 import { FileView } from "./FileView";
+import { PagedText } from "./PagedText";
 import "./CodePreview.css";
 
 export interface CodePreviewProps {
@@ -50,7 +51,13 @@ export interface CodePreviewProps {
 type Shown = { request: CodeOpenRequest } & (
   | { phase: "loading" }
   | { phase: "error"; code: string }
-  | { phase: "ready"; file: CodeFile | null; diff: CodeDiff | null; diffFailed: boolean }
+  | {
+      phase: "ready";
+      readVersion: number;
+      file: CodeFile | null;
+      diff: CodeDiff | null;
+      diffFailed: boolean;
+    }
 );
 
 const ERRORS: Record<string, string> = {
@@ -129,6 +136,7 @@ export function CodePreview({
   const visible =
     admitted && closed.current !== request && shown?.request === request ? shown : null;
   const file = visible?.phase === "ready" ? visible.file : null;
+  const filePage = file?.reason === "too_large" ? api.filePage : undefined;
   const editBlocked =
     request.folder.policy !== "ordinary"
       ? "Trust this folder to edit its files."
@@ -150,6 +158,7 @@ export function CodePreview({
                 : null;
   currentEditAllowed.current = isCurrent() && editBlocked === null;
   const isEditing = editing === request && isCurrent() && editBlocked === null;
+  const showEdit = !isEditing && !filePage && file !== null && file.text !== null;
 
   useEffect(() => {
     if (!admitted || editBlocked !== null) setEditing(null);
@@ -200,7 +209,6 @@ export function CodePreview({
     (editButton.current ?? heading.current)?.focus();
   });
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: readVersion is the reread signal of a clean editor Close or a save elsewhere.
   useEffect(() => {
     // A re-read after a save elsewhere leaves the shown content and its mode in place.
     const refresh = refreshing.current === request;
@@ -243,6 +251,7 @@ export function CodePreview({
       setShown({
         request,
         phase: "ready",
+        readVersion,
         file: readFile,
         diff: readDiff,
         diffFailed: withDiff && readDiff === null,
@@ -325,6 +334,23 @@ export function CodePreview({
         )}
         {diff && (mode === "diff" || !file) ? (
           <DiffView diff={diff} />
+        ) : file && filePage ? (
+          <PagedText
+            key={`${request.folderKey}\0${file.path}\0${visible.readVersion}`}
+            path={file.path}
+            {...(onKeep ? { onKeep } : {})}
+            load={async (before, signal) => {
+              if (!isCurrent()) throw new Error("cancelled");
+              const page = await filePage(
+                request.folder.workspace_id,
+                request.path,
+                before,
+                signal,
+              );
+              if (!isCurrent()) throw new Error("cancelled");
+              return page;
+            }}
+          />
         ) : file ? (
           <FileView
             key={`${request.folderKey}:${file.path}`}
@@ -369,7 +395,7 @@ export function CodePreview({
               </button>
             </>
           )}
-          {!isEditing && file?.text !== null && file && (
+          {showEdit && (
             <button
               ref={editButton}
               type="button"
@@ -413,7 +439,7 @@ export function CodePreview({
         </div>
       </header>
       <div className="code-preview-content">
-        {!isEditing && file?.text !== null && file && editBlocked !== null && (
+        {showEdit && editBlocked !== null && (
           <>
             <p id={hintId} className="code-reason">
               {editBlocked}

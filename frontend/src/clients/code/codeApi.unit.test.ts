@@ -45,6 +45,28 @@ test("parses a file body", async () => {
   expect(await createCodeApi("t", reply(binary)).file(ID, "a.bin")).toEqual(binary);
 });
 
+test("filePage requests an encoded path and sends an offset only when supplied", async () => {
+  const page = { size: 9, start: 0, end: 5, text: "hello", reason: null };
+  const fetchImpl = reply(page);
+  const api = createCodeApi("tok", fetchImpl);
+  expect(await api.filePage(ID, "src/a & b.py", 5)).toEqual(page);
+  const [url, init] = vi.mocked(fetchImpl).mock.calls[0] as [string, RequestInit];
+  expect(url).toBe(`/api/v2/code/${ID}/file-page?path=src%2Fa%20%26%20b.py&before=5`);
+  expect(init.method).toBe("GET");
+  expect(init.headers).toEqual({ authorization: "Bearer tok" });
+  await api.filePage(ID, "a.py");
+  expect(vi.mocked(fetchImpl).mock.calls[1]?.[0]).toBe(`/api/v2/code/${ID}/file-page?path=a.py`);
+  await expect(api.filePage(ID, "a.py", 0, AbortSignal.abort())).rejects.toThrow("cancelled");
+  expect(fetchImpl).toHaveBeenCalledTimes(2);
+});
+
+test("filePage rejects an invalid window and returns the server's refusal code", async () => {
+  const bad = { size: 9, start: 0, end: 10, text: "x", reason: null };
+  expect(await refusal(createCodeApi("t", reply(bad)).filePage(ID, "a"))).toBe("unavailable");
+  const gone = reply({ error: { code: "not_found", message: "m" } }, 404);
+  expect(await refusal(createCodeApi("t", gone).filePage(ID, "a"))).toBe("not_found");
+});
+
 test("parses a search body", async () => {
   const body = { hits: ["a.py", "b/c.py"], truncated: true };
   expect(await createCodeApi("t", reply(body)).search(ID, "a&b")).toEqual(body);

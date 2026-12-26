@@ -19,6 +19,7 @@ from starlette.responses import Response
 from starlette.routing import Route
 
 from viki_agent.api_json import failure, json_response, unique_object
+from viki_agent.text_pages import page_json, parse_before
 from viki_agent.vaults.vault import (
     NOTE_SUFFIXES,
     MetadataBatch,
@@ -31,6 +32,10 @@ from viki_agent.vaults.vault import (
 MAX_QUERY_BYTES = 1_024
 MAX_VAULT_REQUESTS = 4
 MAX_EXCERPT_REQUESTS = 2
+MAX_PAGE_REQUESTS = 2
+NOTE_PAGES = "/api/v2/vaults/{workspace_id}/note-pages/{ref:path}"
+OWNER_GATES = frozenset({("GET", NOTE_PAGES), ("HEAD", NOTE_PAGES)})
+_NOTE_VERSION = "X-Viki-Note-Version"
 MAX_METADATA_BODY = 128 * 1024
 # Seconds the metadata body may take to arrive; the same limit as a note save's intake.
 INTAKE_S = 5.0
@@ -125,6 +130,23 @@ def _excerpt_query(request: Request) -> tuple[str, int, int]:
 def _is_excerpt(request: Request) -> bool:
     workspace_id = request.path_params["workspace_id"]
     return request.scope["path"] == f"/api/v2/vaults/{workspace_id}/excerpt"
+
+
+def _is_note_page(request: Request) -> bool:
+    workspace_id = request.path_params["workspace_id"]
+    return request.scope["path"].startswith(f"/api/v2/vaults/{workspace_id}/note-pages/")
+
+
+def _page_before(request: Request) -> int | None:
+    raw = request.scope.get("query_string", b"")
+    if not raw:
+        return None
+    if len(raw) > MAX_QUERY_BYTES or not raw.startswith(b"before="):
+        raise VaultError("invalid_query")
+    try:
+        return parse_before(raw[7:].decode("ascii"))
+    except ValueError as exc:
+        raise VaultError("invalid_query") from exc
 
 
 def _error(exc: VaultError) -> Response:
@@ -310,12 +332,23 @@ def vault_routes(
     history_capacity = anyio.CapacityLimiter(1)
     # Eight excerpt chips must not fill `capacity` and starve `entries`.
     excerpt_capacity = anyio.CapacityLimiter(MAX_EXCERPT_REQUESTS)
+    page_capacity = anyio.CapacityLimiter(MAX_PAGE_REQUESTS)
     metadata_capacity = anyio.CapacityLimiter(1)
     # The overview's reads run up to OVERVIEW_DEADLINE_SECONDS, so it takes none of `capacity`.
     overview_capacity = anyio.CapacityLimiter(1)
 
     async def perform(request: Request) -> Response:
         workspace_id = request.path_params["workspace_id"]
+        if _is_note_page(request):
+            page_ref = request.path_params["ref"]
+            before = _page_before(request)
+            if request.method == "HEAD":
+                version = await run_sync(service.note_version, workspace_id, page_ref)
+                return Response(headers={_NOTE_VERSION: version})
+            page, version = await run_sync(service.read_page, workspace_id, page_ref, before)
+            response = json_response(page_json(page))
+            response.headers[_NOTE_VERSION] = version
+            return response
         if _is_metadata(request):
             try:
                 refs = await _metadata_refs(request)
@@ -360,7 +393,7 @@ def vault_routes(
             if query is not None:
                 raise VaultError("invalid_query")
             result = await run_sync(service.inspect, workspace_id, request.path_params["ref"])
-            return json_response(
+            response = json_response(
                 {
                     "note": asdict(result.note),
                     "resolved_links": [asdict(link) for link in result.links],
@@ -368,6 +401,8 @@ def vault_routes(
                     "partial_reasons": result.partial_reasons,
                 }
             )
+            response.headers[_NOTE_VERSION] = result.version
+            return response
         if query is not None:
             result = await run_sync(service.search, workspace_id, query)
             return json_response(
@@ -392,6 +427,12 @@ def vault_routes(
         )
 
     async def endpoint(request: Request) -> Response:
+        response = await answer(request)
+        if _is_note_page(request):
+            response.headers["Cache-Control"] = "no-store"
+        return response
+
+    async def answer(request: Request) -> Response:
         if not authorized(request):
             return failure("unauthorized", "Can't authenticate. Open VIKI Agent again.", 401)
         origin = request.headers.get("origin")
@@ -407,6 +448,8 @@ def vault_routes(
             wanted = (history_capacity, capacity)
         elif _is_excerpt(request):
             wanted = (excerpt_capacity, capacity)
+        elif _is_note_page(request):
+            wanted = (page_capacity, capacity)
         else:
             wanted = (capacity,)
         held: list[anyio.CapacityLimiter] = []
@@ -456,4 +499,5 @@ def vault_routes(
         Route("/api/v2/vaults/{workspace_id}/excerpt", endpoint, methods=["GET"]),
         Route("/api/v2/vaults/{workspace_id}/entries", endpoint, methods=["GET"]),
         Route("/api/v2/vaults/{workspace_id}/notes/{ref:path}", endpoint, methods=["GET"]),
+        Route(NOTE_PAGES, endpoint, methods=["GET"]),
     ]

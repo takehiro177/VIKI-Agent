@@ -1173,6 +1173,10 @@ cards keep their order until you select **Show latest**.
 and the bookmark does not follow it. **Related** shows resolved or ambiguous links and backlinks
 with exact paths; missing links remain text and are not matched to another note.
 
+Open a note over 2 MiB in the Vault view or a file tab to
+[read it in pages](#read-large-files-and-notes). An open note tab checks for
+changes while it is visible and when you return to the window.
+
 ### Edit notes
 
 In an ordinary vault that VIKI Agent created and finished setting up, you can create,
@@ -2017,6 +2021,24 @@ Browsing does not change the active vault.
 Python, JavaScript and TypeScript (including JSX and TSX), and JSON use syntax colors in the
 preview and editor. Other file types and large or costly previews can stay plain text.
 
+### Read large files and notes
+
+Open a project text file over 1 MiB or a vault note over 2 MiB to read the last part first.
+For a changed project file, select **File** if you see the diff. Use **Older** to move
+toward the beginning and **Newer** to return toward the end. The byte range shows your
+position in the file. Changing pages keeps a preview tab open.
+
+Each page holds up to 1 MiB of plain text. A line may continue on the next page.
+Pages are read-only. They have no editor, Markdown preview or **Quote in chat**.
+Use an external editor to change the file. The reader supports UTF-8 text.
+Other encodings can show replacement characters. Binary files and files identified as
+UTF-16 or UTF-32 cannot be read in pages.
+
+The reader opens the current file for each page. If someone is editing the file,
+different pages can show different versions. Choose **Reload** if the reader reports
+a change, or close and reopen the file to see the latest page. An open vault note returns
+to its last page by itself when it changes.
+
 ### Edit code
 
 Use the pencil **Edit** button to edit a supported text file in a trusted, ordinary project.
@@ -2343,8 +2365,9 @@ start chats: see Settings › Bots" in the Bots list, and **Switch to <model>** 
 profile to the closest listed model when you click it, for every Bot on that profile. The app
 reads Claude Code's version when it starts, so after a Claude Code update the flag shows once the
 app has seen the new version, after a restart or its version check. A start whose chat doesn't
-open doesn't count as the card's start. If the Bot's profile was the reason, the card starts by
-itself once the Bot is fixed; otherwise press **Start**, or reload the window.
+open doesn't count as the card's start. If the Bot's profile was the reason, a card that already
+qualifies for automatic work can start again once the Bot is fixed. Otherwise press **Start**, or
+reload the window.
 
 With **Bots work on their own** on, VIKI Agent can push the checked commit and open a draft
 pull request without asking you. While a window is open, this can happen within about a minute

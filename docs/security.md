@@ -501,6 +501,14 @@ ignores those requests. The Git chip in the status bar reports the repository co
 vault. A note's history requires a Git repository rooted at the vault itself. If the vault is a
 subfolder of a larger project, the note inspector leaves that project's commits out.
 
+The window can [read a large project file or vault note in pages](using-the-app.md#read-large-files-and-notes).
+Each request checks the file again. The page reader and the note change checks are only
+available to the window. They add no chat commands or write access. An open note tab
+checks the file's attributes for changes while it is visible. An edit that preserves
+all the attributes being checked can go unnoticed. Reopen the tab to read the file again.
+The page reader skips the vault's `bot-memory/` folder and has no access to Bot memory
+in the app's data folder or to conversation transcripts.
+
 ### GitHub issues and pull requests
 
 A project's **Issues** tab and a worktree's **Pull request** tab, and a chat's
@@ -1323,7 +1331,8 @@ window says:
   another Bot is `card_seat`, keyed or not; the card waits for your Start.
 - **Refusals:** `auto_off` (project not switched on or not trusted, or settings unreadable or
   read-only), `auto_vault_off` (vault's Bots don't work on their own, or settings unreadable or read-only),
-  `auto_held`, `auto_full`, `card_started`, `auto_budget` and `card_seat`. A card that is no longer `todo` gets
+  `auto_unapproved` (a vault card that has not had its first **Start**), `auto_held`, `auto_full`,
+  `card_started`, `auto_budget` and `card_seat`. A card that is no longer `todo` gets
   `card_changed`. The profile check adds `provider_unavailable`, `models_unread`, `model_unlisted`
   and `launch_blocked`; they carry codes only, never a path or id.
 - **The dry run:** `POST /api/v2/kanban/{vault_id}/check` takes the window token only, 1 to 16

@@ -1,4 +1,5 @@
 import { boundedJson } from "../clients/boundedResponse";
+import { parseTextPage, type TextPage } from "../clients/textPage";
 import { type DisplayMetadata, parseDisplayMetadata } from "./noteMetadata";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -437,6 +438,13 @@ export interface VaultApi {
   overview?(id: string, signal?: AbortSignal): Promise<VaultOverview>;
   entries(id: string, q?: string, signal?: AbortSignal): Promise<Record<string, unknown>>;
   note(id: string, ref: string, signal?: AbortSignal): Promise<Record<string, unknown>>;
+  notePage?(
+    id: string,
+    ref: string,
+    before?: number,
+    signal?: AbortSignal,
+  ): Promise<TextPage & { version?: string }>;
+  noteVersion?(id: string, ref: string, signal?: AbortSignal): Promise<string>;
   backlinks(id: string, ref: string, signal?: AbortSignal): Promise<Record<string, unknown>>;
   history(id: string, ref: string, signal?: AbortSignal): Promise<Record<string, unknown>>;
   bookmarks(id: string, signal?: AbortSignal): Promise<Record<string, unknown>>;
@@ -472,7 +480,14 @@ export interface VaultApi {
 }
 export type VaultReadApi = Pick<
   VaultApi,
-  "entries" | "note" | "backlinks" | "history" | "metadata" | "overview"
+  | "entries"
+  | "note"
+  | "notePage"
+  | "noteVersion"
+  | "backlinks"
+  | "history"
+  | "metadata"
+  | "overview"
 >;
 export type VaultBookmarkApi = Pick<VaultApi, "bookmarks" | "addBookmark" | "removeBookmark">;
 export type VaultWriteApi = Pick<VaultApi, "createNote" | "saveNote" | "recovery">;
@@ -492,11 +507,12 @@ export function createVaultApi(
   fetchImpl: typeof fetch = fetch,
   base = "/api/v2/vaults",
 ): VaultApi {
-  async function get(
+  async function read(
     id: string,
     route: string,
     signal?: AbortSignal,
-  ): Promise<Record<string, unknown>> {
+    method: "GET" | "HEAD" = "GET",
+  ): Promise<{ body: Record<string, unknown>; version: string | null }> {
     if (!UUID.test(id)) throw new Error("invalid_workspace");
     if (signal?.aborted) throw new Error("cancelled");
     const controller = new AbortController();
@@ -505,12 +521,17 @@ export function createVaultApi(
     const timer = setTimeout(abort, TIMEOUT);
     try {
       const response = await fetchImpl(`${base}/${id}/${route}`, {
+        method,
         signal: controller.signal,
         headers: { authorization: `Bearer ${token}` },
       });
       if (!response.ok) {
         if (response.status === 403) throw new Error("forbidden");
         if (response.status === 404) throw new Error("not_found");
+        if (method === "HEAD") {
+          if (response.status === 423 || response.status === 429) throw new Error("overloaded");
+          throw new Error("unavailable");
+        }
         // Carry the server's error.code so the UI can show code-specific copy.
         let code = "unavailable";
         try {
@@ -522,13 +543,40 @@ export function createVaultApi(
         }
         throw new Error(code);
       }
-      const body = record(await boundedJson(response, MAX));
+      const version = response.headers.get("X-Viki-Note-Version");
+      if (version !== null && !/^[0-9a-f]{32}$/.test(version)) throw new Error("invalid_response");
+      const body = method === "HEAD" ? {} : record(await boundedJson(response, MAX));
       if (!body) throw new Error("invalid_response");
-      return body;
+      return { body, version };
     } finally {
       clearTimeout(timer);
       signal?.removeEventListener("abort", abort);
     }
+  }
+  async function get(id: string, route: string, signal?: AbortSignal) {
+    return (await read(id, route, signal)).body;
+  }
+  function pageRoute(ref: string) {
+    if (
+      !validRef(ref) ||
+      !ref.isWellFormed() ||
+      ref.split("/", 1)[0]?.toLowerCase() === "bot-memory"
+    )
+      throw new Error("invalid_ref");
+    return `note-pages/${encodeURIComponent(ref).replace(/%2F/g, "/")}`;
+  }
+  async function notePage(id: string, ref: string, before?: number, signal?: AbortSignal) {
+    if (before !== undefined && (!Number.isSafeInteger(before) || before < 0))
+      throw new Error("invalid_query");
+    const query = before === undefined ? "" : `?before=${before}`;
+    const { body, version } = await read(id, pageRoute(ref) + query, signal);
+    if (!version) throw new Error("invalid_response");
+    return { ...parseTextPage(body), version };
+  }
+  async function noteVersion(id: string, ref: string, signal?: AbortSignal) {
+    const { version } = await read(id, pageRoute(ref), signal, "HEAD");
+    if (!version) throw new Error("invalid_response");
+    return version;
   }
   async function request(
     route: string,
@@ -654,6 +702,7 @@ export function createVaultApi(
     return saveOutcome(result);
   }
   return {
+    ...(base === "/api/v2/vaults" ? { notePage, noteVersion } : {}),
     async metadata(id, refs, signal) {
       if (!UUID.test(id)) throw new Error("invalid_workspace");
       if (
@@ -715,7 +764,11 @@ export function createVaultApi(
     },
     async note(id, ref, signal) {
       if (!validRef(ref)) throw new Error("invalid_ref");
-      const body = await get(id, `notes/${encodeURIComponent(ref).replace(/%2F/g, "/")}`, signal);
+      const { body, version } = await read(
+        id,
+        `notes/${encodeURIComponent(ref).replace(/%2F/g, "/")}`,
+        signal,
+      );
       const note = record(body.note);
       if (
         !note ||
@@ -726,7 +779,7 @@ export function createVaultApi(
           parseDisplayMetadata(note.display_metadata) === null)
       )
         throw new Error("invalid_response");
-      return body;
+      return version ? { ...body, version } : body;
     },
     async backlinks(id, ref, signal) {
       if (!validRef(ref)) throw new Error("invalid_ref");
