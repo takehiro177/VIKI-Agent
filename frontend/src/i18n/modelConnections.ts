@@ -10,8 +10,6 @@ export const catalog = defineCatalog({
     "magpie.storage":
       "Magpie stores provider keys in its own files. VIKI encrypts the optional gateway key separately on this computer.",
     "magpie.version": "Magpie {version}",
-    "magpie.desktop": "Dashboard follows VIKI's theme and navigation",
-    "magpie.browser": "Dashboard opens in your browser",
     "magpie.open": "Open Magpie",
     "magpie.opening": "Opening Magpie…",
     "magpie.connect": "Choose a model or group",
@@ -71,7 +69,7 @@ export const catalog = defineCatalog({
     "llm.setup_local": "Connect a local model",
     "llm.lm_studio": "LM Studio",
     "llm.test_tools": "Test tool calling",
-    "llm.testing_tools": "Testing tool calling...",
+    "llm.testing_tools": "Testing tool calling…",
     "llm.tested_tools":
       "The model called the test tool and replied after receiving the simulated result.",
     "llm.tool_failed":

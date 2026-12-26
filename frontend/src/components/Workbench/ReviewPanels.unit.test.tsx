@@ -651,3 +651,17 @@ describe("after the review is read again", () => {
     expect(screen.getByRole("status").textContent).toBe("Pushed viki/b to origin.");
   });
 });
+
+test("Check again says why it is off while it checks", async () => {
+  const api = stub({
+    push: vi.fn().mockResolvedValue({ outcome: "unknown", remote_oid: null }),
+    check: vi.fn(() => new Promise<never>(() => {})),
+  });
+  render(<PushPanel {...pushProps({ api })} />);
+  click("Push viki/b to origin");
+  await settle();
+  click("Check again");
+  expect(screen.getByRole("button", { name: "Check again" }).getAttribute("title")).toBe(
+    "Wait until the check ends.",
+  );
+});

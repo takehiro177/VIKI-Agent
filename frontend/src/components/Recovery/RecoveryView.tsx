@@ -22,9 +22,11 @@ export function RecoveryView({ store, children }: RecoveryViewProps): ReactEleme
 
   return (
     <div className="recovery-view">
-      <h1 ref={focusOnMount} tabIndex={-1}>
-        {t("data.recovery.title")}
-      </h1>
+      <header className="page-head">
+        <h1 className="page-title" ref={focusOnMount} tabIndex={-1}>
+          {t("data.recovery.title")}
+        </h1>
+      </header>
       {reason !== null && <p role="alert">{dataErrorText(new ShellApiError(0, reason))}</p>}
       <p>{t("data.recovery.no_export")}</p>
       <section className="recovery-next-steps" aria-labelledby="recovery-next-steps-title">

@@ -1,12 +1,7 @@
 .kanban-page {
-  padding: clamp(16px, 3vw, 32px);
   margin: 0;
   border: 0;
   color: var(--t1);
-}
-/* Back's row sits outside the page, so it takes the page's own inline padding to share its edge. */
-.page-back:has(+ .kanban-page) {
-  padding-inline: clamp(16px, 3vw, 32px);
 }
 .kanban-lanes {
   display: grid;

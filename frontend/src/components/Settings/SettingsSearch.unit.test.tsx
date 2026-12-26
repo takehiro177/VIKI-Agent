@@ -43,6 +43,13 @@ test("the fold is case-insensitive and matches descriptions too", () => {
   ]);
 });
 
+test("a row finds itself by words that only its description holds", () => {
+  for (const word of ["colour", "scheme"])
+    expect(searchSettings(KEYS, word)).toEqual([
+      { page: "appearance", keys: ["appearance.theme"] },
+    ]);
+});
+
 test("a query with no hit says so and lists nothing; an empty query says nothing at all", () => {
   renderSearch("zzzz");
   expect(screen.getByRole("status").textContent).toBe("No settings match.");
@@ -120,4 +127,9 @@ test("full-width letters find what their half-width forms find", () => {
   const wide = "\uff44\uff45\uff4e\uff53\uff49\uff54\uff59"; // "density"
   expect(searchSettings(KEYS, wide)).toEqual(searchSettings(KEYS, "density"));
   expect(searchSettings(KEYS, wide)).not.toEqual([]);
+});
+
+test("one hit reads in the singular", () => {
+  renderSearch("density");
+  expect(screen.getByRole("status").textContent).toBe("1 setting matches.");
 });

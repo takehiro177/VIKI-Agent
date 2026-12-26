@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { BotRow } from "../../clients/messaging/botsApi";
-import { t, tf, tn } from "../../i18n/t";
+import { formatCount, t, tf, tn } from "../../i18n/t";
 import type { VaultApi } from "../../state/vaultApi";
 import { Loading } from "../Loading/Loading";
 import { BotMemoryDialog } from "./BotMemoryDialog";
@@ -172,7 +172,7 @@ export function BotMemoryCard({
             <p className="bots-note" role="status">
               {t("bots.memory.partial")}
               {ready.omitted > 0
-                ? ` ${tn("bots.memory.omitted", ready.omitted, { count: ready.omitted })}`
+                ? ` ${tn("bots.memory.omitted", ready.omitted, { count: formatCount(ready.omitted) })}`
                 : ""}
             </p>
           ) : null}

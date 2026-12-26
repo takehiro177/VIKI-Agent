@@ -44,6 +44,9 @@ const copy = {
   selectAll: "Select all",
   clear: "Clear",
   selected: (n: number, m: number) => `${n} of ${m} ${m === 1 ? "file" : "files"} selected`,
+  selectFirst: "Select a file first.",
+  allSelected: "All files are already selected.",
+  nothingToSelect: "No file here can be committed from VIKI.",
   loading: "Loading…",
   loadFailed: "The change could not be loaded.",
   readAgain: "Read again: this is the file as it is now.",
@@ -315,12 +318,15 @@ export function Review({
   // Select all keeps what the owner ticked and adds from the top of the list while one commit can hold it.
   const fill = fitting([...chosenTexts, ...texts.filter((entry) => !selected.has(entry.path))]);
   const selectAllDone = fill.length <= chosenTexts.length;
-  const selectAllReason =
-    selectAllDone && chosenTexts.length < texts.length
-      ? chosenTexts.length >= MAX_COMMIT_PATHS
-        ? reviewRefusal("too_many_paths")
-        : copy.pathsTooLong
-      : undefined;
+  const selectAllReason = !selectAllDone
+    ? undefined
+    : texts.length === 0
+      ? copy.nothingToSelect
+      : chosenTexts.length === texts.length
+        ? copy.allSelected
+        : chosenTexts.length >= MAX_COMMIT_PATHS
+          ? reviewRefusal("too_many_paths")
+          : copy.pathsTooLong;
   const blocked: { words?: string; describedBy: string } | null = !review
     ? { describedBy: reasonId }
     : !rootId
@@ -502,6 +508,7 @@ export function Review({
                       type="button"
                       className="btn txt sm"
                       disabled={chosenTexts.length === 0}
+                      title={chosenTexts.length === 0 ? copy.selectFirst : undefined}
                       onClick={() => setSelected(new Set())}
                     >
                       {copy.clear}

@@ -1581,7 +1581,7 @@ count, check result, `What:` and `Now:` lines, and its question wait for Kanban 
 card's own text. While that read is still running the item shows no actions yet, and if that read
 stops before reaching it, the item says Kanban couldn't read the card and points you to open it
 instead. Kanban tries that read again on its own. A Blocked card shows a tile per lettered option
-(its label, **Recommended.** for the one recommended, and its effect), or
+(its label, **Recommended** for the one recommended, and its effect), or
 **Reply in your own words…** when it has none; a section whose
 options don't all read as `- A. <label>: <what happens>` shows its question as free text with the
 reply box open instead. A Ready for review card offers **Approve** or **Send back…**.
@@ -1789,7 +1789,7 @@ See [Security](security.md#pull-request-writes-from-the-window) for what the ser
 Open the card's worktree in **Projects** and choose **Mark ready for review** on the draft.
 Review the change. When the page shows **Ready to merge**, choose **Merge #n**. Once the
 merge completes, VIKI Agent says "The card is done." and the card moves to Done with a
-Handoff line. If the merge is queued or you merge on GitHub, wait for "Merged — Approve to finish"
+Handoff line. If the merge is queued or you merge on GitHub, wait for "Merged. Approve to finish"
 and choose **Approve** on Kanban. If the app couldn't write the card, the page says
 "Approve the card on Kanban to finish."
 

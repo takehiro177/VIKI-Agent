@@ -141,9 +141,11 @@ export function NoteCard({
   const section = hideSection ? null : sectionLabel(folder);
   const defaultType = entry && "defaultType" in entry ? entry.defaultType : null;
   const type = metadata?.type;
-  const kicker = [section, type && type.toLowerCase() !== defaultType ? type : null]
-    .filter((part): part is string => Boolean(part))
-    .join(" · ");
+  const shownType =
+    type && type.toLowerCase() !== defaultType
+      ? type.charAt(0).toUpperCase() + type.slice(1)
+      : null;
+  const kicker = [section, shownType].filter((part): part is string => Boolean(part)).join(" · ");
   const unavailable = metadata?.state === "unsupported" || metadata?.state === "truncated";
   const tags = metadata?.tags?.slice(0, 3) ?? [];
   const tone = statusTone(metadata?.status);

@@ -83,9 +83,12 @@ test("a rejected save is visible and a pending save cannot be sent twice", async
   fireEvent.click(button);
   expect(button.disabled).toBe(true);
   expect(onSave).toHaveBeenCalledOnce();
+  const field = screen.getByRole("textbox") as HTMLInputElement;
+  expect(field.readOnly).toBe(true);
   await act(async () => reject(new Error("synthetic refusal")));
   expect(screen.getByRole("alert").textContent).toContain("Could not save");
   expect(button.disabled).toBe(false);
+  expect(field.readOnly).toBe(false);
   expect(props.onClose).not.toHaveBeenCalled();
 });
 
@@ -201,4 +204,31 @@ test("after a conflict and Reload the newer name is shown and the typed text sta
   rerender(<SessionRenameDialog {...props} session={newer} errorCode={null} />);
   expect(screen.getByRole("alert").textContent).toContain("Now named “Theirs” in another window.");
   expect(input.value).toBe("Mine");
+});
+
+test.each([
+  ["Theirs", "Now named “Theirs” in another window. Save again to use your name."],
+  [session.title, "The session changed elsewhere. Save again to use your name."],
+])(
+  "once a chat's newer row (%s) is read after a conflict, the words ask to save again, not to reload",
+  async (title, words) => {
+    const { props, rerender } = mount({ onSave: vi.fn(async () => null), errorCode: "conflict" });
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "Mine" } });
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Save" })));
+    expect(screen.getByRole("button", { name: "Reload" })).toBeTruthy();
+    rerender(<SessionRenameDialog {...props} session={{ ...session, revision: 4, title }} />);
+    expect(screen.getByRole("alert").textContent).toBe(words);
+    expect(screen.queryByRole("button", { name: "Reload" })).toBeNull();
+    // Refused again: this row is the one that was sent, so another read has to come first.
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Save" })));
+    expect(screen.getByRole("button", { name: "Reload" })).toBeTruthy();
+  },
+);
+
+test("a Bot's thread keeps Reload when its row moved, because only a reload lets it save again", async () => {
+  const { props, rerender } = mount({ onSave: vi.fn(async () => null), errorCode: null });
+  fireEvent.change(screen.getByRole("textbox"), { target: { value: "Mine" } });
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: "Save" })));
+  rerender(<SessionRenameDialog {...props} session={{ ...session, revision: 4 }} />);
+  expect(screen.getByRole("button", { name: "Reload" })).toBeTruthy();
 });

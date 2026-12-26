@@ -153,7 +153,7 @@ const facts = (over: Partial<ProjectFacts> = {}): ProjectFacts => ({
 });
 
 describe("whyText", () => {
-  test.each<[string, ProjectFacts, Stage, string]>([
+  test.each<[string, ProjectFacts, Stage, string | null]>([
     ["untrusted", facts({ trusted: false }), "idle", "Trust this project to work in it."],
     [
       "missing",
@@ -176,7 +176,7 @@ describe("whyText", () => {
       "working",
       "A reply is running in a chat here.",
     ],
-    ["idle", facts(), "idle", "Nothing is running here."],
+    ["idle", facts(), "idle", null],
     [
       "ready to merge",
       facts(),
@@ -279,9 +279,9 @@ describe("whyText when the GitHub CLI cannot open the pull request", () => {
     );
   });
 
-  test("with no compare link the button is the chat's, so the line stays the idle one", () => {
+  test("with no compare link the button is the chat's, so there is no line", () => {
     const f = unpublished({ read: "gh_missing", compareUrl: null });
-    expect(whyText(f, "idle")).toBe("Nothing is running here.");
+    expect(whyText(f, "idle")).toBeNull();
   });
 
   test("a base GitHub may not have says to push it first, only while commits wait for it", () => {
@@ -291,16 +291,12 @@ describe("whyText when the GitHub CLI cannot open the pull request", () => {
       "VIKI Agent sees no copy of feature on GitHub. Push feature first (git push -u) to open a pull request from here.";
     expect(whyText({ ...f, git }, "idle")).toBe(words);
     expect(whyText({ ...f, git: { ...git, baseCopy: "local" } }, "idle")).toBe(words);
-    expect(whyText({ ...f, git: { ...git, ahead: 0 } }, "idle")).toBe("Nothing is running here.");
-    expect(whyText({ ...f, git, pr: { read: "not_github" } }, "idle")).toBe(
-      "Nothing is running here.",
-    );
+    expect(whyText({ ...f, git: { ...git, ahead: 0 } }, "idle")).toBeNull();
+    expect(whyText({ ...f, git, pr: { read: "not_github" } }, "idle")).toBeNull();
   });
 
   test("a read that worked says nothing about gh", () => {
-    expect(whyText(unpublished({ read: "ok", pull: null }), "idle")).toBe(
-      "Nothing is running here.",
-    );
+    expect(whyText(unpublished({ read: "ok", pull: null }), "idle")).toBeNull();
   });
 
   test("another stage keeps its own words", () => {

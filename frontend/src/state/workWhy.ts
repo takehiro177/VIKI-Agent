@@ -22,7 +22,7 @@ const REPLACED = [
 /** The Work card's reason line. It differs from `whyText` in one case: Needs you with no chat
  * waiting and git not stopped, where it says how many checks failed on which pull request, or
  * which one has a requested change. */
-export function workWhy(f: ProjectFacts, s: Stage, pull: WhyPull | null): string {
+export function workWhy(f: ProjectFacts, s: Stage, pull: WhyPull | null): string | null {
   const base = whyText(f, s);
   if (s !== "needs_you" || f.chats.waitingId !== null || !REPLACED.some((key) => base === t(key))) {
     return base;

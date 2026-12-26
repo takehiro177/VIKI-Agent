@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import type { WorkspaceJson } from "../../clients/app/shellApi";
 import type { BotLearningApi } from "../../clients/messaging/botLearningApi";
 import {
@@ -73,7 +73,8 @@ export interface BotsViewProps {
   activeWorkspaceId: string;
   selectedId: string | null;
   onSelect(botId: string | null): void;
-  onBack(): void;
+  /** The Bots page's section buttons, drawn under the head. */
+  sections?: ReactNode;
   onCreateProfile(): void;
   onOpenChat(preview: PreparedProfilePreview, bot: BotRow): void;
   /**
@@ -171,7 +172,7 @@ export function BotsView({
   activeWorkspaceId,
   selectedId,
   onSelect,
-  onBack,
+  sections,
   onCreateProfile,
   onOpenChat,
   onOpenThread,
@@ -893,26 +894,27 @@ export function BotsView({
 
   return (
     <section className="bots-view" aria-labelledby={`${id}-title`}>
-      <button type="button" className="btn txt" onClick={() => leave(onBack)}>
-        Back to chat
-      </button>
       <header className="page-head">
         <h1 className="page-title" id={`${id}-title`} ref={focus} tabIndex={-1}>
           Bots
         </h1>
         {summary ? <p className="bots-summary">{summary}</p> : null}
         <div className="page-actions">
-          <button type="button" className="btn go" onClick={() => leave(() => setCreating(true))}>
+          <button
+            type="button"
+            className="btn go sm"
+            onClick={() => leave(() => setCreating(true))}
+          >
             New Bot
           </button>
           {readError || detailError?.scope === scope || profileError ? (
-            <button type="button" className="btn alt" disabled={busy} onClick={reload}>
+            <button type="button" className="btn alt sm" disabled={busy} onClick={reload}>
               Retry
             </button>
           ) : null}
           <button
             type="button"
-            className="btn txt"
+            className="btn txt sm"
             disabled={busy || adding || !activeWorkspaceId || (selected !== null && !admitted)}
             onClick={reset}
           >
@@ -920,6 +922,7 @@ export function BotsView({
           </button>
         </div>
       </header>
+      {sections}
       {pending?.kind === "reset" ? confirmation : null}
       {readError ? <p role="alert">{readError}</p> : null}
       {actionError ? <p role="alert">{actionError}</p> : null}

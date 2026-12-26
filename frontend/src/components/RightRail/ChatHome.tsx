@@ -65,13 +65,9 @@ export function ChatHome({
       : status.since.kind === "running"
         ? age
         : tf("chat_home.status.ago", { age });
-  // An open card is waiting for the owner whatever the last turn's own flag says. The card's data
-  // carries no time of its own (the prompt's time is not the question's), so none is named.
-  const asked = status.askedAt
-    ? t("chat_home.status.asked")
-    : status.state === "needs"
-      ? ""
-      : t("chat_home.status.nothing_waiting");
+  // The card's data carries no time of its own (the prompt's time is not the question's), so none
+  // is named.
+  const asked = status.askedAt ? t("chat_home.status.asked") : "";
   const sub = [
     status.turn === null ? "" : tf("chat_home.status.turn", { count: status.turn }),
     duration > 0 ? tf("chat_home.status.elapsed", { duration: shortAge(duration) }) : "",

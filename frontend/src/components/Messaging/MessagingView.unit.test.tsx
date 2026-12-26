@@ -102,7 +102,7 @@ test("the head is a page-head: title, intro, actions, then the about details", a
   const title = head.querySelector("h1") as HTMLElement;
   expect(title.tabIndex).toBe(-1);
   expect(document.querySelector("section")?.getAttribute("aria-labelledby")).toBe(title.id);
-  expect(within(head).getByRole("button", { name: "Refresh status" }).className).toBe("btn alt");
+  expect(within(head).getByRole("button", { name: "Refresh status" }).className).toBe("btn alt sm");
 });
 
 test("the stylesheet drops the old head rules and stills motion under data-motion=reduce", () => {

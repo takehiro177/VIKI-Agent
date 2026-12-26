@@ -398,6 +398,7 @@ export function CodeEditor({
       <div className="code-editor-toolbar">
         <button
           type="button"
+          className="btn go sm"
           aria-disabled={!canSave}
           onClick={() => {
             void save();

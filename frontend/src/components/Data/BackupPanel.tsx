@@ -2,7 +2,7 @@
 import { type ReactElement, type RefObject, useRef, useState } from "react";
 import { ShellApiError } from "../../clients/app/shellApi";
 import { en, type Key } from "../../i18n/index";
-import { t, tf } from "../../i18n/t";
+import { formatCount, t, tf } from "../../i18n/t";
 import type { ShellStore } from "../../state/shell";
 import {
   type BackupPreview,
@@ -85,7 +85,13 @@ function useCommandId(): {
 
 function Coverage({ shown, total }: { shown: number; total: number }): ReactElement | null {
   return shown === total ? null : (
-    <span>{tf("data.backup.coverage", { shown, total, omitted: total - shown })}</span>
+    <span>
+      {tf("data.backup.coverage", {
+        shown: formatCount(shown),
+        total: formatCount(total),
+        omitted: formatCount(total - shown),
+      })}
+    </span>
   );
 }
 

@@ -394,6 +394,14 @@ describe("Project", () => {
     worktrees,
   };
 
+  test("one worktree reads in the singular", async () => {
+    await mount({
+      choice: { view: "project", changedOnly: false },
+      project: { ...project, worktrees: worktrees.slice(0, 1) },
+    });
+    expect(screen.getByText("viki-agent · main checkout, 1 worktree")).toBeTruthy();
+  });
+
   test("the main checkout with its tree, then one row per worktree; a worktree opens its page", async () => {
     const onOpenWorktree = vi.fn();
     await mount({ choice: { view: "project", changedOnly: false }, project, onOpenWorktree });
@@ -552,6 +560,14 @@ describe("Vault", () => {
     await user.type(screen.getByRole("textbox", { name: "Find a file" }), "zzz");
     expect(screen.getByText("No file matches.")).toBeTruthy();
     expect(screen.getByText("Showing 3 notes; 7 more not listed.")).toBeTruthy();
+  });
+
+  test("one shown note reads in the singular", async () => {
+    await mount({
+      choice: { view: "vault", changedOnly: false },
+      vault: vault(vaultApi(raw(["Home.md"], { partial: true, omitted: 1 }))),
+    });
+    expect(screen.getByText("Showing 1 note; 1 more not listed.")).toBeTruthy();
   });
 
   test("a failed read shows its words and Retry reads again", async () => {

@@ -250,19 +250,12 @@ test("a refused control is scoped to the whole page and never dims a pill, which
   expect(css).not.toContain(".settings-readonly ~");
 });
 
-test("the back row (App.tsx's renderBack div) wraps with a centred 8px gap, its reason at 12px", () => {
-  // The row and its reason are shared by every page, so they live in base.css (.page-back and
-  // .section-hint), not here; Settings.css keeps no copy.
+test("Back is shared by every page, so Settings.css keeps no copy of it", () => {
+  // It lives in base.css (.page-back), which puts the arrow beside each page's title.
   expect(css).not.toContain(".settings-header > div:first-child");
+  expect(css).not.toContain(".page-back");
   const base = readCss(import.meta.url, "../../styles/base.css");
-  const row = ruleIn(base, ".page-back");
-  expect(row).toMatch(/display:\s*flex/);
-  expect(row).toMatch(/flex-wrap:\s*wrap/);
-  expect(row).toMatch(/align-items:\s*center/);
-  expect(row).toMatch(/gap:\s*8px/);
-  const reason = ruleIn(base, ".section-hint");
-  expect(reason).toMatch(/font-size:\s*12px/);
-  expect(reason).toMatch(/color:\s*var\(--t3\)/);
+  expect(ruleIn(base, ".app-view .page-back")).toMatch(/position:\s*absolute/);
 });
 
 test("the page head under the back row takes no bottom margin, so the header gap is its only space", () => {

@@ -1,8 +1,3 @@
-/* Back starts at the same inset as the page's title. */
-.page-back:has(+ .dpage) {
-  padding-inline: clamp(16px, 3vw, 40px);
-}
-
 /* The page is at least as tall as the view, so what waits can fill it. */
 .app-view:has(> .dpage) {
   display: flex;
@@ -20,7 +15,6 @@
 .dpage {
   container: dpage / inline-size;
   min-width: 0;
-  padding: clamp(16px, 3vw, 40px) clamp(16px, 3vw, 40px) 0;
   color: var(--t1);
   font-size: 13px;
   line-height: 1.6;

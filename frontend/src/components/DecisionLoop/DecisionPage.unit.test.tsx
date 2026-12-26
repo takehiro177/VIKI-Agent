@@ -116,12 +116,12 @@ test("Open Approvals stands beside the tabs of what waits only", () => {
   expect(screen.queryByRole("button", { name: "Open Approvals" })).toBeNull();
 });
 
-test("the tabs are plain text on one hairline, and Back keeps the page's inset", () => {
+test("the tabs are plain text on one hairline, and the page adds no inset of its own", () => {
   const base = readCss(import.meta.url, "../../styles/base.css");
   expect(ruleIn(base, ".page-tabs")).toMatch(/border-bottom:\s*1px solid var\(--line\)/);
   expect(ruleIn(base, '.page-tabs > [role="tab"][aria-selected="true"]')).toMatch(
     /border-bottom:\s*2px solid var\(--or\)/,
   );
   const css = readCss(import.meta.url, "DecisionPage.css");
-  expect(css).toMatch(/\.page-back:has\(\+ \.dpage\)/);
+  expect(ruleIn(css, ".dpage")).not.toMatch(/padding/);
 });
