@@ -617,16 +617,30 @@ test("Decision launcher stays mounted alongside the Checker when VIKI has starte
   expect(open).toHaveBeenCalledTimes(1);
 });
 
-test("the rail's Kanban button names the cards waiting for the owner", async () => {
+test("a card waiting for the owner is a row under Needs you that opens Kanban, and any other is not", async () => {
+  const cards = () => [
+    ...globalThis.document.querySelectorAll<HTMLElement>('.live-now [data-kind="card"]'),
+  ];
   const waiting = setup(cardVault([NEEDS, LATER]));
   await settled();
-  expect(sidebar().getByRole("button", { name: "Kanban, 1 need you" })).toBeTruthy();
+  expect(cards().map((row) => row.querySelector(".live-now-title")?.textContent)).toEqual([
+    "Decide the plan",
+  ]);
+  expect(cards()[0]?.closest("[data-group]")?.getAttribute("data-group")).toBe("needs");
+  // The rows are the one count: the icon carries none.
+  const icon = () => sidebar().getByRole("button", { name: "Kanban" });
+  expect(icon().textContent).toBe("");
+  await act(async () =>
+    fireEvent.click(cards()[0]?.querySelector(".live-now-open") as HTMLElement),
+  );
+  await settled();
+  expect(icon().getAttribute("aria-current")).toBe("page");
   waiting.unmount();
   cleanup();
 
   setup(cardVault([LATER]));
   await settled();
-  expect(sidebar().getByRole("button", { name: "Kanban" })).toBeTruthy();
+  expect(cards()).toEqual([]);
 });
 
 test("In progress Open chat opens the run's session through App; a non-uuid shows none", async () => {

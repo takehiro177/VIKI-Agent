@@ -248,9 +248,10 @@ The Bot's icon changes with its state:
 - **Dimmed:** while it is not started.
 - **A star:** marks Chief, the front door.
 
-A Bot's chats, task threads and Bot-thread turns also appear in **Live now** at the top of the left
-list while they need you, work, fail or have just finished, each row naming the Bot (see
-[Live now](using-the-app.md#live-now)).
+A Bot's chats, task threads and Bot-thread turns also appear in
+[the live list](using-the-app.md#the-live-list) at the top of the left sidebar while they need you,
+work, fail or have just finished. Under **Needs you** the row's second line names the Bot; in the
+other groups, point at the row to see it.
 
 ### Bots in the left sidebar
 
@@ -277,7 +278,7 @@ you set in memory only, so a reload starts fresh.
 
 Under an unfolded Bot, its main chat comes first. The row uses the chat title when available. Chats that need you or failed come next, then
 chats that are working, then the rest, each group with the newest first. A chat with a state shows
-that state's mark, the same mark as in **Live now**. A provider icon identifies the agent. A session linked to a recent card run shows its task type,
+that state's mark, the same mark as in the live list. A provider icon identifies the agent. A session linked to a recent card run shows its task type,
 worktree and pull request number when known. Chats that settled more than a day ago fold under **Show N older** when there are two or
 more of them; a chat that is in front stays in the list. **Hide older** folds them again.
 
@@ -287,7 +288,7 @@ Bot that cannot open its chat at all, for example because its profile or its con
 archived: the Bots page says what blocks it.
 
 Routine runs and the turns of a shared Bot thread are not listed under a Bot. They show in
-**Live now** while they are live. A task thread that a Bot works a Kanban card in is one of its
+[the live list](using-the-app.md#the-live-list) while they are live. A task thread that a Bot works a Kanban card in is one of its
 chats and is listed with them.
 
 Under the Bots, the section lists this vault's shared threads, one row each. A row shows the

@@ -43,7 +43,7 @@ Under an unfolded Bot, **Main chat** comes first. Chats that need you or have fa
 
 The heading of the section folds it and shows how many Bots there are. Its “+” button, **Add or manage Bots**, holds **New Bot**, which opens the Bots page with its New Bot form, and **Manage Bots**, which opens the Bots page. With no Bots the section says “No Bots yet.” with **Add your team**. When the active folder is not a vault, it says “Open a vault to start your team.” If the list cannot be read, it says “Bots could not be read.” with **Retry**.
 
-Routine runs and the turns of a shared Bot thread are not listed under a Bot. While one is live it shows in **Live now**.
+Routine runs and the turns of a shared Bot thread are not listed under a Bot. While one is live it shows at the top of the left sidebar.
 
 1. Open the Bots page. **Core team** lists Chief, Ops, Research, Writer, Engineer, Desk and Checker in every registered vault, including existing folders. Those that have a Bot also appear in the **Bots** section of the left sidebar. **Not started** means a conversation has no message yet.
 2. Select a seat or its Bot, then **Open conversation**. On a seat with no Bot yet, this first makes the seat's profile and Bot. The conversation opens without sending anything. A vault made with **Start with VIKI** comes with those seven Bots already added. **Add missing Bots** under **Core team** adds every missing one in one step and sends nothing.

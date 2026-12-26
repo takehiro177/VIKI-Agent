@@ -251,7 +251,7 @@ test("a waiting row's line shows its request's hidden characters as codes and dr
   const { container } = render(<AgentRuns {...baseProps({ sessions })} />);
 
   const waiting = container.querySelector('[data-run-key="s1:r1"] .run-open');
-  const shown = "Waiting for approval · Bash echo ok<U+202E> ↵ rm -rf ./build";
+  const shown = "Wants to run echo ok<U+202E> ↵ rm -rf ./build";
   expect(waiting?.querySelector(".run-line:last-child")?.textContent).toBe(shown);
   expect(waiting?.getAttribute("title")).toBe(shown);
 

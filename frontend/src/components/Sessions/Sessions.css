@@ -1,3 +1,21 @@
+/* The tablist and the list of all tabs, which stays in view outside the scrolling part. */
+.session-strip {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  max-width: 100%;
+  flex-shrink: 0;
+}
+.session-strip > .tab-list-button {
+  margin-right: 12px;
+}
+.conversation-header .session-strip {
+  flex: 0 1 auto;
+  gap: 4px;
+}
+.conversation-header .session-strip > .tab-list-button {
+  margin-right: 0;
+}
 .session-tabs {
   display: flex;
   gap: 4px;
@@ -11,9 +29,9 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  flex: 0 1 190px;
-  min-width: 110px;
-  max-width: 220px;
+  flex: 0 1 200px;
+  min-width: min(150px, 100%);
+  max-width: min(240px, 100%);
   padding: 6px 8px;
   border: 1px solid var(--line);
   border-radius: 6px;
@@ -47,25 +65,15 @@
   max-width: 260px;
   flex-shrink: 0;
 }
-/* A resting file tab shows only its name and the close button: pin and menu take about 50px of
-   a crowded 150px tab, which left "da….ts". Hover or focus in the tab brings them back; a pinned
-   tab keeps its pin (its only state mark) and an open menu keeps its anchor. */
-.session-tab:has(.session-tab-stem):not(
-  [data-selected="true"],
-  [data-active="true"],
-  :hover,
-  :focus-within
-) .session-tab-pin:not([aria-pressed="true"]) {
-  display: none;
+/* The shown tab does not shrink. Spelled to tie with Conversation.css's (0,3,0) header rule, which
+   would lift it past 250px. */
+.session-tab[data-selected="true"]:not(:has(.session-tab-stem)) {
+  flex: 0 0 auto;
+  max-width: min(250px, 100%);
 }
-.session-tab:has(.session-tab-stem):not(
-    [data-selected="true"],
-    [data-active="true"],
-    :hover,
-    :focus-within
-  )
-  .session-tab-menu:not([aria-expanded="true"]) {
-  display: none;
+.session-tab[data-active="true"]:not(:has(.session-tab-stem)) {
+  flex: 0 0 auto;
+  max-width: min(250px, 100%);
 }
 .session-tab-select {
   display: flex;
@@ -111,13 +119,7 @@
 .session-tab-select .session-tab-label.conversation-title {
   flex: 1 1 auto;
 }
-/* Give the title a predictable measure even when the strip overflows. Keyboard
-   focus and selection scroll within this strip, leaving the pane itself in place. */
-.session-tab:not(:has(.session-tab-stem)) {
-  flex: 0 0 auto;
-  min-width: min(220px, 100%);
-  max-width: min(300px, 100%);
-}
+/* Keyboard focus and selection scroll within this strip, leaving the pane itself in place. */
 .session-tabs {
   scrollbar-width: thin;
   overscroll-behavior-inline: contain;
@@ -155,7 +157,9 @@
   color: inherit;
   cursor: pointer;
 }
-.session-tab-pin[aria-pressed="true"] {
+.session-tab-pin {
+  display: inline-flex;
+  align-items: center;
   color: var(--or);
 }
 /* A tab-menu row with a reason under its label: two lines instead of the shared `.mi` row's one
@@ -184,6 +188,23 @@
   color: inherit;
   cursor: pointer;
 }
+/* A resting tab shows what it is, its title and its state: the menu and close come with the
+   pointer or the focus, or with being the shown tab. An open menu keeps its button. A file tab
+   keeps its close button. */
+.session-tab:not([data-selected="true"], [data-active="true"], :hover, :focus-within)
+.session-tab-menu:not([aria-expanded="true"]) {
+  display: none;
+}
+.session-tab:not(
+    :has(.session-tab-stem),
+    [data-selected="true"],
+    [data-active="true"],
+    :hover,
+    :focus-within
+  )
+  .session-tab-close {
+  display: none;
+}
 .session-organizer {
   display: grid;
   gap: 8px;
@@ -196,26 +217,14 @@
   flex-wrap: wrap;
   gap: 6px;
 }
-.session-organizer-error {
-  color: var(--or-hi);
-}
 .session-organization {
   margin: 8px 0;
   font-size: 12px;
 }
-.session-organization > button,
-.session-organization summary {
+.session-organization > button {
   padding: 6px 0;
   color: var(--t2);
   cursor: pointer;
-}
-.session-organizer input {
-  min-width: 0;
-  width: 100%;
-  padding: 6px;
-  background: var(--g2);
-  border: 1px solid var(--line);
-  color: var(--t1);
 }
 .session-organizer button {
   padding: 4px 6px;

@@ -411,11 +411,10 @@ test("selecting a cut history turn for export drops Open conversation record onc
   );
   openTurnMenu();
   fireEvent.click(screen.getByRole("menuitemcheckbox", { name: "Select for export" }));
-  expect(
-    screen.getByText(
-      "A selected prompt is incomplete. Unselect that turn to export the rest. For messages sent from this app, choose Send history → Restore text.",
-    ),
-  ).not.toBeNull();
+  // Said in the selection bar as well as in the tools panel.
+  expect(screen.getByRole("region", { name: "Selection" }).textContent).toContain(
+    "A selected prompt is incomplete. Unselect that turn to export the rest. For messages sent from this app, choose Send history → Restore text.",
+  );
   expect(screen.queryByText(/Open conversation record for an earlier conversation/)).toBeNull();
 });
 

@@ -27,7 +27,7 @@ While a terminal has the keyboard, only these reach VIKI Agent: `Ctrl`+`K`, `Alt
 | `Alt`+`9` | Jump to the last tab in the focused pane |
 | `Alt`+`V` | Open or close VIKI's panel |
 | `Alt`+`T` | Start or end a voice conversation with VIKI, opening its panel |
-| `Esc` | Go back a level, or stop a running reply |
+| `Esc` | Go back a level, leave turn selection, or stop a running reply |
 | `?` | Open this page |
 | `Enter` | Send your message |
 | `Shift`+`Enter` | Add a line without sending |

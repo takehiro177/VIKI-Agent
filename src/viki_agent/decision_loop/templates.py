@@ -119,6 +119,11 @@ counts from the old inbox/routine thresholds); since no field but `title` may ca
 those five are reworded here to the same meaning without one, and none of the fifteen needed
 the earlier engine's name and "decision engine" were reworded (none said either term).
 
+`decided` and `against` are `render`'s word on the decisions already made (`cycle.Ruling`): the ref
+of the one that settles the item or that it goes against adds a first evidence chip, "Decided: "
+and the note's stem (the user's own words, digits and all), which opens the note; `against` ends
+`why` with `_AGAINST_WHY`, before any `hold`'s sentence.
+
 `call_id` is not in the brief's own signature; it is accepted as an optional keyword so the
 engine can add the "see why" action once it has recorded the model call that produced
 `answers` — a rules-only decision has no call to link, so it is left unset.
@@ -278,6 +283,7 @@ HOLD_WHY: Mapping[str, str] = {
         "Today's limit for these is reached, counting the ones you started; you can raise it "
         "in What VIKI may do."
     ),
+    "against": "VIKI leaves the start to you.",
     "brake": (
         "On hold under Pause automatic starts at Claude plan usage. You can start it yourself."
     ),
@@ -286,6 +292,10 @@ HOLD_WHY: Mapping[str, str] = {
     "later": "On hold for a better moment. You can start it yourself.",
     "since": "VIKI won't start this run itself after a restart. You can start it yourself.",
 }
+
+
+_DECIDED_LABEL = "Decided: "
+_AGAINST_WHY = "This may go against a decision you made."
 
 
 def render(
@@ -297,6 +307,8 @@ def render(
     grants: Mapping[str, str],
     call_id: str | None = None,
     hold: str | None = None,
+    decided: str | None = None,
+    against: bool = False,
 ) -> contracts.ItemBody:
     """One item's user-facing body for `candidate` and the decision `outcome` reached for it.
 
@@ -306,7 +318,7 @@ def render(
     `grants` is `{"prepare": ..., "run": ...}` (each one of `contracts.GRANTS`; a missing key
     reads as "off"), from the settings the engine is honouring. `call_id` is the model call
     `answers` came from, when there was one; passing it adds a "see why" action. `hold` is one
-    of `cycle.HOLD_CODES` or None; see the module docstring.
+    of `cycle.HOLD_CODES` or None; see the module docstring, for `decided` and `against` too.
     """
     action = action_registry.record(candidate.type)
     if action is not None:
@@ -318,13 +330,18 @@ def render(
     if action_registry.is_saved_name(candidate.type):
         return _unknown_saved_item(candidate)
     why = _why(candidate, outcome, answers)
+    if against:  # the model path's fragments end without a period
+        why = f"{why.rstrip('.')}. {_AGAINST_WHY}"
     if hold is not None:
         why = f"{why} {HOLD_WHY[hold]}"
+    evidence = _evidence(candidate)
+    if decided is not None:
+        evidence = (_decided_evidence(candidate, decided), *evidence)
     return contracts.ItemBody(
         title=_field(candidate.title),
         what=_field(_what(candidate)),
         why=_field(why),
-        evidence=_evidence(candidate),
+        evidence=evidence,
         actions=_actions(candidate, outcome, mission, grants, call_id, hold),
     )
 
@@ -1122,6 +1139,15 @@ def _evidence(candidate: contracts.Candidate) -> tuple[contracts.EvidenceLabel, 
             )
         )
     return tuple(labels)
+
+
+def _decided_evidence(candidate: contracts.Candidate, ref: str) -> contracts.EvidenceLabel:
+    """The chip that names the decision at `ref` and opens its note."""
+    return contracts.EvidenceLabel(
+        label=_field(f"{_DECIDED_LABEL}{PurePosixPath(ref).stem}", _EVIDENCE_LABEL_LIMIT),
+        workspace_id=_str_or_none(candidate.facts.get("workspace_id")),
+        ref=ref,
+    )
 
 
 def _skill_offer_evidence(candidate: contracts.Candidate) -> tuple[contracts.EvidenceLabel, ...]:

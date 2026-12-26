@@ -108,6 +108,7 @@ export const WATCH_ITEMS: readonly WatchItem[] = [
     label: "Decisions",
     group: "vault",
     description: "Decisions that wait for your answer or are due a second look.",
+    dep: "decision_page.watch.dep.decisions",
   },
   {
     key: "decision.watch.vault_health",

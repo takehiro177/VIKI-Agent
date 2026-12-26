@@ -54,7 +54,7 @@ function current(app: AppSnapshot, id: string): Mark | undefined {
   if (turn === null || validId(turn)) return [id, view.generation, turn];
 }
 
-/** A window-local reminder. SessionList offers it only on otherwise idle rows. */
+/** A window-local reminder. The left sidebar offers it only on otherwise idle rows. */
 export function useTestWaits(app: AppSnapshot): (sessionId: string) => TestWait | undefined {
   const [marks, setMarks] = useState(readMarks);
   const latest = useRef(app);

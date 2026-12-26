@@ -5,8 +5,8 @@
 
    This file is imported once, by AppearancePage.tsx, which is enough: Vite bundles an imported
    stylesheet into the build regardless of whether the importing component is ever mounted, and
-   nothing here is scoped to a class this file owns — every selector below keys off `<html>`, so
-   the rules apply globally from app start. */
+   nothing here is scoped to a class this file owns — no selector below is scoped to one
+   component, so the rules apply globally from app start. */
 
 /* Font scale: Chromium's standardized root `zoom` scales the whole document — the shell, the
    out-of-shell search palette, the fixed app-menu panel, the drawers and the toasts — in one
@@ -14,6 +14,30 @@
    yet run `applyAppearance` (before the first settings read resolves) never zooms. */
 html {
   zoom: var(--font-scale, 1);
+}
+
+/* Floating menus (Radix poppers). The root zoom above would scale the wrapper's position a second
+   time, since it is measured in viewport pixels, and put the menu off screen. So the wrapper cancels
+   the zoom and the panel inside takes it back. One rule for every menu: a new menu needs nothing of
+   its own. `:where` keeps the specificity at zero, so a menu's own class rule can size it tighter;
+   such a rule must divide viewport units and Radix's available size by the scale, because inside the
+   panel they are multiplied by it. */
+[data-radix-popper-content-wrapper] {
+  zoom: calc(1 / var(--font-scale, 1));
+}
+
+:where([data-radix-popper-content-wrapper]) > * {
+  zoom: var(--font-scale, 1);
+  max-width: min(
+    calc((100vw - 16px) / var(--font-scale, 1)),
+    calc(var(--radix-dropdown-menu-content-available-width) / var(--font-scale, 1))
+  );
+  max-height: min(
+    calc((100dvh - 16px) / var(--font-scale, 1)),
+    calc(var(--radix-dropdown-menu-content-available-height) / var(--font-scale, 1))
+  );
+  overflow: auto;
+  overscroll-behavior: contain;
 }
 
 /* Density: "compact" tightens exactly five surfaces, nothing else.

@@ -193,6 +193,12 @@ async function openTabMenu(title: string): Promise<{ label: string; disabled: bo
   }));
 }
 
+/** Whether `title`'s Split right and Split down are off. */
+const splitsOff = async (title: string) =>
+  (await openTabMenu(title))
+    .filter((item) => item.label.startsWith("Split"))
+    .map((item) => item.disabled);
+
 async function choose(label: string): Promise<void> {
   await act(async () => {
     fireEvent.click(screen.getByRole("menuitem", { name: label }));
@@ -320,8 +326,10 @@ test.each([
 
   // One pane: nothing to move to and no pane to close.
   expect(await openTabMenu("Beta")).toEqual([
+    { label: "Pin", disabled: false },
     { label: "Split right", disabled: false },
     { label: "Split down", disabled: false },
+    { label: "Rename…", disabled: false },
   ]);
   await choose(label);
 
@@ -337,7 +345,7 @@ test("Split is disabled for a pane's only tab and for a pane too small to halve"
   await openTabs([A]);
   stubRect(main(), 1000, 800);
   stubRoom(1000);
-  expect((await openTabMenu("Alpha")).map((item) => item.disabled)).toEqual([true, true]);
+  expect(await splitsOff("Alpha")).toEqual([true, true]);
   cleanup();
   window.sessionStorage.clear();
 
@@ -347,7 +355,7 @@ test("Split is disabled for a pane's only tab and for a pane too small to halve"
   // own box (unchanged for the column axis) one short of 480 tall.
   stubRect(main(), 839, 479);
   stubRoom(839);
-  expect((await openTabMenu("Beta")).map((item) => item.disabled)).toEqual([true, true]);
+  expect(await splitsOff("Beta")).toEqual([true, true]);
 });
 
 test("Split right and Ctrl+\\ work from a lone pane whose own box is still narrow, once the frame leaves the row room a split would actually give it", async () => {
@@ -359,7 +367,7 @@ test("Split right and Ctrl+\\ work from a lone pane whose own box is still narro
   stubRect(main(), 700, 800);
   stubRoom(1000);
 
-  expect((await openTabMenu("Beta")).map((item) => item.disabled)).toEqual([false, false]);
+  expect(await splitsOff("Beta")).toEqual([false, false]);
   expect(press(document.body, { key: "\\", code: "Backslash", ctrlKey: true })).toBe(false);
 
   expect(document.querySelector('.pane-split[data-dir="row"]')).not.toBeNull();
@@ -376,10 +384,12 @@ test("at two panes Split right still reads the pane's own box, not the frame's r
   stubRect(pane(0), 600, 800);
 
   expect(await openTabMenu("Alpha")).toEqual([
+    { label: "Pin", disabled: false },
     { label: "Split right", disabled: true },
     { label: "Split down", disabled: false },
     { label: "Move to pane 2", disabled: false },
     { label: "Close pane", disabled: false },
+    { label: "Rename…", disabled: false },
   ]);
 });
 
@@ -390,12 +400,14 @@ test("at four panes Split is disabled, and every other pane is a Move target", a
   stubRect(pane(0), 1000, 800);
 
   expect(await openTabMenu("Alpha")).toEqual([
+    { label: "Pin", disabled: false },
     { label: "Split right", disabled: true },
     { label: "Split down", disabled: true },
     { label: "Move to pane 2", disabled: false },
     { label: "Move to pane 3", disabled: false },
     { label: "Move to pane 4", disabled: false },
     { label: "Close pane", disabled: false },
+    { label: "Rename…", disabled: false },
   ]);
 });
 
@@ -406,11 +418,13 @@ test("Move to pane N moves the tab into that pane and shows it there", async () 
   expect(paneSections()).toHaveLength(3);
 
   expect((await openTabMenu("Alpha")).map((item) => item.label)).toEqual([
+    "Pin",
     "Split right",
     "Split down",
     "Move to pane 2",
     "Move to pane 3",
     "Close pane",
+    "Rename…",
   ]);
   await choose("Move to pane 3");
 
@@ -514,9 +528,8 @@ test("Alt+W closes the focused pane's selected tab, also from the Message box on
 test("Alt+W leaves a pinned tab, ignores a held key and does nothing under a modal", async () => {
   mount();
   await openTabs([A, B]);
-  await act(async () => {
-    fireEvent.click(screen.getByRole("button", { name: "Pin: Beta" }));
-  });
+  await openTabMenu("Beta");
+  await choose("Pin");
   expect(press(document.body, altW)).toBe(true);
   expect(tabIds()).toEqual([B, A]);
 

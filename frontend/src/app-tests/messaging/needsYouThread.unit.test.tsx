@@ -311,13 +311,15 @@ test("a paused noResult thread's right-rail row opens its tab in the chat view, 
   await settled();
   await app.completeTurn(); // round 1: unrouted -> starts the repair
   await app.completeTurn(); // round 2 (the repair): still unrouted -> pauses noResult
-  expect(
-    screen.getByText(
-      "Paused: the Bot ended its turn twice without a result. Read its reply, then send a message to go on.",
-    ),
-  ).toBeTruthy();
-  // The thread waits for its owner: its tab and its Bots-section row carry the same mark as its
-  // Needs you row in the right rail.
+  const paused =
+    "Paused: the Bot ended its turn twice without a result. Read its reply, then send a message to go on.";
+  expect(globalThis.document.querySelector(".bot-thread-notice")?.textContent).toBe(paused);
+  // The thread waits for its owner: it is a row in Live now, and its tab and its Bots-section row
+  // carry the same mark as its Needs you row in the right rail.
+  const live = globalThis.document.querySelector('[data-kind="thread"]');
+  expect(live?.closest("[data-group]")?.getAttribute("data-group")).toBe("needs");
+  expect(live?.querySelector(".live-now-title")?.textContent).toBe(`# ${THREAD_TITLE}`);
+  expect(live?.querySelector(".live-now-line")?.textContent).toBe(paused);
   expect(
     tab()
       ?.closest(".session-tab")
@@ -326,8 +328,9 @@ test("a paused noResult thread's right-rail row opens its tab in the chat view, 
   ).toBe("needs");
   expect(
     sidebar()
-      .getByRole("button", { name: new RegExp(`# ${THREAD_TITLE}`) })
-      .querySelector(".state-mark")
+      .getAllByRole("button", { name: new RegExp(`# ${THREAD_TITLE}`) })
+      .find((row) => !row.closest(".live-now"))
+      ?.querySelector(".state-mark")
       ?.getAttribute("data-state"),
   ).toBe("needs");
 

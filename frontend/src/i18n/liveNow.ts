@@ -1,5 +1,5 @@
 /**
- * The Live now list (`components/LiveNow/LiveNow.tsx`) and the lines `state/liveNow.ts` words for
+ * The Live now list (`components/LeftRail/LiveNow.tsx`) and the lines `state/liveNow.ts` words for
  * a row.
  */
 
@@ -7,9 +7,13 @@ import { defineCatalog } from "./defineCatalog";
 
 export const catalog = defineCatalog({
   en: {
-    "live_now.title": "Live now",
-    "live_now.need_you.one": "1 needs you",
-    "live_now.need_you.many": "{count} need you",
+    "live_now.title": "Live list",
+    "live_now.group.needs": "Needs you",
+    "live_now.group.done": "Finished",
+    "live_now.group.working": "Working",
+    "live_now.group.idle": "Terminals",
+    "live_now.since": "Since {time}",
+    "live_now.now": "now",
     "live_now.state.needs": "Needs you",
     "live_now.state.working": "Working",
     "live_now.state.failed": "Failed",
@@ -18,7 +22,27 @@ export const catalog = defineCatalog({
     "live_now.kind.bot": "Bot",
     "live_now.kind.routine": "Routine",
     "live_now.kind.terminal": "Terminal",
+    "live_now.kind.thread": "Bot thread",
+    "live_now.kind.card": "Kanban card",
+    "live_now.kind.proposal": "Proposal",
     "live_now.line.plan": "Waiting for plan approval",
+    "live_now.line.plan_titled": "Approve the plan: {title}",
+    "live_now.line.approval": "Waiting for your approval",
+    "live_now.line.card.blocked": "Blocked: waiting for your answer",
+    "live_now.line.card.review": "Ready for your review",
+    "live_now.line.card.stopped": "Stopped before it finished",
+    "live_now.line.card.asking": "Its chat waits for you",
+    "live_now.line.card.start": "Waits for your Start",
+    "live_now.ask.run": "Wants to run {what}",
+    "live_now.ask.read": "Wants to read {what}",
+    "live_now.ask.change": "Wants to change {what}",
+    "live_now.ask.write": "Wants to write {what}",
+    "live_now.ask.search": "Wants to search for {what}",
+    "live_now.ask.open": "Wants to open {what}",
+    "live_now.ask.web": "Wants to search the web for {what}",
+    "live_now.ask.agent": "Wants to run a subagent: {what}",
+    "live_now.ask.use": "Wants to use {what}",
+    "live_now.ask.more": "{ask} (+{count} more)",
     "live_now.line.question": "Waiting for your answer",
     "live_now.line.thinking": "Thinking",
     "live_now.line.writing": "Writing",

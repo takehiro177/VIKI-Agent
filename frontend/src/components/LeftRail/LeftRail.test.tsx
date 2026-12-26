@@ -173,39 +173,12 @@ test("a disabled destination looks like a refused creation action", () => {
   );
 });
 
-test("only the available Routines destination exposes its positive attention count", () => {
-  const { rerender } = render(
-    <LeftRail onNavigate={vi.fn()} destinations={["chat", "routines"]} routinesAttention={2} />,
-  );
-  const routines = screen.getByRole("button", { name: "Routines, 2 need you" });
-  expect(routines.querySelector('[aria-hidden="true"].rail-count')?.textContent).toBe("2");
-  rerender(
-    <LeftRail onNavigate={vi.fn()} destinations={["chat", "routines"]} routinesAttention={0} />,
-  );
-  expect(screen.getByRole("button", { name: "Routines" }).querySelector(".rail-count")).toBeNull();
-  rerender(<LeftRail onNavigate={vi.fn()} destinations={["chat"]} routinesAttention={2} />);
-  expect(screen.queryByRole("button", { name: /Routines/ })).toBeNull();
-});
-
-test("the Kanban destination exposes its positive needs-you count and Routines is unchanged", () => {
-  const { rerender } = render(
-    <LeftRail
-      onNavigate={vi.fn()}
-      destinations={["chat", "kanban", "routines"]}
-      kanbanNeeds={2}
-      routinesAttention={3}
-    />,
-  );
-  const kanban = screen.getByRole("button", { name: "Kanban, 2 need you" });
-  expect(kanban.querySelector('[aria-hidden="true"].rail-count')?.textContent).toBe("2");
-  const routines = screen.getByRole("button", { name: "Routines, 3 need you" });
-  expect(routines.querySelector(".rail-count")?.textContent).toBe("3");
-  rerender(
-    <LeftRail onNavigate={vi.fn()} destinations={["chat", "kanban", "routines"]} kanbanNeeds={0} />,
-  );
-  expect(screen.getByRole("button", { name: "Kanban" }).querySelector(".rail-count")).toBeNull();
-  rerender(<LeftRail onNavigate={vi.fn()} destinations={["chat", "kanban", "routines"]} />);
-  expect(screen.getByRole("button", { name: "Kanban" }).querySelector(".rail-count")).toBeNull();
+test("the destination icons carry no count: what needs the user is a row under Needs you", () => {
+  render(<LeftRail onNavigate={vi.fn()} destinations={["chat", "kanban", "routines"]} />);
+  for (const name of ["Kanban", "Routines"]) {
+    expect(screen.getByRole("button", { name }).textContent).toBe("");
+  }
+  expect(css).not.toMatch(/rail-count/);
 });
 
 test("the live slot sits between Search and the session list and does not scroll with it", () => {
@@ -224,13 +197,13 @@ test("the live slot sits between Search and the session list and does not scroll
   expect(ruleIn(css, ".rail-live")).toMatch(/overflow-y:\s*auto/);
 });
 
-test("Live now takes at most half of what the two lists share, so the dated list keeps rows (jsdom applies no CSS)", () => {
+test("Live now takes at most 70% of what the two lists share, so the dated list keeps rows (jsdom applies no CSS)", () => {
   // The share is of the box the two lists have, never of the whole rail: the navigation and
   // the footer take most of a short rail, and a share of all of it left the list its heading.
   expect(ruleIn(css, ".rail-lists")).toMatch(/flex:\s*1;/);
   expect(ruleIn(css, ".rail-lists")).toMatch(/flex-direction:\s*column/);
   expect(ruleIn(css, ".rail-lists")).toMatch(/min-height:\s*80px/);
-  expect(ruleIn(css, ".rail-live")).toMatch(/max-height:\s*50%/);
+  expect(ruleIn(css, ".rail-live")).toMatch(/max-height:\s*70%/);
   // It gives way before the rail itself overflows.
   expect(ruleIn(css, ".rail-live")).toMatch(/flex:\s*0 1 auto/);
   expect(ruleIn(css, ".rail-lists > .rail-sessions")).toMatch(/min-height:\s*0/);
@@ -287,13 +260,7 @@ test("New session takes the room its menu's trigger leaves (jsdom applies no CSS
 });
 
 test("a destination is an icon: its name is the accessible name and the tooltip, and no label is drawn", () => {
-  render(
-    <LeftRail
-      onNavigate={vi.fn()}
-      destinations={["chat", "kanban", "routines"]}
-      routinesAttention={2}
-    />,
-  );
+  render(<LeftRail onNavigate={vi.fn()} destinations={["chat", "kanban", "routines"]} />);
   const row = screen.getByRole("navigation", { name: "Destinations" });
   expect(row.classList.contains("rail-icons")).toBe(true);
   const kanban = within(row).getByRole("button", { name: "Kanban" });
@@ -302,10 +269,6 @@ test("a destination is an icon: its name is the accessible name and the tooltip,
   expect(kanban.querySelector("svg")).not.toBeNull();
   expect(kanban.classList.contains("rail-nav-button")).toBe(true);
   expect(kanban.classList.contains("rail-icon")).toBe(true);
-  // A count is the only text on an icon, and the tooltip says what it counts.
-  const routines = within(row).getByRole("button", { name: "Routines, 2 need you" });
-  expect(routines.getAttribute("title")).toBe("Routines, 2 need you");
-  expect(routines.textContent).toBe("2");
 });
 
 test("the icon row sits under Search, with New session above it and the lists below", () => {
@@ -355,10 +318,6 @@ test("the icon row is a wrapping grid of 24px buttons, eight to a row at the rai
   expect(ruleIn(css, '.rail-nav-button.rail-icon[aria-current="page"]')).toMatch(
     /box-shadow:\s*inset 0 -2px var\(--or\)/,
   );
-  // The count sits on the icon's corner and takes no room in the row. The icon is its anchor:
-  // without one, an absolute count lands in the corner of the rail instead.
-  expect(ruleIn(css, ".rail-icon > .rail-count")).toMatch(/position:\s*absolute/);
-  expect(icon).toMatch(/position:\s*relative/);
 });
 
 test("the Bots slot is the first thing in the session list, above the Chats heading and the children", () => {

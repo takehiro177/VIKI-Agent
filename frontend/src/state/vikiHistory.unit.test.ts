@@ -29,6 +29,22 @@ const CLOSED = {
   data: { reason: "requested" },
 };
 
+/** The server's list of live chats, sent as it changes. */
+function liveList(socket: FakeSocket) {
+  let seq = 0;
+  return (live: string[]) => {
+    seq += 1;
+    socket.receive({
+      ...CLOSED,
+      type: "vault.sessions",
+      session_id: "",
+      request_id: "",
+      seq,
+      data: { others: [], live },
+    });
+  };
+}
+
 afterEach(() => vi.useRealTimers());
 
 test("history leases release the last ephemeral view and ignore its late frames", () => {
@@ -221,18 +237,8 @@ test("only retained history leases reconnect, and stale frames cannot hydrate a 
 test("a live chat the window follows stays when its history lease releases", () => {
   const { viki, socket } = connected();
   const id = crypto.randomUUID();
-  let seq = 0;
-  const listed = (live: string[]) => {
-    seq += 1;
-    socket.receive({
-      ...CLOSED,
-      type: "vault.sessions",
-      session_id: "",
-      request_id: "",
-      seq,
-      data: { others: [], live },
-    });
-  };
+  const listed = liveList(socket);
+  viki.actions.observeHistorySession?.(id)(); // read once before, by a card that is gone
   listed([id]);
   socket.synchronize(id);
   const requestId = viki.client.subscriptionId(id);
@@ -247,6 +253,47 @@ test("a live chat the window follows stays when its history lease releases", () 
   viki.actions.observeHistorySession?.(id)();
   expect(viki.store.getSnapshot().sessions[id]).toBeUndefined();
   expect(socket.sent.at(-1)).toMatchObject({ type: "session.detach", session_id: id });
+  viki.client.close();
+});
+
+test("a chat a card brought in stays once the window shows it or the server lists it", () => {
+  const { viki, socket } = connected();
+  const listed = liveList(socket);
+  const [shown, live, gone] = [crypto.randomUUID(), crypto.randomUUID(), crypto.randomUUID()];
+  const release = [shown, live, gone].map((id) => {
+    const stop = viki.actions.observeHistorySession?.(id);
+    socket.synchronize(id);
+    return stop;
+  });
+  viki.actions.keepSession?.(shown);
+  listed([live]);
+  for (const stop of release) stop?.();
+  const { sessions } = viki.store.getSnapshot();
+  expect([shown, live, gone].map((id) => sessions[id] !== undefined)).toEqual([true, true, false]);
+  viki.client.close();
+});
+
+test("a live chat whose history could not be read is read anew by the next observer", () => {
+  const { viki, socket } = connected();
+  const id = crypto.randomUUID();
+  liveList(socket)([id]);
+  socket.synchronize(id);
+  const stop = viki.actions.observeHistorySession?.(id);
+  const read = socket.sent.findLast((frame) => frame.type === "history.more");
+  socket.receive({
+    ...CLOSED,
+    type: "history.page",
+    session_id: id,
+    request_id: read?.request_id,
+    data: { events: [], next_before_uuid: null, error: "unavailable" },
+  });
+  expect(viki.store.getSnapshot().sessions[id]?.historyError).toBe("unavailable");
+  stop?.();
+  viki.actions.observeHistorySession?.(id);
+  socket.synchronize(id);
+  expect(viki.store.getSnapshot().sessions[id]?.historyError).toBeFalsy();
+  const again = socket.sent.findLast((frame) => frame.type === "history.more");
+  expect(again?.request_id).not.toBe(read?.request_id);
   viki.client.close();
 });
 
