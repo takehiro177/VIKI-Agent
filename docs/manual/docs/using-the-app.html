@@ -223,19 +223,28 @@ write to it. It works in the mode it shows. <strong>Auto</strong> and <strong>Ap
 chat that asked is in <strong>Auto</strong> too.</div></li>
 <li><strong class="label-term">Stop</strong><div class="label-body">ends that work. What it changed so far stays in the folder.</div></li>
 <li><strong class="label-term">Details</strong><div class="label-body">unfold the card for the task, the last steps and, at the end, the whole result.</div></li>
+<li><strong class="label-term">Give to this chat</strong><div class="label-body">starts a reply that reads a result which still waits (below).</div></li>
 <li><strong class="label-term">Several at once</strong><div class="label-body">the cards stand together under a line with the counts. <strong>Show more</strong> lists
 the ones past the third.</div></li>
 </ul>
 <p>While Claude Code waits, the chat reads &quot;Waiting for Codex&quot;. If you write in the chat then, the
-wait ends and Claude Code reads your message first. The other agent goes on working. If the reply
-ends before the other agent does, the result stays on the card. Ask Claude Code for it in your
-next message.</p>
+wait ends and Claude Code reads your message first. The other agent goes on working.</p>
+<p>If the reply ends before the other agent does, the result comes back by itself. A line in the chat
+names the work that ended, then Claude Code reads the result and answers. That reply uses your plan
+like any other. The result waits on the card instead, with <strong>Give to this chat</strong>, when:</p>
+<ul>
+<li>you pressed <strong>Stop</strong> or <strong>Stop all</strong>, or the chat&#x27;s last reply failed;</li>
+<li>no VIKI Agent window was open at that moment, or VIKI Agent has started again since;</li>
+<li><strong>Hand work to other agents</strong> is <strong>Off</strong>, or <strong>Pause automatic starts at Claude plan usage</strong> is
+holding VIKI&#x27;s starts;</li>
+<li>10 results have come back by themselves since your last message.</li>
+</ul>
 <p><strong>Stop</strong> in the chat also stops the work it handed over, and so does <strong>Stop all</strong>. Closing the
 chat&#x27;s tab leaves that work running. If VIKI Agent closes first, the card reads &quot;Stopped when
 VIKI Agent closed&quot; and nothing starts again by itself. Ask Claude Code to send the same agent on
 with it.</p>
 <p><strong>Settings › Chat › Worker chats › Hand work to other agents</strong> decides how it starts:</p>
-<div class="table-scroll" tabindex="0" role="region" aria-label="Chat and approve work table"><table><thead><tr><th>Choice</th><th>What happens</th></tr></thead><tbody><tr><td><strong>Off</strong></td><td>Chats hand nothing over.</td></tr><tr><td><strong>Ask</strong> (the default)</td><td>A card asks you before the other agent starts. The other agent then asks for permissions as in <strong>Manual</strong> or <strong>Ask for approval</strong>.</td></tr><tr><td><strong>Auto</strong></td><td>In a chat that is itself in <strong>Auto</strong>, the other agent starts without a card and works in <strong>Auto</strong> or <strong>Approve for me</strong>. In any other mode a card asks you first, as under <strong>Ask</strong>.</td></tr></tbody></table></div>
+<div class="table-scroll" tabindex="0" role="region" aria-label="Chat and approve work table"><table><thead><tr><th>Choice</th><th>What happens</th></tr></thead><tbody><tr><td><strong>Off</strong></td><td>Chats hand nothing over. A chat can still read what it handed over before.</td></tr><tr><td><strong>Ask</strong> (the default)</td><td>A card asks you before the other agent starts. The other agent then asks for permissions as in <strong>Manual</strong> or <strong>Ask for approval</strong>.</td></tr><tr><td><strong>Auto</strong></td><td>In a chat that is itself in <strong>Auto</strong>, the other agent starts without a card and works in <strong>Auto</strong> or <strong>Approve for me</strong>. In any other mode a card asks you first, as under <strong>Ask</strong>.</td></tr></tbody></table></div>
 <p>A follow-up to work you already allowed starts without another card. The other agent works in a
 mode no wider than the asking chat&#x27;s. For example, a chat in <strong>Manual</strong> starts Codex in <strong>Ask for
 approval</strong>, whatever the setting says. Codex can edit files in the folder in each of its modes,
