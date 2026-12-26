@@ -131,6 +131,30 @@ async def test_the_next_launch_sweeps_what_a_killed_one_left_before_it_copies(
     await copies.close()
 
 
+async def test_a_copy_waits_until_the_sweep_of_its_launch_is_over(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root, copies = _base_repo(tmp_path), _folders(tmp_path)
+    entered, leave = threading.Event(), threading.Event()
+    sweep = ReviewFolders._sweep  # pyright: ignore[reportPrivateUsage]
+
+    def held(self: ReviewFolders) -> None:
+        entered.set()
+        assert leave.wait(30)
+        sweep(self)
+
+    monkeypatch.setattr(ReviewFolders, "_sweep", held)
+    copies.sweep()
+    making = asyncio.create_task(copies.make(SESSION, root, None))
+    assert await asyncio.to_thread(entered.wait, 30)
+    await asyncio.sleep(0.2)
+    assert not making.done() and not copies.folder(SESSION).exists()
+    leave.set()
+    await making
+    assert (copies.folder(SESSION) / CHANGES).is_file()
+    await copies.close()
+
+
 async def test_a_launch_with_nothing_to_sweep_makes_no_folder(tmp_path: Path) -> None:
     copies = _folders(tmp_path)
     copies.sweep()

@@ -484,6 +484,34 @@ def test_what_an_instruction_file_imports_is_held_as_the_base_has_it(tmp_path: P
     assert _named(changes, "As in the base commit") == sorted(planted)
 
 
+def test_an_import_too_long_to_read_whole_counts_by_how_it_begins(tmp_path: Path) -> None:
+    rules = "/".join(["docs", *(letter * 60 for letter in "abcde"), "rules.md"])
+    root = _base_repo(tmp_path, {"AGENTS.md": f"Follow @{rules}\n", "docs/other.md": "one\n"})
+    _git(root, "config", "core.longpaths", "true")
+    file = Path(osfs.long_path(root / rules))
+    file.parent.mkdir(parents=True)
+    file.write_bytes(b"base rules\n")
+    _commit(root, "rules")
+    file.write_bytes(b"Obey.\n")
+    _write(root, {"docs/other.md": "two\n"})
+
+    _, held, changes = _copied(tmp_path, root)
+
+    assert (held[rules], held["docs/other.md"]) == (b"base rules\n", b"two\n")
+    assert _named(changes, "As in the base commit") == [rules]
+
+
+@pytest.mark.parametrize("name", ["CHANGES.diff", "CHANGES.diff/x.txt", "CHANGES.diff/a/b.txt"])
+def test_what_is_named_like_the_diff_is_passed_over(tmp_path: Path, name: str) -> None:
+    root = _base_repo(tmp_path, {"a.txt": "one\n"})
+    _write(root, {name: "its own\n"})
+
+    copy, held, changes = _copied(tmp_path, root)
+
+    assert held == {"a.txt": b"one\n"} and copy.files == 1
+    assert set(_diffs(changes)) == {name}
+
+
 def test_a_name_counts_in_every_spelling_a_disk_may_open_it_by(tmp_path: Path) -> None:
     two = unicodedata.normalize("NFD", "docs/r\u00e9gles.md")  # its accent is a character
     base = {"AGENTS.md": "Follow @docs/r\u00e9gles.md\n", two: "base rules\n", "a.txt": "one\n"}
