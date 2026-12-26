@@ -357,6 +357,7 @@ KEYS: Mapping[str, SettingSpec] = {
     "decision.watch.routines": _spec("decision.watch.routines", "bool", None, True, "now", False),
     "decision.watch.improve": _spec("decision.watch.improve", "bool", None, True, "now", False),
     "decision.watch.kanban": _spec("decision.watch.kanban", "bool", None, True, "now", False),
+    "decision.watch.decisions": _spec("decision.watch.decisions", "bool", None, True, "now", False),
     "decision.watch.vault_health": _spec(
         "decision.watch.vault_health", "bool", None, True, "now", False
     ),

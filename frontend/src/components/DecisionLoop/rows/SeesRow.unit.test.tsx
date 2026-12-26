@@ -200,19 +200,18 @@ describe("SeesRow", () => {
   });
 
   test("a limit line is titled by its window and a null action has no Open button", () => {
-    const five = line({
+    const weekly = line({
       kind: "limit",
-      key: "five_hour",
+      key: "seven_day",
       flag: "nearly_full",
       state: null,
       title: "",
       percent: 85,
       action: null,
     });
-    setup(picture({ lines: [five, { ...five, key: "seven_day" }] }));
-    expect(screen.getByText("5-hour window")).toBeTruthy();
+    setup(picture({ lines: [weekly] }));
     expect(screen.getByText("Weekly window")).toBeTruthy();
-    expect(screen.getAllByText("Plan")).toHaveLength(2);
+    expect(screen.getByText("Plan")).toBeTruthy();
     expect(screen.queryByRole("button", { name: /^Open/ })).toBeNull();
   });
 

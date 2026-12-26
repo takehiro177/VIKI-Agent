@@ -7,6 +7,7 @@
 - **Go to the longest wait.** Press `Ctrl`+`K`, then `Enter`. Before you type, the search lists your live chats in the same order.
 - **Usage limits.** When Claude Code or Codex stops at its usage limit, the chat says when usage resets and offers one button to go on with the other agent. You still press **Send** yourself.
 - **Manage from a chat.** Ask a chat to edit, pause or delete a routine, create or delete a Bot, or change a Bot's profile. Deleting and higher-risk changes wait for your Apply.
+- **Auto mode blocks.** When auto mode judges a chat's action unsafe, the blocked line now stays after you reopen the chat and says how to try again.
 - **Chat replies.** Claude Code and Codex keep recent tool calls and open results in view between steps.
 - **Chat activity.** Each step has its own icon and says what it did, and a long run of steps sums up in one sentence.
 - **Worker chats.** Choose Claude Code or Codex for new workers in Settings › Chat › Worker chats.
@@ -23,7 +24,7 @@
 
 - **Choose a chat model.** Settings › Providers separates Claude Code sign-in, Magpie routing and direct connections to local servers or cloud APIs.
 - **Chat and settings.** Work in lines up with the message box. The app menu follows the sidebar, and changing settings pages brings the new page into view.
-- **Usage.** Codex shows weekly usage. Claude Code shows five-hour and weekly usage.
+- **Usage.** Claude Code and Codex show weekly usage.
 - **Navigation.** New icons distinguish the right sidebar tabs. The card guide is available in Help and has been removed from Bots settings.
 - **Archived worktrees.** Check the branch and date in Projects before restoring a worktree and its saved changes.
 - **Routines from a chat.** A chat can add, test and turn on a routine by itself, and scheduled routines run in protected vaults. Each one a chat adds shows with Pause and Remove.
@@ -36,6 +37,7 @@
 - **Connectors.** Search Codex skills by name and description, see their source and check which servers have connected.
 - **Worktree cleanup.** A worktree whose folder you deleted leaves the list a day after its last change, or three days for a branch you named, and its scratch folder stays. Cleanup leaves a folder alone when it is no longer that worktree.
 - **Opus 5.6 and Sonnet 5.6.** The model menu shows what your Claude Code offers, and Claude Code 2.1.358 lists both.
+- **Decisions that need you.** VIKI lists the decision notes that wait for your answer or are due a second look, and drafts a message to go through them with you.
 
 - **Approval cards.** Claude Code shows the full web address, command options, skill arguments or workflow script when it asks for permission.
 - **Never send.** A tag anywhere in a tasks file holds back every task in it, and a tag in a project overview holds back its goal and plan offer.
@@ -70,7 +72,7 @@ Bots that learn only what you approve, a Vault and Kanban that are easier to rea
 
 - **Switch agents in a chat.** Choose Claude Code or Codex for your next message. VIKI keeps the tab and your draft. Your next send shares up to six recent exchanges as context.
 - **Codex vault edits.** Auto saves ordinary notes in a writable vault. Manual asks first. Plan leaves files unchanged. Skill changes still need review.
-- **Usage and tools.** Both agents show five-hour and weekly usage and reset times when available. Open **Connectors** to see MCP servers, their tools and active skills.
+- **Usage and tools.** Both agents show weekly usage and reset times when available. Open **Connectors** to see MCP servers, their tools and active skills.
 - **Bot review.** Check daily usage and token breakdowns in **Usage**. **Needs you** shows waiting questions, blockers and the evidence behind a review.
 - **Stopped cards heal.** A card whose Bot stopped tries once more by itself, unless you stopped it yourself; one that still stalls, loops or has no Bot goes to your Ops Bot, and a healing card leaves Needs you.
 - **Sentence-case labels.** Section labels such as **Live now**, **Today** and **Bots** read in sentence case in the same small mono style.
@@ -112,7 +114,7 @@ window, before its first message, keeps its tab; it used to drop out and leave a
 - **Ops and Desk at Medium.** New Ops and Desk profiles start at Medium effort; a saved profile keeps its effort, which you set in **Edit profile**.
 - **Why a card doesn't start.** A Kanban card that can't start because of its tag or its Bot says what is missing, with **Open Bots** when no Bot works its seat; and **Settings › Bots** shows the three settings that let a card start by itself.
 - **Worker chats.** VIKI can start up to 3 worker chats in worktrees it made; Settings › Chat › **Worker chats** sets their mode.
-- **A Bot's Home shows more.** A Bot's Home shows the plan's 5-hour use (or **Paused until** a time) and the next run, the lessons waiting for you, where each card works and how closed cards ended.
+- **A Bot's Home shows more.** A Bot's Home shows the plan's weekly usage (or **Paused until** a time) and the next run, the lessons waiting for you, where each card works and how closed cards ended.
 - **A chat's Home shows its status, an outline of your prompts and the background commands Claude Code reports.** The commands show in a chat that is not a Bot's or a thread's.
 - **A fuller Work tab.** In a worktree chat, the right sidebar's **Work** tab shows the pull request with its checks, the **Changes** against the base and the **Commits** ahead of it, and its name carries a mark while the worktree needs you; it ends with **Branches · {project}**, the project's worktrees as a branch tree. In a vault chat it lists the notes changed since the last commit and the projects shared with the chat.
 - **A checked card publishes by itself.** In a project switched to **Bots work on their own**, a code card the Checker passed pushes the checked commit and opens its draft pull request without asking you, once per check, and shows "Draft PR opened by itself"; services connected to the repository, such as preview deploys, can run on it, and a public repository makes the work public. After an app restart, or when a hold applies, the card waits for your **Publish**. **Merge #n** on the card's worktree page now finishes the card too; a merge made on GitHub shows "Merged — Approve to finish".

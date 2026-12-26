@@ -477,6 +477,25 @@ def test_set_state_and_later(agenda: DecisionAgenda, store: SessionStore) -> Non
     refused("invalid_request", agenda.set_state, SCOPE, key(1), "open", NOW, defer_until=naive)
 
 
+def test_last_closed_is_the_users_newest_close_of_the_type(agenda: DecisionAgenda) -> None:
+    def close(n: int, state: str, minutes: int, scope: str = SCOPE, **overrides: Any) -> None:
+        agenda.upsert(scope, write(n, **overrides), NOW)
+        agenda.set_state(scope, key(n), state, NOW + timedelta(minutes=minutes))
+
+    noted = {"candidate": "decision_notes"}
+    assert agenda.last_closed(SCOPE, "decision_notes") is None
+    for n, state in enumerate(("open", "stale", "done")):
+        close(n, state, 50, **noted)
+    close(3, "dismissed", 40)  # another type
+    close(4, "dismissed", 30, OTHER, **noted)
+    assert agenda.last_closed(SCOPE, "decision_notes") is None
+    close(5, "dismissed", 20, **noted)
+    close(6, "acted", 10, **noted)
+    assert agenda.last_closed(SCOPE, "decision_notes") == NOW + timedelta(minutes=20)
+    agenda.prune(SCOPE, NOW + timedelta(days=CLOSED_KEEP_DAYS, minutes=21))
+    assert agenda.last_closed(SCOPE, "decision_notes") is None
+
+
 def test_mark_stamps_each_event_once(agenda: DecisionAgenda, store: SessionStore) -> None:
     agenda.upsert(SCOPE, write(1), NOW)
     agenda.upsert(SCOPE, write(2), NOW)

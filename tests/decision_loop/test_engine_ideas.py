@@ -25,6 +25,7 @@ from tests.decision_loop.test_engine import (
     PREPARE,
     SCOPE,
     TODAY,
+    WALL,
     drafting,
     observation,
     task,
@@ -38,12 +39,14 @@ from tests.decision_loop.test_engine_picture import (
     chat,
 )
 from viki_agent.automation.kanban import KanbanRead
-from viki_agent.decision_loop import detectors, ideas
+from viki_agent.decision_loop import detectors, ideas, words
 from viki_agent.decision_loop.card_reads import CardReads
 from viki_agent.decision_loop.contracts import (
     Candidate,
     CheckFolder,
     CheckLook,
+    DecisionNote,
+    DecisionNotes,
     DecisionSettings,
     MissionRecord,
 )
@@ -263,6 +266,20 @@ async def test_a_task_and_a_failed_check_serve_their_picture_lines(rig: IdeaRig)
     picture = replace(inputs.picture, lines=lines)
     assert len(ideas.build_digest(picture, (), inputs.open_types, _never, now).ids) == 2
     assert not ideas.build_digest(picture, inputs.served, inputs.open_types, _never, now).ids
+
+
+async def test_an_idea_run_is_not_told_that_a_decision_waits(rig: IdeaRig) -> None:
+    """Its message leaves this computer, and no request mentions a decision that waits."""
+    host = rig.ideas = FakeIdeas()
+    note = DecisionNote("decisions/Tea first.md", "proposed", None, WALL - timedelta(days=2))
+    rig.observation = replace(rig.observation, read_decisions=lambda: DecisionNotes((note,)))
+    rig.rebuild(FakeChats(chat(CHAT, rig.clock.monotonic() - 40 * 60.0, "failed")))
+    await rig.engine.recheck()
+    assert "decision_notes" in open_types(rig)
+    _, inputs, now = host.considered[-1]
+    digest = ideas.build_digest(inputs.picture, inputs.served, inputs.open_types, _never, now)
+    assert digest.ids  # the failed chat: a run would start with this message
+    assert words.type_words("decision_notes") not in digest.text
 
 
 async def test_a_halted_pass_hands_the_host_nothing(

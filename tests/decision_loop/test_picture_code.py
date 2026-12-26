@@ -318,7 +318,7 @@ def test_lines_come_in_the_kind_order() -> None:
         vault=vault_with(TaskItem("t/tasks.md", 3, "Do it", TODAY - timedelta(days=1))),
     )
     result = pic(
-        (waiting(700),), obs=obs, links=links, readings=readings, plan=plan_of(five_hour=0.9)
+        (waiting(700),), obs=obs, links=links, readings=readings, plan=plan_of(seven_day=0.9)
     )
     assert [line.kind for line in result.lines] == list(picture.KINDS)
     assert {line.source for line in result.lines} == set(picture.SOURCES)

@@ -249,6 +249,12 @@ def login_argv(cli: Sequence[str]) -> list[str]:
     return [*cli, "auth", "login", "--claudeai"]
 
 
+def update_argv(cli: Sequence[str]) -> list[str]:
+    """argv for Claude Code's own updater, which the user starts with Update all
+    (`cli_updates`)."""
+    return [*cli, "update"]
+
+
 async def _user_frame(
     content: str | list[dict[str, Any]], steer_id: str | None
 ) -> AsyncIterator[dict[str, Any]]:

@@ -1158,11 +1158,11 @@ suggest next steps for a flagged item nothing else covers. It starts no work and
   any run: your user-level `CLAUDE.md` and the path of the run's working folder, whose name
   carries the run's session id. The digest holds the counts, up
   to 20 lines of what VIKI sees as words (the kind of item, its flag, a count or percent where it
-  has one, and how long it has waited), the types of the items already open, and, for at most 3
-  items nothing fits, a few fixed fact sentences. It holds no chat text, title, note name, path,
-  session id or folder name. Text other people wrote reaches it only as a card's question: at most 3,
-  each its first line, cut to 160 characters and marked untrusted. The digest is at most 6,000
-  characters.
+  has one, and how long it has waited), the types of the items already open except decisions that
+  wait, and, for at most 3 items nothing fits, a few fixed fact sentences. It holds no chat text,
+  title, note name, path, session id or folder name. Text other people wrote reaches it only as a
+  card's question: at most 3, each its first line, cut to 160 characters and marked untrusted. The
+  digest is at most 6,000 characters.
 - **What it sends:** the digest goes to the selected model provider through Claude Code, in one
   Claude run, as your other read-only runs do. VIKI starts it only when an item nothing serves has
   waited 30 minutes, and leaves out an item an earlier run was shown in the same state (VIKI
@@ -2174,7 +2174,9 @@ newer release exists a minute after it starts and every 6 hours while **Settings
 and About**'s **Check for updates automatically** is on, and when you choose that page's **Check
 now**. Each check is a request for the release's update file (`latest*.yml`): GitHub gets that
 request's IP address and user agent, and counts it as a download of that file. **Download**
-opens the release page in your browser; the app downloads and installs nothing itself.
+opens the release page in your browser; the app downloads and installs nothing itself. The same
+switch covers a second lookup: opening **Settings › Providers** asks the npm registry for the
+newest Claude Code and Codex releases ([Claude Code updates](configuration.md#claude-code-updates)).
 
 ## Sharing diagnostics and backups
 

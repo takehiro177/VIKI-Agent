@@ -159,8 +159,8 @@ refused, exports, backups and restores do not write into one, and exports show i
 <code>provider.claude.accounts</code>: each <code>{&quot;id&quot;, &quot;label&quot;, &quot;folder_exists&quot;}</code>, with no path. Settings imports
 skip both keys.</p>
 <h3 id="where-viki-agent-looks-for-claude-code">Where VIKI Agent looks for Claude Code</h3>
-<p>VIKI Agent does not install or modify Claude Code; it only looks for it. Without
-<code>VIKI_CLAUDE_CLI</code> set, a source checkout uses the CLI bundled with the installed SDK when it is
+<p>VIKI Agent does not install Claude Code. It looks for your installation, and changes it only when
+you choose <strong>Update all</strong>. Without <code>VIKI_CLAUDE_CLI</code> set, a source checkout uses the CLI bundled with the installed SDK when it is
 present. Otherwise, VIKI Agent looks for your own installation in the order Anthropic&#x27;s installer
 and each package manager place it:</p>
 <ul class="label-list">
@@ -193,5 +193,19 @@ chat. The next time Claude Code starts for that chat, VIKI Agent checks the prof
 the new version and what Claude Code reports at startup. If the new version cannot run the
 profile, the chat tells you before sending your message. A new chat uses the current version.</p>
 <p>Settings › Providers flags a version older than the tested range.</p>
+<p><strong>Update all</strong> in <strong>Settings › Providers</strong> updates the Claude Code and Codex installed on this
+computer. It runs <code>claude update</code>, then <code>codex update</code>, and shows each result. Keep VIKI Agent
+open until it finishes.</p>
+<ul class="label-list">
+<li><strong class="label-term">Package installs</strong><div class="label-body">for a WinGet or Homebrew install, the card shows the command for you to
+run. For an app&#x27;s own copy, or on macOS and Linux a folder your account cannot write, update it
+the way you installed it.</div></li>
+<li><strong class="label-term">Open chats</strong><div class="label-body">they keep their version. New chats use the new one.</div></li>
+<li><strong class="label-term">Source checkout</strong><div class="label-body"><strong>Update all</strong> does not change the Claude Code copy bundled with the SDK.</div></li>
+<li><strong class="label-term">Network</strong><div class="label-body">each updater contacts its own vendor or your package registry.</div></li>
+<li><strong class="label-term">Newest release</strong><div class="label-body">while <strong>Check for updates automatically</strong> is on in <strong>Settings › Diagnostics
+and About</strong>, opening Providers asks the npm registry for the newest Claude Code and Codex
+releases. VIKI Agent keeps the answer for an hour.</div></li>
+</ul>
 <p>For setup and the source-checkout commands, see <a href="getting-started.html">Getting started</a>. For the
 illustrated overview, see the <a href="../../index.html">guide</a>.</p></section></div></article><footer class="manual-footer"><nav class="manual-pager" aria-label="Previous and next guide"><a class="pager-prev" href="mattermost.html" rel="prev"><span class="pager-direction">Previous</span><span class="pager-title">Mattermost</span></a><a class="pager-next" href="sessions-and-data.html" rel="next"><span class="pager-direction">Next</span><span class="pager-title">Sessions &amp; data</span></a></nav><p class="manual-footer-links"><a href="#main">Back to top</a><a href="../../index.html">Back to the guide</a><a href="../../index.html#library">All guides</a></p></footer></main></div></body></html>

@@ -7,13 +7,13 @@ from __future__ import annotations
 import json
 import random
 from dataclasses import replace
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, time, timedelta, timezone
 from typing import Any
 
 import pytest
 
 from tests.decision_loop.test_arbiter import random_input
-from viki_agent.decision_loop import contracts, words
+from viki_agent.decision_loop import contracts, looks, words
 from viki_agent.decision_loop.arbiter import decide
 from viki_agent.decision_loop.contracts import (
     AppLook,
@@ -184,6 +184,133 @@ def test_memory_and_recovery_items_key_by_their_sets() -> None:
     assert keys(full) == [item_key("vault_recovery", SCOPE, "full", "2026-10-21")]
     assert keys(full, NOW + timedelta(hours=1)) == keys(full)  # once a day
     assert keys(full, NOW + timedelta(days=1)) != keys(full)
+
+
+# ---- decision notes --------------------------------------------------------------------------
+
+
+def noted(
+    name: str,
+    status: str | None = "proposed",
+    age: timedelta = timedelta(days=2),
+    revisit: date | None = None,
+) -> contracts.DecisionNote:
+    return contracts.DecisionNote(f"decisions/{name}.md", status, revisit, NOW - age)
+
+
+def decisions(*notes: contracts.DecisionNote, now: datetime = NOW) -> list[Candidate]:
+    return looks.decision_candidates(contracts.DecisionNotes(notes), SCOPE, now)
+
+
+def test_a_proposed_decision_waits_a_day_before_it_lists() -> None:
+    assert decisions(noted("a", age=timedelta(hours=23))) == []
+    (item,) = decisions(noted("a", age=timedelta(hours=24)))
+    assert item.type == "decision_notes"
+    assert item.facts == {
+        "workspace_id": SCOPE,
+        "waiting": 1,
+        "due": 0,
+        "refs": ("decisions/a.md",),
+    }
+    assert (item.shown_elsewhere, item.words, item.evidence) == ((), {}, ())
+
+
+def test_an_accepted_decision_is_due_from_its_revisit_day() -> None:
+    today = NOW.date()
+    assert decisions(noted("a", "accepted", revisit=today + timedelta(days=1))) == []
+    (item,) = decisions(noted("a", "accepted", age=timedelta(0), revisit=today))
+    assert (item.facts["waiting"], item.facts["due"]) == (0, 1)
+    assert len(decisions(noted("a", "accepted", revisit=today - timedelta(days=9)))) == 1
+
+
+def test_only_proposed_and_due_accepted_decisions_list() -> None:
+    past = NOW.date() - timedelta(days=1)
+    assert decisions() == []
+    assert decisions(noted("a", "accepted")) == []  # no date set
+    for status in ("superseded", "rejected", "Proposed", None):
+        assert decisions(noted("a", status, revisit=past)) == [], status
+    # A proposed note is judged by its age alone, whatever its revisit date.
+    assert decisions(noted("a", age=timedelta(hours=1), revisit=past)) == []
+
+
+@pytest.mark.parametrize(("hour", "offset", "listed"), [(8, 9, True), (20, -8, False)])
+def test_a_revisit_day_begins_on_the_users_own_calendar(
+    hour: int, offset: int, listed: bool
+) -> None:
+    """At 08:00 in Tokyo it is still the day before in UTC, and at 20:00 in Los Angeles UTC is
+    already a day ahead."""
+    there = timezone(timedelta(hours=offset))
+    day = date(2026, 10, 21) if listed else date(2026, 10, 22)
+    now = datetime(2026, 10, 21, hour, tzinfo=there)
+    assert now.astimezone(UTC).date() != now.date()
+    assert bool(decisions(noted("a", "accepted", revisit=day), now=now)) is listed
+
+
+def closed_at(closed: datetime | None, *notes: contracts.DecisionNote, now: datetime = NOW) -> str:
+    """The key of the item the notes give after the user closed it at `closed`, "" for none."""
+    read = contracts.DecisionNotes(notes, closed=closed)
+    found = looks.decision_candidates(read, SCOPE, now)
+    return found[0].item_key if found else ""
+
+
+def test_the_decisions_stay_one_item_until_the_user_closes_it() -> None:
+    a, b = noted("a"), noted("b", age=timedelta(days=3))
+    due = noted("c", "accepted", revisit=NOW.date())
+    first = closed_at(None, a, b, due)
+    assert first == item_key("decision_notes", SCOPE, "")
+    for some in ((a,), (b, due), (due,), (a, b, due, noted("d"))):
+        assert closed_at(None, *some) == first
+    other = looks.decision_candidates(contracts.DecisionNotes((a,)), "ws-2", NOW)
+    assert other[0].item_key != first
+
+
+def test_a_closed_decisions_item_returns_only_for_one_that_came_up_since() -> None:
+    a, b = noted("a"), noted("b", age=timedelta(days=3))  # a has waited since a day ago
+    assert closed_at(NOW, a, b) == ""
+    assert closed_at(NOW, b) == ""  # one of them is answered: nothing new
+    assert closed_at(NOW - timedelta(days=1), a, b) == ""  # closed as a's wait ended
+    returned = closed_at(NOW - timedelta(days=1, minutes=1), a, b)
+    assert returned not in ("", closed_at(None, a, b))  # a new item, which can show
+
+    midnight = datetime.combine(NOW.date(), time.min, tzinfo=NOW.tzinfo)
+    due = noted("c", "accepted", revisit=NOW.date())
+    assert closed_at(midnight, due) == ""
+    assert closed_at(midnight - timedelta(minutes=1), due) != ""
+    dawn = datetime(2026, 10, 21, 7, tzinfo=timezone(timedelta(hours=9)))  # the 20th in UTC
+    today = replace(due, revisit=dawn.date())
+    assert closed_at(dawn, today, now=dawn + timedelta(hours=5)) == ""
+    # Put off to a later day after a close, it comes up again on that day.
+    later = replace(due, revisit=NOW.date() + timedelta(days=14))
+    assert closed_at(NOW, later, now=NOW + timedelta(days=13)) == ""
+    assert closed_at(NOW, later, now=NOW + timedelta(days=14)) != ""
+
+
+def test_decision_refs_list_the_longest_waiting_first_then_the_due_up_to_the_cap() -> None:
+    today = NOW.date()
+    waiting = [noted(name, age=timedelta(days=days)) for name, days in (("w2", 2), ("w5", 5))]
+    due = [
+        noted(name, "accepted", revisit=today - timedelta(days=days))
+        for name, days in (("d1", 1), ("d7", 7), ("d3", 3), ("d0", 0))
+    ]
+    (item,) = decisions(*due, *waiting)
+    assert contracts.MAX_DECISIONS_SHOWN == 3
+    assert item.facts["refs"] == tuple(f"decisions/{name}.md" for name in ("w5", "w2", "d7"))
+    assert (item.facts["waiting"], item.facts["due"]) == (2, 4)  # the counts are not capped
+
+
+def test_no_decision_title_reaches_the_model() -> None:
+    (item,) = decisions(
+        noted("Secret supplier"), noted("Quiet merger", "accepted", revisit=NOW.date())
+    )
+    assert len(item.facts["refs"]) == 2  # type: ignore[arg-type]
+    sent = _build(item)
+    text = canonical_json(sent)
+    assert words.type_words("decision_notes") in text
+    for private in ("Secret supplier", "Quiet merger", "decisions/", ".md", SCOPE):
+        assert private not in text, private
+    candidate_part = sent["candidate"]
+    assert isinstance(candidate_part, dict)
+    assert (candidate_part["facts"], candidate_part["evidence"]) == ({}, [])
 
 
 # ---- app items -------------------------------------------------------------------------------
@@ -385,6 +512,7 @@ PRIVATE = (
     "secret-server",
     "secretprovider",
     "secret-reason",
+    "Secret supplier",
 )
 
 
@@ -411,7 +539,10 @@ def _private_looks() -> dict[str, Candidate]:
         REF,
         NOW,
     )
-    return {item.type: item for item in (*vault_items, *app_items)}
+    decision_items = looks.decision_candidates(
+        contracts.DecisionNotes((noted("Secret supplier"),)), REF, NOW
+    )
+    return {item.type: item for item in (*vault_items, *decision_items, *app_items)}
 
 
 def test_every_look_type_has_an_item() -> None:
