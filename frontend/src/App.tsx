@@ -3879,6 +3879,7 @@ export function App({
         const newest = newestOf(id);
         if (newest === id) continue;
         if (group.active === id && !sessions[newest]) viki.actions.openExistingSession(newest);
+        void chatSwitch.follow(id, newest);
         updatePanes((l) => (groupOf(l, newest) ? closeTab(l, id) : replaceChatTab(l, id, newest)));
       }
     if (restoreRef.current) restoreRef.current = newestOf(restoreRef.current);
@@ -7862,7 +7863,9 @@ export function App({
           void restStore.refreshSessions();
         },
       });
-      return "note" in result ? refused(result.note) : true;
+      if (!("note" in result)) return true;
+      void restStore.refreshSessions(); // another window may have changed the agent
+      return refused(result.note);
     } finally {
       sendingKeys.current.delete(id);
       outgoing.drop(id);

@@ -998,7 +998,7 @@ html[data-motion="reduce"] .thought--running .tool-icon {
   grid-template-columns: minmax(12px, 1fr) auto minmax(12px, 1fr);
   align-items: center;
   gap: 12px;
-  margin-block: 6px 22px;
+  margin-block: 6px 24px;
   font-size: 13px;
   line-height: 20px;
   color: var(--t2);
@@ -1013,18 +1013,18 @@ html[data-motion="reduce"] .thought--running .tool-icon {
   flex-wrap: wrap;
   align-items: center;
   justify-content: center;
-  gap: 2px 7px;
+  gap: 2px 6px;
   min-width: 0;
 }
 /* Below the last turn, while the message that makes the change is on its way: with the list's gap
    that message stands where its turn will. */
 .conversation-list > .agent-change {
-  margin-block-end: 6px;
+  margin-block-end: 8px;
 }
 .reply-agent {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 4px;
   font-size: 13px;
   color: var(--t3);
 }

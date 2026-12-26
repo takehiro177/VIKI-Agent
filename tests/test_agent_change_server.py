@@ -508,7 +508,8 @@ def test_a_refused_first_message_leaves_two_chats_and_the_work_where_it_was(
         assert answer.status_code == 202
         until_state(app, answer.json()["command_id"], "not_dispatched")
         assert parts_of(app, ASKING) == [ASKING] and parts_of(app, SECOND) == [SECOND]
-        assert app.read(SECOND) == {"handovers": [], "asked_by": None}
+        read = app.read(SECOND)
+        assert (read["handovers"], read["asked_by"]) == ([], None)
         [entry] = app.handovers()
         assert (entry["session_id"], entry["state"]) == (child, "needs_user")
 

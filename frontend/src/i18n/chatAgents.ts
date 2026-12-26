@@ -27,6 +27,12 @@ export const catalog = defineCatalog({
     "chat.agent.mode_failed":
       "Couldn’t confirm the permission mode. Choose a mode in the chat header, then send again.",
     "chat.agent.failed": "Couldn’t switch agents. Your message is still here.",
+    "chat.agent.on_its_way":
+      "An earlier message to {agent} is still on its way. Wait until it shows here, then send this one.",
+    "chat.agent.unconfirmed":
+      "Couldn’t confirm that your message went out, so it is still here. Look at the chat before you send it again.",
+    "chat.agent.starts_new":
+      "{agent} can’t go on in its earlier session, so it starts a new one. Check its mode here, then send again.",
     "chat.agent.no_context":
       "No completed exchange is available to continue. Wait for a reply or start a new chat.",
     "chat.agent.message": "Talk to {assistant}…",

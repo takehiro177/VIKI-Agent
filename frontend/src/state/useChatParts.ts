@@ -162,6 +162,19 @@ export function useChatParts(
     }
   });
 
+  // A message that changed the agent shows in a session that its chat had left: the chat went on
+  // there without a send of this window's. The list says so.
+  const marks = useRef(new Set<string>());
+  useEffect(() => {
+    for (const { sessionId, turns } of Object.values(sessions)) {
+      const mark = turns.findLast((turn) => turn.earlier && !turn.history);
+      const key = `${sessionId} ${mark?.id}`;
+      if (!mark || marks.current.has(key)) continue;
+      marks.current.add(key);
+      if (earlier.has(sessionId)) void restStore.refreshSessions();
+    }
+  }, [sessions, earlier, restStore]);
+
   /** The chat of `source` goes on in the last of `parts`. What is on screen of `source` stays
    * when its session closes. */
   function changed(source: SessionView, parts: readonly ChatPart[]): void {

@@ -44,8 +44,10 @@ function open(rows: SessionRow[], views: SessionView[], status: "ready" | "parti
   const store = new AppStore();
   for (const item of views) store.update(item.sessionId, () => item);
   let listing = { sessions: rows, sessionsStatus: status } as unknown as RestSnapshot;
+  const refreshSessions = vi.fn(async () => {});
   const listeners = new Set<() => void>();
   const restStore = {
+    refreshSessions,
     getSnapshot: () => listing,
     subscribe: (listener: () => void) => {
       listeners.add(listener);
@@ -69,6 +71,7 @@ function open(rows: SessionRow[], views: SessionView[], status: "ready" | "parti
     release,
     loadOlder,
     getChatParts,
+    refreshSessions,
     list: (sessions: SessionRow[]) =>
       act(() => {
         listing = { ...listing, sessions };
@@ -198,6 +201,22 @@ test("a chat that the list does not hold is asked for once", async () => {
   expect(chats().asking("fork")).toBe(false);
   expect(chats().partsOf("fork")).toBeUndefined();
   expect(getChatParts).toHaveBeenCalledTimes(2);
+  hook.unmount();
+});
+
+test("a chat that goes on without a send of this window's is read again, once", async () => {
+  const live = (id: string) => ({ ...turn(id, true), history: false });
+  const { hook, show, refreshSessions } = open(
+    [row("claude", { parts: [CODEX, CLAUDE] })],
+    [view("claude", [turn("a", true)]), view("codex", [turn("x")])],
+  );
+  expect(refreshSessions).not.toHaveBeenCalled();
+  show(view("codex", [turn("x"), live("back")]));
+  show(view("codex", [turn("x"), live("back"), turn("y")]));
+  expect(refreshSessions).toHaveBeenCalledTimes(1);
+  // In the chat's newest part it is what this window sent, or already listed.
+  show(view("claude", [turn("a", true), live("here")]));
+  expect(refreshSessions).toHaveBeenCalledTimes(1);
   hook.unmount();
 });
 

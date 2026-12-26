@@ -202,7 +202,9 @@ async def test_a_message_into_a_part_the_chat_has_left_is_refused(chats: Chats) 
 def hand_over(chats: Chats, child: str) -> None:
     with chats.state.store._connection(write=True) as connection:
         connection.execute(
-            "INSERT INTO worker_chats VALUES (?,?,NULL,?,?,NULL,NULL)", (child, FOURTH, SID, NOW)
+            "INSERT INTO worker_chats (session_id,parent_session,vault_id,created_at) "
+            "VALUES (?,?,?,?)",
+            (child, FOURTH, SID, NOW),
         )
 
 
