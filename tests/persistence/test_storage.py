@@ -919,21 +919,25 @@ def test_a_store_whose_schema_holds_a_blob_is_incompatible(tmp_path: Path) -> No
 
 
 def test_a_store_check_reads_its_shape_in_one_statement(tmp_path: Path) -> None:
-    """Every statement and every fetched row gives up the interpreter lock. A check that fetched
-    a row per schema object took a second whenever another thread was busy, once per open."""
+    """One statement is one snapshot (`test_storage_busy.py`, t8). It is also what keeps a check
+    short: every statement and every fetched row gives up the interpreter lock, and a check that
+    fetched a row per schema object took a second whenever another thread was busy."""
     path = tmp_path / "app.sqlite3"
     store = SessionStore(path, dict)
-    connection = sqlite3.connect(path, isolation_level=None)
-    statements: list[str] = []
-    connection.set_trace_callback(
-        lambda sql: statements.append(sql) if not sql.startswith(("--", "PRAGMA")) else None
-    )
+    ran: list[str] = []
+
+    class Counting(sqlite3.Connection):
+        def execute(self, sql: str, *args: Any) -> sqlite3.Cursor:
+            ran.append(sql)
+            return super().execute(sql, *args)
+
+    connection = sqlite3.connect(path, isolation_level=None, factory=Counting)
     try:
         store._validate(connection)  # noqa: SLF001 - own module, own test
     finally:
         connection.close()
 
-    assert len(statements) == 1
+    assert ran == [storage._STORE_SHAPE]  # noqa: SLF001
 
 
 @pytest.mark.parametrize("origin", ["fresh", 1, 2, 3, 4])
