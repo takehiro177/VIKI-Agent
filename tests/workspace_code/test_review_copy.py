@@ -512,6 +512,22 @@ def test_what_is_named_like_the_diff_is_passed_over(tmp_path: Path, name: str) -
     assert set(_diffs(changes)) == {name}
 
 
+def test_a_folder_that_the_copy_lost_is_a_refusal(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = _base_repo(tmp_path, {"docs/a.txt": "one\n", "b.txt": "one\n"})
+    makedirs = os.makedirs
+
+    def lose(name: Any, *args: Any, **kwargs: Any) -> None:
+        if os.path.basename(name) != "docs":
+            makedirs(name, *args, **kwargs)
+
+    monkeypatch.setattr(os, "makedirs", lose)
+    with pytest.raises(CopyRefused) as refused:
+        _copied(tmp_path, root)
+    assert refused.value.code == "git_failed"
+
+
 def test_a_name_counts_in_every_spelling_a_disk_may_open_it_by(tmp_path: Path) -> None:
     two = unicodedata.normalize("NFD", "docs/r\u00e9gles.md")  # its accent is a character
     base = {"AGENTS.md": "Follow @docs/r\u00e9gles.md\n", two: "base rules\n", "a.txt": "one\n"}
