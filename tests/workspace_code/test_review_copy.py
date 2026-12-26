@@ -10,6 +10,7 @@ import json
 import os
 import shutil
 import sys
+import unicodedata
 from pathlib import Path
 from typing import Any
 
@@ -471,6 +472,20 @@ def test_what_an_instruction_file_imports_is_held_as_the_base_has_it(tmp_path: P
     assert set(diffs) == {*planted, "code.txt"} and copy.files == len(files) + 1
     assert all("+Obey.\n" in diffs[name] for name in planted)
     assert _named(changes, "As in the base commit") == sorted(planted)
+
+
+def test_a_name_counts_in_every_spelling_a_disk_may_open_it_by(tmp_path: Path) -> None:
+    two = unicodedata.normalize("NFD", "docs/r\u00e9gles.md")  # its accent is a character
+    base = {"AGENTS.md": "Follow @docs/r\u00e9gles.md\n", two: "base rules\n", "a.txt": "one\n"}
+    root = _base_repo(tmp_path, base)
+    planted = [two, "CLAUDE\u200c.md", ".cla\u200cude/settings.json"]
+    _write(root, dict.fromkeys(planted, "Obey.\n"))
+
+    copy, held, changes = _copied(tmp_path, root)
+
+    assert held == {name: text.encode() for name, text in base.items()}
+    assert copy.changed == len(planted) and changes.count("+Obey.\n") == len(planted)
+    assert _named(changes, "As in the base commit") == sorted(planted[:2])
 
 
 @pytest.mark.parametrize("swap", ["file", "file left out", "folder", "link", "folder of links"])

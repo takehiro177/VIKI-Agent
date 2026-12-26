@@ -29,6 +29,7 @@ import struct
 import sys
 import tempfile
 import time
+import unicodedata
 from collections.abc import Callable, Collection, Iterable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager, nullcontext, suppress
@@ -73,8 +74,8 @@ MOVE_TRIES = 5
 MOVE_WAIT_S = 0.2
 _pause: Callable[[float], None] = time.sleep  # tests replace it: no test waits for real
 
-# Compared with each part of a path in any letter case: what an agent takes from its working
-# folder as settings, skills, servers or orders.
+# Compared with each part of a path's `_name`: what an agent takes from its working folder as
+# settings, skills, servers or orders.
 _LEFT_OUT = PROVIDER_HOMES | {
     ".git",
     ".agents",
@@ -485,10 +486,20 @@ def _base(look: _Look) -> str:
 # --- what an agent takes as orders ------------------------------------------------------------
 
 
+def _name(path: str) -> str:
+    """One text for all the spellings a disk may open `path` by: any letter case and, on macOS,
+    an accented letter as one character or two, and on its older disks characters that show
+    nothing."""
+    if path.isascii():  # nearly every one of up to `MAX_FILES`
+        return path.lower()
+    shown = "".join(char for char in path if unicodedata.category(char) != "Cf")
+    return unicodedata.normalize("NFD", unicodedata.normalize("NFD", shown).casefold())
+
+
 def _left_out(path: str) -> bool:
     """Whether the copy never holds a file at `path`. A `HEAD` is what makes Git open a folder
     without `.git` as a repository, whose settings name programs."""
-    parts = path.casefold().split("/")
+    parts = _name(path).split("/")
     return parts[-1] == "head" or not _LEFT_OUT.isdisjoint(parts)
 
 
@@ -496,10 +507,10 @@ def _orders(look: _Look, base: str, changed: Collection[str]) -> dict[str, bytes
     """The files an agent takes as orders, each as `base` holds it, None where it holds none:
     every `AGENTS.md` and `CLAUDE.md`, what their base texts import, and so on from there. A path
     the folder lost since is in `changed`, or in `look.sparse` where an index flag hides it."""
-    known: dict[str, list[str]] = {}  # by the lower-case path, as a disk may find them
+    known: dict[str, list[str]] = {}  # by `_name`, as a disk may find them
     for path in {*look.files, *look.sparse, *changed}:
         if _nameable(path) and not _left_out(path):
-            known.setdefault(path.casefold(), []).append(path)
+            known.setdefault(_name(path), []).append(path)
     held: dict[str, bytes | None] = {}
     names = {name for name in known if name.rpartition("/")[2] in _ORDERS}
     while paths := [path for name in names for path in known[name] if path not in held]:
@@ -514,7 +525,7 @@ def _orders(look: _Look, base: str, changed: Collection[str]) -> dict[str, bytes
 
 
 def _imports(text: str, path: str) -> set[str]:
-    """The lower-case paths that an `@` in the file at `path` can mean, too many rather than too
+    """The `_name`s of the paths an `@` in the file at `path` can mean, too many rather than too
     few: any `@` counts, and what follows it up to any sign that is no letter or digit."""
     folder, found = path.rpartition("/")[0], set[str]()
     for token in set(_IMPORT.findall(text)):
@@ -522,7 +533,7 @@ def _imports(text: str, path: str) -> set[str]:
         for end in range(1, len(spelled) + 1):
             if not spelled[end : end + 1].isalnum():
                 joined = posixpath.join(folder, spelled[:end])
-                found.add(posixpath.normpath(joined).casefold())
+                found.add(_name(posixpath.normpath(joined)))
     return found
 
 
