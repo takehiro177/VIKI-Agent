@@ -171,6 +171,7 @@ from viki_agent.conversations.artifacts import MAX_ARTIFACT_PATH_BYTES, MAX_ARTI
 from viki_agent.drivers.claude.mapper import _SUBAGENT_TOOLS, HistoryMedia, Mapper
 from viki_agent.events import (
     Event,
+    HandoverReturned,
     SearchHit,
     SearchResult,
     SessionRow,
@@ -750,10 +751,12 @@ def _slim_turn(events: list[Event]) -> tuple[list[Event], int]:
 
 
 def _starts_turn(entry: dict[str, Any], mapper: Mapper) -> bool:
-    """Whether `entry` maps to a user.message (mapper.entry rules): a new turn starts here."""
+    """Whether `entry` maps to a user.message or a handover.returned (mapper.entry rules): a new
+    turn starts here."""
     if entry.get("type") != "user":
         return False
-    return any(isinstance(event, UserMessage) for event in _map_entry(mapper, entry))
+    events = _map_entry(mapper, entry)
+    return any(isinstance(event, (UserMessage, HandoverReturned)) for event in events)
 
 
 def _at_or_after(entry: dict[str, Any], until: str | None) -> bool:

@@ -189,6 +189,9 @@ class CodexLogin:
         self._attempt: _SignIn | None = None
         self._login_failed = False
         self._closed = False
+        # The last answers, for a caller that cannot wait for a check; None once they may be wrong.
+        self.known: CodexStatus | None = None
+        self.known_limits: CodexLimits | None = None
 
     async def status(self) -> CodexStatus:
         if self._closed:
@@ -200,7 +203,11 @@ class CodexLogin:
             self._probe = asyncio.create_task(self._check())
         # A failed sign-in can leave the previous account ready.
         failed = self._login_failed
-        return replace(await asyncio.shield(self._probe), login_failed=failed)
+        revision = self._account_revision
+        status = await asyncio.shield(self._probe)
+        if revision == self._account_revision:
+            self.known = status if status.state in ("ready", "signed_out") else None
+        return replace(status, login_failed=failed)
 
     async def _check(self) -> CodexStatus:
         rpc: CodexRPC | None = None
@@ -243,7 +250,10 @@ class CodexLogin:
             probe.add_done_callback(remove)
         limit = await asyncio.shield(probe)
         # Another VIKI window can start sign-in while the old account's read is in flight.
-        return limit if not self._closed and revision == self._account_revision else None
+        if self._closed or revision != self._account_revision:
+            return None
+        self.known_limits = limit or self.known_limits
+        return limit
 
     async def _check_limits(self) -> CodexLimits | None:
         rpc: CodexRPC | None = None
@@ -284,6 +294,7 @@ class CodexLogin:
         if self._attempt is not None or (self._probe is not None and not self._probe.done()):
             return "overloaded"
         self._account_revision += 1
+        self.known = self.known_limits = None
         self._login_failed = False
         attempt = _SignIn(asyncio.get_running_loop().create_future())
         self._attempt = attempt

@@ -396,7 +396,7 @@ test("an ordinary Codex chat keeps its own descriptions and can select its revie
 
 test("a Codex worker keeps a read-only permission chip", () => {
   render(<HeaderTrail codex codexWorker mode="auto_review" onMode={vi.fn()} />);
-  const chip = screen.getByTitle("Set by worker permissions");
+  const chip = screen.getByTitle(/^Set when another chat started this one\. /);
   expect(chip.hasAttribute("disabled")).toBe(true);
   expect(chip.textContent).toContain("Approve for me");
 });

@@ -43,6 +43,8 @@ function heldView(row: Pick<SessionRow, "session_id">, ctx: RowContext): Session
 function pendingCall(turn: Turn): "command" | "tool" | null {
   let pending = false;
   for (const block of turn.blocks) {
+    if (block.kind === "handback" && !block.done) pending = true;
+    if (block.kind === "handover" && block.status === "starting") pending = true;
     if (block.kind !== "tools" && !(block.kind === "routing" && block.status === "running"))
       continue;
     for (const call of block.kind === "tools" ? block.rows : block.tools) {

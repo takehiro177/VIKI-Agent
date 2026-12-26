@@ -58,9 +58,24 @@ const UNFINISHED = {
   cancelled: "[This reply was stopped.]",
 } as const;
 
-/** A whole, ended turn the next agent may be told about, even when its reply failed. */
+/** A whole, ended turn the next agent may be told about, even when its reply failed. One the app
+ * opened for handed-over work has a reply and no message. */
 export function carriesContext(turn: Turn): boolean {
-  return Boolean(turn.status !== "running" && !turn.steered && !turn.userCut && turn.user);
+  return Boolean(
+    turn.status !== "running" && !turn.steered && !turn.userCut && (turn.user || turn.returned),
+  );
+}
+
+function promptOf(user: Turn["user"]): string {
+  if (!user) return "";
+  const prompt = withoutVoiceTag(
+    user.command.startsWith("/") ? rejoinPrompt(user) : withoutFolderContext(user.text),
+  );
+  return prompt.includes("[vault excerpt]")
+    ? splitExcerpts(prompt)
+        .flatMap((part) => (part.kind === "text" ? [part.text] : []))
+        .join("\n")
+    : prompt;
 }
 
 /** Carry ended conversation text only. Keep quoted vault files on their original turn. */
@@ -71,19 +86,8 @@ export function chatHandoff(source: SessionView, provider: ChatAgent): ChatConti
   for (let i = source.turns.length - 1; i >= 0 && messages.length < MAX_TURNS; i--) {
     const turn = source.turns[i];
     if (!turn) continue;
-    if (carriesContext(turn) && turn.user) {
-      const prompt = withoutVoiceTag(
-        turn.user.command.startsWith("/")
-          ? rejoinPrompt(turn.user)
-          : withoutFolderContext(turn.user.text),
-      );
-      const user = excerpt(
-        prompt.includes("[vault excerpt]")
-          ? splitExcerpts(prompt)
-              .flatMap((part) => (part.kind === "text" ? [part.text] : []))
-              .join("\n")
-          : prompt,
-      );
+    if (carriesContext(turn)) {
+      const user = excerpt(promptOf(turn.user));
       const note =
         turn.status === "error" || turn.status === "cancelled" ? UNFINISHED[turn.status] : "";
       const reply = turn.blocks
@@ -93,7 +97,7 @@ export function chatHandoff(source: SessionView, provider: ChatAgent): ChatConti
       const assistant = note
         ? [excerpt(reply, MAX_MESSAGE - note.length - 1), note].filter(Boolean).join("\n")
         : excerpt(reply);
-      if (user || (!note && assistant)) messages.unshift({ user, assistant });
+      if (user || ((!note || turn.returned) && reply.trim())) messages.unshift({ user, assistant });
     }
     if (turn.earlier && messages.length < MAX_TURNS) {
       const earlier = turn.earlier.messages.slice(messages.length - MAX_TURNS);

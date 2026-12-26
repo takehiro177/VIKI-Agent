@@ -534,18 +534,13 @@ export function createBotThreadStore({
         if (settled) return;
         const state = viki.store.getSnapshot();
         const view = message.sessionId ? state.sessions[message.sessionId] : undefined;
-        if (
-          signal.aborted ||
-          state.status !== "open" ||
-          view?.openRefused ||
-          view?.error ||
-          view?.historyError
-        ) {
+        if (signal.aborted || state.status !== "open" || view?.openRefused || view?.error) {
           finish();
           return;
         }
         const turn = threadTurn(message, state.sessions);
         if (turn && turn.status !== "running") finish(turn);
+        else if (view?.historyError) finish();
         else if (view?.synced && view.historyCursor !== undefined && !view.historyLoading) {
           const cursor = view.historyCursor;
           if (

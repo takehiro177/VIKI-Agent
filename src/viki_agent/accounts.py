@@ -92,6 +92,11 @@ class ClaudeAccounts:
         account = self._by_id.get(account_id)
         return None if account is None else account.home
 
+    def id_at(self, home: str | None) -> str:
+        """The id of the account a process runs on whose CLAUDE_CONFIG_DIR is `home`, None for
+        the default."""
+        return next((a.account_id for a in self.extra if str(a.home) == home), DEFAULT)
+
     def for_new(self, account: str | None, bot_id: str | None, workspace_id: str | None) -> Path:
         """The home a new chat runs on: `account` when the chat was created with one, else the
         pick for `bot:<bot_id>`, else for `workspace:<workspace_id>`, else the default. Raises

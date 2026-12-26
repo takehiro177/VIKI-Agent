@@ -173,12 +173,12 @@ export const catalog = defineCatalog({
       "By default, Claude Code bills chats, routines and Bots to your configured plan, API key, Anthropic Console account or cloud provider. Turn this off to allow only your Claude subscription. Chats that would bill another account won’t start. Configure sign-in in Claude Code. VIKI Agent leaves out shell variables starting with ANTHROPIC_ or CLAUDE_CODE_, including ANTHROPIC_API_KEY. Model connections are unaffected.",
     "settings.key.chat_worker_agent.label": "Worker agent",
     "settings.key.chat_worker_agent.desc":
-      "Choose Claude Code or Codex for new worker chats. Existing chats keep their agent.",
+      "Used by the viki-agent command: Claude Code or Codex for new worker chats. Existing chats keep their agent.",
     "settings.value.chat_worker_agent.claude": "Claude Code",
     "settings.value.chat_worker_agent.codex": "Codex",
-    "settings.key.chat_worker_mode.label": "Worker permissions",
+    "settings.key.chat_worker_mode.label": "Hand work to other agents",
     "settings.key.chat_worker_mode.desc":
-      "Ordinary Claude Code chats can start workers in worktrees they create, up to 3 at once. Off blocks new workers. For Claude Code workers, Ask uses Manual mode and Auto lets Claude Code decide. Codex workers can make local edits in either mode, without Full access. Ask sends approval requests to you. Auto lets Codex review them.",
+      "Lets a chat hand part of its work to Claude Code or Codex, up to 3 at once. Ask: a card asks you before each start, and the other agent's requests come to you. Auto: a chat in Auto, Approve for me or Full access starts it without a card, and auto mode or Codex reviews the requests. The other agent works in a mode no wider than the chat's, never Full access. Codex can edit files in the folder in each of them. Worker chats from the viki-agent command follow this too.",
     "settings.value.chat_worker_mode.off": "Off",
     "settings.value.chat_worker_mode.ask": "Ask",
     "settings.value.chat_worker_mode.auto": "Auto",

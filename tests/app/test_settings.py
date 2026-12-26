@@ -237,7 +237,7 @@ def test_worker_agent_needs_owner_approval_and_only_sets_the_next_worker(tmp_pat
     effective = reopened.read().effective
     assert effective[key] == "codex"
     assert effective["chat.default_agent"] == "claude"
-    assert effective["chat.worker_mode"] == "off"
+    assert effective["chat.worker_mode"] == "ask"
     with pytest.raises(SettingsError) as failure:
         reopened.patch(CID_B, saved.document.revision, {key: "missing"})
     assert failure.value.fields == {key: "not_allowed"}
@@ -246,16 +246,18 @@ def test_worker_agent_needs_owner_approval_and_only_sets_the_next_worker(tmp_pat
     assert reset.effective[key] == "claude"
 
 
-def test_chat_worker_mode_is_an_off_by_default_enum_a_chat_cannot_change(tmp_path: Path) -> None:
+def test_chat_worker_mode_asks_by_default_and_a_chat_cannot_change_it(tmp_path: Path) -> None:
     from viki_agent.app.agent_api import CHANGE_SETTINGS
 
     spec = KEYS["chat.worker_mode"]
-    assert (spec.kind, spec.allowed, spec.default) == ("enum", ("ask", "auto", "off"), "off")
+    assert (spec.kind, spec.allowed, spec.default) == ("enum", ("ask", "auto", "off"), "ask")
     assert (spec.applies, spec.personal) == ("now", False)
     assert "chat.worker_mode" not in CHANGE_SETTINGS
     service = _service(_store(tmp_path))
-    assert service.read().effective["chat.worker_mode"] == "off"
-    saved, _replayed = service.patch(ident(), 0, {"chat.worker_mode": "auto"})
+    assert service.read().effective["chat.worker_mode"] == "ask"
+    kept, _replayed = service.patch(ident(), 0, {"chat.worker_mode": "off"})
+    assert kept.effective["chat.worker_mode"] == "off"  # a stored choice stays
+    saved, _replayed = service.patch(ident(), kept.document.revision, {"chat.worker_mode": "auto"})
     assert saved.effective["chat.worker_mode"] == "auto"
     with pytest.raises(SettingsError) as failure:
         service.patch(ident(), saved.document.revision, {"chat.worker_mode": "manual"})

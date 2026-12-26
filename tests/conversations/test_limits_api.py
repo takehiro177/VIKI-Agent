@@ -3,6 +3,7 @@ private, bounded GET."""
 
 from __future__ import annotations
 
+import asyncio
 from typing import Any
 
 import pytest
@@ -44,6 +45,19 @@ def test_null_until_a_reading_then_the_newest() -> None:
     limits.observe(newer)
     assert limits.latest() == sanitize_reading(newer)
     assert limits.latest() != sanitize_reading(_reading())  # the old reading is gone, not merged
+
+
+async def test_known_waits_for_the_first_fit_reading_and_no_longer_than_asked() -> None:
+    limits = PlanLimits()
+    await limits.known(0.01)
+    waiting = asyncio.create_task(limits.known(30))
+    await asyncio.sleep(0)
+    limits.observe("not-a-reading")
+    await asyncio.sleep(0)
+    assert not waiting.done()
+    limits.observe(_reading())
+    await asyncio.wait_for(waiting, 5)
+    await limits.known(0)
 
 
 @pytest.mark.parametrize(

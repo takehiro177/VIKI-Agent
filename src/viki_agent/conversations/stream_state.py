@@ -254,7 +254,7 @@ class StreamState:
 
     def _conversation(self, item: dict[str, Any]) -> None:
         kind, data = item["type"], item["data"]
-        if kind == "user.message":
+        if kind in ("user.message", "handover.returned"):
             self._new_turn()
         elif kind == "turn.started":
             if not self.turns or self.turns[-1].started or self.turns[-1].finished:
@@ -341,7 +341,8 @@ class StreamState:
             index = next(
                 i
                 for i, record in enumerate(records)
-                if record.item["type"] not in {"user.message", "turn.started", "turn.done"}
+                if record.item["type"]
+                not in {"user.message", "handover.returned", "turn.started", "turn.done"}
             )
             old = records.pop(index)
             self.content_bytes -= old.size

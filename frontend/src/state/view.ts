@@ -89,13 +89,49 @@ export interface NoticeBlock {
   judged?: boolean | undefined;
 }
 
-export type Block = TextBlock | ThinkingBlock | ToolBlock | RoutingBlock | NoticeBlock;
+/** A task handed to another agent: one hand_over call. */
+export interface HandoverBlock {
+  kind: "handover";
+  id: string; // the tool call's id
+  agent: string;
+  title: string;
+  model: string;
+  followUpTo: string;
+  /** "h1" once started; "" before the answer and after a refusal. */
+  handover: string;
+  childId: string;
+  status: "starting" | "started" | "refused";
+  /** The app's code for why it was not started; "" when the refusal is not the app's. */
+  refusal: string;
+}
+
+/** One handover_result call: the asking agent waits for the others, then reads them. */
+export interface HandbackBlock {
+  kind: "handback";
+  id: string;
+  done: boolean;
+  states: readonly { handover: string; state: string }[];
+}
+
+export type Block =
+  | TextBlock
+  | ThinkingBlock
+  | ToolBlock
+  | RoutingBlock
+  | NoticeBlock
+  | HandoverBlock
+  | HandbackBlock;
 
 export interface Turn {
   earlier?: import("./chatHandoff").EarlierMessages;
   /** turn.started's turn_id; for history turns and before turn.started, a local id. */
   id: string;
-  user: import("../protocol").UserMessageData | null;
+  /** `fromAgent`: the agent that handed this task over, when no person wrote it. */
+  user: (import("../protocol").UserMessageData & { fromAgent?: AgentProvider }) | null;
+  /** A turn the app opened because handed-over work ended (`user` is null): each handover and
+   * how it ended, and when. */
+  returned?: readonly (readonly [string, string])[];
+  returnedAt?: string;
   blocks: Block[];
   status: "running" | TurnStatus;
   usage: Usage | null;
@@ -121,6 +157,11 @@ export interface Turn {
   asked?: true;
   /** A history page's oldest turn only: how many tool steps the server left out of it. */
   omittedSteps?: number;
+}
+
+/** When the turn was asked for; undefined for one the CLI opened by itself. */
+export function turnStartedAt(turn: Turn): string | undefined {
+  return turn.user?.at ?? turn.returnedAt;
 }
 
 /** Rejoins a turn's user message the way the live path split it (`session.py`'s `_command`):

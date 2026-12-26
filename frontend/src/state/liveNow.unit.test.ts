@@ -431,6 +431,11 @@ describe("the line", () => {
       { tool: "mcp__github__create_pull_request", summary: "" },
       "Wants to use github · create_pull_request",
     ],
+    [
+      "work to hand over, by its title",
+      { tool: "Hand over", summary: "Add settings tests\nCover each field.\nModel: gpt-x" },
+      "Wants to hand over Add settings tests",
+    ],
     ["a tool with no summary", { tool: "Write", summary: "" }, "Waiting for your approval"],
   ])("words %s", (_name, request, line) => {
     const app = snapshot([view(A, { cards: [permission("p1", request)] })]);
@@ -917,6 +922,42 @@ describe("exports the chat Home shares", () => {
     const v = view(A, { cards: [question(long)] });
     expect(chatLine(v)).toBe(long);
     expect(only(liveNowOf(snapshot([v]), lookups(), null)).line).toBe(cutLine(long));
+  });
+
+  it("a chat that waits for handed-over work says for whom", () => {
+    const handed = (handover: string, agent: string): Block => ({
+      kind: "handover",
+      id: `call-${handover}`,
+      agent,
+      title: "Add tests",
+      model: "",
+      followUpTo: "",
+      handover,
+      childId: B,
+      status: "started",
+      refusal: "",
+    });
+    const wait = (done: boolean, states: { handover: string; state: string }[] = []): Block => ({
+      kind: "handback",
+      id: `wait-${states.length}-${done}`,
+      done,
+      states,
+    });
+    const line = (...blocks: Block[]) =>
+      chatLine(view(A, { turns: [turn({ status: "running", blocks })] }));
+    const [codex, claude] = [handed("h1", "codex"), handed("h2", "claude")];
+    expect(line(codex, wait(false))).toBe("Waiting for Codex");
+    expect(line(codex, claude, wait(false))).toBe("Waiting for Codex and Claude Code");
+    const read = wait(true, [
+      { handover: "h1", state: "finished" },
+      { handover: "h2", state: "working" },
+    ]);
+    expect(line(codex, claude, read, wait(false))).toBe("Waiting for Claude Code");
+    expect(line(codex, wait(true, [{ handover: "h1", state: "finished" }]))).not.toMatch(/Waiting/);
+    // The app's own message brought the first one back; the reply it opened waits for the other.
+    const back = turn({ user: null, returned: [["h1", "finished"]], status: "running" });
+    const turns = [turn({ blocks: [codex, claude] }), { ...back, blocks: [wait(false)] }];
+    expect(chatLine(view(A, { turns }))).toBe("Waiting for Claude Code");
   });
 
   it("turnEnd is the prompt time plus the duration, null when unknown", () => {

@@ -661,6 +661,14 @@ async def test_starts_held_is_true_while_the_plan_brake_holds(rig: Rig) -> None:
     assert rig.engine.starts_held() is False
 
 
+async def test_a_start_on_another_plan_waits_for_the_stop_all_alone(rig: Rig) -> None:
+    rig.reading = plan_reading(use=0.85, reset=at_wall(3600))
+    assert rig.engine.starts_held() is True
+    assert rig.engine.starts_held(plan=False) is False
+    rig.engine.note_stop_all()
+    assert rig.engine.starts_held(plan=False) is True
+
+
 async def test_starts_held_is_true_for_a_rejected_plan_even_with_the_brake_off(rig: Rig) -> None:
     rig.values["decision.plan_brake"] = "off"
     rig.reading = plan_reading(status="rejected", resets_at=at_wall(3600))

@@ -373,6 +373,7 @@ async def test_native_codex_permissions_on_start_resume_and_turn(
         {"additional_roots": ("other",)},
         {"model": "viki-llm/connection"},
         {"effort": "high"},
+        {"app_tools": Mock()},
     ],
 )
 def test_codex_bot_requires_an_isolated_launch(tmp_path: Path, override: Frame) -> None:
@@ -1708,6 +1709,7 @@ def _worker(tmp_path: Path, **overrides: object) -> CodexDriver:
         {"bot_prompt": "Review."},
         {"check_roots": None},
         {"model": "viki-llm/connection"},
+        {"app_tools": Mock()},
     ],
 )
 def test_codex_worker_requires_an_isolated_checked_launch(tmp_path: Path, override: Frame) -> None:
@@ -1762,7 +1764,7 @@ async def test_codex_worker_uses_only_its_worktree_on_start_resume_and_turn(
         assert request["approvalPolicy"] == "on-request"
         assert request["approvalsReviewer"] == reviewer
     guidance = launch["developerInstructions"]
-    assert "AGENTS.md" in guidance and "worktree" in guidance
+    assert "AGENTS.md" in guidance and "Work only in this folder" in guidance
     assert "push" in guidance and "publish" in guidance
     config = launch["config"]
     assert config["notify"] == []

@@ -235,6 +235,15 @@ def posix_keychain_stub(posix_key_source: None) -> Iterator[None]:
 
 
 @pytest.fixture(scope="session", autouse=True)
+def no_real_codex(tmp_path_factory: pytest.TempPathFactory) -> Iterator[None]:
+    """A chat's start asks whether Codex is ready, which would run the developer's own Codex. A
+    test that wants one names it in `VIKI_CODEX_CLI`."""
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setenv("VIKI_CODEX_CLI", str(tmp_path_factory.getbasetemp() / "no-codex.exe"))
+        yield
+
+
+@pytest.fixture(scope="session", autouse=True)
 def posix_system_deny(tmp_path_factory: pytest.TempPathFactory) -> Iterator[None]:
     """On POSIX, let tests register folders in pytest's temp directory.
 

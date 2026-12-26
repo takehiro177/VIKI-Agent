@@ -50,6 +50,9 @@ const CLAUDE_ITEMS: readonly ModeItem[] = [
   { value: "plan", label: "Plan", description: "Plans first; changes nothing until you approve" },
 ];
 
+const WORKER_MODE_TITLE =
+  "Set when another chat started this one. See Hand work to other agents in Settings.";
+
 export function HeaderTrail({
   running = 0,
   onShowRuns,
@@ -117,8 +120,8 @@ export function HeaderTrail({
           type="button"
           className="mode-chip"
           disabled
-          title="Set by worker permissions"
-          aria-label={`Mode: ${label}. Set by worker permissions`}
+          title={WORKER_MODE_TITLE}
+          aria-label={`Mode: ${label}. ${WORKER_MODE_TITLE}`}
         >
           {label}
         </button>

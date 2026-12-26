@@ -16,6 +16,7 @@ import pytest
 from viki_agent import protection
 from viki_agent.catalog import HISTORY_PAGE_BYTES, HistoryPage, history_page_bytes
 from viki_agent.conversations.codex import CodexConversations, _parts
+from viki_agent.conversations.handovers import handed_back
 from viki_agent.drivers.codex import transport
 
 THREAD = "018d1234-7777-7999-8aaa-123456789012"
@@ -595,3 +596,21 @@ async def test_a_slow_thread_does_not_lose_a_page_cut_inside_a_batch(
     monkeypatch.setattr(transport.CodexRPC, "call", real)
     older = await _page(service, generation, page.next_before_uuid)
     assert [text for text in _texts(older) if not text.startswith("z")] == ["Turn 0", "Turn 1"]
+
+
+async def test_a_long_reply_to_a_returned_result_still_says_whose_result_came(data: Path) -> None:
+    long = [_reply("y" * 900_000) for _ in range(3)]
+    back = handed_back([("h1", "Claude Code", "finished")])
+    _save(data, [_user(back), *long, _reply("Answer")])
+
+    page = await _load(data)
+
+    assert [e.TYPE for e in page.events] == [
+        "handover.returned",
+        "turn.started",
+        "text.done",
+        "text.done",
+        "turn.done",
+    ]
+    note, answer = _texts(page)
+    assert note.startswith("Note from VIKI Agent") and answer == "Answer"

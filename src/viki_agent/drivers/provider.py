@@ -12,12 +12,15 @@ from dataclasses import dataclass
 from typing import Literal, get_args
 
 AgentProvider = Literal["claude", "codex"]
+# How far a permission mode lets an agent go without asking, lowest first.
+ModeReach = Literal["read", "ask", "edits", "auto", "full"]
 CHAT_AGENTS: tuple[AgentProvider, ...] = get_args(AgentProvider)
 
 
 @dataclass(frozen=True, kw_only=True)
 class Provider:
     id: AgentProvider
+    name: str  # as a person reads it
     # Its settings folder's name, in the user's home and inside a project. The deny lists read it:
     # what notes, the code editor and artifacts may show, and where exports, restores, worktrees
     # and the data folder may not go. Reading chats or skills from it is separate code.
@@ -25,6 +28,12 @@ class Provider:
     # The provider's own permission mode for each choice of **Worker chats**, "ask" and "auto";
     # None when it cannot run a worker chat.
     worker_modes: Mapping[str, str] | None
+    # Every permission mode id the provider has, and how far it reaches.
+    modes: Mapping[str, ModeReach]
+    # Whether its driver takes the app's own tools (`DriverConfig.app_tools`).
+    app_tools: bool
+    # Whether **Pause automatic starts** measures its plan.
+    plan_pause: bool
     # Whether Bot learning watches its Bot chats from their start, with the Bot's own app servers
     # and the lessons it was given. If not, the recorder reads the chat's events as they come.
     watches_bot_chats: bool

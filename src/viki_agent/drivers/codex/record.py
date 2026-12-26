@@ -6,7 +6,11 @@ from viki_agent.drivers.provider import Provider
 
 CODEX = Provider(
     id="codex",
+    name="Codex",
     home=".codex",
     worker_modes={"ask": "ask", "auto": "auto_review"},
+    modes={"ask": "ask", "auto_review": "auto", "full_access": "full"},
+    app_tools=True,
+    plan_pause=False,
     watches_bot_chats=False,
 )

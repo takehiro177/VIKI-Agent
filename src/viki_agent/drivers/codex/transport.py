@@ -182,6 +182,7 @@ class CodexRPC:
         on_exit: Callable[[], None] | None = None,
         frame_limit: int | None = None,
         rules_for: _RuleSubject | None = None,
+        experimental: bool = False,
     ) -> None:
         self._exe = exe
         self._cwd = cwd
@@ -192,6 +193,7 @@ class CodexRPC:
         # Only what Codex sends. Frames written to it stay under MAX_FRAME.
         self._frame_limit = MAX_FRAME if frame_limit is None else frame_limit
         self._rules_for: _RuleSubject | None = rules_for
+        self._experimental = experimental  # Codex takes the app's own tools only then.
         self._child: winproc.Child | None = None
         self._reader: asyncio.Task[None] | None = None
         self._reaper: asyncio.Task[None] | None = None
@@ -243,6 +245,8 @@ class CodexRPC:
             params: Object = {
                 "clientInfo": {"name": "viki-agent", "title": "VIKI Agent", "version": version}
             }
+            if self._experimental:
+                params["capabilities"] = {"experimentalApi": True}
             result = await self.call("initialize", params)
             user_agent = result.get("userAgent")
             match = _SERVER_VERSION.match(user_agent) if isinstance(user_agent, str) else None

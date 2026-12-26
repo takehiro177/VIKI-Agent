@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import os
 import re
 import shlex
@@ -22,9 +23,12 @@ from viki_agent.conversations.artifacts import (
     MAX_ARTIFACT_PREVIEW_LINES,
     result_preview,
 )
+from viki_agent.conversations.handovers import handover_done, handover_start, returned
 from viki_agent.conversations.stream_state import MAX_TEXT_CHARS
+from viki_agent.drivers.app_tools import PREFIX, AppToolCall, AppTools
 from viki_agent.drivers.base import Answer, PermissionAnswer, SendError, StartError, SteerRefused
 from viki_agent.drivers.codex import CODEX_MODES, DEFAULT_CODEX_MODE
+from viki_agent.drivers.codex.app_calls import AppCalls
 from viki_agent.drivers.codex.inventory import read_inventory
 from viki_agent.drivers.codex.transport import (
     CALL_TIMEOUT_S,
@@ -42,6 +46,7 @@ from viki_agent.events import (
     ContextUpdated,
     Error,
     Event,
+    HandoverReturned,
     ModelOption,
     PermissionRequested,
     RateLimit,
@@ -65,6 +70,8 @@ from viki_agent.events import (
 from viki_agent.messaging.bot_fence import GUARD_DEADLINE_S, MSG_FAILED
 from viki_agent.messaging.push_guard import MSG_GUARD_FAILED, push_reason
 from viki_agent.turn_input import TurnInput
+
+log = logging.getLogger(__name__)
 
 _TOOL_TYPES = {
     "commandExecution": "Shell",
@@ -116,7 +123,7 @@ _VIKI_GUIDANCE = (
     "Report what you changed and how you checked it."
 )
 _WORKER_GUIDANCE = (
-    " You are a worker. Work only in this worktree. Do not push, publish, change anything "
+    " You are a worker. Work only in this folder. Do not push, publish, change anything "
     "on GitHub or delegate work. Report any needed actions to the calling chat."
 )
 
@@ -291,13 +298,12 @@ def _tool_start(item: Object, block_id: str) -> ToolStarted | None:
         return None
     detail = {
         "mcpToolCall": "tool",
-        "dynamicToolCall": "tool",
         "webSearch": "query",
         "imageView": "path",
         "collabAgentToolCall": "tool",
     }.get(kind, "")
     description = _text(item.get(detail)) if detail else ""
-    command = None
+    head, command, handover = "", None, None
     if kind == "commandExecution":
         raw = _text(item.get("command"))
         command = command_detail(raw)
@@ -309,11 +315,18 @@ def _tool_start(item: Object, block_id: str) -> ToolStarted | None:
         description = ", ".join(_text(_object(change).get("path"))[:160] for change in changes[:3])
     elif kind == "mcpToolCall":
         description = "/".join(filter(None, (_text(item.get("server")), description)))
+    elif kind == "dynamicToolCall":
+        # The app's own tool, as Claude Code's events show it: the window reads only that form.
+        name, arguments = _text(item.get("tool")), _object(item.get("arguments"))
+        tool, head = PREFIX + name, f"viki·{name}"
+        description = next((value for value in arguments.values() if isinstance(value, str)), "")
+        handover = handover_start(name, arguments)
     return ToolStarted(
         block_id=block_id,
         tool=tool,
-        row=ToolRow(head=tool, rest=compact(" ".join(description.split()))),
+        row=ToolRow(head=head or tool, rest=compact(" ".join(description.split()))),
         command=command,
+        handover=handover,
     )
 
 
@@ -371,7 +384,7 @@ def _tool_finish(item: Object, block_id: str, *, command_output: str) -> ToolDon
     failed = status in ("failed", "declined", "interrupted", "cancelled", "inProgress") or (
         type(exit_code) is int and exit_code != 0
     )
-    output = _text(item.get("aggregatedOutput"))
+    output, handover = _text(item.get("aggregatedOutput")), None
     if kind == "commandExecution":
         # Input belongs to the start, so a long command cannot crowd out its result.
         output = output or command_output
@@ -379,6 +392,11 @@ def _tool_finish(item: Object, block_id: str, *, command_output: str) -> ToolDon
         output = _file_change_preview(changes)
     elif kind == "mcpToolCall":
         output = _mcp_preview(item)
+    elif kind == "dynamicToolCall":
+        if isinstance(contents := item.get("contentItems"), list):
+            output = "\n".join(_text(_object(part).get("text")) for part in contents)
+        start = handover_start(_text(item.get("tool")), item.get("arguments"))
+        handover = handover_done(start, output, failed)
     return ToolDone(
         block_id=block_id,
         is_error=failed,
@@ -393,6 +411,7 @@ def _tool_finish(item: Object, block_id: str, *, command_output: str) -> ToolDon
         ),
         preview=_preview(output),
         tail=f"→ exit {exit_code}" if type(exit_code) is int and abs(exit_code) < 2**31 else "",
+        handover=handover,
     )
 
 
@@ -407,20 +426,26 @@ def _finished_item(item: Object, block_id: str, *, command_output: str = "") -> 
     return None
 
 
-def _user_message(item: Object, turn: Object) -> UserMessage:
+def _message_text(item: Object) -> str:
     contents = item.get("content")
-    parts = (
-        [_text(part.get("text")) for part in contents if _object(part).get("type") == "text"]
-        if isinstance(contents, list)
-        else []
+    if not isinstance(contents, list):
+        return ""
+    return "\n".join(
+        _text(part.get("text")) for part in contents if _object(part).get("type") == "text"
     )
+
+
+def _user_message(item: Object, turn: Object) -> UserMessage | HandoverReturned:
     at = ""
     started_ms = _count(item.get("startedAtMs"))
     seconds = started_ms / 1000 if started_ms else _count(turn.get("startedAt"))
     if seconds:
         with suppress(ValueError, OSError, OverflowError):
             at = datetime.fromtimestamp(seconds, UTC).isoformat()
-    return UserMessage(text="\n".join(parts), at=at)
+    text = _message_text(item)
+    if back := returned(text):
+        return replace(back, at=at)
+    return UserMessage(text=text, at=at)
 
 
 def history_events(turns: list[Any]) -> list[Event]:
@@ -484,6 +509,7 @@ class _Turn:
     spent: RateLimit | None = None
     stopping: bool = False
     steering: bool = False
+    unread: list[str] = field(default_factory=list)  # steers its agent has not been given yet
     interruption: asyncio.Task[None] | None = None
     completion: Object | None = None
 
@@ -495,6 +521,13 @@ class _CommandApproval:
     card_id: str
     answer: asyncio.Future[bool]
     displayed: bool = False
+
+
+def _take_unread(turn: _Turn | None) -> bool:
+    if turn is None or not turn.unread:
+        return False
+    turn.unread.clear()
+    return True
 
 
 class WorkerSendStopped(Exception):
@@ -519,6 +552,7 @@ class CodexDriver:
         bot_prompt: str | None = None,
         worker: bool = False,
         guard: CodexGuard | None = None,
+        app_tools: AppTools | None = None,
     ) -> None:
         self._cwd = cwd
         self._model = model
@@ -537,6 +571,7 @@ class CodexDriver:
             or check_roots is None
             or additional_roots
             or bot_prompt is not None
+            or app_tools is not None
             or (model is not None and model.startswith("viki-llm/"))
         ):
             raise StartError("bad_request", "Invalid Codex worker launch.")
@@ -544,6 +579,7 @@ class CodexDriver:
         if bot_prompt is not None and (
             not bot_prompt.strip()
             or additional_roots
+            or app_tools is not None
             or (model is not None and model.startswith("viki-llm/"))
             or (effort is not None and model is None)
         ):
@@ -565,6 +601,7 @@ class CodexDriver:
         self._additional = tuple(Path(p) for p in additional_roots)
         self._review_roots = () if self._full else (cwd, *self._additional)
         self._command_approvals: dict[int | str, _CommandApproval] = {}
+        self._app_calls = AppCalls(app_tools, emit)
         # Each program's unfinished input line. A program can outlive its turn.
         self._typed: dict[str, str] = {}
         self._ended: dict[str, None] = {}  # oldest first
@@ -583,6 +620,7 @@ class CodexDriver:
             on_request=self._request,
             on_exit=self._exit,
             rules_for="Bot" if bot_prompt is not None else "worker" if worker else None,
+            experimental=app_tools is not None,
         )
 
     @property
@@ -761,7 +799,7 @@ class CodexDriver:
             # Discovery and thread lookup can outlive a shared checkout.
             await self._validate_scope()
             if self._thread_id is None:
-                result = await self._rpc.call("thread/start", params)
+                result = await self._start_thread(params)
             else:
                 result = await self._rpc.call(
                     "thread/resume", {**params, "threadId": self._thread_id, "excludeTurns": True}
@@ -812,6 +850,16 @@ class CodexDriver:
         except StartError, asyncio.CancelledError:
             await self.close()
             raise
+
+    async def _start_thread(self, params: Object) -> Object:
+        if tools := self._app_calls.dynamic_tools():
+            try:
+                return await self._rpc.call("thread/start", {**params, "dynamicTools": tools})
+            except CodexRPCError as exc:
+                if exc.reason != "refused" or exc.code != -32600:
+                    raise
+                log.warning("Codex refused the app's own tools: this chat starts without them")
+        return await self._rpc.call("thread/start", params)
 
     def _permissions(self) -> Object:
         if self._full:
@@ -958,6 +1006,7 @@ class CodexDriver:
         ):
             raise SteerRefused
         turn.steering = True
+        turn.unread.append(text)  # before the call: the message's item can overtake the answer
         try:
             result = await self._rpc.call(
                 "turn/steer",
@@ -971,6 +1020,8 @@ class CodexDriver:
                 raise CodexRPCError("protocol")
             self._emit(SteerEnded(steer_id=steer_id, outcome="started"))
         except CodexRPCError as exc:
+            with suppress(ValueError):
+                turn.unread.remove(text)
             if exc.reason == "refused":
                 raise SteerRefused from None
             raise SendError("provider_disconnected", str(exc)) from None
@@ -1032,14 +1083,15 @@ class CodexDriver:
             ):
                 approval.answer.set_result(answer.allow)
                 return True
-        return False
+        return self._app_calls.respond(tool_use_id, answer.allow)
 
     def pending(self) -> list[str]:
-        return [
+        commands = [
             approval.card_id
             for approval in self._command_approvals.values()
             if approval.displayed and not approval.answer.done()
         ]
+        return commands + self._app_calls.pending()
 
     async def set_model(self, model: str) -> None:
         option = model_option(self._models, model)
@@ -1131,6 +1183,22 @@ class CodexDriver:
             return lambda: self._review_edit(request_id, approval, changes)
         if method == "item/permissions/requestApproval":
             return {"permissions": {}, "scope": "turn"}
+        if method == "item/tool/call":
+            turn = self._edit_turn()
+            # A subagent calls under its own thread, a script left by an ended turn under that one.
+            own = (
+                turn is not None
+                and bool(turn.id)
+                and params.get("threadId") == self._thread_id
+                and params.get("turnId") == turn.id
+            )
+            call = AppToolCall(
+                call_id=_identifier(params.get("callId")),
+                name=_text(params.get("tool")),
+                arguments=_object(params.get("arguments")),
+                unread=lambda: _take_unread(turn),
+            )
+            return self._app_calls.request(call, own=own)
         return None
 
     def _approval_active(self, request_id: int | str, approval: _CommandApproval) -> bool:
@@ -1400,8 +1468,10 @@ class CodexDriver:
                 self._emit(RequestCancelled(tool_use_id=approval.card_id))
 
     def _cancel_commands(self) -> None:
+        """Withdraw every request, the app's own tools among them: the turn is over or stopping."""
         for request_id in tuple(self._command_approvals):
             self._cancel_command(request_id)
+        self._app_calls.end_all()
 
     def _stop_unreviewed(self, turn: _Turn) -> None:
         if turn.stopping or self._turn is not turn:
@@ -1529,6 +1599,8 @@ class CodexDriver:
         if not block_id or block_id in turn.finalized:
             return
         kind = item.get("type")
+        if kind == "userMessage" and (text := _message_text(item)) in turn.unread:
+            turn.unread.remove(text)
         if not completed and self._guard is not None and kind in ("webSearch", "mcpToolCall"):
             self._guard.note("web" if kind == "webSearch" else "mcp")
         if completed:
@@ -1541,6 +1613,7 @@ class CodexDriver:
             ):
                 self._stop_unreviewed(turn)
             turn.edits.pop(block_id, None)
+            self._app_calls.end(block_id)  # the model dropped it; an answered call has ended
             for request_id, approval in tuple(self._command_approvals.items()):
                 if (
                     approval.turn is turn

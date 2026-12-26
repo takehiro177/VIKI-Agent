@@ -695,7 +695,39 @@ WORKER_INDEXES = {
 DECISION_ACTIONS_SCHEMA_STEP = 51
 CODEX_SESSIONS_SCHEMA_STEP = 52
 CODEX_VAULT_ACCESS_SCHEMA_STEP = 53
-SCHEMA_VERSION = CARD_APPROVAL_SCHEMA_STEP
+# Step 57: a chat hands work to another agent. The other chat is a worker (`child_session`) that may
+# run in the asking chat's own folder, so `worker_chats.worktree_id` may be NULL. `handovers` holds
+# one row per ask, a follow-up included: `number` names the other chat within `parent_session`,
+# `call_id` is the asking agent's tool call. Ids, times and codes only, and no foreign keys.
+HANDOVER_SCHEMA_STEP = 57
+WORKER_SCHEMAS_V57 = {
+    "worker_chats": WORKER_SCHEMAS["worker_chats"].replace(
+        "worktree_id TEXT NOT NULL UNIQUE CHECK(length(worktree_id) = 36)",
+        "worktree_id TEXT UNIQUE CHECK(worktree_id IS NULL OR length(worktree_id) = 36)",
+    ),
+}
+HANDOVER_SCHEMAS = {
+    "handovers": """CREATE TABLE handovers (
+    parent_session TEXT NOT NULL CHECK(length(parent_session) = 36),
+    call_id TEXT NOT NULL CHECK(length(call_id) BETWEEN 1 AND 256),
+    number INTEGER NOT NULL CHECK(number >= 1),
+    child_session TEXT NOT NULL CHECK(length(child_session) = 36),
+    agent TEXT NOT NULL CHECK(length(agent) BETWEEN 1 AND 32),
+    asked_at TEXT NOT NULL CHECK(length(asked_at) = 24),
+    done_at TEXT CHECK(done_at IS NULL OR length(done_at) = 24),
+    outcome TEXT CHECK(outcome IS NULL
+        OR outcome IN ('finished','failed','limit','stopped','interrupted')),
+    resets_at INTEGER,
+    given_at TEXT CHECK(given_at IS NULL OR length(given_at) = 24),
+    PRIMARY KEY (parent_session, call_id),
+    CHECK((done_at IS NULL) = (outcome IS NULL)),
+    CHECK(resets_at IS NULL OR outcome IS 'limit')
+) STRICT""",
+}
+HANDOVER_INDEXES = {
+    "handovers_child": "CREATE INDEX handovers_child ON handovers(child_session)",
+}
+SCHEMA_VERSION = HANDOVER_SCHEMA_STEP
 _CODEX_SESSION_SCHEMA = """CREATE TABLE codex_sessions (
     session_id TEXT PRIMARY KEY NOT NULL REFERENCES sessions(session_id),
     scope TEXT NOT NULL,
@@ -790,6 +822,7 @@ _RECOGNISED_VERSIONS = (
     CODEX_VAULT_ACCESS_SCHEMA_STEP,
     BOT_TAINT_ORIGIN_SCHEMA_STEP,
     DECISION_SAVED_SCHEMA_STEP,
+    CARD_APPROVAL_SCHEMA_STEP,
     SCHEMA_VERSION,
 )
 _APPROVAL_FIELDS = (
@@ -1624,7 +1657,8 @@ class SessionStore:
             expected.extend(("table", name, name, sql) for name, sql in CARD_LINK_SCHEMAS.items())
             expected.sort(key=lambda value: value[1])
         if version >= WORKER_SCHEMA_STEP:
-            expected.extend(("table", name, name, sql) for name, sql in WORKER_SCHEMAS.items())
+            workers = WORKER_SCHEMAS_V57 if version >= HANDOVER_SCHEMA_STEP else WORKER_SCHEMAS
+            expected.extend(("table", name, name, sql) for name, sql in workers.items())
             expected.extend(
                 ("index", name, "worker_chats", sql) for name, sql in WORKER_INDEXES.items()
             )
@@ -1708,6 +1742,12 @@ class SessionStore:
             expected.sort(key=lambda value: value[1])
         if version >= CARD_APPROVAL_SCHEMA_STEP:
             expected.append(("table", "card_approvals", "card_approvals", CARD_APPROVAL_SCHEMA))
+            expected.sort(key=lambda value: value[1])
+        if version >= HANDOVER_SCHEMA_STEP:
+            expected.extend(("table", name, name, sql) for name, sql in HANDOVER_SCHEMAS.items())
+            expected.extend(
+                ("index", name, "handovers", sql) for name, sql in HANDOVER_INDEXES.items()
+            )
             expected.sort(key=lambda value: value[1])
         if (
             identity != APPLICATION_ID
@@ -1884,7 +1924,7 @@ class SessionStore:
                 connection.execute(sql)
             for sql in (*CHECK_SCHEMAS_V47.values(), *CHECK_INDEXES_V47.values()):
                 connection.execute(sql)
-            for sql in (*WORKER_SCHEMAS.values(), *WORKER_INDEXES.values()):
+            for sql in (*WORKER_SCHEMAS_V57.values(), *WORKER_INDEXES.values()):
                 connection.execute(sql)
             for sql in SKILL_SCHEMAS.values():
                 connection.execute(sql)
@@ -1916,6 +1956,8 @@ class SessionStore:
             for sql in DECISION_SAVED_SCHEMAS.values():
                 connection.execute(sql)
             connection.execute(CARD_APPROVAL_SCHEMA)
+            for sql in (*HANDOVER_SCHEMAS.values(), *HANDOVER_INDEXES.values()):
+                connection.execute(sql)
             connection.executemany(
                 "INSERT INTO sessions (session_id, mode, effort, model) VALUES (?, ?, ?, ?)",
                 [(sid, row["mode"], row["effort"], row["model"]) for sid, row in records.items()],
@@ -2482,6 +2524,30 @@ class SessionStore:
                 "GROUP BY workspace_id,card_key"
             )
             target, added = CARD_APPROVAL_SCHEMA_STEP, ()
+        elif version == CARD_APPROVAL_SCHEMA_STEP:
+            # Step 57 rebuilds worker_chats, whose worktree_id may now be NULL, and adds handovers,
+            # empty. _validate compares exact text, so the old table is renamed aside and every row
+            # copied; its index goes with it. A build through 56 refuses the store by its header:
+            # rollback means reverting to that build and restoring this step's verified backup
+            # (app.sqlite3.v56-backup-<id>.sqlite3), which loses every change made since then.
+            workers = connection.execute("SELECT count(*) FROM worker_chats").fetchone()[0]
+            connection.execute("ALTER TABLE worker_chats RENAME TO worker_chats_v56")
+            for sql in WORKER_SCHEMAS_V57.values():
+                connection.execute(sql)
+            connection.execute(
+                "INSERT INTO worker_chats (session_id,parent_session,worktree_id,vault_id,"
+                "created_at,ended_at,ended_by) SELECT session_id,parent_session,worktree_id,"
+                "vault_id,created_at,ended_at,ended_by FROM worker_chats_v56"
+            )
+            connection.execute("DROP TABLE worker_chats_v56")
+            for sql in (
+                *WORKER_INDEXES.values(),
+                *HANDOVER_SCHEMAS.values(),
+                *HANDOVER_INDEXES.values(),
+            ):
+                connection.execute(sql)
+            counts["worker_chats"] = workers
+            target, added = HANDOVER_SCHEMA_STEP, tuple(HANDOVER_SCHEMAS)
         else:
             connection.execute(
                 "ALTER TABLE session_profile_bindings ADD COLUMN " + LAUNCH_ORIGIN_COLUMN

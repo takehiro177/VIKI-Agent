@@ -6,7 +6,17 @@ from viki_agent.drivers.provider import Provider
 
 CLAUDE = Provider(
     id="claude",
+    name="Claude Code",
     home=".claude",
     worker_modes={"ask": "manual", "auto": "auto"},
+    modes={
+        "plan": "read",
+        "default": "ask",
+        "manual": "ask",
+        "acceptEdits": "edits",
+        "auto": "auto",
+    },
+    app_tools=True,
+    plan_pause=True,
     watches_bot_chats=True,
 )

@@ -625,7 +625,7 @@ _CHAT_MESSAGES = {
     "unknown_chat": "That isn't a worker chat this chat started.",
     "invalid_input": "Check the request.",
     "unavailable": "VIKI Agent couldn't do that just now.",
-    "workers_off": "Worker chats are off in Settings › Chat › Worker chats. Tell the owner.",
+    "workers_off": "Settings › Chat › Hand work to other agents is off. Tell the owner.",
     "workers_held": "VIKI's starts are held (Stop all or a paused plan), so no worker chat runs.",
     "worktree_not_ready": "That worktree isn't ready.",
     "vault_unavailable": "Worker chats need a vault open in VIKI Agent.",
@@ -2849,13 +2849,15 @@ def agent_routes(
         return {
             row.worktree_id: None if service is None else service.view(row.worktree_id)
             for row in found
+            if row.worktree_id is not None
         }
 
     def chat_view(
         service: WorkerChats, row: WorkerChatRow, trees: dict[str, WorktreeView | None]
     ) -> dict[str, Any]:
         """`row` for its parent chat, with its live actor's state (`worker_read.row_view`)."""
-        return dict(row_view(row, service.session(row.session_id), trees[row.worktree_id]))
+        tree = None if row.worktree_id is None else trees[row.worktree_id]
+        return dict(row_view(row, service.session(row.session_id), tree))
 
     def tree_setup(worktree_id: str) -> str | None:
         """The tree's `setup` as `tree_list` gives it; None without the setup service or the

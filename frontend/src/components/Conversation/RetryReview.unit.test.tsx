@@ -525,3 +525,28 @@ test("RetryReview.tsx imports its own stylesheet", () => {
   const source = readCss(import.meta.url, "RetryReview.tsx");
   expect(source).toContain('import "./RetryReview.css"');
 });
+
+test("a turn that handed work over says so", () => {
+  const turn: Turn = {
+    ...turnWithTools(),
+    blocks: [
+      {
+        kind: "handover",
+        id: "t1",
+        agent: "codex",
+        title: "Check",
+        model: "",
+        followUpTo: "",
+        handover: "h1",
+        childId: "",
+        status: "started",
+        refusal: "",
+      },
+    ],
+  };
+  render(
+    <RetryReview turn={turn} editorEmpty incomplete={false} onFill={() => {}} onClose={() => {}} />,
+  );
+  expect(screen.getByText(/handed work to another agent/)).toBeTruthy();
+  expect(screen.queryByText("No tools ran in this turn.")).toBeNull();
+});
