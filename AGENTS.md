@@ -118,10 +118,10 @@ implemented one.
   only for a provider whose plan it reads (`Provider.plan_pause`). The table `handovers` keeps ids,
   times and codes, no title or text. A Codex chat gets no such tools. Work that ends after its reply
   starts one turn in the asking chat (`code/handover_returns.py`): once for each ask, at most
-  `MAX_RETURNS` since a person's message, never for one made before a Stop there or a Stop all or by
-  an earlier launch, never without a window, right after a failed turn, while starts are held, or in
-  a mode that reaches full. `handover.returned` takes the place of `user.message` for the app's
-  message, live and from history.
+  `MAX_RETURNS` since a person's message, never for one made before the chat was closed, a Stop there
+  or a Stop all, or by an earlier launch, never without a window, right after a failed turn, while
+  starts are held, or in a mode that reaches full. `handover.returned` takes the place of
+  `user.message` for the app's message, live and from history.
 - **Bundled Magpie:** `llm/magpie.py` supervises the pinned stock Magpie CLI and its dashboard.
   Magpie manages providers, routing groups, retries and failover behind the saved
   connection; pinning that connection does not pin its ultimate upstream provider or model.

@@ -6,9 +6,9 @@ app waits `JOIN_S`, so that several ends share a message, then asks its gate and
 message that names them: a turn the user did not type. Every line of the gate that needs no wait is
 asked again inside `SessionActor.send`, right before the write.
 
-An ask starts at most one such turn by itself. One made before a Stop starts none, nor does one
-that an earlier launch made: the store does not say whether a message already named it. What stays
-unread waits for the user's
+An ask starts at most one such turn by itself. One made before a Stop or before the chat was closed
+starts none, nor does one that an earlier launch made: the store does not say whether a message
+already named it. What stays unread waits for the user's
 **Give to this chat** (`give`), which asks only whether the chat is open and idle. Stop all ends a
 turn this service started by itself (`stop_all`), as it ends every start of the app's own.
 

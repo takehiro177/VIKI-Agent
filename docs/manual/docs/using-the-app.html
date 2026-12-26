@@ -234,15 +234,14 @@ names the work that ended, then Claude Code reads the result and answers. That r
 like any other. The result waits on the card instead, with <strong>Give to this chat</strong>, when:</p>
 <ul>
 <li>you pressed <strong>Stop</strong> in the chat, or <strong>Stop all</strong>, after the work had ended;</li>
-<li>VIKI Agent has started again since;</li>
-<li>the chat was closed or no VIKI Agent window was open when the work ended, or the chat&#x27;s last
-reply had failed;</li>
+<li>you closed the chat, or VIKI Agent has started again since;</li>
+<li>no VIKI Agent window was open when the work ended, or the chat&#x27;s last reply had failed;</li>
 <li><strong>Hand work to other agents</strong> is <strong>Off</strong>, or <strong>Pause automatic starts at Claude plan usage</strong> is
 holding VIKI&#x27;s starts;</li>
 <li>10 such replies have started since your last message.</li>
 </ul>
-<p>One click brings back every result that waits in the chat. Except after a stop or a restart, they
-also come back by themselves once the chat&#x27;s next reply has ended well.</p>
+<p>One click brings back every result that waits in the chat. Except after a stop, a closed chat or a
+restart, they also come back by themselves once the chat&#x27;s next reply has ended well.</p>
 <p><strong>Stop</strong> in the chat also stops the work it handed over, and so does <strong>Stop all</strong>. Closing the
 chat&#x27;s tab leaves that work running. If VIKI Agent closes first, the card reads &quot;Stopped when
 VIKI Agent closed&quot; and nothing starts again by itself. Ask Claude Code to send the same agent on

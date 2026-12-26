@@ -338,6 +338,9 @@ class Handovers:
                 self._wake(chat)
             elif kind == "session.closed":
                 chat.steers.clear()
+                for own in self._children.values():
+                    if own.parent == session_id:
+                        own.ask.stops = None  # opened again, the chat counts its Stops from 0
             elif kind == "turn.done" and data.get("status") == "cancelled" and not closing:
                 self._stop_all(session_id)
             self._returns.observe(session_id, kind, data)
@@ -428,10 +431,7 @@ class Handovers:
 
     def _stop_all(self, parent: str) -> None:
         for child in list(self._children.values()):
-            if child.parent != parent:
-                continue
-            child.ask.stops = None  # a chat that is closed and opened again counts from 0
-            if child.ask.outcome is None:
+            if child.parent == parent and child.ask.outcome is None:
                 self._workers.withdraw(child.session_id)
                 self._spawn(self._workers.stop_owner(child.session_id))
 

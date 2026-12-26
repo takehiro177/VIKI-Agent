@@ -1505,11 +1505,11 @@ hold for it. This section says what differs.
   the asking chat one message. It names the work and how it ended and holds no text of the other
   agent. The asking agent reads the result with its tool and answers, in that chat's own mode. Each
   piece of work starts at most one such reply, and at most 10 follow one another without a message
-  from you. None starts without an open window, for work handed over before you last pressed
-  **Stop** in that chat or **Stop all**, or for work from before VIKI Agent last started. None starts
-  while **Hand work to other agents** is **Off** or starts are on hold, or in a chat that may do
-  anything without a check. After a failed reply it waits until one there ends well. **Stop all**
-  also ends such a reply. The window, search and export never show the message as yours.
+  from you. None starts without an open window, for work handed over before you last closed that
+  chat, pressed **Stop** in it or pressed **Stop all**, or for work from before VIKI Agent last
+  started. None starts while **Hand work to other agents** is **Off** or starts are on hold, or in a
+  chat that may do anything without a check. After a failed reply it waits until one there ends well.
+  **Stop all** also ends such a reply. The window, search and export never show the message as yours.
 - **The connection:** Claude Code reaches these tools over the pipe it already has to VIKI Agent. No
   port, key or file is added. The chat's MCP controls can't switch them off; the setting does. Under
   **Off**, a chat that handed work over before can still read and stop it.
