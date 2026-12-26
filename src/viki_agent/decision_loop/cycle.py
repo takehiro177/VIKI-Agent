@@ -4,7 +4,9 @@
 1. the rules verdict, from the scope's mute and later preferences; its level is kept as the
    episode's `rules_level`;
 2. the state (`state.build_state`) from the user, the moment and the item's history, its hash
-   naming the context's `playbook_version`, so a new wording asks each item anew;
+   naming the context's `playbook_version`, so a new wording asks each item anew. An item of
+   `contracts.JUDGED` also carries the accepted decisions (`decision_notes.offered`, those of its
+   project first) while `decision.watch.decisions` is on;
 3. the answers. There are none, and the rules decide, while the model is off (`model_ok` false
    or Decision disabled), the state is blocked, the topic is muted, only the rules decide the type
    (`contracts.RULES_ONLY`), the rules hold a saved action silent (`rules.SAVED_HOLDS`: in shadow,
@@ -13,7 +15,13 @@
    reused when they were given for this state hash, else the questions of its type are asked
    once through `ask`: `playbook.questions_for` the type and the context's `wording`, the ten
    with each one the wording rewords in its words, then the type's own questions. A request
-   `ask` skips (None) or one that fails leaves the rules to decide;
+   `ask` skips (None) or one that fails leaves the rules to decide. An item whose state carries
+   decisions is asked the two questions about them too (`playbook.decision_questions`). Stored
+   answers given under other decisions than the state carries now are asked for once more, but
+   only when the decisions were read whole this cycle and their switch is on, and not after a
+   sticky failure for this state hash. Until that reply is in, the stored answers decide, and
+   their "work" stands after it: VIKI starts each kind of work once a state, so another kind
+   named now would follow work that has ended;
 4. `arbiter.decide`, with the context's λ, weights, T and C. Its hourly
    nudge cap counts every scope's showings of the last hour: an item still showing a nudge or an
    alert leaves its own out, so it keeps its level, while an item that would show anew (new,
@@ -70,7 +78,11 @@
    a badge or louder takes "list" the same way while its card changed less than `CARD_QUIET` ago
    (`facts["changed_at"]`; a change time that is not an aware datetime counts as recent), as
    the card may still be moving, unless the stored item already shows a badge or louder. A
-   silent or listed one keeps its level;
+   silent or listed one keeps its level. Last, what the answers say of the decisions (`_ruling`,
+   while their switch is on): a silent item that one settles, or that goes against one, is listed.
+   That is all a decision does to a level. The stored answers mark such an item ("raised"), and the
+   arbiter decides it as from silent the next time (`_own_level`), so its place in the list brings
+   it no work and costs it no badge. The shadow summary and `rules_level` see nothing of it;
 5. the commit: an episode when the answers are fresh from this cycle or the state hash or the
    level differs from the stored item's (its answers carry the trial and the shadow summaries
    while the whole text fits `ANSWERS_CHARS`, the shadow summary left out first, then the
@@ -105,9 +117,12 @@ Answers at rest (`encode_answers`, `decode_answers`) are numbers only: a yes/no 
 likeliest option (on a tie the one the playbook lists first); a score {"score": s,
 "confidence": c, "probabilities": {"0": p, ...}}; "reversal" 1 or 0 once the reversed kind
 question has been answered; "shadow" {"agree", "kind", "level", "p", "setting"} once a shadow
-ask has answered, read back only by `decode_shadow`; and "trial" {"live", "trial"} once a trial
-ask has answered, read back only by `decode_trial`; both are otherwise dropped unread. A fresh
-reply passes through that encoding before it is used, so a cycle that reuses stored answers
+ask has answered, read back only by `decode_shadow`; "trial" {"live", "trial"} once a trial
+ask has answered, read back only by `decode_trial`; and "decisions", the first 12 hex digits of
+the `BuiltState.decisions_hash` the answers were given under as a whole number, left out when
+they were given without decisions, read back only by `decode_decisions`; and "raised" 1 on an item
+that only a decision lists, read back only by `_own_level`; the four are otherwise dropped unread. A
+fresh reply passes through that encoding before it is used, so a cycle that reuses stored answers
 decides as the cycle that asked did.
 
 `held_start` predicts, ahead of the engine's own gate (`engine._start_missions` and its kin),
@@ -115,13 +130,14 @@ whether VIKI's own start of one candidate is held back this cycle: `ctx.holds` c
 engine already knows this cycle (the plan brake, quiet hours, a mission already open, the
 day's family limits from `START_FAMILIES`), and `_commit` reads it for an item with no active
 mission of its own, plus its own "since" code for an inbox suggestion stored before
-`ctx.inbox_since`. A hold other than "limit" renders the item's grant as "ask" so its start
-action still shows, the hold named in `why` (`templates.HOLD_WHY`, asserted equal to
-`HOLD_CODES` below); "limit" leaves the grant as the engine set it but still drops the start
-action (`templates._work_actions`), since there is nothing to raise it to today. The
-prediction may lag the engine's own decision by one cycle (a start wakes the next cycle, inside
-`COALESCE_S`), and says nothing while a mission is already open for the item, which always
-wins over any hold.
+`ctx.inbox_since`. "against" is no prediction: it holds an item that goes against a decision, and
+`Committed.against` tells the engine, which starts nothing for it. A hold other than "limit"
+renders the item's grant as "ask" so its start action still shows, the hold named in `why`
+(`templates.HOLD_WHY`, asserted equal to `HOLD_CODES` below); "limit" leaves the grant as the
+engine set it but still drops the start action (`templates._work_actions`), since there is nothing
+to raise it to today. The prediction may lag the engine's own decision by one cycle (a start wakes
+the next cycle, inside `COALESCE_S`), and says nothing while a mission is already open for the item,
+which always wins over any hold.
 """
 
 from __future__ import annotations
@@ -144,8 +160,10 @@ from viki_agent.decision_loop.contracts import (
     CARD_QUIET,
     CARDS,
     CHANGES,
+    DECISION_SURE,
     IMPROVE,
     INBOX_TRIAGE,
+    JUDGED,
     LEVELS,
     LOOK_MISSIONS,
     LOOKS,
@@ -166,6 +184,7 @@ from viki_agent.decision_loop.contracts import (
     Candidate,
     ChoiceAnswer,
     DecisionLoopError,
+    DecisionNotes,
     DecisionSettings,
     ItemRecord,
     MissionRecord,
@@ -179,12 +198,14 @@ from viki_agent.decision_loop.contracts import (
     canonical_json,
     quiet_until,
 )
+from viki_agent.decision_loop.decision_notes import offered
 from viki_agent.decision_loop.state import (
     BuiltState,
     History,
     Mention,
     Now,
     Owner,
+    _project,
     build_state,
     state_text,
 )
@@ -197,6 +218,8 @@ STICKY_FAILURES = frozenset({"refused", "too_large", "invalid_reply", "failed"})
 REVERSAL = "reversal"  # the stored answers' member for the reversed kind question's agreement
 SHADOW = "shadow"  # the stored answers' member for the shadow ask's summary
 TRIAL = "trial"  # the stored answers' member for the trial ask's summary
+DECISIONS = "decisions"  # the stored answers' member for the decisions they were given under
+RAISED = "raised"  # the stored answers' member on an item that only a decision lists
 ANSWERS_CHARS = 2048  # the bound of stored answers, in the store and the agenda alike
 LOUD = ("nudge", "alert")
 
@@ -229,7 +252,8 @@ _MODEL_CHARS = 32
 def _choice_options() -> dict[str, tuple[str, ...]]:
     """Each choice question's options in the playbook's order."""
     options: dict[str, tuple[str, ...]] = {}
-    for name, question in playbook.questions().items():
+    asked = playbook.questions() | playbook.decision_questions(playbook.DECISION_WORDS)
+    for name, question in asked.items():
         criteria = question["criteria"]
         if question["type"] == "choice" and isinstance(criteria, dict):
             options[name] = tuple(str(option) for option in criteria)
@@ -301,7 +325,7 @@ class CycleContext:
     keys across restarts): VIKI starts no inbox suggestion run for an item stored before it, so
     under Allowed such an item offers Suggest destinations, as under Ask first. `holds` is what
     holds VIKI's own starts this cycle (`held_start`); the default `Holds()` predicts no hold at
-    all.
+    all. `decisions` are the vault's decision notes as this cycle read them (None: not read).
     """
 
     scope: str
@@ -329,18 +353,21 @@ class CycleContext:
     keep: frozenset[str] = frozenset()
     inbox_since: datetime | None = None
     holds: Holds = Holds()
+    decisions: DecisionNotes | None = None
 
 
 @dataclass(frozen=True)
 class Committed:
     """One item the cycle decided: the item as stored, its candidate, the outcome, who decided
-    ("model" or "rules") and whether the cycle recorded a new episode for it."""
+    ("model" or "rules"), whether the cycle recorded a new episode for it and whether doing it
+    goes against a decision (`Ruling`), which leaves its start to the user."""
 
     item: ItemRecord
     candidate: Candidate
     outcome: Outcome
     policy: str
     new_episode: bool
+    against: bool = False
 
 
 @dataclass(frozen=True)
@@ -450,7 +477,7 @@ class _Run:
         verdict = rules.decide(candidate.type, candidate.rules_evidence, ctx.now, self.prefs)
         built = build_state(
             candidate,
-            ctx.owner,
+            replace(ctx.owner, decisions=self._offered(candidate)),
             self._moment(shown),
             history,
             ctx.settings,
@@ -461,6 +488,9 @@ class _Run:
         if failed_before and state_hash is not None:
             self.failed[key] = state_hash
         known = _stored(prior, state_hash)  # the answers given for this state hash
+        # The decisions those answers were given under, and the ones this state carries.
+        under = None if known is None or prior is None else decode_decisions(prior.answers_json)
+        carried = _decisions_number(built)
         asked: list[_Asked] = []
         answers: Answers = {}
         reversal: bool | None = None
@@ -473,13 +503,17 @@ class _Run:
             and candidate.type not in self.prefs.muted
             and not held
         ):
-            if known is not None:
+            if known is not None:  # they stand until a new reply is in
                 answers, reversal = known
-            elif not failed_before:
-                questions = playbook.questions_for(candidate.type, ctx.wording)
+            moved = under != carried and self._decisions_whole()
+            if (known is None or moved) and not failed_before:
+                questions = playbook.questions_for(candidate.type, ctx.wording, built.decisions)
                 got, failure = await self._ask(key, built, questions, asked)
                 if got is not None:
-                    answers, fresh, known = got, True, (got, None)
+                    if "work" in answers:  # one kind of work a state (`missions._refusal`)
+                        got["work"] = answers["work"]
+                    answers, reversal, fresh, known = got, None, True, (got, None)
+                    under = carried
                 elif failure in STICKY_FAILURES:
                     self.failed[key] = state_hash
         # A nudge or an alert the item still shows is no new showing, so its own showings leave
@@ -505,7 +539,7 @@ class _Run:
             settings=ctx.settings,
             presence=ctx.presence,
             quiet_until=self.quiet,
-            current_level=prior.level if prior is not None and prior.state == "open" else "silent",
+            current_level=_own_level(prior),
             exposures_24h=ctx.exposures.get(key, 0),
             loud_last_hour=loud_last_hour,
             lam=ctx.lam,
@@ -581,6 +615,12 @@ class _Run:
                 level = action.level_cap
             work = "prepare" if _by_itself(candidate, action, level, own["prepare"]) else "none"
             outcome = replace(outcome, kind=action.kind, level=level, work=work)
+        ruling = Ruling()
+        if ctx.settings.watch_decisions:
+            ruling = _ruling(answers, built.decisions if under == carried else {})
+        raised = outcome.level == "silent" and (ruling.settled or ruling.against)
+        if raised:
+            outcome = replace(outcome, level="list")
         rules_level = arbiter.decide(replace(inp, answers={})).level
         await self._commit(
             candidate,
@@ -590,12 +630,33 @@ class _Run:
             answers=answers,
             reversal=reversal,
             known=known,
+            under=under,
+            ruling=ruling,
+            raised=raised,
             asked=asked,
             fresh=fresh,
             rules_level=rules_level,
             shadow=shadow,
             trial=trial,
         )
+
+    def _offered(self, candidate: Candidate) -> tuple[Mention, ...]:
+        """The accepted decisions `candidate`'s state may carry, those of its project first: none
+        for a type outside `JUDGED`, with their switch off or with no decisions read."""
+        notes = self.ctx.decisions
+        if candidate.type not in JUDGED or notes is None or not self.ctx.settings.watch_decisions:
+            return ()
+        tagged = candidate.facts.get("project")  # a card's; a task's project is its folder
+        project = _project(candidate.related_ref) or (tagged if isinstance(tagged, str) else None)
+        return tuple(
+            Mention(note.title, note.ref, note.tags) for note in offered(notes.notes, project)
+        )
+
+    def _decisions_whole(self) -> bool:
+        """Whether this cycle read every decision, so a difference from the stored answers' is a
+        change the user made; never with their switch off."""
+        notes = self.ctx.decisions
+        return self.ctx.settings.watch_decisions and notes is not None and not notes.failures
 
     def _moment(self, shown: int) -> Now:
         ctx = self.ctx
@@ -652,7 +713,7 @@ class _Run:
         model = MODEL_IDS.get(setting)
         if ctx.shadow_ask is None or model is None or model == self.model_id:
             return None
-        questions = playbook.questions_for(inp.candidate.type, ctx.wording)
+        questions = playbook.questions_for(inp.candidate.type, ctx.wording, built.decisions)
         request = ModelRequest(model=model, state=built.state, questions=questions)
         result = await ctx.shadow_ask(key, request, reversal=False)
         if result is None:
@@ -738,6 +799,9 @@ class _Run:
         answers: Answers,
         reversal: bool | None,
         known: tuple[dict[str, Answer], bool | None] | None,
+        under: int | None,
+        ruling: Ruling,
+        raised: bool,
         asked: list[_Asked],
         fresh: bool,
         rules_level: str,
@@ -747,7 +811,9 @@ class _Run:
         """Record the episode when the answers are fresh or the state hash or the level changed,
         then the calls, then the item — its grant read as "ask" under any hold `held_start`
         predicts this cycle (or "since" for an inbox suggestion stored before the engine began),
-        with no active mission of its own; count what now shows."""
+        with no active mission of its own; count what now shows. `under` and `raised` are stored
+        with `known`: the decisions those answers were given under, and whether one alone lists the
+        item."""
         ctx, key, settings = self.ctx, candidate.item_key, self.ctx.settings
         mission = self.missions.get(key)
         mission_id = None if mission is None else mission.mission_id
@@ -766,7 +832,7 @@ class _Run:
             measured = [entry for entry in asked if entry.input_tokens is not None]
             answers_json = None
             if answers:
-                answers_json = _episode_answers(answers, reversal, shadow, trial)
+                answers_json = _episode_answers(answers, reversal, under, shadow, trial)
             episode = EpisodeInput(
                 candidate=candidate.type,
                 evidence=candidate.rules_evidence,
@@ -848,11 +914,20 @@ class _Run:
                 grants.get(outcome.work, "off"),
                 outcome.timing,
                 ctx.holds,
+                against=ruling.against,
             )
         if hold is not None and hold != "limit":
             grants = {**grants, outcome.work: "ask"}
         body = templates.render(
-            candidate, outcome, answers, mission=mission, grants=grants, call_id=call_id, hold=hold
+            candidate,
+            outcome,
+            answers,
+            mission=mission,
+            grants=grants,
+            call_id=call_id,
+            hold=hold,
+            decided=ruling.ref,
+            against=ruling.against,
         )
         write = ItemWrite(
             item_key=key,
@@ -863,7 +938,9 @@ class _Run:
             timing=outcome.timing,
             defer_until=outcome.defer_until,
             state_hash=state_hash,
-            answers_json=None if known is None else encode_answers(known[0], reversal=known[1]),
+            answers_json=None
+            if known is None
+            else encode_answers(known[0], reversal=known[1], decisions=under, raised=raised),
             mission_id=mission_id,
             body=body,
         )
@@ -883,8 +960,40 @@ class _Run:
                 outcome=outcome,
                 policy="model" if answers else "rules",
                 new_episode=not same,
+                against=ruling.against,
             )
         )
+
+
+@dataclass(frozen=True)
+class Ruling:
+    """What an item's answers say of the decisions: whether one settles it, whether doing it goes
+    against one, and that decision's `ref` (None when there is none to name)."""
+
+    settled: bool = False
+    against: bool = False
+    ref: str | None = None
+
+
+def _ruling(answers: Answers, refs: Mapping[str, str]) -> Ruling:
+    """The answers' ruling: a decision settles the item when `covered_by` names one with at least
+    `DECISION_SURE` confidence, and the item goes against it when `goes_against` is that sure and
+    `covered_by` names one at any confidence. `refs` are the decisions by their words, {} when the
+    answers were given under others than this cycle's: the ruling then names none."""
+    covered, breaks = answers.get(playbook.COVERED_BY), answers.get(playbook.GOES_AGAINST)
+    if not isinstance(covered, ChoiceAnswer) or covered.choice == playbook.NO_DECISION:
+        return Ruling()
+    settled = covered.confidence >= DECISION_SURE
+    against = isinstance(breaks, NoulAnswer) and breaks.p >= DECISION_SURE
+    return Ruling(settled, against, refs.get(covered.choice) if settled or against else None)
+
+
+def _own_level(prior: ItemRecord | None) -> str:
+    """The level the arbiter gave the stored item: "silent" for none, for one no longer open and for
+    one that only a decision lists."""
+    if prior is None or prior.state != "open" or _member(prior.answers_json, RAISED) == 1:
+        return "silent"
+    return prior.level
 
 
 def _look_outcome(candidate: Candidate, outcome: Outcome, grant: str) -> Outcome:
@@ -974,21 +1083,24 @@ _HELD_BRAKE_TYPES = _HELD_MISSION_TYPES + INBOX_TRIAGE
 _HELD_QUIET_TYPES = LOOK_MISSIONS + SECOND_LOOKS + PROJECT_PLANS + SAVED_CHECKS + INBOX_TRIAGE
 # Every code `held_start` or `_commit`'s own "since" case may set, matched to
 # `templates.HOLD_WHY`'s keys by the assertion below so neither drifts from the other.
-HOLD_CODES = ("limit", "brake", "quiet", "busy", "later", "since")
+HOLD_CODES = ("limit", "against", "brake", "quiet", "busy", "later", "since")
 assert set(HOLD_CODES) == set(templates.HOLD_WHY)
 
 
-def held_start(candidate_type: str, work: str, grant: str, timing: str, holds: Holds) -> str | None:
+def held_start(
+    candidate_type: str, work: str, grant: str, timing: str, holds: Holds, *, against: bool = False
+) -> str | None:
     """Whether VIKI's own start of one item is predicted held this cycle, ahead of the engine's
     real gate: None unless `work` is "prepare" or "run" and `grant` is "ask" or "allowed" (an
     "off" grant, or an item with no work, needs no reason, since neither ever starts). "limit"
     when `candidate_type` is one of `_HELD_MISSION_TYPES` and `start_family(candidate_type,
     work)` is one of `holds.limited`, under either grant. Otherwise, only under "allowed", the
-    first that holds: "brake" for `_HELD_BRAKE_TYPES` while `holds.brake`; "quiet" for
-    `_HELD_QUIET_TYPES` while `holds.quiet`; "busy" for `_HELD_MISSION_TYPES` while
-    `holds.busy`; "later" for `_HELD_MISSION_TYPES` while `timing` is not "now". A saved action
-    with a plan step (`_saved_plan`) counts as one of all three, so every hold applies to it. Any
-    other candidate, or one none of these match, reads None."""
+    first that holds: "against" for an item that goes against a decision (`against`); "brake"
+    for `_HELD_BRAKE_TYPES` while `holds.brake`; "quiet" for `_HELD_QUIET_TYPES` while
+    `holds.quiet`; "busy" for `_HELD_MISSION_TYPES` while `holds.busy`; "later" for
+    `_HELD_MISSION_TYPES` while `timing` is not "now". A saved action with a plan step
+    (`_saved_plan`) counts as one of all three, so every hold applies to it. Any other candidate,
+    or one none of these match, reads None."""
     if work not in ("prepare", "run") or grant not in ("ask", "allowed"):
         return None
     saved_plan = _saved_plan(action_registry.record(candidate_type))
@@ -997,6 +1109,8 @@ def held_start(candidate_type: str, work: str, grant: str, timing: str, holds: H
         return "limit"
     if grant != "allowed":
         return None
+    if against:
+        return "against"
     if holds.brake and (saved_plan or candidate_type in _HELD_BRAKE_TYPES):
         return "brake"
     if holds.quiet and (saved_plan or candidate_type in _HELD_QUIET_TYPES):
@@ -1064,18 +1178,21 @@ def encode_answers(
     answers: Answers,
     *,
     reversal: bool | None = None,
+    decisions: int | None = None,
+    raised: bool = False,
     shadow: ShadowSummary | None = None,
     trial: TrialSummary | None = None,
 ) -> str:
     """The answers as stored: canonical JSON whose every value is a number (see the module
-    docstring), with "reversal" 1 or 0 when `reversal` is known, a "shadow" summary when
-    `shadow` is given and a "trial" one, each probability to 4 places, when `trial` is. A value
-    that is not a finite number, a choice without probabilities, a score level that is not a
-    whole number from 0, a question named "reversal", "shadow" or "trial", or the text (the
-    whole encoding, shadow and trial included) past `ANSWERS_CHARS` raises ValueError."""
+    docstring), with "reversal" 1 or 0 when `reversal` is known, "decisions" when `decisions` is
+    given, "raised" 1 when `raised`, a "shadow" summary when `shadow` is given and a "trial" one,
+    each probability to 4 places, when `trial` is. A value that is not a finite number, a choice
+    without probabilities, a score level that is not a whole number from 0, a question named as one
+    of these members, or the text (the whole encoding, shadow and trial included) past
+    `ANSWERS_CHARS` raises ValueError."""
     members: dict[str, object] = {}
     for name, answer in answers.items():
-        if not isinstance(name, str) or name in (REVERSAL, SHADOW, TRIAL):
+        if not isinstance(name, str) or name in (REVERSAL, DECISIONS, RAISED, SHADOW, TRIAL):
             raise ValueError("answer name")
         if isinstance(answer, NoulAnswer):
             members[name] = {"noul": _finite(answer.p)}
@@ -1100,6 +1217,10 @@ def encode_answers(
             raise ValueError("not an answer")
     if reversal is not None:
         members[REVERSAL] = 1 if reversal else 0
+    if decisions is not None:
+        members[DECISIONS] = decisions
+    if raised:
+        members[RAISED] = 1
     if shadow is not None:
         members[SHADOW] = {
             "agree": 1 if shadow.agree else 0,
@@ -1121,9 +1242,10 @@ def encode_answers(
 
 def decode_answers(text: str) -> tuple[dict[str, Answer], bool | None]:
     """The answers and the reversal agreement (None when absent) that `encode_answers` wrote;
-    its "shadow" and "trial" members, if any, are dropped unread (`decode_shadow` and
-    `decode_trial` read them). A choice reads back as its likeliest option, on a tie the one the
-    playbook lists first. Text that is not such an encoding raises ValueError."""
+    its "decisions", "raised", "shadow" and "trial" members, if any, are dropped unread
+    (`decode_decisions`, `_own_level`, `decode_shadow` and `decode_trial` read them). A choice reads
+    back as its likeliest option, on a tie the one the playbook lists first. Text that is not such
+    an encoding raises ValueError."""
     try:
         value = json.loads(text, parse_constant=_no_constant)
     except RecursionError:
@@ -1133,10 +1255,29 @@ def decode_answers(text: str) -> tuple[dict[str, Answer], bool | None]:
     reversal = value.pop(REVERSAL, None)
     if reversal is not None and (type(reversal) is not int or reversal not in (0, 1)):
         raise ValueError("reversal")
+    value.pop(DECISIONS, None)
+    value.pop(RAISED, None)
     value.pop(SHADOW, None)
     value.pop(TRIAL, None)
     answers = {name: _decoded(name, member) for name, member in value.items()}
     return answers, None if reversal is None else reversal == 1
+
+
+def decode_decisions(text: str | None) -> int | None:
+    """The "decisions" member `encode_answers` wrote, or None for answers given without decisions.
+    Never raises."""
+    return _member(text, DECISIONS)
+
+
+def _member(text: str | None, name: str) -> int | None:
+    """The whole number an answers encoding carries under `name`; None when `text` is none or
+    carries no such number. Never raises."""
+    try:
+        value = None if text is None else json.loads(text, parse_constant=_no_constant)
+    except ValueError, RecursionError:
+        return None
+    member = value.get(name) if isinstance(value, dict) else None
+    return member if type(member) is int else None
 
 
 def decode_shadow(text: str) -> ShadowSummary | None:
@@ -1202,6 +1343,7 @@ def decode_trial(text: str) -> TrialSummary | None:
 def _episode_answers(
     answers: Answers,
     reversal: bool | None,
+    decisions: int | None,
     shadow: ShadowSummary | None,
     trial: TrialSummary | None,
 ) -> str:
@@ -1209,10 +1351,12 @@ def _episode_answers(
     text fits `ANSWERS_CHARS`, else with the trial alone, else with neither."""
     for summary, tried in ((shadow, trial), (None, trial)):
         try:
-            return encode_answers(answers, reversal=reversal, shadow=summary, trial=tried)
+            return encode_answers(
+                answers, reversal=reversal, decisions=decisions, shadow=summary, trial=tried
+            )
         except ValueError:
             continue
-    return encode_answers(answers, reversal=reversal)
+    return encode_answers(answers, reversal=reversal, decisions=decisions)
 
 
 def _decoded(name: str, member: object) -> Answer:
@@ -1316,6 +1460,12 @@ def _stored(
     except ValueError:
         return None
     return (answers, reversal) if answers else None
+
+
+def _decisions_number(built: BuiltState) -> int | None:
+    """The state's `decisions_hash` as the stored answers keep it, since they hold numbers only:
+    its first 12 hex digits, which a float holds exactly. None for a state without decisions."""
+    return None if built.decisions_hash is None else int(built.decisions_hash[:12], 16)
 
 
 def _read_back(
