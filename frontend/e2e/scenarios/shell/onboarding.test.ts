@@ -22,8 +22,8 @@ import { existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import type { Browser, Page } from "playwright-core";
 import { afterAll, afterEach, beforeAll, expect, test } from "vitest";
-import { chooseFolder } from "../../folderPicker";
-import { appUrl, launchEdge, TEST_TOKEN, waitForText } from "../../harness";
+import { enterFolder } from "../../folderPicker";
+import { appUrl, catchAnswer, launchEdge, TEST_TOKEN, waitForText } from "../../harness";
 import { type Server, startServer } from "../../server";
 
 /** The default team's seven Bot seats (`components/Bots/team.ts`'s `TEAM`, fixed-id ones only),
@@ -130,14 +130,10 @@ test("create on a clean profile writes the vault, adds the team's Bots, selects 
   await page.locator("#onboarding-card-later").click();
   await page.waitForSelector('[data-region="conversation"]');
   // Wait for durable storage before navigating away from the composer.
-  const saved = page.waitForResponse(
-    (response) =>
-      response.request().method() === "PUT" && response.url().includes("/api/v2/drafts/"),
-  );
+  const saved = await catchAnswer(page, "PUT", "/api/v2/drafts/");
   await page.getByLabel("Message").fill("A draft to send later");
-  const result = await saved;
-  expect(result.status()).toBe(200);
-  const draft = await result.json();
+  const { status, body: draft } = await saved();
+  expect(status).toBe(200);
   expect(draft.text).toBe("A draft to send later");
 
   // Back into the view the way the user would: the chat-only banner's own Create button.
@@ -193,7 +189,11 @@ test("create on a clean profile writes the vault, adds the team's Bots, selects 
 
   // The scratch server has no desktop host. Verify the selected vault in durable state
   // and the message in storage even though reloading starts with a fresh editor.
-  await waitForText(page, ".onboarding-form", "Switching vaults");
+  await waitForText(
+    page,
+    ".onboarding-form",
+    "Selection saved. The change takes effect when VIKI Agent restarts.",
+  );
   await page.reload();
   await page.waitForSelector('[data-region="shell"]');
   await waitForText(page, ".chat-only-banner", "becomes active on the next launch");
@@ -215,15 +215,7 @@ test("open an existing folder lands in the plain chat-only chat, and onboarding 
   // real to register read-only.
   const vault = join(server.scratch, "vault");
   const field = page.getByLabel("Vault folder", { exact: true });
-  expect(await field.isEditable()).toBe(false);
-  const picked = await chooseFolder(
-    page,
-    page.getByRole("button", { name: /Browse/ }),
-    server.origin,
-    vault,
-  );
-  expect(picked).toMatchObject({ multiple: false, title: "Vault folder" });
-  await expect.poll(() => field.inputValue()).toBe(vault);
+  await enterFolder(page, field, server.origin, vault, "Vault folder");
   await page.getByRole("button", { name: "Open" }).click();
   await page.waitForSelector('[data-region="open-vault-result"]');
   await waitForText(page, '[data-region="open-vault-result"]', "read-only");

@@ -1000,7 +1000,9 @@ test(
     const save = durable.saveDraft.bind(durable);
     vi.spyOn(durable, "saveDraft").mockImplementation(async (key, ...draft) => {
       if (key !== EDIT_TURN)
-        socket.receive(frame(EDIT_TURN, 1, "status", { state: "idle", mode: "plan" }));
+        socket.receive(
+          frame(EDIT_TURN, 1, "user.message", { text: "Sent elsewhere", command: "", at: "" }),
+        );
       return save(key, ...draft);
     });
     fireEvent.change(message(), { target: { value: "Keep these words" } });

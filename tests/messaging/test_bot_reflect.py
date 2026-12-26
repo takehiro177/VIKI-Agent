@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import threading
 import uuid
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
@@ -16,7 +17,8 @@ import pytest
 from tests.messaging.test_bot_learning import BOT, _learning, _with_app_records
 from tests.vaults.test_memory import CREATED, NOON, Harness, _harness
 from viki_agent.automation.routines import stamp
-from viki_agent.messaging.bot_episodes import Episode
+from viki_agent.messaging import bot_reflect
+from viki_agent.messaging.bot_episodes import Episode, Kind
 from viki_agent.messaging.bot_learning import BotLearning, LearningError
 from viki_agent.messaging.bot_recall import creator_for
 from viki_agent.messaging.bot_reflect import (
@@ -32,6 +34,7 @@ from viki_agent.vaults.memory_record import compose as compose_record
 
 NOW = datetime.fromtimestamp(NOON / 1e9, UTC)
 QUOTE = "I checked the abstract page and the version was v3"
+HANG_GUARD_S = 30
 
 
 class _Session:
@@ -112,6 +115,9 @@ def _episodes(
     tmp_path: Path,
     count: int,
     lessons: tuple[str, ...] = (),
+    *,
+    bot_id: str = BOT,
+    kind: Kind = "main",
 ) -> list[str]:
     sessions = []
     for n in range(count):
@@ -122,9 +128,9 @@ def _episodes(
             Episode(
                 str(uuid.uuid4()),
                 harness.wid,
-                BOT,
+                bot_id,
                 session_id,
-                "main",
+                kind,
                 stamp(finished - timedelta(minutes=1)),
                 stamp(finished),
                 "success",
@@ -153,8 +159,74 @@ def rig(tmp_path: Path) -> tuple[Harness, BotLearning]:
 
 
 async def _finish(runner: LearningRunner, tasks: set[asyncio.Task[Any]]) -> None:
-    await asyncio.wait_for(asyncio.gather(*tasks), 5)
+    await asyncio.wait_for(asyncio.gather(*tasks), HANG_GUARD_S)
     assert runner.running is None
+
+
+async def test_learning_parses_and_checks_the_reply_off_the_event_loop(
+    tmp_path: Path, rig: tuple[Harness, BotLearning], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    harness, learning = rig
+    _episodes(learning, harness, tmp_path, 1)
+    tasks: set[asyncio.Task[Any]] = set()
+    runner = LearningRunner(
+        cast(Any, _Host(_Session(_reply([])))), learning, _paths(tmp_path), tasks=tasks
+    )
+    loop_thread = threading.get_ident()
+    threads: dict[str, int] = {}
+
+    def watch(function: Callable[..., Any]) -> Callable[..., Any]:
+        def watched(*args: Any, **kwargs: Any) -> Any:
+            threads[function.__name__] = threading.get_ident()
+            return function(*args, **kwargs)
+
+        return watched
+
+    monkeypatch.setattr(bot_reflect, "parse_reply", watch(bot_reflect.parse_reply))
+    monkeypatch.setattr(bot_reflect, "check", watch(bot_reflect.check))
+    await runner.start(BOT, "reflect")
+    await _finish(runner, tasks)
+    assert threads.keys() == {"parse_reply", "check"}
+    assert loop_thread not in threads.values()
+
+
+@pytest.mark.parametrize("card_kind", [None, "task", "check", "fix"])
+async def test_a_task_thread_supplies_owner_evidence_only_outside_a_card_run(
+    tmp_path: Path, rig: tuple[Harness, BotLearning], card_kind: str | None
+) -> None:
+    harness, learning = rig
+    (sid,) = _episodes(learning, harness, tmp_path, 1, kind="task")
+    if card_kind:
+        review_key = "b" * 64 if card_kind in ("check", "fix") else None
+        with harness.store._connection(write=True) as connection:
+            connection.execute(
+                "INSERT INTO card_runs VALUES (?,?,?,?,NULL,?,'kanban/card.md',?,?,'ended',?,?)",
+                (
+                    str(uuid.uuid4()),
+                    harness.wid,
+                    BOT,
+                    sid,
+                    "a" * 64,
+                    card_kind,
+                    review_key,
+                    stamp(NOW - timedelta(hours=3)),
+                    stamp(NOW),
+                ),
+            )
+    op = {
+        "op": "profile_add",
+        "claim": "The owner asks for citations",
+        "why": "Asked directly",
+        "evidence": [{"episode": "E1", "quote": "Cite the paper's number"}],
+    }
+    tasks: set[asyncio.Task[Any]] = set()
+    runner = LearningRunner(
+        cast(Any, _Host(_Session(_reply([op])))), learning, _paths(tmp_path), tasks=tasks
+    )
+    await runner.start(BOT, "dream")
+    await _finish(runner, tasks)
+    (done,) = learning.proposals.runs(BOT)
+    assert (done.proposed, done.rejected) == ((0, 1) if card_kind else (1, 0))
 
 
 async def test_a_reflect_run_sends_one_read_only_turn_and_seals_what_passes(
@@ -329,12 +401,52 @@ async def test_automatic_runs_wait_for_their_setting_quiet_and_enough_work(
     assert await auto.pass_once() is None  # one dream a day
 
 
+@pytest.mark.parametrize("missing", [0, REFLECT_MIN_EPISODES, DREAM_MIN_EPISODES])
+async def test_a_bot_without_transcripts_leaves_the_next_bot_its_turn_in_the_same_pass(
+    tmp_path: Path, rig: tuple[Harness, BotLearning], missing: int
+) -> None:
+    harness, learning = rig
+    other = str(uuid.uuid4())
+    learning.bots = cast(Any, _Roster(harness.wid, (BOT, other)))
+    absent = _episodes(learning, harness, tmp_path, missing)
+    _episodes(learning, harness, tmp_path, REFLECT_MIN_EPISODES, bot_id=other)
+    reads: list[list[str]] = []
+
+    def paths(ids: list[str]) -> dict[str, Path]:
+        reads.append(ids)
+        return _paths(tmp_path)([sid for sid in ids if sid not in absent])
+
+    tasks: set[asyncio.Task[Any]] = set()
+    runner = LearningRunner(cast(Any, _Host(_Session(_reply([])))), learning, paths, tasks=tasks)
+    auto = AutoLearning(
+        runner, learning, lambda: {"bots.auto_reflect": True, "bots.auto_dream": True}
+    )
+    run = await auto.pass_once()
+    await _finish(runner, tasks)
+    assert run is not None and run.bot_id == other
+    assert len(reads) == (2 if missing else 1)
+    assert learning.episodes.count(BOT, after=None, reflected=True) == missing
+    assert learning.proposals.runs(BOT) == []
+
+
+async def test_a_manual_run_can_retry_when_the_transcript_returns(
+    tmp_path: Path, rig: tuple[Harness, BotLearning]
+) -> None:
+    harness, learning = rig
+    _episodes(learning, harness, tmp_path, 1)
+    runner = LearningRunner(cast(Any, _Host(_Session(""))), learning, lambda ids: {}, tasks=set())
+    with pytest.raises(LearningError, match="no_excerpts"):
+        await runner.start(BOT, "reflect")
+    assert learning.episodes.count(BOT, after=None, reflected=False) == 1
+
+
 class _Roster:
-    def __init__(self, workspace_id: str) -> None:
+    def __init__(self, workspace_id: str, bot_ids: tuple[str, ...] = (BOT,)) -> None:
         self.workspace_id = workspace_id
+        self.bot_ids = bot_ids
 
     def get(self, bot_id: str) -> dict[str, Any]:
         return {"bot_id": bot_id, "workspace_id": self.workspace_id, "profile": None}
 
     def list(self) -> list[dict[str, Any]]:
-        return [self.get(BOT)]
+        return [self.get(bot_id) for bot_id in self.bot_ids]

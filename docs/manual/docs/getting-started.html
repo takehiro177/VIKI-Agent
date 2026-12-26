@@ -57,9 +57,17 @@ menu.</div></li>
 <p>These builds are unsigned. See
 <a href="known-issues.html#viki-agents-own-window-and-installers">Known issues</a> for the steps Windows and
 macOS ask for on first open.</p>
-<p>Check a downloaded installer against the checksums published beside it on the same release, with
-<code>sha256sum -c SHA256SUMS-linux.txt</code> or <code>shasum -a 256 -c SHA256SUMS-macos.txt</code>. On Windows, use
-PowerShell&#x27;s <code>Get-FileHash</code>.</p>
+<h3 id="check-an-installer">Check an installer</h3>
+<p>Download the checksum file for your system from the same release. Run the command in the
+folder that holds both files.</p>
+<ul>
+<li>On Windows, run <code>Get-FileHash .\viki-agent-windows-x64-setup.exe</code> in PowerShell and compare
+the hash with the one in <code>SHA256SUMS-windows.txt</code>.</li>
+<li>On macOS, the checksum file lists both the disk image and the ZIP archive. To check just the
+disk image, run <code>grep -F viki-agent-macos-arm64.dmg SHA256SUMS-macos.txt | shasum -a 256 -c -</code>.
+To check the archive, replace <code>.dmg</code> with <code>.zip</code>.</li>
+<li>On Linux, run <code>sha256sum -c SHA256SUMS-linux.txt</code>.</li>
+</ul>
 <h3 id="update-the-released-app">Update the released app</h3>
 <p>The installed app asks GitHub whether a newer release exists a minute after it starts and every
 6 hours, while <strong>Settings › Diagnostics and About</strong>&#x27;s <strong>Check for updates automatically</strong> is on,
@@ -105,8 +113,8 @@ local folder and choose <strong>Open a folder</strong>. Select the root of your 
 contribute notes and coordinate Bot runs.</p>
 <p>A new vault can start from either of these:</p>
 <ul class="label-list">
-<li><strong class="label-term">Start with VIKI (recommended)</strong><div class="label-body">adds folders, note templates, empty memory, Kanban, agents
-and skills.</div></li>
+<li><strong class="label-term">Start with VIKI (recommended)</strong><div class="label-body">adds folders, note templates, a place for
+<a href="using-the-app.html#keep-a-decision">decisions</a>, empty memory, Kanban, agents and skills.</div></li>
 <li><strong class="label-term">Blank folder</strong><div class="label-body">holds only a welcome note, and <code>.viki/vault.json</code> too if you tick
 <strong>Write portable metadata</strong>.</div></li>
 </ul>
@@ -232,5 +240,5 @@ macOS, <code>latest-linux.yml</code> on Linux)</li>
 </ul>
 <p>These builds are unsigned. <a href="known-issues.html">Known issues</a> lists what Windows and macOS ask when
 you open one.</p>
-<p>Check an installer against its checksums with <code>sha256sum -c SHA256SUMS-linux.txt</code> or
-<code>shasum -a 256 -c SHA256SUMS-macos.txt</code>. On Windows, use PowerShell&#x27;s <code>Get-FileHash</code>.</p></section></div></article><footer class="manual-footer"><nav class="manual-pager" aria-label="Previous and next guide"><a class="pager-prev" href="concepts.html" rel="prev"><span class="pager-direction">Previous</span><span class="pager-title">Concepts</span></a><a class="pager-next" href="using-the-app.html" rel="next"><span class="pager-direction">Next</span><span class="pager-title">Using the app</span></a></nav><p class="manual-footer-links"><a href="#main">Back to top</a><a href="../../index.html">Back to the guide</a><a href="../../index.html#library">All guides</a></p></footer></main></div></body></html>
+<p>To <a href="#check-an-installer">check an installer</a> you built, run the command for your system in
+<code>dist/desktop/</code> using the checksum file from that build.</p></section></div></article><footer class="manual-footer"><nav class="manual-pager" aria-label="Previous and next guide"><a class="pager-prev" href="concepts.html" rel="prev"><span class="pager-direction">Previous</span><span class="pager-title">Concepts</span></a><a class="pager-next" href="using-the-app.html" rel="next"><span class="pager-direction">Next</span><span class="pager-title">Using the app</span></a></nav><p class="manual-footer-links"><a href="#main">Back to top</a><a href="../../index.html">Back to the guide</a><a href="../../index.html#library">All guides</a></p></footer></main></div></body></html>

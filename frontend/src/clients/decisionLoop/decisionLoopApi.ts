@@ -27,8 +27,10 @@ import { type DataQuery, type DecisionLoopApi, DecisionLoopApiError } from "./ty
  *   string; `content-type: application/json` only when the call has a body.
  * - One `AbortController` per call on a `setTimeout` a fake clock can own (never
  *   `AbortSignal.timeout`), merged with the caller's own signal where a route offers one; 15 s.
- * - `boundedJson` caps launcher views at 4 MiB and other responses at 256 KiB. An over-cap
- *   or unparsable body, or one a route's `parse.ts` checker refuses, is `invalid_response`.
+ * - `boundedJson` allows 4 MiB for launcher, page, data records, single record, calls and
+ *   call detail views. `test_wire.py` checks the server's text views against that bound.
+ *   Other responses, including errors, get 256 KiB. A success body that exceeds its limit,
+ *   fails to parse or fails its shape check is `invalid_response`.
  * - A refusal with a parsable `{error: {code, message}}` body keeps that code and the real
  *   status; otherwise the code comes from the status. Server text never reaches
  *   `Error.message`: `DecisionLoopApiError`'s message is the code alone.
@@ -40,6 +42,14 @@ const BASE = "/api/v2/decision";
 const MAX_RESPONSE = 256 * 1024;
 // Up to 50 item bodies (agenda.ITEM_BODY_BYTES is 64 KiB of ASCII JSON), plus view metadata.
 const MAX_LAUNCHER_RESPONSE = 4 << 20;
+const MAX_TEXT_VIEW_RESPONSE = 4 << 20;
+const TEXT_VIEWS = new Set<(value: unknown) => unknown>([
+  parsePage,
+  parseDataRecords,
+  parseDataRecord,
+  parseCalls,
+  parseCallDetail,
+]);
 const TIMEOUT_MS = 15_000;
 const ITEM_KEY = /^[0-9a-f]{64}$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -120,7 +130,12 @@ export function createDecisionLoopApi(
     payload: unknown,
     parse: (value: unknown) => T | null,
   ): Promise<T> {
-    const maxBytes = parse === parseLauncher ? MAX_LAUNCHER_RESPONSE : MAX_RESPONSE;
+    const maxBytes =
+      parse === parseLauncher
+        ? MAX_LAUNCHER_RESPONSE
+        : TEXT_VIEWS.has(parse)
+          ? MAX_TEXT_VIEW_RESPONSE
+          : MAX_RESPONSE;
     const { status, ok, body } = await transport(path, method, signal, payload, maxBytes);
     if (!ok) throw refusalFrom(status, body);
     const parsed = parse(body);

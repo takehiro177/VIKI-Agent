@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import sys
+import time
 import uuid
 from pathlib import Path
 from typing import Any
@@ -103,6 +104,9 @@ def turn(request: Frame, params: Frame, launched: Frame) -> None:
     send(method="turn/started", params={"threadId": THREAD, "turn": {"id": turn_id}})
     send(id=request["id"], result={"turn": {"id": turn_id}})
     prompt = params["input"][0]["text"]
+    if prompt == "Reach the usage limit":
+        reach_usage_limit(turn_id, params)
+        return
     if prompt == "Review publishing":
         assert params["approvalPolicy"] == "on-request" and params["approvalsReviewer"] == "user"
         assert params["sandboxPolicy"]["writableRoots"] == [str(ROOT / "code")]
@@ -176,9 +180,29 @@ def turn(request: Frame, params: Frame, launched: Frame) -> None:
             {"type": "agentMessage", "id": str(uuid.uuid4()), "text": text},
         ],
     }
+    finish(completed)
+
+
+def finish(ended: Frame) -> None:
     with HISTORY.open("a", encoding="utf-8") as history:
-        history.write(json.dumps(completed) + "\n")
-    send(method="turn/completed", params={"threadId": THREAD, "turn": completed})
+        history.write(json.dumps(ended) + "\n")
+    send(method="turn/completed", params={"threadId": THREAD, "turn": ended})
+
+
+def reach_usage_limit(turn_id: str, params: Frame) -> None:
+    now = int(time.time())
+    primary = {"usedPercent": 100, "windowDurationMins": 300, "resetsAt": now + 3600}
+    secondary = {"usedPercent": 40, "windowDurationMins": 10080, "resetsAt": now + 400_000}
+    limits = {"limitId": "codex", "limitName": None, "primary": primary, "secondary": secondary}
+    limits |= {"credits": None, "rateLimitReachedType": None}
+    send(method="account/rateLimits/updated", params={"rateLimits": limits})
+    error = {"codexErrorInfo": "usageLimitExceeded", "message": "Synthetic usage limit"}
+    send(
+        method="error",
+        params={"threadId": THREAD, "turnId": turn_id, "willRetry": False, "error": error},
+    )
+    items = [{"type": "userMessage", "content": params["input"]}]
+    finish({"id": turn_id, "status": "failed", "error": error, "items": items})
 
 
 def main() -> None:

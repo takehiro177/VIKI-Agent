@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import threading
 from typing import Any
 
 import pytest
@@ -17,7 +18,7 @@ from tests.profiles.test_profile_launch import ident
 from tests.profiles.test_profile_launch import setup as setup
 from tests.workspace_code.test_bot_code_create import Copies
 from tests.workspace_code.test_bot_code_create import copies as copies
-from tests.workspace_code.test_card_line import REF, Line, gated
+from tests.workspace_code.test_card_line import HANG_S, REF, Line, gated
 from tests.workspace_code.test_card_line import line as line
 from tests.workspace_code.test_card_line_plain import plain, vault
 from tests.workspace_code.test_worktrees import (
@@ -26,6 +27,7 @@ from tests.workspace_code.test_worktrees import (
 )
 from viki_agent.code.card_line import MAX_CARD_STARTS, keyed_session
 from viki_agent.code.code_files import CodeError
+from viki_agent.messaging import card_claims
 from viki_agent.session import now_iso
 
 pytestmark = needs_git
@@ -50,6 +52,7 @@ async def keyed(
     session_id: str | None = None,
     auto: bool = True,
     start_key: str | None = None,
+    retry: bool = False,
 ) -> dict[str, Any]:
     return await line.line.start(
         line.copies.wid,
@@ -58,6 +61,7 @@ async def keyed(
         session_id or own(line, text),
         auto=auto,
         start_key=key_of(text) if start_key is None else start_key,
+        retry=retry,
     )
 
 
@@ -122,6 +126,58 @@ def test_keyed_session_vector() -> None:
         (("a", "b", "c"), ("x", "b", "c")),
     ):
         assert keyed_session(*one) != keyed_session(*other)
+
+
+async def test_a_keyed_start_and_retry_need_the_owners_first_start(line: Line) -> None:
+    plain(line)
+    assert await keyed_checked(line) == "auto_unapproved"
+    assert await keyed_refused(line) == "auto_unapproved"
+    assert await keyed_refused(line, retry=True) == "auto_unapproved"
+    assert line.approvals() == line.runs() == []
+
+
+async def test_an_automatic_start_cannot_overtake_an_owners_claim(
+    line: Line, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    plain(line)
+    claimed = threading.Event()
+    finish = threading.Event()
+    claim = card_claims.claim_task
+
+    def pause_owner(*args: Any, **kwargs: Any) -> tuple[str, bool]:
+        result = claim(*args, **kwargs)
+        claimed.set()
+        assert finish.wait(HANG_S)
+        return result
+
+    monkeypatch.setattr(card_claims, "claim_task", pause_owner)
+    owner = asyncio.create_task(line.start())
+    try:
+        assert await asyncio.to_thread(claimed.wait, HANG_S)
+        assert await keyed_checked(line) == "auto_unapproved"
+    finally:
+        finish.set()
+        await owner
+    assert await keyed_refused(line) == "card_held"
+    assert len(line.approvals()) == len(line.runs()) == 1
+
+
+async def test_the_claim_rechecks_approval_after_admission(
+    line: Line, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await ran_before(line, "plain")
+    assert await keyed_checked(line) is None
+    claim = line.line._claim
+
+    def after_removal(*args: Any, **kwargs: Any) -> Any:
+        line.copies.sql("DELETE FROM card_approvals")
+        return claim(*args, **kwargs)
+
+    monkeypatch.setattr(line.line, "_claim", after_removal)
+    before = line.runs()
+    assert await keyed_refused(line) == "auto_unapproved"
+    assert line.runs() == before
+    assert not line.line.auto_cards()
 
 
 @pytest.mark.parametrize("kind", KINDS)
@@ -232,6 +288,7 @@ async def test_a_bound_derived_session_is_card_started_after_prune(
                 own(line),
                 REF,
                 (copies.wid, line.key, None),
+                project_start=kind == "code",
                 auto=True,
                 start_key=key_of(),
             )
@@ -400,6 +457,7 @@ async def test_the_claims_own_write_checks_the_key_and_the_budget(
                 own(line, text),
                 REF,
                 card,
+                project_start=kind == "code",
                 auto=True,
                 start_key=key_of(text),
             )

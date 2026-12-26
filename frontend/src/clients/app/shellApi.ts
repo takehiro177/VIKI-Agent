@@ -22,6 +22,15 @@
  *   retry of the same attempt replays and a fresh attempt does not.
  */
 
+import { boundedJson } from "../boundedResponse";
+
+// A settings document is at most 64 KiB (settings.MAX_DOCUMENT_BYTES), including
+// the current document returned on conflict. Leave room for key metadata and defaults.
+const RESPONSE_BYTES = 2 << 20;
+// Diagnostics, workspaces and data locations grow with the uncapped workspace list.
+// At 4,096 path and 256 name characters (workspace_api), 8 MiB fits twice 128 rows
+// even at six bytes per character, with space for the fixed provider and file fields.
+const WORKSPACE_RESPONSE_BYTES = 8 << 20;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 /** The shape a server error code may take; anything else is reported as `http_error`. */
 const CODE = /^[a-z_]{1,64}$/;
@@ -33,9 +42,8 @@ const PICK_TIMEOUT_MS = 15 * 60_000;
 const MAX_NAME_CHARS = 256;
 const MAX_PATH_CHARS = 4096;
 const MAX_PICKER_TITLE_CHARS = 120;
-/** The server enforces 256 KiB against the decoded text; this bounds what we are willing to
- * send at all, in the UTF-16 units a textarea actually counts. */
-const MAX_IMPORT_CONTENT_UNITS = 262_144;
+/** imports.MAX_IMPORT_BYTES counts the UTF-8 bytes of the decoded content. */
+const MAX_IMPORT_BYTES = 256 * 1024;
 const MAX_ACKNOWLEDGEMENT_CHARS = 64;
 /** `workspace_api._suggestion` refuses a query string longer than this many bytes. */
 const MAX_QUERY_BYTES = 1024;
@@ -245,6 +253,7 @@ export interface InstructionFile {
 }
 
 export interface PolicyInspection {
+  digest?: string;
   workspace_id: string;
   policy: PolicyKind;
   policy_revision: number;
@@ -349,6 +358,7 @@ export interface ExportResult {
 }
 
 export interface ImportChange {
+  safety: boolean;
   key: string;
   current: unknown;
   incoming: unknown;
@@ -442,7 +452,7 @@ export interface ShellApi {
   folderPickerStatus(): Promise<FolderPickerStatus>;
   pickFolders(multiple: boolean, title: string): Promise<string[]>;
   createVault(commandId: string, input: CreateVaultInput): Promise<CreateVaultResult>;
-  openVault(commandId: string, path: string): Promise<OpenVaultResult>;
+  openVault(commandId: string, path: string, confirmRecreated?: true): Promise<OpenVaultResult>;
   openCodeFolder(commandId: string, path: string): Promise<OpenVaultResult>;
   cancelBootstrap(commandId: string, workspaceId: string): Promise<CancelResult>;
   removeWorkspace(commandId: string, workspaceId: string): Promise<RemoveResult>;
@@ -453,6 +463,7 @@ export interface ShellApi {
     expectedPolicyRevision: number,
     policy: PolicyKind,
     acknowledged: string[],
+    inspectionDigest?: string,
   ): Promise<SetPolicyResult>;
   dataLocations(): Promise<DataLocations>;
   exportPreview(kind: ExportKind, include: ExportInclude): Promise<ExportPreview>;
@@ -527,6 +538,17 @@ export class ShellApiError extends Error {
 
 function invalidInput(): never {
   throw new ShellApiError(0, "invalid_input");
+}
+
+/** Only a pending creation identified by the server can be cancelled from Open. */
+export function pendingVaultId(error: ShellApiError): string | null {
+  const id = error.extra.workspace_id;
+  return error.status === 409 &&
+    error.code === "destination_not_empty" &&
+    error.hint === "cancel_bootstrap" &&
+    uuid(id)
+    ? id
+    : null;
 }
 
 function invalidResponse(): never {
@@ -644,7 +666,7 @@ const STARTER_PLAN_KEYS = [
   "agents",
 ] as const;
 const STARTER_AGENTS_KEYS = ["proposal", "sha256"] as const;
-const STARTER_SHA = /^[0-9a-f]{64}$/;
+const SHA256_HEX = /^[0-9a-f]{64}$/;
 
 /** `provider.claude.accounts`, read tolerantly: a malformed entry is dropped rather than failing
  * the whole capabilities read, and the default account is always first. */
@@ -767,6 +789,35 @@ function parseKeySpec(value: unknown): boolean {
   );
 }
 
+/** The entries of a stored `decision.never_send`, each once, as JSON; null unless it is a
+ * non-empty list of strings within the server's caps (settings._never_send_list). */
+function neverSendEntries(stored: unknown): string | null {
+  if (!text(stored) || Array.from(stored).length > 4193) return null;
+  let entries: unknown;
+  try {
+    entries = JSON.parse(stored);
+  } catch {
+    return null;
+  }
+  if (
+    !Array.isArray(entries) ||
+    entries.length === 0 ||
+    entries.length > 32 ||
+    !entries.every((entry) => text(entry) && entry !== "" && Array.from(entry).length <= 128)
+  )
+    return null;
+  return JSON.stringify([...new Set(entries)]);
+}
+
+/** While Never send reads as "!unreadable", its saved entries under a name of their own, beside
+ * the effective values the Decision page is handed. `never_send` itself stays "!unreadable". */
+function withSavedNeverSend(view: SettingsView): SettingsView {
+  if (view.effective["decision.never_send"] !== "!unreadable") return view;
+  const saved = neverSendEntries(view.values?.["decision.never_send"]);
+  if (saved === null) return view;
+  return { ...view, effective: { ...view.effective, "decision.never_send_saved": saved } };
+}
+
 function parseSettingsView(value: unknown): SettingsView {
   const row = object(value);
   if (
@@ -780,7 +831,7 @@ function parseSettingsView(value: unknown): SettingsView {
     !mapOf(row.keys, parseKeySpec)
   )
     invalidResponse();
-  return row as unknown as SettingsView;
+  return withSavedNeverSend(row as unknown as SettingsView);
 }
 
 function parsePatchResult(value: unknown, commandId: string): SettingsPatchResult {
@@ -861,6 +912,8 @@ function parseInspection(value: unknown): PolicyInspection {
     !oneOf(row.policy, POLICIES) ||
     !count(row.policy_revision) ||
     !flag(row.root_available) ||
+    (row.digest !== undefined &&
+      (typeof row.digest !== "string" || !SHA256_HEX.test(row.digest))) ||
     !flag(row.aliased) ||
     !mapOf(row.markers, flag) ||
     !isPlain(row.identity) ||
@@ -971,7 +1024,8 @@ function parseImportPreview(value: unknown): ImportPreview {
   const row = object(value);
   for (const raw of array(row.changes)) {
     const change = object(raw);
-    if (!text(change.key) || !oneOf(change.action, IMPORT_ACTIONS)) invalidResponse();
+    if (!text(change.key) || !flag(change.safety) || !oneOf(change.action, IMPORT_ACTIONS))
+      invalidResponse();
     if (!("current" in change) || !("incoming" in change)) invalidResponse();
   }
   for (const raw of array(row.workspaces)) {
@@ -1030,7 +1084,7 @@ function parseStarterAgents(value: unknown): void {
     !exactKeys(row, STARTER_AGENTS_KEYS) ||
     !text(row.proposal) ||
     !text(row.sha256) ||
-    !STARTER_SHA.test(row.sha256)
+    !SHA256_HEX.test(row.sha256)
   )
     invalidResponse();
 }
@@ -1063,8 +1117,9 @@ const NAMED_ERROR_MEMBERS = new Set([
 async function responseError(response: Response): Promise<ShellApiError> {
   let body: unknown;
   try {
-    body = await response.json();
-  } catch {
+    body = await boundedJson(response, RESPONSE_BYTES);
+  } catch (error) {
+    if (error instanceof Error && error.message === "response_too_large") invalidResponse();
     return new ShellApiError(response.status, "http_error");
   }
   const error = isPlain(body) ? body.error : null;
@@ -1108,6 +1163,7 @@ export function createShellApi(token: string, options: ShellApiOptions = {}): Sh
     method: "GET" | "POST" | "PATCH",
     timeoutMs: number,
     body?: string,
+    maxBytes = RESPONSE_BYTES,
   ): Promise<{ status: number; body: unknown }> {
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -1135,7 +1191,7 @@ export function createShellApi(token: string, options: ShellApiOptions = {}): Sh
       if (!response.ok) throw await responseError(response);
       if (response.status !== 200 && response.status !== 201) invalidResponse();
       try {
-        return { status: response.status, body: (await response.json()) as unknown };
+        return { status: response.status, body: await boundedJson(response, maxBytes) };
       } catch {
         return invalidResponse();
       }
@@ -1163,7 +1219,13 @@ export function createShellApi(token: string, options: ShellApiOptions = {}): Sh
       return parseCapabilities(body);
     },
     async diagnostics() {
-      const { body } = await call("/api/v2/diagnostics", "GET", DEFAULT_TIMEOUT_MS);
+      const { body } = await call(
+        "/api/v2/diagnostics",
+        "GET",
+        DEFAULT_TIMEOUT_MS,
+        undefined,
+        WORKSPACE_RESPONSE_BYTES,
+      );
       return object(body) as JsonObject;
     },
     async runCheck(id, check) {
@@ -1187,7 +1249,13 @@ export function createShellApi(token: string, options: ShellApiOptions = {}): Sh
       return parsePatchResult(body, id);
     },
     async workspaces() {
-      const { body } = await call("/api/v2/workspaces", "GET", DEFAULT_TIMEOUT_MS);
+      const { body } = await call(
+        "/api/v2/workspaces",
+        "GET",
+        DEFAULT_TIMEOUT_MS,
+        undefined,
+        WORKSPACE_RESPONSE_BYTES,
+      );
       return parseListing(body);
     },
     async selectWorkspace(id, workspaceId, acknowledged) {
@@ -1286,9 +1354,14 @@ export function createShellApi(token: string, options: ShellApiOptions = {}): Sh
         created: status === 201,
       };
     },
-    async openVault(id, path) {
+    async openVault(id, path, confirmRecreated) {
       if (!boundedText(path, 1, MAX_PATH_CHARS)) invalidInput();
-      const payload = JSON.stringify({ command_id: commandId(id), path });
+      if (confirmRecreated !== undefined && confirmRecreated !== true) invalidInput();
+      const payload = JSON.stringify({
+        command_id: commandId(id),
+        path,
+        ...(confirmRecreated === true ? { confirm_recreated: true } : {}),
+      });
       const { status, body } = await call(
         "/api/v2/vaults/open",
         "POST",
@@ -1355,7 +1428,19 @@ export function createShellApi(token: string, options: ShellApiOptions = {}): Sh
       if (inspection.workspace_id !== workspaceId) invalidResponse();
       return inspection;
     },
-    async setPolicy(id, workspaceId, expectedPolicyRevision, policy, acknowledged) {
+    async setPolicy(
+      id,
+      workspaceId,
+      expectedPolicyRevision,
+      policy,
+      acknowledged,
+      inspectionDigest,
+    ) {
+      if (
+        inspectionDigest !== undefined &&
+        (typeof inspectionDigest !== "string" || !SHA256_HEX.test(inspectionDigest))
+      )
+        invalidInput();
       if (!uuid(workspaceId) || !oneOf(policy, POLICIES)) invalidInput();
       if (
         !Array.isArray(acknowledged) ||
@@ -1365,6 +1450,7 @@ export function createShellApi(token: string, options: ShellApiOptions = {}): Sh
       const payload = JSON.stringify({
         command_id: commandId(id),
         expected_policy_revision: expected(expectedPolicyRevision, 1),
+        ...(inspectionDigest === undefined ? {} : { inspection_digest: inspectionDigest }),
         policy,
         acknowledged,
       });
@@ -1385,7 +1471,13 @@ export function createShellApi(token: string, options: ShellApiOptions = {}): Sh
       return row as unknown as SetPolicyResult;
     },
     async dataLocations() {
-      const { body } = await call("/api/v2/data/locations", "GET", LOCATIONS_TIMEOUT_MS);
+      const { body } = await call(
+        "/api/v2/data/locations",
+        "GET",
+        LOCATIONS_TIMEOUT_MS,
+        undefined,
+        WORKSPACE_RESPONSE_BYTES,
+      );
       return parseLocations(body);
     },
     async exportPreview(kind, include) {
@@ -1408,7 +1500,11 @@ export function createShellApi(token: string, options: ShellApiOptions = {}): Sh
       return parseExportResult(body, id);
     },
     async importPreview(content) {
-      if (!boundedText(content, 0, MAX_IMPORT_CONTENT_UNITS)) invalidInput();
+      if (
+        !boundedText(content, 0, MAX_IMPORT_BYTES) ||
+        new TextEncoder().encode(content).byteLength > MAX_IMPORT_BYTES
+      )
+        invalidInput();
       const payload = JSON.stringify({ kind: "settings", content });
       const { body } = await call("/api/v2/imports/preview", "POST", DEFAULT_TIMEOUT_MS, payload);
       return parseImportPreview(body);

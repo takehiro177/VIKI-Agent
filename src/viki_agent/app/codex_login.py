@@ -61,6 +61,12 @@ class CodexStatus:
     login_failed: bool = False
 
 
+@dataclass(frozen=True, kw_only=True)
+class _NotifyStatus(CodexStatus):
+    reason: Literal["notify"] = "notify"
+    config_path: str
+
+
 @dataclass(frozen=True)
 class CodexWindow:
     used_percent: int
@@ -210,7 +216,12 @@ class CodexLogin:
                 if not ready:
                     return CodexStatus("signed_out", version=rpc.version)
                 return CodexStatus("ready", await list_models(rpc), version=rpc.version)
-        except CodexRPCError, OSError, protection.ProtectionError, TimeoutError:
+        except CodexRPCError as exc:
+            config = self._cwd / "codex" / "config.toml"
+            if exc.notify_path == config:
+                return _NotifyStatus("unavailable", config_path=str(config))
+            return CodexStatus("unavailable")
+        except OSError, protection.ProtectionError, TimeoutError:
             return CodexStatus("unavailable")
         finally:
             if rpc is not None:

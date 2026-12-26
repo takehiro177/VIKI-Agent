@@ -6,8 +6,9 @@
 2. the state (`state.build_state`) from the user, the moment and the item's history, its hash
    naming the context's `playbook_version`, so a new wording asks each item anew;
 3. the answers. There are none, and the rules decide, while the model is off (`model_ok` false
-   or Decision disabled), the state is blocked, the topic is muted, the rules hold a saved action
-   silent (`rules.SAVED_HOLDS`: in shadow, or no live record), or the last ask for this
+   or Decision disabled), the state is blocked, the topic is muted, only the rules decide the type
+   (`contracts.RULES_ONLY`), the rules hold a saved action silent (`rules.SAVED_HOLDS`: in shadow,
+   or no live record), or the last ask for this
    state hash failed with a `STICKY_FAILURES` code. Otherwise the item's stored answers are
    reused when they were given for this state hash, else the questions of its type are asked
    once through `ask`: `playbook.questions_for` the type and the context's `wording`, the ten
@@ -43,11 +44,11 @@
    seat item (`SEATS`) takes its type's kind (`_SEAT_KINDS`: a waiting run "ask", a working one
    "inform", a Start offer "suggest", a run report or hold "report") and, all but a waiting run
    (`seat_waiting`), at most "list"; a Look item (`LOOKS`) takes its type's kind (`_LOOK_KINDS`:
-   a waiting chat and a memory drift "ask", the rest "report") and at most "list"; a Look
-   mission (`LOOK_MISSIONS`) reaches the arbiter with no `work_allowed`, so the arbiter gives it
-   no work, and then takes "suggest", at most "list", and work "prepare" only while it is not
-   silent, its `work_allowed` names prepare and the Look grant (`grant_look`) is not Off, else
-   none (`_look_outcome`); a second look (`SECOND_LOOKS`) reaches the arbiter with no
+   a waiting chat, a memory drift and the decision notes "ask", the rest "report") and at most
+   "list"; a Look mission (`LOOK_MISSIONS`) reaches the arbiter with no `work_allowed`, so the
+   arbiter gives it no work, and then takes "suggest", at most "list", and work "prepare" only while
+   it is not silent, its `work_allowed` names prepare and the Look grant (`grant_look`) is not Off,
+   else none (`_look_outcome`); a second look (`SECOND_LOOKS`) reaches the arbiter with no
    `work_allowed` too: its offer then takes `_look_outcome` under its own grant
    (`grant_second_look`), and its finding (`facts["found"]`) "suggest", the arbiter's level and
    no work; a project plan (`PROJECT_PLANS`) reaches it with no `work_allowed` as well: its
@@ -81,7 +82,8 @@
    when "allowed" for an item stored before the context's `inbox_since`, as VIKI starts no run
    for it), and a showing logged
    (`DecisionLoopStore.add_showing`) when the item now shows a nudge or an alert, timed "now",
-   louder than it showed before.
+   louder than it showed before. An item coming back less than a day after it went stale
+   still counts as shown at its old level.
 Then each open item of the scope whose candidate is not among them and whose key is not in the
 context's `keep` goes stale.
 
@@ -153,6 +155,7 @@ from viki_agent.decision_loop.contracts import (
     MODEL_IDS,
     PRICE_USD_PER_MTOK,
     PROJECT_PLANS,
+    RULES_ONLY,
     SAVED_CHECKS,
     SEATS,
     SECOND_LOOKS,
@@ -200,6 +203,7 @@ LOUD = ("nudge", "alert")
 _LISTED = ("list", "badge")
 _RUNNING = ("starting", "running")  # a mission still going
 _HOUR = timedelta(hours=1)
+_RESHOWN_WITHIN = timedelta(days=1)
 _RANK = {level: rank for rank, level in enumerate(LEVELS)}
 # What each seat item asks of the user: only a waiting run needs an answer.
 _SEAT_KINDS = {
@@ -208,8 +212,13 @@ _SEAT_KINDS = {
     "seat_start": "suggest",
     "seat_report": "report",
 }
-# What each Look item asks of the user: only a waiting chat and a memory drift need an answer.
-_LOOK_KINDS = dict.fromkeys(LOOKS, "report") | {"chat_waiting": "ask", "memory_drift": "ask"}
+# What each Look item asks of the user: a waiting chat, a memory drift and the decision notes need
+# an answer.
+_LOOK_KINDS = dict.fromkeys(LOOKS, "report") | {
+    "chat_waiting": "ask",
+    "memory_drift": "ask",
+    "decision_notes": "ask",
+}
 _HEX_KEY = re.compile(r"[0-9a-f]{64}")
 _MICRO_USD_PER_MTOK = round(PRICE_USD_PER_MTOK * 1_000_000)
 _LATENCY_MS = 60_000  # the bounds of the stored columns
@@ -456,7 +465,8 @@ class _Run:
         answers: Answers = {}
         reversal: bool | None = None
         fresh = False
-        held = verdict.reason in rules.SAVED_HOLDS  # silent on the rules alone, never asked
+        # Decided on the rules alone, never asked: a saved action held silent, or such a type.
+        held = verdict.reason in rules.SAVED_HOLDS or candidate.type in RULES_ONLY
         if (
             self.model_on
             and state_hash is not None
@@ -858,7 +868,7 @@ class _Run:
             body=body,
         )
         record = await asyncio.to_thread(ctx.agenda.upsert, ctx.scope, write, ctx.now)
-        before, now_showing = _showing(prior), _showing(record)
+        before, now_showing = _shown_before(prior, ctx.now), _showing(record)
         if now_showing is not None and (before is None or _RANK[before] < _RANK[now_showing]):
             self.attention += ALPHA[now_showing]  # shown anew, or louder than before
         if now_showing in LOUD and (before is None or _RANK[before] < _RANK[now_showing]):
@@ -1347,6 +1357,19 @@ def _showing(item: ItemRecord | None) -> str | None:
     if item is None or item.state != "open" or item.timing != "now" or item.level == "silent":
         return None
     return item.level
+
+
+def _shown_before(item: ItemRecord | None, now: datetime) -> str | None:
+    """Leaving a chat or running a turn can briefly hide a suggestion already seen."""
+    if item is None or item.state != "stale":
+        return _showing(item)
+    if item.timing != "now" or item.level == "silent":
+        return None
+    try:
+        age = now - parse_stamp(item.updated_at)
+    except ValueError:
+        return None
+    return item.level if age < _RESHOWN_WITHIN else None
 
 
 def _session(value: str | None) -> str | None:

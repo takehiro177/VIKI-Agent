@@ -11,9 +11,10 @@ from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
+from claude_agent_sdk import HookContext, HookInput
 from starlette.applications import Starlette
 from starlette.testclient import TestClient
 
@@ -22,16 +23,22 @@ from tests.automation.test_routines import _document_raw
 from tests.persistence.test_storage import _workspace
 from tests.persistence.test_storage_bot_code import _insert
 from tests.profiles.test_profile_document import document
-from viki_agent.app.settings import MAX_CODEX_BOTS, SettingsConflict, codex_bots
+from viki_agent.app.settings import MAX_CODEX_BOTS, McpOff, SettingsConflict, codex_bots
 from viki_agent.automation.kanban import card_key
 from viki_agent.automation.routines import RoutineService, parse_stamp, stamp
 from viki_agent.automation.tasks import Attempt, TaskStore
+from viki_agent.code.card_line import CardLine, keyed_session
+from viki_agent.code.code_files import CodeError
 from viki_agent.messaging import bots, bots_api, card_claims, card_runs
 from viki_agent.messaging.bot_episodes import Episode, EpisodeStore
+from viki_agent.messaging.bot_fence import MSG_TAINTED
+from viki_agent.messaging.bot_learning import BotLearning
 from viki_agent.messaging.bot_threads import BotThreadService
+from viki_agent.messaging.card_run_watch import CardRunWatch
 from viki_agent.profiles.service import ProfileService
 from viki_agent.state import AppState, Prefs
 from viki_agent.storage import StateError
+from viki_agent.vaults.vault import VaultService
 from viki_agent.workspaces import WorkspaceService, root_key
 
 _NOW = datetime(2026, 10, 14, tzinfo=UTC)
@@ -691,17 +698,39 @@ def test_reset_drops_only_its_codex_selections_in_one_settings_revision(
     assert settings.read().document == after
 
 
-@pytest.mark.parametrize(
-    ("version", "raw"),
-    [(2, "{}"), (1, "not json"), (1, '{"bots.codex":"broken"}'), (1, '{"bots.codex_models":"!"}')],
-)
-def test_unreadable_codex_selection_aborts_deletion(
-    service: bots.BotService, version: int, raw: str
+@pytest.mark.parametrize("selected", [False, True])
+def test_a_newer_settings_document_blocks_only_removal_that_would_change_it(
+    service: bots.BotService, selected: bool
 ) -> None:
+    bot = _bot(service)
+    raw = json.dumps({"bots.codex": json.dumps([bot["bot_id"]])}) if selected else "{}"
+    with service.store._connection(write=True) as connection:
+        connection.execute("INSERT INTO settings VALUES ('app',2,1,?,?)", (raw, _STAMP))
+    if selected:
+        before = service.store.path.read_bytes()
+        with pytest.raises(bots.BotError, match="settings_unavailable"):
+            service.remove(bot["bot_id"], 1)
+        assert service.store.path.read_bytes() == before
+    else:
+        assert service.remove(bot["bot_id"], 1)["removed"]
+        with service.store._connection() as connection:
+            assert connection.execute("SELECT * FROM settings").fetchone() == (
+                "app",
+                2,
+                1,
+                raw,
+                _STAMP,
+            )
+
+
+@pytest.mark.parametrize(
+    "raw", ["not json", '{"bots.codex":"broken"}', '{"bots.codex_models":"!"}']
+)
+def test_unreadable_codex_selection_aborts_deletion(service: bots.BotService, raw: str) -> None:
     bot = _bot(service)
     _routine(service, bot)
     with service.store._connection(write=True) as connection:
-        connection.execute("INSERT INTO settings VALUES ('app',?,1,?,?)", (version, raw, _STAMP))
+        connection.execute("INSERT INTO settings VALUES ('app',1,1,?,?)", (raw, _STAMP))
     before = service.store.path.read_bytes()
     with pytest.raises(bots.BotError, match="settings_unavailable"):
         service.remove(bot["bot_id"], 1)
@@ -1034,7 +1063,7 @@ def test_bind_published_cards_marks_runs_and_failures_read_empty(
     assert len(service.list()) == 1
 
 
-def test_remove_and_reset_delete_only_the_removed_bots_card_runs(
+def test_remove_and_reset_end_only_the_removed_bots_live_card_runs(
     service: bots.BotService,
 ) -> None:
     workspace_id = _vault(service)
@@ -1054,15 +1083,146 @@ def test_remove_and_reset_delete_only_the_removed_bots_card_runs(
                 now=_STAMP,
             )
 
-    def owners() -> set[str]:
+    def runs() -> dict[str, tuple[str, str | None]]:
         with service.store._connection() as connection:
-            return {row[0] for row in connection.execute("SELECT bot_id FROM card_runs")}
+            return {
+                bot_id: (state, ended)
+                for bot_id, state, ended in connection.execute(
+                    "SELECT bot_id,state,ended_at FROM card_runs"
+                )
+            }
 
+    expected: dict[str, tuple[str, str | None]] = {
+        bot["bot_id"]: ("live", None) for bot, _ in bound
+    }
     service.remove(first["bot_id"], 1)
-    assert owners() == {second["bot_id"], elsewhere["bot_id"]}
+    expected[first["bot_id"]] = ("ended", _STAMP)
+    assert runs() == expected
     service.reset(workspace_id)
-    assert owners() == {elsewhere["bot_id"]}
+    expected[second["bot_id"]] = ("ended", _STAMP)
+    assert runs() == expected
     assert service.get(elsewhere["bot_id"])["card_runs"][0]["ref"] == "kanban/2.md"
+
+
+async def test_a_card_stays_started_after_removing_its_checker(service: bots.BotService) -> None:
+    bot = _bot(service)
+    workspace = bot["workspace_id"]
+    checker = _bot(service, workspace_id=workspace)
+    ref = "kanban/review.md"
+    path = Path(service.workspaces.get(workspace).root.display) / ref
+    path.parent.mkdir()
+    path.write_text("---\nstatus: todo\ntags: [owner/research]\n---\n", encoding="utf-8")
+    with service.store._connection(write=True) as connection:
+        connection.execute(
+            "INSERT INTO card_approvals VALUES (?,?,?)",
+            (workspace, card_key(workspace, ref), _STAMP),
+        )
+        run, _ = card_claims.claim_run(
+            connection,
+            bot_id=checker["bot_id"],
+            session_id=_id(),
+            ref=ref,
+            kind="check",
+            review_key="c" * 64,
+            now=_at(-2),
+        )
+        assert card_runs.set_live(connection, run, False, _at(-1))
+    line = CardLine(
+        service.store,
+        service.workspaces,
+        VaultService(service.workspaces),
+        cast(Any, None),
+        cast(Any, None),
+        live=lambda _: False,
+        copies_released=lambda: None,
+        now=lambda: _STAMP,
+        settings=_settings(service.store),
+    )
+    line.bind_hold(lambda: False, lambda: 0)
+    with pytest.raises(CodeError, match="card_started"):
+        await line.check(workspace, ref, bot["bot_id"], auto=True)
+    service.remove(checker["bot_id"], checker["state_revision"])
+    with pytest.raises(CodeError, match="card_started"):
+        await line.check(workspace, ref, bot["bot_id"], auto=True)
+    with service.store._connection() as connection:
+        assert connection.execute("SELECT ended_at FROM card_runs").fetchone() == (_at(-1),)
+
+
+@pytest.mark.parametrize("reset", [False, True])
+async def test_owner_stop_survives_worker_removal_and_reset(
+    service: bots.BotService, reset: bool
+) -> None:
+    bot = _bot(service)
+    workspace = bot["workspace_id"]
+    ref = "kanban/working.md"
+    path = Path(service.workspaces.get(workspace).root.display) / ref
+    path.parent.mkdir()
+    path.write_text("---\nstatus: working\ntags: [owner/research]\n---\n", encoding="utf-8")
+    session = _owned_chat(service, bot)
+    with service.store._connection(write=True) as connection:
+        connection.execute(
+            "INSERT INTO card_approvals VALUES (?,?,?)",
+            (workspace, card_key(workspace, ref), _at(-130)),
+        )
+        run, _ = card_runs.bind_run(
+            connection,
+            bot_id=bot["bot_id"],
+            session_id=session,
+            ref=ref,
+            kind="task",
+            thread_id=None,
+            now=_at(-122),
+        )
+        assert card_runs.set_live(connection, run, False, _at(-61))
+    EpisodeStore(service.store).record(
+        Episode(
+            _id(),
+            workspace,
+            bot["bot_id"],
+            session,
+            "task",
+            _at(-122),
+            _at(-61),
+            "cancelled",
+            False,
+            0,
+            (),
+            False,
+        )
+    )
+    if reset:
+        service.reset(workspace)
+    else:
+        service.remove(bot["bot_id"], bot["state_revision"])
+    other = _bot(service, workspace_id=workspace)
+    watch = CardRunWatch(service.store, notify=lambda _: None, now=lambda: _STAMP)
+    line = CardLine(
+        service.store,
+        service.workspaces,
+        VaultService(service.workspaces),
+        cast(Any, None),
+        watch,
+        live=lambda _: False,
+        copies_released=lambda: None,
+        now=lambda: _STAMP,
+        settings=_settings(service.store),
+    )
+    line.bind_hold(lambda: False, lambda: 0)
+    try:
+        retry = keyed_session(workspace, ref, "d" * 64)
+        ops = keyed_session(workspace, ref, "e" * 64)
+        with pytest.raises(CodeError, match="owner_stopped"):
+            await line.start(
+                workspace, ref, other["bot_id"], retry, auto=True, start_key="d" * 64, retry=True
+            )
+        with pytest.raises(CodeError, match="owner_stopped"):
+            await line.hand_to_ops(workspace, ref, other["bot_id"], ops, "e" * 64)
+        with service.store._connection() as connection:
+            assert connection.execute("SELECT run_id,ended_at FROM card_runs").fetchall() == [
+                (run, _at(-61))
+            ]
+    finally:
+        await watch.close()
 
 
 # --- code copies and projects -----------------------------------------------------------------
@@ -1312,6 +1472,67 @@ def _app(rig: Any, copies_released: Callable[[], None] | None = None) -> Starlet
 @pytest.fixture
 def rig(service: bots.BotService) -> Any:
     return _api().Rig(service)
+
+
+@pytest.mark.parametrize("action", ["delete", "reset"])
+async def test_removal_keeps_the_mark_shared_by_a_thread(
+    rig: Any, service: bots.BotService, action: str
+) -> None:
+    api = _api()
+    bot = rig.bot
+    workspace = bot["workspace_id"]
+    peer_bot = _bot(service, workspace_id=workspace)
+    reader = _owned_chat(service, bot)
+    peer = _owned_chat(service, peer_bot)
+    thread = _group_member(service, bot, reader)
+    with service.store._connection(write=True) as connection:
+        connection.execute("INSERT INTO bot_thread_sessions VALUES (?,?)", (thread, peer))
+    learning = BotLearning(
+        service.store,
+        service.workspaces,
+        service,
+        cast(Any, None),
+        VaultService(service.workspaces),
+        service.store.path.parent,
+        tasks=set(),
+    )
+    store = learning.episodes
+    info = store.session(reader)
+    assert info is not None
+    store.mark_tainted(reader, info, "web", _STAMP)
+    fence = learning.fence(
+        peer, mcp_off=lambda _: McpOff(all=False, names=frozenset()), own=lambda _: frozenset()
+    )
+    assert fence is not None and store.tainted(peer)
+    path = Path(service.workspaces.get(workspace).root.display) / "CLAUDE.md"
+    call = cast(HookInput, {"tool_name": "Write", "tool_input": {"file_path": str(path)}})
+    context = cast(HookContext, {"signal": None})
+    before = cast(dict[str, Any], await fence.fence(call, "first", context))
+    assert before["hookSpecificOutput"]["permissionDecisionReason"] == MSG_TAINTED
+    with TestClient(_app(rig)) as client:
+        if action == "delete":
+            response = client.request(
+                "DELETE",
+                f"{api.BASE}/{bot['bot_id']}",
+                headers=api.WRITE,
+                json={"expected_state_revision": bot["state_revision"]},
+            )
+        else:
+            response = client.post(
+                api.BASE + "/reset", headers=api.WRITE, json={"workspace_id": workspace}
+            )
+    assert response.status_code == 200
+    after = cast(dict[str, Any], await fence.fence(call, "second", context))
+    assert after["hookSpecificOutput"]["permissionDecisionReason"] == MSG_TAINTED
+    assert store.tainted(peer)
+    if action == "reset":
+        peer_bot = _bot(service, workspace_id=workspace)
+    assert store.tainted_sessions(peer_bot["bot_id"]) == [
+        {"session_id": reader, "sources": "web", "tainted_at": _STAMP, "removed_bot": True}
+    ]
+    assert store.tainted_sessions(_bot(service)["bot_id"]) == []
+    assert learning.untaint(reader) and not store.tainted(peer)
+    assert await fence.fence(call, "third", context) == {}
 
 
 def test_the_grant_route_answers_as_an_unknown_action_and_writes_nothing(rig: Any) -> None:

@@ -1169,3 +1169,47 @@ test("the draft cap callers check is the one the durable API refuses at", async 
   await api.saveDraft(A, 0, atCap).catch(() => undefined);
   expect(fetchImpl).toHaveBeenCalledTimes(1);
 });
+
+test.each(["receipts", "empty", "uncleared"])(
+  "the 65th chat reuses the least important idle editor (%s)",
+  async (caseName) => {
+    const api = fakeApi({
+      clearDraft: vi.fn(async (key, revision) => {
+        if (caseName === "uncleared" && key === chat(1))
+          throw new DurableApiError(503, "protection");
+        return draft(key, revision + 1, "");
+      }),
+    });
+    const store = createEditorStore(api, { storage: null });
+    for (let n = 1; n <= 64; n += 1) {
+      const key = chat(n);
+      store.select(key);
+      await store.ensure(key);
+      if (caseName === "empty" && n === 63) continue;
+      store.edit(key, "hello");
+      expect((await store.submit(key, G))?.state).toBe("accepted");
+    }
+    await Promise.resolve();
+    expect(store.getSnapshot().editors[chat(2)]).toMatchObject({
+      status: "saved",
+      pendingCommand: null,
+      text: "",
+      lastReceipt: { state: "accepted" },
+    });
+    expect(store.capacityAvailable(chat(65))).toBe(true);
+    store.select(chat(65));
+    const { editors } = store.getSnapshot();
+    expect(Object.keys(editors)).toHaveLength(64);
+    expect(editors[chat(65)]).toBeDefined();
+    expect(editors[chat(64)]?.lastReceipt?.state).toBe("accepted");
+    if (caseName === "uncleared") {
+      expect(editors[chat(1)]).toMatchObject({ acceptedUncleared: true, text: "hello" });
+      expect(editors[chat(2)]).toBeUndefined();
+    } else if (caseName === "empty") {
+      expect(editors[chat(1)]?.lastReceipt?.state).toBe("accepted");
+      expect(editors[chat(63)]).toBeUndefined();
+    } else {
+      expect(editors[chat(1)]).toBeUndefined();
+    }
+  },
+);

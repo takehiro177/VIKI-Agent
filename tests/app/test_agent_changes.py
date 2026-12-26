@@ -467,6 +467,37 @@ def test_a_notice_is_listed_until_the_window_dismisses_it() -> None:
     assert gone.status_code == 404 and code(gone) == "not_found"
 
 
+def test_a_bot_notice_can_only_be_dismissed() -> None:
+    changes = AgentChanges(lambda grant_id: True)
+    client = TestClient(app_for(changes), base_url=BASE)
+    summary = {
+        "bot_id": "bot-1",
+        "name": "Review helper",
+        "profile_id": "profile-1",
+        "workspace_id": "vault-1",
+    }
+    change_id = changes.notice(SESSION, summary, kind="bot_added")
+    refused = decide(client, change_id, "stop")
+    assert refused.status_code == 400 and code(refused) == "invalid_input"
+    for decision in ("apply", "reject"):
+        assert code(decide(client, change_id, decision)) == "not_pending"
+    assert client.get(PATH, headers=AUTH).json() == {
+        "seq": 1,
+        "changes": [],
+        "notices": [
+            {
+                "change_id": change_id,
+                "session_id": SESSION,
+                "kind": "bot_added",
+                "summary": summary,
+                "stopped": False,
+            }
+        ],
+    }
+    assert decide(client, change_id, "dismiss").json() == {"state": "dismissed"}
+    assert client.get(PATH, headers=AUTH).json() == {"seq": 2, "changes": [], "notices": []}
+
+
 def test_dismiss_never_touches_a_hold_and_needs_the_window() -> None:
     changes = AgentChanges(lambda grant_id: True)
     apply = Apply()
@@ -501,6 +532,20 @@ def test_notices_cap_at_32_and_the_oldest_is_dropped() -> None:
     assert [notice["change_id"] for notice in listed] == ids[1:]
     dropped = decide(client, ids[0], "dismiss")
     assert dropped.status_code == 404 and code(dropped) == "not_found"
+
+
+def test_a_routine_is_dropped_only_when_the_cap_removes_its_own_notice() -> None:
+    changes = AgentChanges(lambda grant_id: True)
+    changes.notice(SESSION, NOTICE)
+    for _ in range(agent_changes.MAX_NOTICES):
+        changes.notice(SESSION, {"bot_id": "bot-1"}, kind="bot_added")
+    assert not changes.dropped("routine-1")
+    for n in range(2, agent_changes.MAX_NOTICES + 1):
+        changes.notice(SESSION, {**NOTICE, "routine_id": f"routine-{n}"})
+    assert not changes.dropped("routine-1")
+    changes.notice(SESSION, {**NOTICE, "routine_id": "routine-last"})
+    assert changes.dropped("routine-1")
+    assert not changes.dropped("routine-2") and not changes.dropped("routine-last")
 
 
 def test_changes_made_at_once_never_push_off_an_added_routine_s_notice() -> None:

@@ -118,6 +118,15 @@ function renderDialog(
 }
 
 describe("BotMemoryDialog", () => {
+  it("opens the requested memory file on the first listing", async () => {
+    const api = vault();
+    const initialRef = `${folder}/topic.md`;
+    renderDialog(api, vi.fn(), vi.fn(), { initialRef });
+    await screen.findByText("Body");
+    expect(api.note).toHaveBeenCalledTimes(1);
+    expect(api.note).toHaveBeenCalledWith(WORKSPACE, initialRef, expect.any(AbortSignal));
+  });
+
   it("lists exact refs, reads selected note only, opens selected ref, refreshes, and closes on Escape", async () => {
     const api = vault();
     const onClose = vi.fn();

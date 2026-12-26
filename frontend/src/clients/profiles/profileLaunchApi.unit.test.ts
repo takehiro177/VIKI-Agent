@@ -91,6 +91,7 @@ describe("profile launch API", () => {
       `/data/bot-memory/${WORKSPACE}/${COMMAND}`,
       `C:\\data\\bot-memory\\${WORKSPACE}\\${COMMAND}`,
       `c:/data/${COMMAND}`,
+      `\\\\server\\share\\bots\\${COMMAND}`,
     ]) {
       const parsed = parseProfilePreview(
         { ...prepared, bot_memory: { bot_id: COMMAND, path, routine: false } },
@@ -104,6 +105,8 @@ describe("profile launch API", () => {
     );
     for (const bad of [
       { bot_id: COMMAND, path: `data/${COMMAND}`, routine: false },
+      { bot_id: COMMAND, path: `\\\\server\\${COMMAND}`, routine: false },
+      { bot_id: COMMAND, path: `\\\\?\\C:\\${COMMAND}`, routine: false },
       { bot_id: COMMAND, path: `/data/${SESSION}`, routine: false },
       { bot_id: COMMAND, path: `/data/x${COMMAND}`, routine: false },
       { bot_id: COMMAND, path: `/da\tta/${COMMAND}`, routine: false },

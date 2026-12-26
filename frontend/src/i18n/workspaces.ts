@@ -180,6 +180,8 @@ export const catalog = defineCatalog({
     "providers.source.bundled": "SDK copy (source checkout)",
     "providers.source.override": "VIKI_CLAUDE_CLI",
     "providers.setup.update":
+      "Update Claude Code to {min} or newer: choose Update all below, or run one of these and then choose Check Claude Code:",
+    "providers.setup.update_manual":
       "Update Claude Code to {min} or newer, then choose Check Claude Code:",
     "providers.setup.update_package":
       "Installed it with WinGet, Homebrew or a Linux package manager? Upgrade it there instead.",

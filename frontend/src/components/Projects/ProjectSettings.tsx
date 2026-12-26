@@ -19,6 +19,8 @@ import "../Settings/Settings.css";
 
 const SHARE_KEY = "chat.workspace_ids";
 const AUTO_KEY = "bots.auto_projects";
+// Each lost try means another change was saved in between.
+const DROP_TRIES = 3;
 
 export interface ProjectSettingsProps {
   /** The project's folder, as the listing holds it. */
@@ -168,12 +170,43 @@ export function ProjectSettings({
     }
   }
 
-  /** Writes the stored ids that are still trusted projects in `kept`, only when that drops
-   * something: a plain refresh must never provoke a write of its own. */
-  async function pruneShares(kept: readonly WorkspaceJson[]): Promise<void> {
-    const left = pruned(stored, kept);
-    if (left.length !== stored.length) await writeShares(left);
+  /** Drops ids from a list as it is stored now, not as this page last drew it: the user may have
+   * changed another project since, and this page may be closed. A change that got in first is
+   * read and the drop is tried on it. Writes only when something drops. */
+  async function dropIds(
+    key: typeof SHARE_KEY | typeof AUTO_KEY,
+    keep: (now: readonly string[]) => readonly string[],
+  ): Promise<void> {
+    const setError = key === SHARE_KEY ? setShareError : setAutoError;
+    for (let left = DROP_TRIES; left > 0; left--) {
+      const now = sharedIds(store.getSnapshot().settings?.effective[key]);
+      const next = keep(now);
+      if (next.length === now.length) return;
+      setWriting(true);
+      setError(null);
+      try {
+        await store.patch({ [key]: JSON.stringify(next) });
+        return;
+      } catch (error) {
+        const failure =
+          error instanceof ShellApiError ? error : new ShellApiError(0, "unavailable");
+        if (failure.code === "stale_revision" && failure.current && left > 1)
+          store.adoptSettings(failure.current);
+        else {
+          setError(failure);
+          return;
+        }
+      } finally {
+        setWriting(false);
+      }
+    }
   }
+
+  /** Keeps the shared ids that are still trusted projects in `kept`. */
+  const pruneShares = (kept: readonly WorkspaceJson[]): Promise<void> =>
+    dropIds(SHARE_KEY, (now) => pruned(now, kept));
+  const dropAuto = (): Promise<void> =>
+    dropIds(AUTO_KEY, (now) => now.filter((other) => other !== id));
 
   function toggleShare(): void {
     if (!shareState.enabled) return;
@@ -205,9 +238,7 @@ export function ProjectSettings({
         // A project that is no longer trusted must not keep its auto id, or trusting it again
         // would turn auto back on unseen.
         const row = kept.find((candidate) => candidate.workspace_id === id);
-        if (autoStored.includes(id) && (row === undefined || !shareable(row))) {
-          return writeAuto(autoStored.filter((other) => other !== id));
-        }
+        if (row === undefined || !shareable(row)) return dropAuto();
       });
     });
   }
@@ -223,7 +254,7 @@ export function ProjectSettings({
         if (!(error instanceof ShellApiError && error.status === 404)) throw error;
       }
       await pruneShares(rows.filter((row) => row.workspace_id !== id));
-      if (autoStored.includes(id)) await writeAuto(autoStored.filter((other) => other !== id));
+      await dropAuto();
       await store.afterMutation(["capabilities", "workspaces"]);
       setRemoving(false);
       onRemoved?.();

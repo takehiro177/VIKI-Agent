@@ -252,8 +252,8 @@ def test_state_text_is_the_sent_json_indented() -> None:
 
 
 # Captured from build_state before state_text showed characters as themselves, and again when
-# the playbook version the hash names became "2".
-JAPANESE_TITLE_HASH = "f6675d0739f2fd4b19e8b9b7a618a0f7e904475c964fd5e2d5a4ece3e090d972"
+# the playbook version the hash names became "3".
+JAPANESE_TITLE_HASH = "b17c5537f1ddaf043b9f8acfb2185c3bf2c3f5950a8c042bca0d231b0bcfe860"
 
 
 def test_state_text_shows_a_japanese_title_as_itself_and_leaves_the_hash() -> None:
@@ -630,6 +630,15 @@ def test_inline_tags_follow_the_vault_tag_syntax(text: str, held: bool) -> None:
     evidence = (Evidence(TASKS, "own", False, ()), Evidence("notes/a.md", text, False, ()))
     built = _build(_candidate(evidence=evidence), settings=_never_send("#private"))
     assert built.held_back == int(held)
+
+
+def test_symbol_tags_preserve_the_word_before_an_adjacent_symbol() -> None:
+    pin = chr(0x1F4CC)
+    evidence = (Evidence("notes/a.md", f"memo #Private{pin}", False, ()),)
+    candidate = _candidate(related_ref=None, evidence=evidence)
+    for rule in ("#private", f"#private{pin}"):
+        assert _build(candidate, settings=_never_send(rule)).held_back == 1
+    assert _build(candidate, settings=_never_send(f"#{pin}")).held_back == 0
 
 
 def test_inline_tags_read_any_script() -> None:
@@ -1015,3 +1024,14 @@ def test_modules_import_nothing_that_reads_logs_or_sends(module: object) -> None
         "viki_agent.decision_loop.playbook",
         "viki_agent.decision_loop.words",
     }
+
+
+def test_wait_words_travel_with_the_request_without_changing_the_items_own_state() -> None:
+    earlier = _build(_candidate(words={"wait": "about an hour", "due": "today"}))
+    later = _build(_candidate(words={"wait": "about two hours", "due": "today"}))
+    overdue = _build(_candidate(words={"wait": "about two hours", "due": "yesterday"}))
+    assert _sent(earlier)["candidate"]["facts"]["wait"] == "about an hour"
+    assert _sent(later)["candidate"]["facts"]["wait"] == "about two hours"
+    assert earlier.state_hash is not None
+    assert earlier.state_hash == later.state_hash
+    assert later.state_hash != overdue.state_hash

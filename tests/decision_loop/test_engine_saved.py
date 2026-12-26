@@ -45,6 +45,7 @@ from viki_agent.decision_loop.overlap import drop_repeats
 from viki_agent.decision_loop.picture import PictureLine
 from viki_agent.decision_loop.saved_actions import SavedRow, Shape
 from viki_agent.decision_loop.store import SAVED_RESTARTS
+from viki_agent.events import TurnDone, Usage
 
 GUARD_S = 30.0  # bounds a wait that settles in milliseconds; it never fires in a healthy run
 HOUR = 3600.0
@@ -704,3 +705,47 @@ async def test_the_stamps_keep_the_newest_names_within_the_value_cap(rig: SavedR
     text = rig.rows("decision_preferences")
     (value,) = [row["value"] for row in text if row["name"] == SAVED]
     assert len(value) <= store_module.MAX_JSON_BYTES
+
+
+async def test_a_saved_action_runs_its_plan_only_once_across_wait_intervals(
+    rig: SavedRig, install: Callable[..., None]
+) -> None:
+    record = plan()
+    install(record)
+    rig.saved_first = True
+    rig.failed((1, 40))
+    await rig.recheck()
+    (item,) = items_of(rig, record.name)
+
+    def plans() -> list[dict[str, Any]]:
+        return [row for row in rig.rows("decision_missions") if row["item_key"] == item["item_key"]]
+
+    (first,) = plans()
+    rig.host.actors[str(first["session_id"])].emit(TurnDone(status="success", usage=Usage()))
+    for minutes in (1, 1, 25):
+        rig.clock.advance(minutes * 60.0)
+        await rig.recheck()
+    (same,) = items_of(rig, record.name)
+    assert same["item_key"] == item["item_key"]
+    assert len(plans()) == 1
+
+
+@pytest.mark.parametrize("with_saved", [False, True])
+async def test_an_unchanged_failed_chat_is_not_asked_again_as_time_passes(
+    rig: SavedRig, install: Callable[..., None], with_saved: bool
+) -> None:
+    if with_saved:
+        install(saved("chat", "failed", ("open",), state="on"))
+    rig.keys.save(KEY)
+    rig.model.answers = dict(PREPARE)
+    rig.failed((1, 40))
+    await rig.recheck()
+    # The built-in action first becomes eligible after an hour.
+    rig.clock.advance(25 * 60.0)
+    await rig.recheck()
+    before = len(rig.model.requests)
+    assert before > 0
+    for minutes in (30, 90):
+        rig.clock.advance(minutes * 60.0)
+        await rig.recheck()
+        assert len(rig.model.requests) == before

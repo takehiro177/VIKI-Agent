@@ -415,6 +415,26 @@ export function wakeTarget(
 
 export type StartRefusal = "several_projects" | "no_owner";
 
+/** Only a server refusal can put a card here. A missing run alone says nothing about approval. */
+export function cardsAwaitingStart(
+  lanes: readonly KanbanLane[],
+  runs: ReadonlyMap<string, CardRunView>,
+  waiting: ReadonlySet<string> | undefined,
+  bots: readonly BotRow[],
+  workspaceId: string,
+): KanbanCard[] {
+  if (!waiting?.size) return [];
+  return lanes
+    .flatMap((lane) => lane.cards)
+    .filter(
+      (card) =>
+        waiting.has(card.ref) &&
+        card.project === undefined &&
+        runs.get(card.ref)?.run.state !== "live" &&
+        startTarget(card, bots, workspaceId)?.kind === "start",
+    );
+}
+
 export type StartTarget =
   | { kind: "start"; botId: string; bot: BotRow }
   | { kind: "refused"; reason: StartRefusal };

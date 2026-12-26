@@ -77,6 +77,27 @@ async def test_lookup_reads_one_record_with_its_own_review(
     assert retired is not None and retired.state == "retired"
 
 
+@pytest.mark.parametrize("operation", ["retire", "correct"])
+async def test_restoring_an_old_app_record_requires_fresh_approval(
+    harness: Harness, operation: str
+) -> None:
+    h = harness
+    records = _records(h)
+    written = await _add(records, h)
+    path = records_area(h.root.parent / "data", h.wid) / REF
+    original = path.read_bytes()
+    expected = {MID: "pending"}
+    if operation == "correct":
+        corrected = await records.correct(
+            h.wid, MID, written.sha256, "Start with the issue summary.", *h.admission()
+        )
+        expected[corrected.record.memory_id] = "active"
+    else:
+        await records.retire(h.wid, MID, written.sha256, *h.admission())
+    path.write_bytes(original)
+    assert {item.fields.id: item.state for item in _records(h).list(h.wid).items} == expected
+
+
 async def test_lookup_distinguishes_refusals_from_absence(harness: Harness) -> None:
     h = harness
     records = _records(h)

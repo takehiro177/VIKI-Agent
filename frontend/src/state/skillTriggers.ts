@@ -286,7 +286,7 @@ export function fencedBlock(turn: Turn, info: string, maxBytes: number): string 
     .filter((block): block is TextBlock => block.kind === "text")
     .map((block) => block.text)
     .join("\n");
-  const lines = text.split("\n");
+  const lines = text.split(/\r?\n/);
 
   const completeBlocks: string[][] = [];
   let failClosed = false;

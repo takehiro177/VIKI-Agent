@@ -13,8 +13,9 @@ which a client that leaves does not cancel, and its service calls run in worker 
 journaled with the calling chat's session id (`AgentChanges.record`). A safety change, such as a
 setting outside `CHANGE_SETTINGS`, a delete or enabling a routine the chat did not add, waits for
 the window's Apply (`AgentChanges.hold`); a held setting applies at the revision current at Apply
-unless its own stored value changed since it was held. `settings` and `status` leave out every
-credential key (`is_credential_key`), and a change to one gets 403 `secret_key`. `status` names a
+unless its own stored value changed since it was held. `settings` and `status` report only the
+folder and tag counts for Never send. They leave out every credential key (`is_credential_key`),
+and a change to one gets 403 `secret_key`. `status` names a
 chat's pending holds without their summaries' values (`_CHAT_VIEW`); only the window's Apply list
 shows those, whole: a held setting's current and proposed value, a routine's whole prompt. A
 setting value longer than `REVIEW_CHARS` gets 422 `too_long_to_review` and is not held. A 5xx logs
@@ -33,7 +34,9 @@ stays refused there. A chat tests at once only a routine its own session added h
 every such test; the test of any other routine waits for the window's Apply, its prompt on the
 card. It enables such a routine of its own at once (tested, and ready to run unattended, as
 `RoutineService.enable` checks), journaled; the enable of any other routine, or of its own once its
-profile no longer passes `chat_may_use`, still waits for the window's Apply. The at-once enable
+profile no longer passes `chat_may_use` or its notice has fallen off the list, still waits for the
+window's Apply, as does the enable of any routine that takes waiting cards (`takes_cards`). The
+at-once enable
 moves only a `tested` routine, checked inside the write (`RoutineService.enable`'s `sources`), so a
 Pause that lands meanwhile is never undone; a held turn-on applies only at the revision whose
 prompt the card showed, and one that only replays a turn-on the chat already used, on a routine no
@@ -52,7 +55,8 @@ field can be reached (`agent_manage`). What acts at once and what waits for Appl
 - a pause acts at once; a routine's or a Bot's delete always waits;
 - a routine edit acts at once when it leaves the approved work alone (`agent_manage.light_edit`:
   its name, purpose or schedule, not a start or end date), or on the chat's own routine while a
-  test of it would; any other waits;
+  test of it would and its notice is still listed or dismissed, unless it is on and takes waiting
+  cards; any other waits;
 - a profile's text reaches the prompt of every Bot of its vault, and a Bot can run cards without
   asking, so a create or an edit acts at once only while the profile stays `agent_manage.plain`
   and no Bot and no routine that is not archived uses it, and never when the window would fill a
@@ -187,6 +191,7 @@ from viki_agent.app.settings import (
     SettingsError,
     SettingsService,
     _command_id,
+    _FieldError,
     _validate_change,
     check_change,
     to_view,
@@ -234,7 +239,7 @@ from viki_agent.code.worktrees import (
     valid_purpose,
 )
 from viki_agent.conversations.command_runtime import storage_call
-from viki_agent.domain import EffectiveSettings
+from viki_agent.domain import EffectiveSettings, SettingsDocument
 from viki_agent.messaging import bot_usage_api, bots_api
 from viki_agent.messaging.bot_team import takes_seat
 from viki_agent.messaging.bot_usage import BotUsageError
@@ -817,13 +822,47 @@ async def _body(request: Request, keys: frozenset[str], cap: int) -> dict[str, A
     return value
 
 
+def takes_cards(document: dict[str, Any]) -> bool:
+    """Whether the routine starts waiting Kanban cards. Its run counts as a card's first start,
+    which is the owner's, so a chat never turns one on, or changes one that is on, by itself."""
+    return cards_seat(document) is not None
+
+
+def cards_seat(document: dict[str, Any]) -> str | None:
+    """The seat whose waiting cards the routine starts, or None for a routine that takes none."""
+    condition = document.get("run_only_if", {})
+    return condition["seat"] if condition.get("kind") == "card" else None
+
+
+def _never_send_counts(document: SettingsDocument) -> dict[str, int] | None:
+    """Count the stored rules as Decision does. An unreadable list has no known counts."""
+    if document.values is None:
+        return None
+    try:
+        value = _validate_change(
+            "decision.never_send", document.values.get("decision.never_send", "[]")
+        )
+    except _FieldError:
+        return None
+    if not isinstance(value, str):
+        return None
+    entries = json.loads(value)
+    return {
+        "folders": sum(entry.endswith("/") for entry in entries),
+        "tags": sum(entry.startswith("#") for entry in entries),
+    }
+
+
 def _settings_view(effective: EffectiveSettings) -> dict[str, object]:
-    """`to_view` without any credential key."""
+    """Keep Never send's key metadata for the CLI, with counts in place of the list."""
     view = to_view(effective)
     for field in ("values", "effective", "sources", "keys"):
         section = view[field]
         if isinstance(section, dict):
+            if field in ("values", "effective"):
+                section.pop("decision.never_send", None)
             view[field] = {key: item for key, item in section.items() if not is_credential_key(key)}
+    view["never_send"] = _never_send_counts(effective.document)
     return view
 
 
@@ -959,7 +998,8 @@ def agent_routes(
 
     def card(document: dict[str, Any]) -> dict[str, Any]:
         """A routine's card for the window, without its id: schedule, profile and vault by
-        name (`""` for one that is not there), whether it runs as a Bot, and its whole prompt."""
+        name (`""` for one that is not there), whether it runs as a Bot, the seat whose waiting
+        cards it takes, and its whole prompt."""
         profile_id, workspace_id = document["profile_id"], document["workspace_id"]
         schedule = document["schedule"]
         return {
@@ -968,18 +1008,25 @@ def agent_routes(
             "profile": {"profile_id": profile_id, "name": profile_name(profile_id)},
             "workspace": {"workspace_id": workspace_id, "name": vault_name(workspace_id)},
             "runs_as_bot": bot_in(profile_id, workspace_id),
+            "cards_seat": cards_seat(document),
             "prompt": document["prompt"],  # whole: the chat wrote it, so the owner reads it all
         }
 
     def routine_summary(
-        action: str, routine: dict[str, Any], state: str, rows: list[dict[str, Any]]
+        action: str,
+        routine: dict[str, Any],
+        state: str,
+        rows: list[dict[str, Any]],
+        seat: str | None = None,
     ) -> dict[str, Any]:
-        """The card or notice of a change to `routine`, `state` being the one it is in."""
+        """The card or notice of a change to `routine`, `state` being the one it is in, and
+        `seat` the one whose waiting cards it takes once changed."""
         document = routine["document"]
         facts = [
             ("profile", profile_name(document["profile_id"])),
             ("vault", vault_name(document["workspace_id"])),
             ("state", state),
+            ("cards", seat or ""),
         ]
         return _reviewable(
             agent_manage.summary(action, document["name"], facts, rows, routine["routine_id"])
@@ -1030,6 +1077,7 @@ def agent_routes(
         active = workspaces.resolve_active().workspace.workspace_id
         mine = changes.for_session(grant.session_id)
         runs = runner.store.summaries()
+        snapshot = settings.import_snapshot()
 
         def starter(workspace_id: str) -> dict[str, object] | None:
             if bootstrap is None:
@@ -1044,7 +1092,8 @@ def agent_routes(
             "chat": {"session_id": grant.session_id},
             "app": {"version": app_version, "starter_version": STARTER_VERSION},
             "code_work": CODE_WORK,
-            "settings_revision": settings.import_snapshot().revision,
+            "settings_revision": snapshot.revision,
+            "never_send": _never_send_counts(snapshot),
             "workspaces": [
                 {
                     "workspace_id": workspace.workspace_id,
@@ -1148,6 +1197,7 @@ def agent_routes(
                 "name": profile["document"]["identity"]["name"],
             },
             "workspace": {"workspace_id": document["workspace_id"], "name": workspace.name},
+            "cards_seat": cards_seat(document),
             "prompt": document["prompt"],  # whole: the chat wrote it, so the owner reads it all
         }
 
@@ -1310,12 +1360,14 @@ def agent_routes(
             rows = agent_manage.routine_rows(before, after)
             if not rows:
                 raise _unchanged()
-            summary = routine_summary("routine_edit", routine, state, rows)
+            summary = routine_summary("routine_edit", routine, state, rows, cards_seat(after))
             # The chat could add, test and enable the same words by itself.
             own = (
                 changes.made(grant.session_id, "routines.add", routine_id)
                 and state != "paused"
                 and not changes.stopped(routine_id)
+                and not changes.dropped(routine_id)
+                and not (state == "enabled" and (takes_cards(before) or takes_cards(after)))
                 and chat_may_use(before["profile_id"], before["workspace_id"])
             )
             at_once = own or agent_manage.light_edit(before, rows)
@@ -1422,14 +1474,40 @@ def agent_routes(
             return routine
 
         async def run() -> tuple[dict[str, Any], bool]:
-            attempt, created = await runner.run_now(
-                routine_id,
-                command_id,
-                expected,
-                scheduler_ready=lambda: scheduler.state == "running",
-            )
-            if created:
-                scheduler.wake()  # as the window's run route does
+            # Claiming a run registers it for Stop and shutdown. Do not let it prepare
+            # a chat before we know whether the owner paused it during the claim.
+            start_allowed = asyncio.get_running_loop().create_future()
+            try:
+                try:
+                    attempt, created = await runner.run_now(
+                        routine_id,
+                        command_id,
+                        expected,
+                        start_allowed=start_allowed,
+                        scheduler_ready=lambda: (
+                            scheduler.state == "running" and not changes.stopped(routine_id)
+                        ),
+                    )
+                except RoutineError as error:
+                    if error.code == "unavailable" and changes.stopped(routine_id):
+                        raise _refused("routine_paused") from None
+                    raise
+                if created:
+                    # Stop can land during the claim. Mark the attempt before yielding if it did,
+                    # and check again after reading the owner's Pause from the store.
+                    stopped = changes.stopped(routine_id)
+                    if not stopped:
+                        current = await run_sync(routines.get, routine_id)
+                        stopped = current["state"] == "paused" or changes.stopped(routine_id)
+                    if stopped:
+                        runner.request_stop([attempt.attempt_id])
+                        raise _refused("routine_paused")
+                    start_allowed.set_result(True)
+                    scheduler.wake()  # as the window's run route does
+            finally:
+                # A failed read or a cancelled request also releases the registered attempt.
+                if not start_allowed.done():
+                    start_allowed.set_result(False)
             view = {
                 "occurrence_id": attempt.occurrence_id,
                 "attempt_id": attempt.attempt_id,
@@ -1482,6 +1560,8 @@ def agent_routes(
                 if (
                     routine["state"] == "paused"
                     or changes.stopped(routine_id)
+                    or changes.dropped(routine_id)
+                    or takes_cards(document)
                     or not chat_may_use(document["profile_id"], document["workspace_id"])
                 ):
                     return None
@@ -2517,11 +2597,19 @@ def agent_routes(
         if not row["adopt"]:
             refusal = _NO_ACTION.get(row["verdict"])
             raise WorktreeError(refusal or ("denied_location" if row["remove"] else "not_listed"))
-        path, branch = row["path"], row["branch"]
+        path, branch, head = row["path"], row["branch"], row["head"]
 
         async def apply() -> dict[str, Any]:
             try:
-                made = await trees.adopt(project.workspace_id, revision, physical_id, path, name)
+                made = await trees.adopt(
+                    project.workspace_id,
+                    revision,
+                    physical_id,
+                    path,
+                    name,
+                    expect_branch=branch,
+                    expect_head=head or None,
+                )
             except WorktreeError as refused:
                 raise AgentChangeError(*_tree_refusal(refused.code)) from None
             return {"worktree_id": made.worktree_id}

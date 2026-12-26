@@ -16,7 +16,7 @@ interface Recorded {
 }
 
 function answer(body: unknown): Response {
-  return { ok: true, status: 200, json: async () => body } as unknown as Response;
+  return new Response(JSON.stringify(body), { headers: { "content-type": "application/json" } });
 }
 
 function recorder(respond: (path: string) => Response | Promise<Response>): {

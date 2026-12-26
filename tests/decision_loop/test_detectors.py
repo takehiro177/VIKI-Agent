@@ -108,10 +108,12 @@ class BrokenWorkspaces:
 
 
 class BrokenReader:
-    """A `VaultService` whose scan always fails, so `read_vault_facts` falls back to empty,
-    all-partial facts and `gather`'s own `reader.scan` call for goals fails too."""
+    """A vault reader whose failed scan leaves both the facts and the goals unknown."""
+
+    scans = 0
 
     def scan(self, workspace_id: str, *, deadline: float = 5.0) -> ScanResult:
+        self.scans += 1
         raise VaultError("unavailable")
 
     def read(self, workspace_id: str, ref: str) -> Note:
@@ -363,6 +365,10 @@ _VAULT_LOOK = contracts.VaultLook(
     usage=(0, 0),
     drift=("memory-1",),
 )
+# One proposed decision that has waited two days.
+_DECISIONS = contracts.DecisionNotes(
+    (contracts.DecisionNote("decisions/a.md", "proposed", None, NOW - timedelta(days=2)),)
+)
 # One of each app Look type; `detect` never lists them (the cycle awaits the app reader).
 _APP_LOOK = contracts.AppLook(
     waiting=(contracts.WaitingChat("s-1", "tool-1", "permission", NOW - timedelta(minutes=9)),),
@@ -387,6 +393,7 @@ def observation_with_improve_hints() -> Observation:
         skills=_SKILLS,
         kanban=_KANBAN,
         look=_VAULT_LOOK,
+        decisions=_DECISIONS,
     )
 
 
@@ -450,6 +457,30 @@ class ScanReader(BrokenReader):
         return self.scan_result
 
 
+def test_one_gather_scans_the_vault_once(tmp_path: Path) -> None:
+    vault = tmp_path / "vault"
+    write(vault / TASKS_REF, f"- [ ] Renew the passport \U0001f4c5 {TODAY.isoformat()}\n")
+    write(vault / "30-knowledge" / "Note.md", "note\n")
+    owner = workspaces(vault)
+    reader = CountingReader(owner)
+    obs = gather(owner, reader, cast(DecisionService, FakeDecisions()), None, TODAY, kanban=True)
+    assert reader.calls["scan"] == 1
+    assert obs.notes == frozenset({TASKS_REF, "30-knowledge/Note.md"})
+
+
+@pytest.mark.parametrize("partial", [True, False])
+def test_gather_distinguishes_partial_and_empty_scans(partial: bool) -> None:
+    scan = replace(listed_entries(), partial=partial)
+    obs = gather(
+        workspaces(Path(".")),
+        cast(VaultService, ScanReader(scan)),
+        cast(DecisionService, FakeDecisions()),
+        None,
+        TODAY,
+    )
+    assert obs.notes == (None if partial else frozenset())
+
+
 def test_gather_lists_the_inbox_from_the_shared_scan(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -500,15 +531,18 @@ def test_gather_lists_the_inbox_folder_in_any_letter_case_and_nothing_else() -> 
 
 def test_a_failed_scan_lists_no_inbox(tmp_path: Path) -> None:
     owner = workspaces(tmp_path)
+    reader = BrokenReader()
     obs = gather(
         owner,
-        cast(VaultService, BrokenReader()),
+        cast(VaultService, reader),
         cast(DecisionService, FakeDecisions()),
         None,
         TODAY,
     )
     assert obs.inbox_listed == ()
     assert "goals_unknown" in obs.failures
+    assert reader.scans == 1
+    assert obs.notes is None
 
 
 @pytest.mark.parametrize("kind,chat_only", [("vault", True), ("code", False)])
@@ -521,6 +555,7 @@ def test_gather_skips_vault_reads_outside_a_vault_workspace(
     decisions = FakeDecisions([{"ref": "x", "attention": True}])
     obs = gather(owner, VaultService(owner), cast(DecisionService, decisions), None, TODAY)
     assert obs.kind == ("chat_only" if chat_only else "folder")
+    assert obs.notes is None
     assert obs.vault is None
     assert obs.goals == ()
     assert obs.approvals == ()
@@ -672,7 +707,6 @@ def test_gather_leaves_the_vault_look_to_the_cycle(
     assert obs.read_look is not None
     assert obs.read_look() is found
     assert calls == [(WID, scans[0], True)]
-    assert len(scans) == 1  # one walk of the vault serves the whole cycle
 
     stored: Any = owner.get(WID)
     stored.policy = "existing_readonly"
@@ -703,6 +737,37 @@ def test_gather_leaves_the_vault_look_to_the_cycle(
     assert len(calls) == 5
 
     assert gather_with(owner, reader).read_look is None  # no reader bound
+
+
+def test_gather_leaves_the_decision_notes_to_the_cycle(tmp_path: Path) -> None:
+    """`gather` binds the decision reader to the vault, whatever its policy and also when the
+    shared scan failed, and calls none of it."""
+    vault = tmp_path / "vault"
+    write(vault / "decisions" / "a.md", "body\n")
+    calls: list[str] = []
+
+    def spy(scope: str) -> contracts.DecisionNotes:
+        calls.append(scope)
+        return _DECISIONS
+
+    owner = workspaces(vault)
+    stored: Any = owner.get(WID)
+    stored.policy = "protected"
+    decisions = cast(DecisionService, FakeDecisions())
+    obs = gather(owner, VaultService(owner), decisions, None, TODAY, decision_notes=spy)
+    assert (obs.decisions, calls) == (None, [])  # nothing ran inside gather
+    assert obs.read_decisions is not None and obs.read_decisions() is _DECISIONS
+    assert calls == [WID]
+
+    broken = cast(VaultService, BrokenReader())
+    failed = gather(owner, broken, decisions, None, TODAY, decision_notes=spy)
+    assert failed.read_decisions is not None and failed.read_decisions() is _DECISIONS
+    assert calls == [WID, WID]
+    assert gather(owner, VaultService(owner), decisions, None, TODAY).read_decisions is None
+
+    chat_only = workspaces(vault, kind="vault", chat_only=True)
+    outside = gather(chat_only, VaultService(chat_only), decisions, None, TODAY, decision_notes=spy)
+    assert (outside.decisions, outside.read_decisions, len(calls)) == (None, None, 2)
 
 
 @pytest.mark.parametrize("kind,chat_only", [("vault", True), ("code", False)])
@@ -910,8 +975,9 @@ def test_work_follows_the_vault_policy() -> None:
     kept."""
     ordinary = detect(observation_with_improve_hints(), settings(), (), NOW)
     assert ("prepare", "run") in {candidate.work_allowed for candidate in ordinary}
-    # The vault changes and the vault Look items come out only in an ordinary vault.
-    ordinary_only = _CHANGE_TYPES | set(contracts.VAULT_LOOKS)
+    # The vault changes and the vault's save and memory Look items come out only in an ordinary
+    # vault; the decision notes in every one.
+    ordinary_only = _CHANGE_TYPES | (set(contracts.VAULT_LOOKS) - {"decision_notes"})
     kept = [replace(c, work_allowed=()) for c in ordinary if c.type not in ordinary_only]
     expected = {
         "existing_readonly": (),
@@ -1822,6 +1888,16 @@ def test_vault_looks_need_vault_health() -> None:
     assert look_types(obs, **{"decision.watch.vault_health": False}) == []
     assert look_types(replace(obs, look=None)) == []  # the cycle did not read the Look
     assert look_types(replace(obs, policy="protected")) == []  # `looks` lists only ordinary vaults
+
+
+def test_decision_notes_need_their_switch_and_list_in_every_vault() -> None:
+    obs = rich_observation(look=_VAULT_LOOK, decisions=_DECISIONS)
+    assert look_types(obs) == list(contracts.VAULT_LOOKS)  # right after the vault's Look items
+    assert "decision_notes" not in look_types(obs, **{"decision.watch.decisions": False})
+    assert look_types(obs, **{"decision.watch.vault_health": False}) == ["decision_notes"]
+    for policy in ("protected", "existing_readonly", None):
+        assert look_types(replace(obs, policy=policy)) == ["decision_notes"], policy
+    assert "decision_notes" not in look_types(replace(obs, decisions=None))
 
 
 def code_types(obs: Observation, **overrides: Any) -> list[contracts.Candidate]:

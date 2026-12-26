@@ -77,7 +77,7 @@ test("REASON_LABELS covers exactly the four feedback reasons", () => {
   });
 });
 
-test("CANDIDATE_LABELS covers the thirty-six candidates plus an unknown fallback", () => {
+test("CANDIDATE_LABELS covers the thirty-seven candidates plus an unknown fallback", () => {
   expect(Object.keys(CANDIDATE_LABELS).sort()).toEqual([...CANDIDATES, "unknown"].sort());
   expect(CANDIDATE_LABELS).toEqual({
     approvals: "Approvals",
@@ -95,6 +95,7 @@ test("CANDIDATE_LABELS covers the thirty-six candidates plus an unknown fallback
     seat_report: "Reports on Bot runs",
     vault_recovery: "Recovery in the vault",
     memory_drift: "Memories whose sources changed",
+    decision_notes: "Decisions that need you",
     bridge_stopped: "Stopped messaging bridges",
     chat_waiting: "Chats waiting for you",
     send_uncertain: "Messages that may not have arrived",

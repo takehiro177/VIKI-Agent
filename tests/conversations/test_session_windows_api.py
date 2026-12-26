@@ -263,12 +263,12 @@ def test_capacity_and_spawn_failure_are_explicit(tmp_path: Path) -> None:
             "start_failed"
         )
         spawn.fail = False
-        for _ in range(7):
+        for _ in range(15):
             assert (
                 client.post(URL, json={"session_id": SESSION_ID}, headers=HEADERS).status_code
                 == 200
             )
-        assert windows.admitted_count == 8
+        assert windows.admitted_count == 16
         assert code(client.post(URL, json={"session_id": SESSION_ID}, headers=HEADERS), 429) == (
             "window_limit"
         )

@@ -485,6 +485,18 @@ describe("Vault", () => {
   });
   const notes = ["10-projects/tasks.md", "10-projects/plan.md", "Home.md"];
 
+  test("changing vaults without a new cue reads the new vault", async () => {
+    const api = vaultApi(raw(notes));
+    const { props, rerender } = await mount({
+      choice: { view: "vault", changedOnly: false },
+      vault: vault(api),
+    });
+    expect(api.entries).toHaveBeenCalledTimes(1);
+    rerender(<Explorer {...props} vault={vault(api, { workspaceId: "v2" })} />);
+    await flush();
+    expect(vi.mocked(api.entries).mock.calls.map(([id]) => id)).toEqual(["v1", "v2"]);
+  });
+
   test("notes in folders from one entries read, with App told once", async () => {
     const api = vaultApi(raw(notes));
     const onVaultRead = vi.fn();
@@ -628,6 +640,22 @@ describe("Bot", () => {
     expect(onOpenSkills).toHaveBeenCalledTimes(1);
     await user.click(screen.getByRole("button", { name: "handoff-fix" }));
     expect(onOpenWorktree).toHaveBeenCalledWith("w1", "wt9");
+  });
+
+  test("changing Bots without a new cue starts a fresh memory read", async () => {
+    const data = bot();
+    const { props, rerender } = await mount({
+      choice: { view: "bot", changedOnly: false },
+      bot: data,
+    });
+    expect(data.memory.api.entries).toHaveBeenCalledTimes(1);
+    const next = {
+      ...data,
+      memory: { ...data.memory, botId: "33333333-3333-4333-8333-333333333333" },
+    };
+    rerender(<Explorer {...props} bot={next} />);
+    await flush();
+    expect(data.memory.api.entries).toHaveBeenCalledTimes(2);
   });
 
   test("a reply cue re-reads memory but not the skills", async () => {
@@ -867,3 +895,37 @@ describe("per-token cost", () => {
     }
   });
 });
+
+test("a chat that changes folders without a new cue reads the new folder", async () => {
+  const { api, tree } = fakeCode({ "": [] });
+  tree.mockImplementation(async (id: string, path: string) => ({
+    path,
+    entries: [file(`${id}.ts`)],
+    truncated: false,
+  }));
+  const { props, rerender } = await mount({ codeApi: api });
+  expect(screen.getByText("w1.ts")).toBeTruthy();
+  rerender(<Explorer {...props} chat={{ ...chatData, workspaceId: "w2" }} />);
+  await flush();
+  expect(screen.queryByText("w1.ts")).toBeNull();
+  expect(screen.getByText("w2.ts")).toBeTruthy();
+});
+
+test.each([false, true])(
+  "a new chat folder reads only once when visible (hidden during switch: %s)",
+  async (hidden) => {
+    const { api, tree } = fakeCode({ "": [file("notes.md")] });
+    const { props, rerender } = await mount({ codeApi: api });
+    const next = { ...props, chat: { ...chatData, workspaceId: "w2" }, cue: "new reply" };
+    if (hidden) {
+      rerender(<Explorer {...props} shown={false} />);
+      await flush();
+      rerender(<Explorer {...next} shown={false} />);
+      await flush();
+      expect(tree).toHaveBeenCalledTimes(1);
+    }
+    rerender(<Explorer {...next} />);
+    await flush();
+    expect(tree.mock.calls.map(([id]) => id)).toEqual(["w1", "w2"]);
+  },
+);

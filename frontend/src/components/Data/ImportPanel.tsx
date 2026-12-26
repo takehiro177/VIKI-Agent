@@ -4,7 +4,6 @@ import {
   type ReactElement,
   type ReactNode,
   type RefObject,
-  useEffect,
   useRef,
   useState,
 } from "react";
@@ -16,7 +15,6 @@ import {
 } from "../../clients/app/shellApi";
 import { t } from "../../i18n/t";
 import type { ShellStore } from "../../state/shell";
-import { useSnapshot } from "../../state/viki";
 import { Loading } from "../Loading/Loading";
 import { dataErrorText } from "./dataErrorText";
 
@@ -37,10 +35,16 @@ export interface ImportPanelProps {
 type Status = "idle" | "loading" | "ready" | "error";
 
 function defaultChecked(preview: ImportPreview): Set<string> {
-  return new Set(preview.changes.filter((c) => c.action === "apply").map((c) => c.key));
+  return new Set(
+    preview.changes.filter((c) => c.action === "apply" && !c.safety).map((c) => c.key),
+  );
 }
 
 const PROVENANCE_KEYS = ["exported_at", "app_version", "launch_id"] as const;
+
+function displayValue(value: unknown): string {
+  return typeof value === "string" ? value : JSON.stringify(value);
+}
 
 function ChangeRow({
   change,
@@ -67,12 +71,13 @@ function ChangeRow({
         ) : (
           t(`data.import.action.${change.action}`)
         )}
-        {change.action === "conflict" && (
+        {change.safety && change.action === "apply" && <p>{t("data.import.safety")}</p>}
+        {(change.action === "conflict" || change.action === "apply") && (
           <dl className="data-import-conflict">
             <dt>{t("data.import.current")}</dt>
-            <dd>{String(change.current)}</dd>
+            <dd>{displayValue(change.current)}</dd>
             <dt>{t("data.import.incoming")}</dt>
-            <dd>{String(change.incoming)}</dd>
+            <dd>{displayValue(change.incoming)}</dd>
           </dl>
         )}
       </td>
@@ -86,7 +91,6 @@ export function ImportPanel({
   renderConflict,
   headingRef,
 }: ImportPanelProps): ReactElement {
-  const snapshot = useSnapshot(store);
   const [content, setContent] = useState("");
   const [previewStatus, setPreviewStatus] = useState<Status>("idle");
   const [preview, setPreview] = useState<ImportPreview | null>(null);
@@ -100,25 +104,6 @@ export function ImportPanel({
   const applyingRef = useRef(false);
   const generation = useRef(0);
   const [previewGeneration, setPreviewGeneration] = useState(0);
-  const settingsRevision = snapshot.settings?.revision;
-
-  useEffect(() => {
-    if (
-      preview === null ||
-      settingsRevision === undefined ||
-      settingsRevision <= preview.settings_revision ||
-      applyStatus === "loading" ||
-      applyStatus === "ready"
-    )
-      return;
-    // An older client snapshot cannot invalidate a newer server preview. Once this window
-    // observes a later revision, its old eligibility and selection need an explicit Preview.
-    setPreview(null);
-    setPreviewStatus("idle");
-    setChecked(new Set());
-    setApplyStatus("error");
-    setApplyError(new ShellApiError(404, "preview_expired"));
-  }, [preview, settingsRevision, applyStatus]);
 
   function changed(): void {
     generation.current += 1;
@@ -194,12 +179,11 @@ export function ImportPanel({
   }
 
   function runApply(): void {
-    const current = store.getSnapshot().settings;
+    // The server checks just the selected values against this preview, even after a layout save.
     if (
       api === null ||
       preview === null ||
       previewGeneration !== generation.current ||
-      (current !== null && current.revision > preview.settings_revision) ||
       applyingRef.current
     )
       return;

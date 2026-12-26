@@ -302,6 +302,68 @@ async def test_the_deadline_drops_the_reply(tmp_path: Path) -> None:
     assert rig.manager.cwd is not None and not rig.manager.cwd.exists()
 
 
+@pytest.mark.parametrize("reason", ["deadline", "stopped"])
+async def test_a_pending_send_is_cancelled_and_releases_the_slot(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, reason: str
+) -> None:
+    deadline_s = 0.01 if reason == "deadline" else idea_runs.DEADLINE_S
+    rig = Rig(tmp_path, [text(good_reply()), DONE], deadline_s=deadline_s)
+    send = FakeSession.send
+    cancelled = asyncio.Event()
+
+    async def pending(session: FakeSession, prompt: str) -> bool:
+        await send(session, prompt)  # even an early reply cannot finish the send
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            cancelled.set()
+            raise
+        return True
+
+    async def interrupt(session: FakeSession) -> None:
+        session.interrupted += 1
+        raise OSError("session gone")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(FakeSession, "send", pending)
+        patch.setattr(FakeSession, "interrupt", interrupt)
+        rig.runs.consider(SCOPE, inputs(), NOW, day=DAY)
+        async with asyncio.timeout(GUARD_S):
+            await rig.manager.made.wait()
+            await rig.manager.session.handed.wait()
+        if reason == "stopped":
+            rig.runs.stop()
+        await rig.finished()
+    assert (rig.outcome().reason, rig.outcome().kept) == (reason, 0)
+    assert cancelled.is_set()
+    assert rig.manager.session.interrupted == 1
+    assert rig.runs.running is None
+    assert rig.manager.cwd is not None and not rig.manager.cwd.exists()
+
+    rig.runs.consider(OTHER, inputs(scope=OTHER), NOW, day=DAY)
+    assert rig.runs.running == OTHER
+    await rig.finished()
+    second = rig.runs.last(OTHER)
+    assert second is not None and second.kept == 1
+
+
+@pytest.mark.parametrize("reason", ["not_sent", "internal"])
+async def test_a_send_refusal_or_failure_keeps_its_reason(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, reason: str
+) -> None:
+    rig = Rig(tmp_path, [])
+
+    async def failed(_session: FakeSession, _prompt: str) -> bool:
+        if reason == "internal":
+            raise TimeoutError("driver timeout")
+        return False
+
+    monkeypatch.setattr(FakeSession, "send", failed)
+    outcome = await run_once(rig)
+    assert (outcome.reason, outcome.kept) == (reason, 0)
+    assert rig.manager.session.interrupted == 0
+
+
 def test_the_deadline_is_three_minutes() -> None:
     assert idea_runs.DEADLINE_S == 180.0
 
@@ -493,8 +555,9 @@ async def test_held_lines_stay_out_of_the_digest(tmp_path: Path) -> None:
     rig.runs.consider(SCOPE, inputs(), NOW, day=DAY, held=lambda line: line.kind == "chat")
     await rig.finished()
     (sent,) = rig.manager.session.sent
-    assert "Nothing fits these yet:\nL2 card" in sent
-    assert "Nothing fits these yet:\nL1" not in sent
+    assert "What VIKI sees:\n- L1 card" in sent
+    assert "Nothing fits these yet:\nL1 card" in sent
+    assert "chat waiting for your answer" not in sent
     rig.manager.sessions.clear()
     rig.runs.consider(SCOPE, inputs(), NOW, day=DAY, held=lambda _: True)
     assert rig.manager.sessions == {}

@@ -949,6 +949,7 @@ async def test_last_window_reconnect_preserves_local_chat_but_revokes_remote_con
 ) -> None:
     class Windows:
         count = 1
+        closing = False
 
         def __init__(self) -> None:
             self.admission_lock = asyncio.Lock()

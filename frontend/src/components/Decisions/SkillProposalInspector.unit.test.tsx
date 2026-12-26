@@ -246,7 +246,7 @@ test("Approve after Escape keeps a dirty draft asks once, and hands off nothing 
 
 test("Edit saves the draft, reloads the detail and reports changed", async () => {
   const found = detail({ state: "open", text: "v1" });
-  const { actFn, detailFn, onChanged } = setup(found);
+  const { actFn, detailFn, onChanged, onHandoff } = setup(found);
   await settled();
   const reloaded = detail({ state: "open", text: "v2" });
   detailFn.mockResolvedValueOnce(reloaded);
@@ -258,6 +258,52 @@ test("Edit saves the draft, reloads the detail and reports changed", async () =>
   expect(actFn).toHaveBeenCalledWith(found.id, "edit", found.revision, "v2");
   expect(detailFn).toHaveBeenCalledTimes(2);
   expect(onChanged).toHaveBeenCalledOnce();
+  expect(button("Copy SKILL.md")).toBeTruthy();
+  fireEvent.click(button("Try in a new chat"));
+  expect(onHandoff).toHaveBeenCalledWith(trialHandoffText(reloaded));
+});
+
+test("the draft stays read-only and the old file unavailable during save and refresh", async () => {
+  const { actFn, detailFn } = setup(detail({ text: "v1" }));
+  await settled();
+  const save = Promise.withResolvers<SkillProposalDetail>();
+  const refresh = Promise.withResolvers<SkillProposalDetail>();
+  actFn.mockReturnValueOnce(save.promise);
+  detailFn.mockReturnValueOnce(refresh.promise);
+  fireEvent.click(button("Edit"));
+  fireEvent.change(screen.getByLabelText("SKILL.md"), { target: { value: "v2" } });
+  fireEvent.click(button("Save changes"));
+
+  function checkPendingEdit() {
+    const editor = screen.getByLabelText("SKILL.md") as HTMLTextAreaElement;
+    expect(editor.value).toBe("v2");
+    expect.soft(editor.readOnly).toBe(true);
+    expect.soft(screen.queryByRole("button", { name: "Try in a new chat" })).toBeNull();
+    expect.soft(screen.queryByRole("button", { name: "Copy SKILL.md" })).toBeNull();
+  }
+
+  checkPendingEdit();
+  save.resolve(detail({ text: "v2" }));
+  await settled();
+  expect(detailFn).toHaveBeenCalledTimes(2);
+  checkPendingEdit();
+  refresh.reject(new Error("network"));
+  await settled();
+  expect(screen.getByRole("status").textContent).toBe("Done. Couldn't refresh this view.");
+});
+
+test("a refused save leaves the draft editable", async () => {
+  const { actFn } = setup(detail({ text: "v1" }));
+  await settled();
+  actFn.mockRejectedValueOnce(new Error("network"));
+  fireEvent.click(button("Edit"));
+  fireEvent.change(screen.getByLabelText("SKILL.md"), { target: { value: "v2" } });
+  fireEvent.click(button("Save changes"));
+  await settled();
+  const editor = screen.getByLabelText("SKILL.md") as HTMLTextAreaElement;
+  expect(editor.value).toBe("v2");
+  expect(editor.readOnly).toBe(false);
+  expect(button("Save changes").disabled).toBe(false);
 });
 
 test("Reject sends the trimmed reason, reloads and reports changed", async () => {
@@ -277,6 +323,38 @@ test("Reject sends the trimmed reason, reloads and reports changed", async () =>
   expect(detailFn).toHaveBeenCalledTimes(2);
   expect(onChanged).toHaveBeenCalledOnce();
 });
+
+test.each(["Edit", "Reject"])(
+  "%s reports success and keeps the detail when the refresh fails",
+  async (action) => {
+    const { actFn, detailFn, onChanged, onClose } = setup(detail({ text: "v1" }));
+    await settled();
+    actFn.mockResolvedValue(
+      action === "Edit" ? detail({ text: "v2" }) : detail({ state: "rejected" }),
+    );
+    detailFn.mockRejectedValueOnce(new Error("network"));
+    fireEvent.click(button(action));
+    if (action === "Edit") {
+      fireEvent.change(screen.getByLabelText("SKILL.md"), { target: { value: "v2" } });
+    }
+    const submit = action === "Edit" ? "Save changes" : "Reject";
+    fireEvent.click(button(submit));
+    await settled();
+    expect(actFn).toHaveBeenCalledOnce();
+    expect(screen.queryByText("That did not work. Try again.")).toBeNull();
+    expect(onChanged).toHaveBeenCalledOnce();
+    expect(onChanged.mock.invocationCallOrder[0]).toBeLessThan(
+      detailFn.mock.invocationCallOrder[1] ?? 0,
+    );
+    expect(screen.getByRole("status").textContent).toBe("Done. Couldn't refresh this view.");
+    expect(screen.getByText("Does a thing well.")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: submit })).toBeNull();
+    expect.soft(screen.queryByRole("button", { name: "Try in a new chat" })).toBeNull();
+    expect.soft(screen.queryByRole("button", { name: "Copy SKILL.md" })).toBeNull();
+    fireEvent.click(button("Close"));
+    expect(onClose).toHaveBeenCalledOnce();
+  },
+);
 
 test("Reject with a blank reason sends no reason to the server", async () => {
   const found = detail({ state: "open" });
@@ -304,7 +382,7 @@ test("Withdraw confirms, acts, reports changed and closes", async () => {
 
 test("a failed action shows the server's refusal as status text", async () => {
   const found = detail({ state: "open" });
-  const { actFn } = setup(found);
+  const { actFn, detailFn, onChanged } = setup(found);
   actFn.mockRejectedValue(new SkillProposalsApiError("not_active"));
   await settled();
   fireEvent.click(button("Approve"));
@@ -312,6 +390,8 @@ test("a failed action shows the server's refusal as status text", async () => {
   expect(screen.getByRole("status").textContent).toBe(
     skillRefusal(new SkillProposalsApiError("not_active")),
   );
+  expect(onChanged).not.toHaveBeenCalled();
+  expect(detailFn).toHaveBeenCalledOnce();
 });
 
 test("another vault's proposal explains why actions are off and disables them", async () => {

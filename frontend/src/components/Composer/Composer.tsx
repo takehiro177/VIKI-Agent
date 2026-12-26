@@ -324,6 +324,7 @@ export function Composer({
   // exact draft/editor and editSerial when its final landed (so later edits refuse auto-send), and a
   // final an IME composition is still holding when the capture's `done` already arrived.
   const handsFreeCaptureRef = useRef(false);
+  const handsFreeDoneRef = useRef(false);
   const handsFreeFinalRef = useRef<HandsFreeFinal | null>(null);
   const handsFreePendingCompositionRef = useRef(false);
   // App can edit a controlled value directly (Quote into draft, for example), bypassing the DOM
@@ -353,6 +354,9 @@ export function Composer({
       textareaRef.current?.setSelectionRange(caret, caret);
     },
     endOnFinal: Boolean(handsFree?.active),
+    onCaptureDone: () => {
+      if (handsFreeCaptureRef.current) handsFreeDoneRef.current = true;
+    },
     onTranscribing: (on) => handsFree?.transcribing?.(on),
   });
   const dictating = ["starting", "recording", "finalizing"].includes(dictation.phase);
@@ -431,6 +435,14 @@ export function Composer({
     handsFreeCaptureRef.current = false;
     const bridge = handsFree;
     if (!bridge) return;
+    // A failed continuation can leave a valid first segment in the draft.
+    // Only the server's done message permits an automatic send.
+    if (!handsFreeDoneRef.current && (handsFreeFinalRef.current || composingRef.current)) {
+      handsFreeFinalRef.current = null;
+      bridge.dispatch({ type: "captureDone" });
+      bridge.dispatch({ type: "sendRefused" });
+      return;
+    }
     if (composingRef.current) {
       handsFreePendingCompositionRef.current = true;
       handsFreeFinalRef.current = null;
@@ -470,6 +482,7 @@ export function Composer({
     if (handsFreeWasListeningRef.current || dictation.phase !== "idle") return;
     handsFreeWasListeningRef.current = true;
     handsFreeCaptureRef.current = true;
+    handsFreeDoneRef.current = false;
     handsFreeFinalRef.current = null;
     handsFreePendingCompositionRef.current = false;
     dictationControls.toggle();

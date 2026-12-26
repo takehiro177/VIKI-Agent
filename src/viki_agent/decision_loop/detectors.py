@@ -16,7 +16,7 @@ note_superseded, tasks_ticked) fan out the same way, one `Candidate` per pair or
 in `obs.changes`; the Kanban cards fan out too, one `Candidate` per chosen card. `Candidate.facts`/
 `Candidate.words` instead feed `templates.render`: the exact keys it reads are documented on each
 helper below; no value in `words` (or the `facts` values other than "workspace_id",
-"routine_id", a card's "changed_at" and its "seat", the user's own word) ever carries a digit.
+"routine_id", "session", a card's "changed_at" and its "seat", the user's own word) carries a digit.
 `seat_candidates` builds the routine-seat items from a `SeatPlan`, outside `detect`.
 The vault's policy (`Observation.policy`) only narrows what `detect` answers: vault changes come
 out only in an ordinary vault, and every candidate's `work_allowed` is cut to `POLICY_WORK`.
@@ -24,12 +24,11 @@ out only in an ordinary vault, and every candidate's `work_allowed` is cut to `P
 
 from __future__ import annotations
 
-import contextlib
 import functools
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime, time, timedelta
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 from viki_agent.automation.brief import Goal, VaultFacts, read_goals, read_vault_facts
 from viki_agent.automation.kanban import Card, KanbanRead, read_kanban
@@ -118,14 +117,19 @@ class Observation:
     (`VaultLookReader.read`) once that read has run. `gather` does not run it: for a vault cycle
     given a `look` reader it leaves `read_look`, that read over the shared scan (None when the scan
     failed) and whether the vault is ordinary, for the engine to run while Vault health is on.
-    Both are None otherwise. `code` is the engine's code-folder read (`CodeHost.read`); `gather`
-    leaves it None. `checks` is the engine's saved-check read (`CheckHost.read`); `gather` leaves
-    it None. `inbox_listed` is the vault's `00-inbox` captures as (ref, modified stamp) pairs, the
-    population and stamps `CaptureService.list` shows: `gather` takes them from the shared scan
-    (no further read) once it succeeded, and leaves them empty otherwise. `inbox` is the engine's
-    inbox-host read (`InboxHost.read`); `gather` leaves it None. `picture` is the engine's picture
-    of the pass (`picture.build_picture`), set just before `detect`; `gather` leaves it None, and so
-    does a picture that failed."""
+    Both are None otherwise. `decisions` is the vault's decision notes
+    (`DecisionNotesReader.read`) once that read has run; `gather`, given a `decision_notes` reader,
+    leaves it as `read_decisions` in the same way, whatever the vault's policy, for the engine to
+    run while Decisions is on. `code` is the engine's code-folder read
+    (`CodeHost.read`); `gather` leaves it None. `checks` is the engine's saved-check read
+    (`CheckHost.read`); `gather` leaves it None. `inbox_listed` is the vault's `00-inbox` captures
+    as (ref, modified stamp) pairs, the population and stamps `CaptureService.list` shows: `gather`
+    takes them from the shared scan (no further read) once it succeeded, and leaves them empty
+    otherwise. `inbox` is the engine's inbox-host read (`InboxHost.read`); `gather` leaves it None.
+    `picture` is the engine's picture of the pass (`picture.build_picture`), set just before
+    `detect`; `gather` leaves it None, and so does a picture that failed. `notes` holds all
+    vault-relative note refs from a complete scan, or None when the listing is partial, failed or
+    absent."""
 
     scope: str
     kind: str
@@ -146,11 +150,37 @@ class Observation:
     read_look: Callable[[], contracts.VaultLook] | None = field(
         default=None, compare=False, repr=False
     )
+    decisions: contracts.DecisionNotes | None = None
+    read_decisions: Callable[[], contracts.DecisionNotes] | None = field(
+        default=None, compare=False, repr=False
+    )
     code: contracts.CodeLook | None = None
     checks: contracts.CheckLook | None = None
     inbox_listed: tuple[tuple[str, str], ...] = ()
     inbox: contracts.InboxLook | None = None
     picture: Picture | None = None
+    notes: frozenset[str] | None = None
+
+
+class _OnceScan:
+    """Share the first scan or its failure within one gather of one workspace."""
+
+    def __init__(self, reader: VaultService) -> None:
+        self._reader = reader
+        self._result: ScanResult | VaultError | None = None
+
+    def scan(self, workspace_id: str) -> ScanResult:
+        if self._result is None:
+            try:
+                self._result = self._reader.scan(workspace_id)
+            except VaultError as error:
+                self._result = error
+        if isinstance(self._result, VaultError):
+            raise self._result
+        return self._result
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._reader, name)
 
 
 def gather(
@@ -163,10 +193,11 @@ def gather(
     *,
     catalog: Callable[[str], NativeAssetCatalog] | None = None,
     look: Callable[[str, ScanResult | None, bool], contracts.VaultLook] | None = None,
+    decision_notes: Callable[[str], contracts.DecisionNotes] | None = None,
 ) -> Observation:
-    """This cycle's `Observation`. Blocking reads go only through `reader` (one
-    `reader.scan` shared by `read_vault_facts`, `read_goals` and the vault-change read it leaves
-    to run, `Observation.read_changes`) and `decisions.inbox`, for a vault workspace that is not
+    """This cycle's `Observation`. Blocking reads go only through `reader` (one scan shared by
+    `read_vault_facts`, `read_goals`, Kanban and the deferred change and Look reads)
+    and `decisions.inbox`, for a vault workspace that is not
     chat-only (the earlier engine's own gate); a "folder" or chat-only workspace gets neither,
     same as the earlier engine. `catalog` (`NativeAssetInspector.inspect`, None without one) is
     read once, for the vault's own skills (`Observation.skills`, each tokenized here through
@@ -183,9 +214,11 @@ def gather(
     vault's policy first (`_policy`) and appends "policy_unknown" when it cannot. `look`
     (`VaultLookReader.read`) is never called here: a vault cycle given one leaves
     `Observation.read_look`, that read over the shared scan (None when it failed) and whether the
-    policy is "ordinary" (the memory part), for the cycle to run in a worker thread. A vault
-    cycle whose shared scan succeeded also lists the inbox from it (`Observation.inbox_listed`),
-    which costs no read."""
+    policy is "ordinary" (the memory part), for the cycle to run in a worker thread.
+    `decision_notes` (`DecisionNotesReader.read`) is left the same way, as
+    `Observation.read_decisions`; it lists its folder itself, so it needs no scan. A vault cycle
+    whose shared scan succeeded also lists the inbox from it (`Observation.inbox_listed`), which
+    costs no read."""
     try:
         active = workspaces.resolve_active()
         scope = active.workspace.workspace_id
@@ -206,27 +239,32 @@ def gather(
     kanban_read: KanbanRead | None = None
     policy: str | None = None
     pending_look: Callable[[], contracts.VaultLook] | None = None
+    pending_decisions: Callable[[], contracts.DecisionNotes] | None = None
     inbox_listed: tuple[tuple[str, str], ...] = ()
+    notes: frozenset[str] | None = None
     failures: list[str] = []
     if kind == "vault":
         policy = _policy(workspaces, active.workspace)
         if policy is None:
             failures.append("policy_unknown")
-        scan: ScanResult | None = None
-        with contextlib.suppress(VaultError):
-            scan = reader.scan(scope)
-        vault = read_vault_facts(reader, scope, scan, today)  # never raises itself
+        once = _OnceScan(reader)
+        vault = read_vault_facts(cast(VaultService, once), scope, today)
         if vault.tasks.partial:
             failures.append("tasks_partial")
         if vault.inbox.partial:
             failures.append("inbox_partial")
-        if scan is None:
+        scan: ScanResult | None = None
+        try:
+            scan = once.scan(scope)
+        except VaultError:
             failures.append("goals_unknown")
             failures.append("changes_unknown")
             if kanban:
                 kanban_read = KanbanRead((), (), False)
                 failures.append("kanban_unknown")
         else:
+            if not scan.partial:
+                notes = frozenset(entry.ref for entry in scan.entries)
             inbox_listed = _inbox_listing(scan)
             goals = read_goals(reader, scope, scan)
             ticked = vault.tasks.ticked
@@ -237,6 +275,8 @@ def gather(
                     failures.append("kanban_partial")
         if look is not None:
             pending_look = functools.partial(look, scope, scan, policy == "ordinary")
+        if decision_notes is not None:
+            pending_decisions = functools.partial(decision_notes, scope)
         try:
             approvals = tuple(decisions.inbox()["items"])
         except Exception:  # any failure leaves the count unknown, never the cycle failed
@@ -268,7 +308,9 @@ def gather(
         kanban_read,
         policy=policy,
         read_look=pending_look,
+        read_decisions=pending_decisions,
         inbox_listed=inbox_listed,
+        notes=notes,
     )
 
 
@@ -322,7 +364,9 @@ def detect(
     order given - unconditional, since no `decision.watch.*` switch names missions yet - then,
     while `decision.watch.kanban` is on and Kanban was read, the chosen Kanban cards (`_cards`),
     then, while `decision.watch.vault_health` is on and the vault's Look was read, its items
-    (`looks.vault_candidates`, ordinary vaults only), then, while `decision.grant.look` is not
+    (`looks.vault_candidates`, ordinary vaults only), then, while `decision.watch.decisions` is on
+    and the decision notes were read, their one item (`looks.decision_candidates`, in a vault of any
+    policy, since it only drafts a message), then, while `decision.grant.look` is not
     off and the code folders were read (`obs.code`), the `code_look` items
     (`looks.code_candidates`), then, while `decision.grant.project_plan` is not off and the
     policy's work includes prepare (`POLICY_WORK`; none for a None policy), the project plans:
@@ -376,6 +420,8 @@ def detect(
         candidates.extend(_cards(obs, now))
     if settings.watch_vault_health and obs.look is not None:
         candidates.extend(looks.vault_candidates(obs.look, obs.scope, obs.policy, now))
+    if settings.watch_decisions and obs.decisions is not None:
+        candidates.extend(looks.decision_candidates(obs.decisions, obs.scope, now))
     if settings.grant_look != "off" and obs.code is not None:
         candidates.extend(looks.code_candidates(obs.code, obs.scope, now))
     if settings.grant_project_plan != "off" and "prepare" in POLICY_WORK.get(obs.policy or "", ()):
@@ -490,7 +536,8 @@ def _approvals(obs: Observation) -> contracts.Candidate | None:
 def _tasks_due(obs: Observation, now: datetime) -> list[contracts.Candidate]:
     """One `Candidate` per kept task, all sharing the same aggregate `rules_evidence` (the
     judgement is topic-wide, same as the earlier engine). `facts`: "workspace_id", "overdue"
-    (this task's own, not the aggregate); `words`: "due" and "deadline" (the same word:
+    (this task's own), "line_kind" and "session" (the picture's task key).
+    `words`: "due" and "deadline" (the same word:
     `due_words` without its "due " prefix, since `templates._what`/`_why` both prepend their own
     "due"/"is due ")."""
     assert obs.vault is not None
@@ -513,7 +560,12 @@ def _tasks_due(obs: Observation, now: datetime) -> list[contracts.Candidate]:
                 item_key=contracts.item_key("tasks_due", item.ref, item.text),
                 type="tasks_due",
                 title=item.text,
-                facts={"workspace_id": obs.scope, "overdue": item.due < today},
+                facts={
+                    "workspace_id": obs.scope,
+                    "overdue": item.due < today,
+                    "line_kind": "task",
+                    "session": f"{item.ref}:{item.line}",
+                },
                 words={"due": due_word, "deadline": due_word},
                 evidence=evidence,
                 related_chat=None,

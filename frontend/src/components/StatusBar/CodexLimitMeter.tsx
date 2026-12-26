@@ -8,13 +8,12 @@ const REFRESH_MS = 60_000;
 export function CodexLimitMeter({ api }: { api: CodexProviderApi }) {
   const [weekly, setWeekly] = useState<CodexWindow | null>(null);
   useEffect(() => {
+    setWeekly(null);
     let request: AbortController | null = null;
     function check() {
       if (request || document.hidden) return;
       const controller = new AbortController();
       request = controller;
-      // A different window may have started a new sign-in.
-      setWeekly(null);
       void api.limits(controller.signal).then(
         (value) => {
           request = null;

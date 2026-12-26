@@ -75,6 +75,7 @@ def test_vocabularies_hold_every_value_the_design_names() -> None:
         "seat_report",
         "vault_recovery",
         "memory_drift",
+        "decision_notes",
         "bridge_stopped",
         "chat_waiting",
         "send_uncertain",
@@ -97,7 +98,7 @@ def test_vocabularies_hold_every_value_the_design_names() -> None:
         "note_superseded",
         "tasks_ticked",
     )
-    assert len(contracts.CANDIDATES) == 36
+    assert len(contracts.CANDIDATES) == 37
     assert contracts.PROJECT_PLANS == ("stalled_project", "overdue_tasks")
     assert contracts.MESSAGE_DRAFTS == ("context_handoff", "source_note")
     assert contracts.CONTEXT_NEARLY_FULL == 70
@@ -111,7 +112,7 @@ def test_vocabularies_hold_every_value_the_design_names() -> None:
     assert timedelta(minutes=10) == contracts.INBOX_SETTLE
     assert contracts.CARDS == ("card_needs_you", "card_stale")
     assert contracts.SEATS == ("seat_waiting", "seat_working", "seat_start", "seat_report")
-    assert contracts.VAULT_LOOKS == ("vault_recovery", "memory_drift")
+    assert contracts.VAULT_LOOKS == ("vault_recovery", "memory_drift", "decision_notes")
     assert contracts.APP_LOOKS == (
         "bridge_stopped",
         "chat_waiting",
@@ -310,6 +311,7 @@ def test_missing_values_read_as_the_registered_defaults() -> None:
         watch_routines=True,
         watch_improve=True,
         watch_kanban=True,
+        watch_decisions=True,
         watch_vault_health=True,
         watch_messaging=True,
         cadence="change",
@@ -397,6 +399,7 @@ def test_every_key_is_read() -> None:
     )
     values["decision.watch.improve"] = False  # outside `settings_values`' own map
     values["decision.watch.kanban"] = False
+    values["decision.watch.decisions"] = False
     values["decision.watch.vault_health"] = False
     values["decision.watch.messaging"] = False
     values["decision.watch.pulls"] = True
@@ -415,6 +418,7 @@ def test_every_key_is_read() -> None:
         watch_routines=False,
         watch_improve=False,
         watch_kanban=False,
+        watch_decisions=False,
         watch_vault_health=False,
         watch_messaging=False,
         watch_pulls=True,
@@ -752,6 +756,9 @@ def test_look_records_default_to_no_failures() -> None:
     assert (contracts.MAX_CHATS_WAITING, contracts.MAX_UNCERTAIN_SENDS) == (6, 5)
     assert (contracts.MCP_CONTEXT_SHARE, contracts.MAX_MCP_CONTEXT) == (0.1, 3)
     assert contracts.VaultLook(None, None, None, None).failures == ()
+    assert contracts.DecisionNotes(()).failures == ()
+    assert timedelta(days=1) == contracts.DECISION_WAIT
+    assert contracts.MAX_DECISIONS_SHOWN == 3
     assert contracts.AppLook(None, None, None, None).failures == ()
     assert contracts.CodeLook(None).failures == ()
     assert contracts.CodeLook(()).folders == ()

@@ -5,7 +5,7 @@
  */
 import type { Browser, JSHandle, Page } from "playwright-core";
 import { afterAll, beforeAll, expect, test } from "vitest";
-import { appUrl, launchEdge, send, TEST_TOKEN, waitForText } from "../../harness";
+import { appUrl, catchAnswer, launchEdge, send, TEST_TOKEN, waitForText } from "../../harness";
 import { type Server, startServer } from "../../server";
 
 /**
@@ -193,19 +193,15 @@ test("a .md via the picker offers Insert into message, which inserts its text", 
 
 test("a Ready image survives reload in storage without populating or sending a new chat", async () => {
   const page = await openComposer();
-  const saved = page.waitForResponse(
-    (response) =>
-      response.request().method() === "PUT" && response.url().includes("/api/v2/drafts/"),
-  );
+  const saved = await catchAnswer(page, "PUT", "/api/v2/drafts/");
   await page.locator("input.attachment-picker-input").setInputFiles({
     name: "kept.png",
     mimeType: "image/png",
     buffer: fileBuffer(PNG_BASE64),
   });
   await waitForText(page, ".attachment-item-status", READY);
-  const response = await saved;
-  expect(response.status()).toBe(200);
-  const draft = await response.json();
+  const { status, body: draft } = await saved();
+  expect(status).toBe(200);
   expect(draft.attachments).toMatchObject([
     { name: "kept.png", media_type: "image/png", width: 1, height: 1, source: "picker" },
   ]);

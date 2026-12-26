@@ -65,7 +65,11 @@ test("Use this vault shows switch progress", async () => {
   expect(screen.getByText("Other vaults:")).toBeTruthy();
   const row = screen.getByText("My notes").closest(".other-vault-row") as HTMLElement;
   fireEvent.click(within(row).getByRole("button", { name: "Use this vault" }));
-  await waitFor(() => expect(screen.getByText("Switching vaults…")).toBeTruthy());
+  await waitFor(() =>
+    expect(
+      screen.getByText("Selection saved. The change takes effect when VIKI Agent restarts."),
+    ).toBeTruthy(),
+  );
   const call = api.calls.find((c) => c.method === "selectWorkspace");
   expect(call?.args[1]).toBe(workspace.workspace_id);
   expect(screen.queryByText(/after a restart/)).toBeNull();
@@ -106,7 +110,11 @@ test("a 409 acknowledgement_required shows the checklist in that row, gates Use 
   fireEvent.click(use);
   await waitFor(() => expect(selectCalls).toHaveLength(2));
   expect(selectCalls[1]?.[2]).toEqual(["hooks_present", "git_present"]);
-  await waitFor(() => expect(within(row).getByText("Switching vaults…")).toBeTruthy());
+  await waitFor(() =>
+    expect(
+      within(row).getByText("Selection saved. The change takes effect when VIKI Agent restarts."),
+    ).toBeTruthy(),
+  );
 });
 
 test("a 409 acknowledgement_required carries the union across two rounds, so a newly-missing item never drops one already ticked (R3)", async () => {
@@ -159,7 +167,11 @@ test("a 409 acknowledgement_required carries the union across two rounds, so a n
   await waitFor(() => expect(selectCalls).toHaveLength(3));
   expect(selectCalls[1]?.[2]).toEqual(["instructions_present"]);
   expect(selectCalls[2]?.[2]).toEqual(["instructions_present", "claude_config_present"]);
-  await waitFor(() => expect(within(row).getByText("Switching vaults…")).toBeTruthy());
+  await waitFor(() =>
+    expect(
+      within(row).getByText("Selection saved. The change takes effect when VIKI Agent restarts."),
+    ).toBeTruthy(),
+  );
 });
 
 test("an unavailable other vault shows the not-found chip", () => {

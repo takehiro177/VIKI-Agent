@@ -107,6 +107,8 @@ export const catalog = defineCatalog({
     "llm.keys_help":
       "VIKI encrypts direct API keys on this computer and leaves them out of settings exports.",
     "llm.failed": "Couldn't complete this request. Check the connection and try again.",
+    "llm.unreadable":
+      "Saved model connections can't be opened on this computer, for example because they were made on another computer or account. To start again, reset Settings in Data › Reset: that removes the saved connections and their keys.",
     "llm.stale": "Settings changed in another window. Reload the connections before saving again.",
     "llm.reload": "Reload connections",
     "llm.settings_unavailable": "Settings unavailable",

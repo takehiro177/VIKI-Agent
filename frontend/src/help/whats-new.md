@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Usage limits.** When Claude Code or Codex stops at its usage limit, the chat says when usage resets and offers one button to go on with the other agent. You still press **Send** yourself.
 - **Manage from a chat.** Ask a chat to edit, pause or delete a routine, create or delete a Bot, or change a Bot's profile. Deleting and higher-risk changes wait for your Apply.
 - **Faster chats.** In an open or new chat, your message appears as soon as you send it. Long chats open and scroll with less work, and large chats slow the rest of the app less.
 - **Chat replies.** Claude Code and Codex keep recent tool calls and open results in view between steps.
@@ -10,11 +11,13 @@
 - **Chat skills.** Choose a skill with `/` before your first message. Claude Code, Codex and local LLM chats all use `/<name>` in your draft.
 - **Capabilities.** Search a running chat's skills and check its tools and plugins.
 - **Vault activity.** Expand the notice to see which other Claude Code sessions have the folder open.
+- **Decisions.** A vault made with **Start with VIKI** keeps each decision as a note, with the person's words, the reason and the options. Chats and Bots look there before they ask you. Vaults you already made get this as a starter update.
 - **Weekly review.** Run `/weekly` with the updated starter skill to check for starter changes before deciding what to update.
 - **Opening VIKI Agent.** White tiles move across the window while VIKI Agent loads. With reduced motion on, the logo stays still.
 - **Saved actions.** When you keep accepting the same kind of idea, VIKI offers in Approvals to save it as an action; it runs silently for a week, then you turn it on in Decision, where you can mute or retire it.
 - **Bot models.** Choose the model and thinking level for Claude Code or Codex in either Bot settings or Settings › Bots. Bot settings also shows more profiles on taller screens.
 - **Bot tasks.** See the task title and the pull request number for a linked worktree in the chat header and task list.
+- **Vault cards.** A Kanban card without a project tag waits for your first **Start** before Bots work on it by themselves. Routines you turned on, and Decision, still pick up waiting cards, and that run counts as the Start. Cards that already ran keep going.
 
 - **Choose a chat model.** Settings › Providers separates Claude Code sign-in, Magpie routing and direct connections to local servers or cloud APIs.
 - **Chat and settings.** Work in lines up with the message box. The app menu follows the sidebar, and changing settings pages brings the new page into view.
@@ -31,6 +34,7 @@
 - **Connectors.** Search Codex skills by name and description, see their source and check which servers have connected.
 - **Worktree cleanup.** A worktree whose folder you deleted leaves the list a day after its last change, or three days for a branch you named, and its scratch folder stays. Cleanup leaves a folder alone when it is no longer that worktree.
 - **Opus 5.6 and Sonnet 5.6.** The model menu shows what your Claude Code offers, and Claude Code 2.1.358 lists both.
+- **Decisions that need you.** VIKI lists the decision notes that wait for your answer or are due a second look, and drafts a message to go through them with you.
 
 - **Approval cards.** Claude Code shows the full web address, command options, skill arguments or workflow script when it asks for permission.
 - **Never send.** A tag anywhere in a tasks file holds back every task in it, and a tag in a project overview holds back its goal and plan offer.
@@ -38,6 +42,26 @@
 - **Review.** Refresh updates the open diff, and the Push button names the remote.
 - **Editing notes.** If another app changes your note, you can compare the version on disk with your draft.
 - **Database upgrades.** VIKI Agent makes one backup per upgrade and finishes an interrupted upgrade on the next start.
+
+- **Bot profiles.** Before you archive a profile, see which Bots use it and how many routines it affects.
+- **New Bots.** A notice tells you when a chat adds a Bot.
+- **Shared Bot threads.** Each vault can keep up to 20 shared threads.
+- **Permission changes.** If you send while the mode changes, your message waits for the change and stays in the box if it fails.
+- **Fork drafts.** Return to a fork to finish the first message you were writing, even after opening another chat.
+- **Links in replies.** When the words on a link name a different site, the reply shows where the link goes.
+- **Voice.** Start dictation again after cancelling, or press Esc to close the first hands-free notice.
+- **Settings.** Reset keeps your safety choices, and you can compare them before importing other settings.
+
+- **Removing worktrees.** Clean up asks first, explains what happens to ignored files and keeps worktrees with hidden edits or unfinished Git operations.
+- **Project removal.** Stop a running preview, check or terminal before removing its project.
+- **Archived copies.** Projects shows saved copies in local time and tells you when to make room for another archive.
+- **Terminal tabs.** A hidden terminal reconnects when you return after a lost connection.
+- **Long folder names.** Find and reopen chats in vaults and projects with long paths.
+- **Vault setup.** Cancelling an interrupted setup keeps files you added or edited.
+- **File changes.** If another app edits a note during a move, rename or deletion, VIKI Agent asks you to check the change.
+- **Memory.** Corrections and retirements stay in effect when a sync brings back earlier text.
+- **Decision.** A saved action starts one plan per item, and suggestions you have seen stay quiet when a chat finishes.
+- **Window recovery.** If the window stops displaying your chats after an unexpected error, you can choose Reload window.
 
 ## VIKI Agent 0.2.0
 

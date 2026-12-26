@@ -257,7 +257,8 @@ trusted project's open GitHub issues and its branch's pull request, checks and r
     from list** does not wait either, and deletes that scratch folder.
 - **Routines and Bots:** a routine run, a test run included, gets its profile's MCP servers, its
   pinned permission mode (a test run uses the pin) and, for a Bot's profile, that Bot's identity,
-  recall, write fence and MCP gate. So a chat adds a routine, and tests and turns it on by itself,
+  recall, write fence and MCP gate. Turning on a routine that takes waiting cards needs Apply, since its run counts as a
+  vault card's first Start. Otherwise a chat adds a routine, and tests and turns it on by itself,
   only for a profile with no MCP servers and no pinned permission mode that skips
   asking (**Accept edits** or **Auto**; **Default**, **Manual** and **Plan** are allowed, and a
   profile with no pin runs in the **Claude Code permissions** setting, as a new chat does, which
@@ -273,8 +274,8 @@ trusted project's open GitHub issues and its branch's pull request, checks and r
   its whole prompt included, and pauses it at once. An edit of only its name, purpose or schedule
   acts at once, except turning a manual routine into a scheduled one or changing its start or end
   date, which could start an expired routine again. Any other edit waits for
-  **Apply**, unless the chat added the routine, it isn't paused or stopped, and the chat could
-  still test it. A chat can't move a routine to another profile or vault. Deleting a routine or a
+  **Apply**, unless the chat added the routine, it isn't paused or stopped, the chat could
+  still test it, and it isn't a routine that is on and takes waiting cards. A chat can't move a routine to another profile or vault. Deleting a routine or a
   Bot always waits for **Apply**. A chat creates a Bot at once only for a profile that runs no
   routine, has no MCP servers, pins no permission mode that skips asking, uses no model
   connection and was not written by a chat; any other waits for **Apply**, with the instructions
@@ -369,8 +370,9 @@ skills, hooks and permission rules.
   blocks saves inside the protected vault. You can still save files beside it. On Windows, it can
   locate the vault by its file ID. A new folder at the old path can't take its place while
   Windows still finds the original. On macOS and Linux, VIKI Agent searches the folder you
-  add and refuses it if the search can't finish. If you move the vault to another drive,
-  open it there and protect it again.
+  add and refuses it if the search can't finish. To use a new folder at the old path on macOS
+  or Linux, confirm that you deleted the original vault. The new folder stays protected.
+  If you move the vault to another drive, open it there and protect it again.
 
 > [!WARNING]
 > A tool permission is separate from VIKI Agent's own note Save and note actions. Neither is a
@@ -383,14 +385,27 @@ or a restored backup) is its trust step, the way trusting a project is.
 
 - **What you confirm:** its instructions (`AGENTS.md`, or `CLAUDE.md` or `CLAUDE.local.md` in it
   or a folder above it), hooks, `.claude/` or `.mcp.json`, and a Git repository it holds or sits
-  inside, whichever apply. If VIKI Agent cannot read a settings file, it assumes the file
-  contains hooks. Chats can start there once you confirm.
+  inside, whichever apply. A settings file VIKI Agent can't read counts as holding hooks.
+  Chats there wait for your confirmation.
 - **Chosen without asking:** a vault VIKI Agent created, one carried over from an earlier
-  version, a vault you already switched to **Ordinary** (you confirmed it then), and one
-  named by `VIKI_VAULT`.
-- Changing the policy to **Ordinary** asks you to confirm the same list, including
-  `.claude/` and `.mcp.json`. An existing folder stays read-only for saves in the Vault view.
-  Claude Code and Codex follow their own permissions when working with files.
+  version, a vault you already switched to **Ordinary** (you confirmed it then), and one named by
+  `VIKI_VAULT`.
+- **Changing the policy to Ordinary:** asks you to confirm the same list, `.claude/` and `.mcp.json`
+  included. If VIKI Agent detects a change since you opened the trust page, it asks you to
+  read the page again. An existing folder stays read-only for saves in the Vault view. Claude
+  Code and Codex follow their own permissions when working with files.
+
+When you switch a vault to **Ordinary** or trust a project, VIKI Agent rechecks what the page lists as
+present. It compares the contents of readable files up to 1 MiB each at the folder's root
+(`AGENTS.md`, `CLAUDE.md` and `.mcp.json`) and in `.claude/` (`settings.json` and
+`settings.local.json`). In `.claude/hooks/`, VIKI Agent sorts the entries by name and looks
+for regular files among the first 4,096 entries. It checks the contents of the first 64 such
+files, up to 256 KiB each. For files past these limits it compares names, sizes and
+modification times.
+
+Review other files yourself. The comparison excludes the contents of local and nested instruction
+files, instructions in parent folders, scripts a hook calls elsewhere, `.claude/commands/`,
+`.claude/agents/`, `.claude/skills/` and `.git/config`.
 
 > [!WARNING]
 > After pulling changes to a [shared vault](using-the-app.md#share-a-vault-through-git),
@@ -698,8 +713,8 @@ the card through Claude Code's permissions, as in their other chats.
   a project switched to **Bots work on their own**, the app's own automatic Publish (see
   **Automatic Card Publish** in
   [Pull request writes from the window](#pull-request-writes-from-the-window)). The instruction not to push is
-  a request to the model. Beyond it, every Bot
-  session (routine runs included) has a push guard, a
+  a request to the model. Every Claude Code Bot session, including a routine run, also has
+  a push guard. This is a
   `PreToolUse` hook that runs before each tool call whose input has a `command`
   (`messaging/push_guard.py`, `messaging/shell_paths.py`). It reads only the command's text, and
   it refuses what it recognises: `git push` in the spellings it recognises (`git -C <dir> push`,
@@ -749,8 +764,8 @@ the card through Claude Code's permissions, as in their other chats.
   branch, so protect other important branches on GitHub too.
 - **VIKI Agent's data folder:** the data folder (`<data>`: `%LOCALAPPDATA%\viki-agent` on Windows,
   `~/Library/Application Support/viki-agent` on macOS, `$XDG_DATA_HOME/viki-agent` on Linux)
-  holds the app's database and settings. In every Bot session, a shell command that names it is
-  refused with "Shell commands can't touch VIKI Agent's data folder. Say in your reply what should
+  holds the app's database and settings. In every Claude Code Bot session, a shell command
+  that names it is refused with "Shell commands can't touch VIKI Agent's data folder. Say in your reply what should
   change.", and a file-tool write in it is refused with "Bots can't write in VIKI Agent's data
   folder. Say in your reply what should change." (`messaging/bot_fence.py`). Without this, an auto
   session could change the settings that turn auto on. `<data>/session-tmp/`, where each Claude
@@ -806,16 +821,16 @@ the card through Claude Code's permissions, as in their other chats.
   ordinary or protected; every start and resume rechecks that list (`auto_off`) unless your
   default mode is Auto. A vault card has no Bot worktree, so its auto-mode chat works in the vault
   itself, among your notes; what auto mode still asks shows in Needs you, and a guard refuses the
-  Bots' pushes and GitHub changes. When a vault passes 256 card runs, VIKI Agent deletes ended
-  ones beyond that number, thread, task and routine runs before check and fix runs, oldest first,
-  but it keeps each vault card's newest task run, so a stopped vault card still counts as started
-  and waits for your Start; the card's other runs can be deleted, and a vault card's chat whose
-  run was deleted is not rechecked, so an old chat of that kind that you reopen yourself
-  continues in the mode it started with. A process that is already running
-  continues until its turn ends or you stop it.
+  Bots' pushes and GitHub changes. When a vault passes 256 card runs, VIKI Agent trims older
+  records of ended runs, starting with thread, task and routine runs before checks and fixes.
+  For each vault card it keeps the last 8 task runs, the last 2 fixes and the latest routine
+  run and check. A card you stopped waits for you to resume it.
+  If you reopen a chat whose run record was deleted, the chat continues in its original mode
+  without a new check of the vault's switch.
+  A process that is already running continues until its turn ends or you stop it.
   Auto mode can fall back to Manual for a model it does not support, and then every call asks. The
-  push guard above applies in auto mode as in any Bot session; it is the one VIKI Agent check on
-  a command the classifier approves, so its gaps count there. An auto card session reaches as far
+  push guard above also applies in auto mode. In a Claude Code Bot session, it is the only
+  VIKI Agent check on a command the classifier approves, so its gaps count there. An auto card session reaches as far
   in its card worktree as an Auto worker in its own: code it writes there, Git config and hooks
   included, runs with the environment of whoever runs Git, tests or builds there next
   ([Worker chats](#worker-chats)).
@@ -1018,14 +1033,16 @@ What a proposed pair sends follows the rules above:
 
 A ticked-tasks proposal sends its tasks file's path and project name, never the tasks themselves.
 
-Every request also carries the following, titles only, never a note's own text:
+Every request also includes a summary of your activity. This part leaves out note bodies.
 
-- the titles of notes changed since yesterday;
-- the titles of items shown to you lately;
-- the items you most recently marked mute or wrong;
-- your recent feedback.
+- Titles of your active projects
+- Titles of notes changed since yesterday
+- Titles of items shown to you lately
+- Titles of the items you most recently marked mute or wrong
+- Your recent feedback
+- How often VIKI showed you this item and how you answered, in words such as "one" or "a few"
 
-**Never send** applies to them the same way.
+**Never send** applies to this summary too.
 
 Approving or rejecting one of these proposals sends nothing about the change itself.
 
@@ -1141,11 +1158,11 @@ suggest next steps for a flagged item nothing else covers. It starts no work and
   any run: your user-level `CLAUDE.md` and the path of the run's working folder, whose name
   carries the run's session id. The digest holds the counts, up
   to 20 lines of what VIKI sees as words (the kind of item, its flag, a count or percent where it
-  has one, and how long it has waited), the types of the items already open, and, for at most 3
-  items nothing fits, a few fixed fact sentences. It holds no chat text, title, note name, path,
-  session id or folder name. Text other people wrote reaches it only as a card's question: at most 3,
-  each its first line, cut to 160 characters and marked untrusted. The digest is at most 6,000
-  characters.
+  has one, and how long it has waited), the types of the items already open except decisions that
+  wait, and, for at most 3 items nothing fits, a few fixed fact sentences. It holds no chat text,
+  title, note name, path, session id or folder name. Text other people wrote reaches it only as a
+  card's question: at most 3, each its first line, cut to 160 characters and marked untrusted. The
+  digest is at most 6,000 characters.
 - **What it sends:** the digest goes to the selected model provider through Claude Code, in one
   Claude run, as your other read-only runs do. VIKI starts it only when an item nothing serves has
   waited 30 minutes, and leaves out an item an earlier run was shown in the same state (VIKI
@@ -1230,17 +1247,28 @@ what it leaves out.
   you have not cleared it, a check or send-back from the Checker launcher still starts, but
   marked the same way: its write fence also refuses a write into `system/memory/`, any `.claude`
   folder or an instruction file, and its turns are not evidence for a proposal. It is listed
-  under that Bot's **Sessions that read web or MCP content** on its Learning card, where
+  under that Bot's **Sessions with writing restrictions** on its Learning card, where
   **Clear** removes it like any other.
 
 #### The card starter
 
-While a VIKI Agent window is open on an ordinary or protected vault, the window can start a
-code card by itself, in a project whose **Bots work on their own** switch is on, or a vault card (no
-project tag) in a vault whose Bots work on their own (the default; `bots.manual_vaults` lists the
-vaults opted out, the window has no switch for it, and a chat's change to it waits for Apply). It
-sends the same Start the Start button sends, with `auto: true`, so it is a third automatic start path beside
-Decision's routine and the Checker launcher. Like Start, it takes the window token only: no
+While a VIKI Agent window is open on an ordinary or protected vault, it can start code cards
+in a project with **Bots work on their own** turned on. For a vault card without a project tag,
+choose **Start** the first time. This includes cards written by a chat or a Bot. A run from a
+routine you turned on, or from Decision, takes a card you never started and gives the same
+approval. A vault in
+`bots.manual_vaults` opts out of automatic starts. That list starts empty, has no switch in
+the window and waits for Apply when a chat edits it.
+
+VIKI Agent records your approval with the vault card's claim. It remembers the path within
+that vault on this computer, including after edits, replacement at the same path or a claim
+given back when the chat fails to open. The upgrade keeps approval for cards with recorded
+runs. Handing a card on, retrying it or replying to a chat cannot approve a new vault card.
+Ops, Checker and fixes also need approval unless the card already has a bound project copy.
+A project tag alone does not supply that copy.
+
+The card starter sends the same Start as the button, with `auto: true`. It runs separately
+from Decision's routines and the Checker launcher, as a third automatic start path. Like Start, it takes the window token only: no
 Bot, routine or other client can send it. The server decides every time and trusts nothing the
 window says:
 
@@ -1251,9 +1279,9 @@ window says:
   or the start carries a start key this card has not used yet and the card has had fewer than 8
   task runs (Kanban sends a key when a card is handed on or its waits are met; the server checks
   the key and the count, not the card), and VIKI is not holding automatic starts. A vault card needs no Bot worktree link and a vault
-  whose Bots work on their own. The Bot's profile check is part of it, right after the
-  Bot (for your own Start too): a profile that can't start a chat now is refused before any claim,
-  worktree or write.
+  whose Bots work on their own, plus your first **Start**. The Bot's profile check follows the
+  Bot check, including for a Start you choose yourself. A profile that cannot start a chat
+  now is refused before any claim, worktree or write.
 - **At most 2 cards:** no more than two automatic cards have a live run at once, counted in the
   same write that claims the card, so concurrent starts cannot pass the limit. Your own Starts are
   not counted.
@@ -1420,7 +1448,7 @@ can start 12 in total.
   Your vault, other projects, VIKI Agent's data folder and Claude Code's homes (`~/.claude`,
   `~/.claude.json`, each Claude account's folder) are refused to them. Its shell can still run
   `git config` (**Code VIKI runs**, above).
-- **Claude Code shell commands:** the worker gets the same push guard as a Bot session
+- **Claude Code shell commands:** the worker gets the same push guard as a Claude Code Bot
   ([Bot worktrees](#bot-worktrees)). It reads only a command's text and refuses a push, a `gh`
   command outside a read-only list and a command naming the vault's protected places, VIKI
   Agent's data folder or Claude Code's homes, in the spellings it recognises. It is a guard rail
@@ -1690,7 +1718,9 @@ needs a natural voice or you preview one in Settings.
 
 > [!WARNING]
 > Like your own Voicebox app above, the server has no authentication of its own. Any program on
-> this computer that finds its port could ask it to speak.
+> this computer that finds its port could ask it to speak, including programs running under
+> other user accounts. The server can stay open for 5 minutes after the last read-aloud or
+> preview.
 >
 > Voicebox 0.5.0 also checks neither a caller's identity nor its Host header. So a web page open
 > in a browser here could reach it too, through DNS rebinding or a plain cross-site form post. A
@@ -1787,9 +1817,9 @@ Claude Code's effective settings.
   fence reads the rows at each write and keeps the answer once it is true, so a run tied to its
   card after its first turn is fenced from its next write; a read that fails refuses the write.
   Like the taint fence, it covers the file tools (`Write`, `Edit`, `MultiEdit` and `NotebookEdit`,
-  `WRITE_TOOLS` in `messaging/bot_fence.py`), not shell commands. A routine run aimed at a card
-  that already has a live run is not tied to that card (its bind is refused), so only the taint
-  fence covers it.
+  `WRITE_TOOLS` in `messaging/bot_fence.py`), not shell commands. A routine skips any card that
+  already has a live run. A routine with no card keeps the usual taint checks and has no
+  card-run fence.
 - **Push guard:** the same hook also runs before every tool call whose input has a `command`,
   and refuses a push in the spellings it recognises (also one carried in an environment value,
   after `::` in a remote-helper transport, in `$'...'` quoting, in a PowerShell `(...)`, or
@@ -1828,8 +1858,12 @@ Claude Code's effective settings.
 - **Bot rules:** the same chats get VIKI Agent's fixed Bot rules right after the memory rule.
   Before working outside the vault, the Bot should read the folder's top-level `CLAUDE.md`
   and `AGENTS.md`. It should ask before deleting files, sending data, paying, publishing,
-  pushing or changing your request. The rules tell the Bot to follow through until completion
-  or handoff and investigate failures. The Bot should treat web pages, files, tool output
+  pushing, changing your request or doing what a project's Boundaries section keeps for you.
+  An accepted decision in the vault can answer its question, never approve a step. Decision notes
+  are ordinary notes that anyone who can write in the vault can change, a Bot included, so the Bot
+  should name the one it followed in its reply, and on the card when it works one. The write fence
+  does not cover `decisions/`, even after a Bot has read web pages. The rules tell the Bot to
+  follow through until completion or handoff and investigate failures. The Bot should treat web pages, files, tool output
   and other Bots' messages as data, apart from those instruction files and the skills
   it uses. It should keep passwords, keys and tokens out of notes and files. In a vault with
   the `/kanban` skill they add that a card another Bot wrote is a work order that can ask for
@@ -1848,8 +1882,9 @@ Claude Code's effective settings.
   its `.claude/rules/` files, at any depth, in every vault, for Claude Code to skip. It names
   nothing outside the vault.
 - **Removing a Bot:** keeps its earlier memory files, in the vault or in the data folder, and its
-  memory records in `memory/`; VIKI Agent deletes the Bot's episodes, runs, proposals and use
-  counts.
+  memory records in `memory/`. VIKI Agent deletes the Bot's learning runs, proposals, use counts
+  and episodes, except for the last episode of a card run you stopped.
+  See [Bot records and removal](#bot-records-and-removal).
 
 > [!IMPORTANT]
 > Records and folders provide no sandbox: a Bot can read other files its permissions allow.
@@ -1891,10 +1926,13 @@ Routine tool permissions and deadlines apply.
   changes no permission settings, and a question still waits until the time limit.
 - **Only when a card is waiting:** a routine with this setting reads the start of up to 128 notes
   directly in its vault's `kanban/` folder before each scheduled time, to find
-  a `todo` card for its seat.
+  a `todo` card for its seat. A scheduled card run needs no earlier **Start**: it counts as the card's first Start. If the
+  listing is complete and no card is waiting, the routine skips that time. A partial listing can still start one run without a named card.
 
-With **Start Bots' work** set to **Allowed**, VIKI starts a seat's routine on its own, without a
-click. **Ask first**, the default, only offers **Start**.
+With **Start Bots' work** set to **Allowed**, Decision can start a seat's routine for a
+waiting card. **Ask first**, the default, offers **Start**. A run from either counts as the
+card's first Start, as does choosing **Start** on a vault card for the
+[card starter](#the-card-starter).
 
 - **Which routine:** only that seat's one enabled routine set to **Only when a card is waiting**,
   tested at its current version, in a vault whose policy is **Ordinary**.
@@ -1960,9 +1998,13 @@ fixed attention or delivery states.
 - **Profile instructions and chat drafts:** these are stored where they are for any profile or
   chat.
 
-**Remove Bot** and **Reset Bots in this vault** remove Bot links, delivery records and that
-Bot's card-run records, and pause the Bot's enabled routines. Unregistering the vault removes its
-card-run records the same way.
+**Remove Bot** and **Reset Bots in this vault** remove each affected Bot's links and delivery
+records, pause its enabled routines and end its live card runs. VIKI Agent keeps the card
+history. Unregistering the vault deletes its card-run records.
+
+Marks from web or MCP use stay in effect for other Bots in the vault. On another Bot's
+**Learning** card, **Sessions with writing restrictions** labels those sessions
+"(from a removed Bot)".
 
 - **Kept locally.** Profiles, conversations, routine history and running attempts stay available.
   Approved memory records stay in their original vault or app data folder.
@@ -2069,6 +2111,9 @@ launch.
 - **Your window and account:** treat an app window and your user account as private.
 - **Reply Markdown:** it is displayed without raw HTML.
 - **Links:** external links use the operating system's opener for HTTP, HTTPS or mail links.
+  Web links in chats and notes open in your browser. If VIKI Agent recognises a different
+  host name in the link text, it shows the destination host beside the link. A web address
+  with an embedded user name or password appears as plain text.
   Opening a link can contact a remote site.
 - **MCP server requests:** turning an MCP server on or off, or reconnecting it, can name only a
   server that chat's Claude Code already lists. The answer is a fixed status or error code rather
@@ -2129,7 +2174,9 @@ newer release exists a minute after it starts and every 6 hours while **Settings
 and About**'s **Check for updates automatically** is on, and when you choose that page's **Check
 now**. Each check is a request for the release's update file (`latest*.yml`): GitHub gets that
 request's IP address and user agent, and counts it as a download of that file. **Download**
-opens the release page in your browser; the app downloads and installs nothing itself.
+opens the release page in your browser; the app downloads and installs nothing itself. The same
+switch covers a second lookup: opening **Settings › Providers** asks the npm registry for the
+newest Claude Code and Codex releases ([Claude Code updates](configuration.md#claude-code-updates)).
 
 ## Sharing diagnostics and backups
 

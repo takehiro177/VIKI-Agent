@@ -42,7 +42,7 @@ For Claude Code, **Model** lists available models. **App default** uses the app'
 The **Cannot apply in a chat** section appears only when one or more of six groups has a value: context items, native assets, required tools, denied tools, memory or limits. **Clear** restores one group to its default; **Clear all** resets all six. Save the revision to keep these edits. In Agents › Profiles, **Try it in a chat** lists any launch blockers with a plain explanation. Save first, select an active vault, and resolve those blockers; if Claude Code or a saved transcript is unavailable, the message explains how to continue.
 
 ## Bot memory and learning
-You can view existing Bot memory with either agent. To draft a request to change memory files, use a Claude Code chat.
+A Bot keeps the facts and lessons you approve and recalls them in later Claude Code chats on this computer. You can view existing Bot memory with either agent. To draft a request to change memory files, use a Claude Code chat.
 
 These controls apply to Claude Code. Each Bot chat, task thread, Bot-thread turn and routine run starts with `autoMemoryEnabled` off. VIKI adds memory records you approved after its memory rule, Bot rules and team block as `<profile>`, `<facts>` and `<lessons>` blocks. A note that says `status: approved` is not enough.
 
@@ -63,7 +63,8 @@ VIKI Agent adds its fixed memory rule, Bot rules and team block (the seat names 
 The Bot rules ask a Bot, among other things, to:
 
 - Read the `CLAUDE.md` and `AGENTS.md` of a folder outside the vault, such as its worktree, before working there.
-- Ask you before deleting files, sending anything off this computer, publishing, pushing or paying, or changing what your request means.
+- Ask you before deleting files, sending anything off this computer, publishing, pushing or paying, changing what your request means, or doing what a project's Boundaries section keeps for you.
+- Look for an accepted note in `decisions/` or a project's Key decisions before it asks you to choose, and name the one it followed. That answers its question and approves nothing.
 - Own its work until it is done or handed on.
 - Find the cause first when a step fails.
 - Put the answer, the result or the one question first when it writes to you, and leave evidence in the card or note.
@@ -99,7 +100,7 @@ The Kanban icon in the left sidebar shows how many cards wait for you. The Bots 
 In a Bot's chat or task thread, a message that is one list of two or more items offers to send it as task threads. Each item, after any text above the list, starts its own task thread at once, up to **Tasks at once per Bot** less the Bot's chats with a reply running and its routine runs. A longer list starts nothing and says how many places are free.
 
 ## When a card starts by itself
-A Bot can automatically start a To do card assigned to its seat. A code card carries exactly one `project/<slug>` tag naming a registered project whose **Bots work on their own** is on (in **Projects**, the project's **Settings**), and starts in its project's own Bot worktree. Cards without a project tag start in eligible vaults by default. VIKI respects earlier opt-outs. At most 2 cards started by themselves run at once.
+A Bot can automatically start a To do card assigned to its seat. A code card carries exactly one `project/<slug>` tag naming a registered project whose **Bots work on their own** is on (in **Projects**, the project's **Settings**), and starts in its project's own Bot worktree. A vault card, one without a project tag, needs your first **Start**, even if a chat or a Bot wrote it. A run from a routine you turned on, or from Decision, counts as that Start. After that, VIKI Agent can start later runs on it, unless its vault opted out. At most 2 cards started by themselves run at once.
 A card a Bot hands to another seat (its owner tag changed and a new Handoff line in To do) starts that seat's Bot by itself the same way, once per hand-off. A card with a `waits:` line starts once every card it names is done or has passed its check. A card can start a task automatically at most 8 times.
 While a card waits for the cards its `waits:` line names, its Kanban note says **Waiting for** those cards; after a hand-off it says **Handed to** the Bot. After a seat's text changes, **Settings** › **Bots** › **Update all** brings the seat text of each ticked seat Bot, on its seat's profile, up to date.
 When a card can't start because of its tag or its Bot, its Kanban note says what is missing: **Open Bots** when no Bot works the card's seat. The note comes from the server's own check of the Bot's profile too. **Settings** › **Bots** lists enabled projects and their routing tags, such as `project/app`. Open a project to review its settings. If a Bot cannot start, open its profile to review the selected model.

@@ -150,7 +150,7 @@ function fakeQuestions(
 function setup(overrides: Partial<SkillTurnActionsProps> = {}) {
   const defaultTurn = turn("t1");
   const onHintsOff = vi.fn();
-  const onDraft = vi.fn();
+  const onDraft = vi.fn(async () => true);
   const onOpenProposal = vi.fn();
   const onOpenQuestionProposal = vi.fn();
   const props: SkillTurnActionsProps = {
@@ -187,12 +187,24 @@ test("renders nothing for an errored turn", () => {
 
 // ---- Make this a skill --------------------------------------------------------------------------
 
-test("Make this a skill drafts the prompt and quiets hints", () => {
+test("Make this a skill drafts the prompt and quiets hints", async () => {
   const t = turn("t1", { blocks: [textBlock("hello")] });
   const { onDraft, onHintsOff } = setup({ turn: t, view: view([t]) });
   fireEvent.click(screen.getByRole("button", { name: "Make this a skill" }));
   expect(onDraft).toHaveBeenCalledWith(draftPrompt(t, null));
+  await settled();
   expect(onHintsOff).toHaveBeenCalledTimes(1);
+});
+
+test("Make this a skill keeps the hint and says why when the message box takes nothing", async () => {
+  const { turns, last } = longSessionTurns();
+  const onDraft = vi.fn(async () => false);
+  const { onHintsOff } = setup({ turn: last, view: view(turns), onDraft });
+  fireEvent.click(screen.getByRole("button", { name: "Make this a skill" }));
+  await settled();
+  expect(onHintsOff).not.toHaveBeenCalled();
+  expect(screen.getByRole("status").textContent).toContain("message box is busy");
+  expect(screen.getByRole("button", { name: "Not now" })).toBeTruthy();
 });
 
 test("Make this a skill folds in the hint's reason when a hint is showing", () => {

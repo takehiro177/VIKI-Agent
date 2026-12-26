@@ -31,6 +31,7 @@ import { type CardRead, cardDate, handOffSeat, readCard, waitsLine } from "./kan
 import {
   type CardRunView,
   cardRuns,
+  cardsAwaitingStart,
   KANBAN_READ_CAP,
   type KanbanCard,
   type KanbanLaneId,
@@ -88,6 +89,9 @@ export interface KanbanViewProps {
   /** Session ids of the chats waiting on the owner (a permission card or a question): a card
    * whose live run is one of them is listed in Needs you with Open chat. */
   asking?: ReadonlySet<string>;
+  awaitingStart?: ReadonlySet<string> | undefined;
+  /** Share a current dry run's approval answer with the starter, healer and sidebar. */
+  onStartWait?: (workspaceId: string, ref: string, waiting: boolean) => void;
   nowMs?: number;
   /** Extra chip under a card's meta line, keyed by the card ref; null or no prop adds nothing. */
   cardChip?: (ref: string) => ReactNode;
@@ -307,6 +311,8 @@ export function KanbanView({
   onResume,
   onOpenChat,
   asking,
+  awaitingStart,
+  onStartWait,
   nowMs,
   cardChip,
   onStartCard,
@@ -368,13 +374,22 @@ export function KanbanView({
   // read synchronously, so a second click cannot slip in before the next render.
   const lineBusyRef = useRef(new Set<string>());
   const [lineBusy, setLineBusy] = useState<ReadonlySet<string>>(new Set());
-  const [lineNotes, setLineNotes] = useState<ReadonlyMap<string, string>>(new Map());
-  // The dry run's words per card ref, from the last answer that was still current.
-  const [startNotes, setStartNotes] = useState<ReadonlyMap<string, string>>(new Map());
+  const [lineNotes, setLineNotes] = useState<ReadonlyMap<string, { text: string; start: boolean }>>(
+    new Map(),
+  );
+  // The dry run's refusal codes per card ref, from the last answer that was still current.
+  const [startCodes, setStartCodes] = useState<ReadonlyMap<string, string>>(new Map());
   const checkFlight = useRef({ busy: false, again: false });
-  const checkAsk = useRef<{ items: CardCheckItem[]; call: KanbanViewProps["onCheckStarts"] }>({
+  const checkAsk = useRef<{
+    items: CardCheckItem[];
+    notes: typeof lineNotes;
+    call: KanbanViewProps["onCheckStarts"];
+    onWait: KanbanViewProps["onStartWait"];
+  }>({
     items: [],
+    notes: lineNotes,
     call: undefined,
+    onWait: undefined,
   });
   // The one open Publish confirm: the card and the exact values it shows and will send.
   const [publishAsk, setPublishAsk] = useState<{
@@ -395,6 +410,12 @@ export function KanbanView({
   const ready = state.phase === "ready" && state.workspaceId === workspaceId ? state : null;
   const laneHost = useCardMotion(workspaceId, ready?.items);
   const lanes = ready ? kanbanLanes(ready.listing, ready.items, nowMs ?? Date.now()) : [];
+  const confirmVisible =
+    publishAsk !== null &&
+    lanes.some((lane) => lane.cards.some((card) => card.ref === publishAsk.card.ref));
+  useEffect(() => {
+    if (publishAsk && !confirmVisible) setPublishAsk(null);
+  }, [publishAsk, confirmVisible]);
   // This workspace's Bots' newest run per card ref; used for the lane tile's run
   // label, for leaving a Checker-held review card out of Needs you, and for Resume's target Bot.
   const runs = cardRuns(bots, workspaceId);
@@ -452,7 +473,12 @@ export function KanbanView({
       }
     }
   }
-  checkAsk.current = { items: checkItems, call: onCheckStarts };
+  checkAsk.current = {
+    items: checkItems,
+    notes: lineNotes,
+    call: onCheckStarts,
+    onWait: onStartWait,
+  };
   // One dry run per read, once the Bots list is read, asking about what the latest render shows.
   // A read that lands while a call is in flight waits for it: the server answers one check at a
   // time, and the answer of the older read is dropped. A start key hashed after the read asks
@@ -471,7 +497,7 @@ export function KanbanView({
       try {
         for (;;) {
           flight.again = false;
-          const { items, call } = checkAsk.current;
+          const { items, call, notes } = checkAsk.current;
           let answer: (string | null)[] | null = null;
           if (call && items.length > 0) {
             try {
@@ -482,21 +508,44 @@ export function KanbanView({
           }
           if (!mountedRef.current) return;
           if (flight.again) continue;
-          const words = new Map<string, string>();
+          const codes = new Map<string, string>();
           if (answer?.length === items.length) {
+            const checked = answer;
+            setLineNotes((previous) => {
+              if (!previous.size) return previous;
+              const next = new Map(previous);
+              for (const [slot, item] of items.entries()) {
+                const note = notes.get(item.ref);
+                if (!note?.start || previous.get(item.ref) !== note) continue;
+                // A ready answer explains nothing: the window's own refusals (no free task, the
+                // chat did not open) are outside the dry run. Only a refusal code replaces a note.
+                if (checked[slot] === null) continue;
+                next.delete(item.ref);
+              }
+              return next;
+            });
             for (const [slot, item] of items.entries()) {
               const code = answer[slot];
-              if (code) words.set(item.ref, cardLineWords({ code }));
+              if (
+                item.auto &&
+                !lineBusyRef.current.has(item.ref) &&
+                (code === "auto_unapproved" ||
+                  code === null ||
+                  code === "card_started" ||
+                  code === "auto_budget")
+              )
+                checkAsk.current.onWait?.(workspaceId, item.ref, code === "auto_unapproved");
+              if (code) codes.set(item.ref, code);
             }
           }
-          setStartNotes(words);
+          setStartCodes(codes);
           return;
         }
       } finally {
         flight.busy = false;
       }
     })();
-  }, [readListing, botsRead, reviewKeys]);
+  }, [readListing, botsRead, reviewKeys, workspaceId]);
 
   function checkEntry(card: KanbanCard): CardCheckEntry {
     const read = ready?.bodies.get(card.ref) ?? null;
@@ -529,6 +578,7 @@ export function KanbanView({
       read: entry.read,
       ownerTags: ownerTags(card, bots, workspaceId),
       review: reviewAssessment(entry, bots, workspaceId, ready?.stale),
+      reviewUnapproved: card.status === "review" && awaitingStart?.has(card.ref) === true,
       botName: target && "bot" in target ? target.name : null,
       ...(stoppedBot === undefined ? {} : { stopped: { botName: botName(stoppedBot) } }),
       ...(askingRun?.run.session_id === undefined
@@ -544,12 +594,12 @@ export function KanbanView({
     if (mountedRef.current) setLineBusy(new Set(lineBusyRef.current));
   }
 
-  function putNote(ref: string, text: string | null): void {
+  function putNote(ref: string, text: string | null, start = false): void {
     if (!mountedRef.current) return;
     setLineNotes((prev) => {
       const next = new Map(prev);
       if (text === null) next.delete(ref);
-      else next.set(ref, text);
+      else next.set(ref, { text, start });
       return next;
     });
   }
@@ -566,7 +616,7 @@ export function KanbanView({
       await onStartCard(card, botId);
     } catch (error) {
       started = cardLineWords(error);
-      putNote(card.ref, started);
+      putNote(card.ref, started, true);
     }
     markBusy(card.ref, false);
     if (mountedRef.current) request();
@@ -618,17 +668,24 @@ export function KanbanView({
       onPublishRefresh?.();
     }
     markBusy(ask.card.ref, false);
-    if (mountedRef.current) setPublishAsk(null);
+    if (mountedRef.current) setPublishAsk((current) => (current === ask ? null : current));
   }
 
   // `needsYouSet` leaves a review card whose newest run is a live check or fix out of
   // Needs you (the Checker's or its worker's to finish) until it needs the owner again.
-  const stoppedCards = set.stopped;
+  const waiting = new Set(awaitingStart);
+  for (const [ref, code] of startCodes) if (code === "auto_unapproved") waiting.add(ref);
+  const starts = onStartCard ? cardsAwaitingStart(lanes, runs, waiting, bots, workspaceId) : [];
+  const stoppedCards = set.stopped.filter((card) => !starts.includes(card));
   const askingCards = set.asking;
   const needsYouItems: NeedsYouItem[] = [
     ...set.cards.map((card) => buildNeedsYouItem(card)),
     ...stoppedCards.map((card) => buildNeedsYouItem(card, stoppedRun(card)?.bot)),
     ...askingCards.map((card) => buildNeedsYouItem(card, undefined, runs.get(card.ref))),
+    ...starts.map((card) => ({
+      ...buildNeedsYouItem(card),
+      start: cardLine(card, runs.get(card.ref)),
+    })),
   ];
   // `counts.stopped` is passed only with at least one stopped card (0 included, omitted
   // keeps today's wording) — `kanbanAttention` itself (frozen) knows nothing of runs. The
@@ -642,6 +699,7 @@ export function KanbanView({
   const counts = listed
     ? {
         ...listed,
+        starts: starts.length,
         ...(stoppedCards.length > 0 ? { stopped: stoppedCards.length } : {}),
         ...(askingCards.length > 0 ? { asking: askingCards.length } : {}),
       }
@@ -740,11 +798,13 @@ export function KanbanView({
     const fixSeat = setup?.gaps.includes("bot") ? setup.seat : null;
     const publishable = publishAvailable(checkEntry(card));
     const asking = publishAsk?.card.ref === card.ref ? publishAsk : null;
-    const lineNote = lineNotes.get(card.ref);
+    const lineNote = lineNotes.get(card.ref)?.text;
     // The server's dry run, under Start; a click's own refusal replaces it.
-    const startWords =
+    const startCode =
       target?.kind === "start" && !lineNote && !rule?.chips.has(card.ref)
-        ? startNotes.get(card.ref)
+        ? starts.includes(card)
+          ? "auto_unapproved"
+          : startCodes.get(card.ref)
         : undefined;
     const hasControl = target?.kind === "start" || publishable;
     return (
@@ -784,7 +844,12 @@ export function KanbanView({
             ) : null}
           </p>
         ) : null}
-        {startWords ? <p className="kanban-card-note">{startWords}</p> : null}
+        {startCode ? (
+          <p className="kanban-card-note">{cardLineWords({ code: startCode })}</p>
+        ) : null}
+        {card.status === "review" && awaitingStart?.has(card.ref) ? (
+          <p className="kanban-card-note">{t("kanban.needs.review_unapproved")}</p>
+        ) : null}
         {setup ? (
           <>
             <p className="kanban-card-note">{startNote(card, setup)}</p>
@@ -922,7 +987,7 @@ export function KanbanView({
     } else {
       setMessageNotice({
         kind:
-          result === "busy"
+          result === "busy" || result === "unapproved"
             ? "message_busy"
             : result === "full"
               ? "message_full"
@@ -1093,7 +1158,9 @@ export function KanbanView({
                             >
                               {card.title}
                             </button>
-                            {lane.id === "blocked" || lane.id === "review" ? (
+                            {lane.id === "blocked" ||
+                            lane.id === "review" ||
+                            starts.includes(card) ? (
                               <span className="kanban-badge">{t("kanban.card.needs_you")}</span>
                             ) : null}
                             {note ? <p className="kanban-card-note">{note}</p> : null}

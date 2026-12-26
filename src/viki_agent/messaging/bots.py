@@ -23,7 +23,7 @@ from viki_agent.automation.routines import (
 from viki_agent.conversations.drafts import require_private_store
 from viki_agent.decision_loop.rules import ELIGIBLE, REASONS
 from viki_agent.events import BotRole
-from viki_agent.messaging.card_runs import rows_for_bot
+from viki_agent.messaging.card_runs import end_removed_bot, rows_for_bot
 from viki_agent.persistence.bot_schemas import LEARNING_TABLES
 from viki_agent.profiles.service import MAX_INTEGER, ProfileError, ProfileService
 from viki_agent.profiles.service import _id as profile_id
@@ -674,10 +674,11 @@ class BotService:
             # A code folder grant an older app recorded: nothing reads it, but its foreign key
             # to `bots` would refuse the Bot's deletion.
             connection.execute("DELETE FROM bot_code_folders WHERE bot_id=?", (row["bot_id"],))
-            # The runs it was bound to Kanban cards with; other Bots' runs stay.
-            connection.execute("DELETE FROM card_runs WHERE bot_id=?", (row["bot_id"],))
+            end_removed_bot(connection, row["bot_id"], now)
             # What the Bot learned from and the proposals it left; approved records stay notes.
             for table in LEARNING_TABLES:
+                if table in {"bot_session_taint", "bot_episodes"}:  # shared marks and card Stops
+                    continue
                 connection.execute(f"DELETE FROM {table} WHERE bot_id=?", (row["bot_id"],))
             changed = connection.execute(
                 "DELETE FROM bots WHERE bot_id=? AND state_revision=?",

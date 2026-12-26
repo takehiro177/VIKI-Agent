@@ -84,8 +84,8 @@ These decisions define an organization. VIKI makes them persistent, accessible a
 
 | Capability | What VIKI Agent does | What stays with people |
 |---|---|---|
-| Collective memory | Chats and Bots can read one [vault](using-the-app.md#share-a-vault-through-git), and a Claude Code reply lists the notes it read. A card keeps your answer to its question. VIKI drafts skills and literature notes, and [Bots propose lessons](bots.md#learning). The optional Decision model also proposes links between notes | You record knowledge and decisions, or ask a chat to. You approve each draft and lesson, and share the vault by pulling, committing and pushing with Git |
-| Decision intelligence | The [Decision Engine](decision-engine.md) applies rules to due tasks, stalled projects, cards, inbox captures, chats, runs and repository changes, and **Why now** gives its reason. The optional [Decision model](decision-engine.md#what-needs-the-decision-model) also weighs them against the titles of your active projects and your feedback | You choose the goals, what VIKI watches and what it may read. A chat or a Bot reads the decision itself when it does the work |
+| Collective memory | Chats and Bots can read one [vault](using-the-app.md#share-a-vault-through-git), and a Claude Code reply lists the notes it read. A vault made with **Start with VIKI** [keeps each decision as a note](using-the-app.md#keep-a-decision), and chats and Bots look there before they ask. VIKI drafts skills and literature notes, and [Bots propose lessons](bots.md#learning). The optional Decision model also proposes links between notes | You decide, and tell a chat or answer a card so it is recorded. You approve each draft and lesson, and share the vault by pulling, committing and pushing with Git |
+| Decision intelligence | The [Decision Engine](decision-engine.md) applies rules to due tasks, stalled projects, decisions that wait for you, cards, inbox captures, chats, runs and repository changes, and **Why now** gives its reason. The optional [Decision model](decision-engine.md#what-needs-the-decision-model) also weighs them against the titles of your active projects and your feedback | You choose the goals, what VIKI watches and what it may read. A chat or a Bot reads the decision itself when it does the work |
 | Proactive execution | VIKI starts the [plans, chats, checks and Bot routines you allow](decision-engine.md#what-viki-may-do), within daily limits. On [Kanban](bots.md#kanban), Bots work cards, check each requirement and can open a draft pull request | You settle the questions Bots stop at, review the result and merge |
 
 ## The parts and the value they provide
@@ -179,9 +179,11 @@ Both paths open a new run chat, separate from the Bot's regular conversation. Se
 [Chat, Chief or a specialist](bots.md#choose-chat-chief-or-a-specialist) for the entry points
 and a worked example.
 
-[Kanban](bots.md#kanban) can also start an eligible card without a routine. A specialist
-records evidence for each **Done when** item. When a Bot holds the Checker seat,
-a **FAIL** can send the work back to the specialist up to twice per card.
+Kanban can also start an eligible card without a routine. A code card needs **Bots work on
+their own** turned on for its project. For a vault card, choose **Start** yourself the first
+time, unless a routine you turned on or Decision picks it up. A specialist records evidence
+for each **Done when** item. When a Bot holds the Checker seat, a **FAIL** can send the work
+back to the specialist up to twice per card. See [Kanban](bots.md#kanban).
 
 ### JEV's part in Decision
 
@@ -231,7 +233,7 @@ The Propose stage offers:
 The Work stage starts these, with the required grant and activity limits:
 
 - a chat for an eligible due task;
-- a Bot's tested routine when one of your cards waits for its seat;
+- a Bot's tested routine when a card waits for its seat;
 - plan-mode looks at trusted projects' day-old changes;
 - plan-mode second looks at the chat you have open;
 - plan-mode plans for stalled projects and overdue tasks;
@@ -307,6 +309,7 @@ Supported observations include:
 - due tasks, approvals, agent runs, inbox activity, routines and Kanban cards;
 - bounded vault changes, stopped saves and deleted notes about to expire;
 - memories whose cited notes changed;
+- [decisions](decision-engine.md#decisions) that wait for your answer or are due a second look;
 - chats waiting for you and messages that may not have reached Claude Code;
 - MCP servers filling a chat's context and stopped messaging bridges;
 - projects with changes left uncommitted for a day;
@@ -367,12 +370,14 @@ The loop reaches you inside the app.
 - It does not choose among your devices or escalate to a messaging bridge after silence.
 - It starts a Bot only through that Bot's tested routine set to
   **Only when a card is waiting**, under **Start Bots' work**.
-- Outside Decision, [Kanban](security.md#the-card-starter) can start up to two cards
-  at once in an open vault window. Vault cards can start by default in ordinary and
-  protected vaults. For automatic code card starts, enable **Bots work on their own**
-  in the trusted project. A handoff can start another turn on the same card.
-- [Checker](security.md#the-checker-launcher) can check work and send it back even when
-  automatic starts are off for the project.
+- Outside Decision, the [card starter](security.md#the-card-starter) can run up to two cards
+  at once in an open vault window. A vault card waits for your first **Start**, even if a chat
+  or a Bot wrote it. A run from a routine you turned on, or from Decision, counts as that
+  Start. For automatic code card starts, enable **Bots work on their own** in the trusted
+  project. A handoff can start another turn on the same card. Ops, checks and fixes need that
+  approval too, unless the card already has a project worktree to use.
+- The [Checker launcher](security.md#the-checker-launcher) starts the Checker on a card set to
+  review and the card's Bot after a FAIL, even when automatic starts are off for the project.
 - Messaging connections and Bot routine notices have separate controls.
 
 See the [Decision guide](decision-engine.md).
@@ -623,15 +628,16 @@ history and notification behavior.
 
 A routine can also wait for work and stop short of acting:
 
-- **Only when a card is waiting:** with this setting, a daily or weekly routine skips a
-  scheduled time when no `todo` card in its vault's `kanban/` folder is tagged for its seat. The
-  time is recorded as **Skipped** and no chat starts.
+- **Only when a card is waiting:** a daily or weekly routine looks for `todo` cards
+  tagged for its seat in the vault's `kanban/` folder. A complete check with no match records
+  **Skipped**. An incomplete check can start one run without a named card.
 - **Stop at a draft:** with this setting, a run's permission and plan requests are denied at
   once, so Claude finishes with a draft. A run that then completes is recorded as
   **Stopped for your decision**.
 
-With **Start Bots' work** in **What VIKI may do**, VIKI can also start such a routine when one of
-your cards waits for its seat. See [A team using Kanban](bots.md#a-team-using-kanban).
+Between scheduled times, **Start Bots' work** in **What VIKI may do** controls these routines.
+**Ask first** offers **Start** for a waiting card. **Allowed** can start the routine on its
+own. A run from either counts as the card's first **Start**. See [A team using Kanban](bots.md#a-team-using-kanban).
 
 ### A Bot gives repeated work a place to return to
 

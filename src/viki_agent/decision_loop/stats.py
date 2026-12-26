@@ -52,7 +52,7 @@ from viki_agent.decision_loop.contracts import (
 from viki_agent.decision_loop.missions import _day
 from viki_agent.decision_loop.proposals import MAX_PROPOSALS
 from viki_agent.decision_loop.saved_offers import OFFER
-from viki_agent.decision_loop.state import MUTED_OR_WRONG, RECENT, RECENT_FEEDBACK
+from viki_agent.decision_loop.state import MUTED_OR_WRONG, RECENT, RECENT_FEEDBACK, History
 from viki_agent.decision_loop.store import _SHOWN
 from viki_agent.protection import ProtectionError
 from viki_agent.storage import SessionStore, StateError
@@ -101,8 +101,7 @@ def _audit_sample(connection: sqlite3.Connection, scope: str, now: datetime) -> 
 
 
 def _counts(rows: Sequence[sqlite3.Row]) -> dict[str, int]:
-    """The page's `counts` over *rows* (already the scope's rows from the last
-    `COUNT_WINDOW_DAYS`): how many were shown, and each feedback value."""
+    """How many of the selected episodes were shown, and how many got each answer."""
     counts: dict[str, int] = dict.fromkeys(_FEEDBACK_VALUES, 0)
     for row in rows:
         if row["feedback"] is not None:
@@ -583,6 +582,10 @@ class DecisionLoopStats:
             }
         rows: list[LookRow] = []
         for key, candidate, state, created_at in items:
+            try:
+                started = parse_stamp(created_at)
+            except ValueError:
+                continue
             used, turned_down = answered.get(key, (0, 0))
             if turned_down:
                 reason = "rejected:other"
@@ -592,7 +595,7 @@ class DecisionLoopStats:
                 reason = "accepted:other"
             else:
                 reason = "" if state == "open" else closed
-            rows.append(LookRow(candidate, state, reason, parse_stamp(created_at)))
+            rows.append(LookRow(candidate, state, reason, started))
         return rows
 
     def drafts_today(
@@ -691,6 +694,19 @@ class DecisionLoopStats:
                 )
             )
         return found
+
+    def item_history(self, scope: str, item_key: str) -> History:
+        """This item's showings and answers across all retained decisions. The scope has
+        no index by item key, so read at most `MAX_EPISODES` (10,000), newest first."""
+        with self._transaction() as connection:
+            connection.row_factory = sqlite3.Row
+            rows = connection.execute(
+                "SELECT entry,level,feedback FROM decision_episodes "
+                "WHERE scope=? AND entry='decision' AND item_key=? "
+                "ORDER BY created_at DESC,episode_id DESC LIMIT ?",
+                (scope, item_key, MAX_EPISODES),
+            ).fetchall()
+        return History(counts={name: n for name, n in _counts(rows).items() if n})
 
     def owner_rows(self, scope: str, since: datetime) -> OwnerRows:
         """The scope's rows for the user part (see `OwnerRows`): three parameterized reads in

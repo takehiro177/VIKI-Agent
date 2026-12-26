@@ -168,6 +168,8 @@ export interface HealInput {
   autoIds: ReadonlySet<string>;
   /** Whether this vault is switched to Bots work on their own (plain cards). */
   autoVault?: boolean | undefined;
+  /** A refused first start waits for the owner, including before a retry or an Ops delivery. */
+  awaitingStart?: ReadonlySet<string> | undefined;
   nowMs: number;
   memory?: HealMemory | undefined;
   /** Attempt ids to pass over before the caps (busy on this read), so they hold no slot. */
@@ -255,7 +257,8 @@ const analyses = new WeakMap<HealInput, Analysis>();
 
 function inScope(card: KanbanCard, input: HealInput): boolean {
   if (card.severalProjects) return false;
-  if (card.project === undefined) return input.autoVault === true;
+  if (card.project === undefined)
+    return input.autoVault === true && !input.awaitingStart?.has(card.ref);
   const project = input.projects.get(card.project);
   return project !== undefined && input.autoIds.has(project);
 }

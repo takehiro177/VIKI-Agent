@@ -15,6 +15,7 @@ from typing import Any
 
 import pytest
 
+from tests.decision_loop.test_playbook import KANJI, _sized
 from viki_agent import protection, storage
 from viki_agent.automation.routines import stamp
 from viki_agent.decision_loop import playbook
@@ -808,3 +809,30 @@ def test_without_a_time_the_wall_clock_stamps(store: SessionStore) -> None:
         "2026-10-22T12:34:56.789Z",
         "2026-10-22T12:34:56.789Z",
     )
+
+
+@pytest.mark.parametrize("size", [400, 900, 2917, 3000])
+def test_japanese_proposal_can_be_created_and_read(proposals: QuestionProposals, size: int) -> None:
+    question = _sized(size, KANJI)
+    if size == 3000:
+        question["instructions"]["question"] = "x" * 300
+    created = proposals.create(SCOPE, "news", question, NOW)
+    if len(canonical_json(question)) <= 3000:
+        assert created.proposed_sha256 == sha256_hex(canonical_json(question))
+    assert states(proposals) == {created.proposal_id: "open"}
+    assert proposals.get(SCOPE, created.proposal_id).question == question
+    assert proposals.wording(SCOPE)[2] == ("news", question)
+    proposals.act(SCOPE, created.proposal_id, "approve", created.revision, None, later(1))
+    assert proposals.wording(SCOPE)[0]["news"] == question
+    with pytest.raises(DecisionLoopError, match="not_applicable"):
+        proposals.create(SCOPE, "news", question, later(2))
+
+
+def test_a_proposal_too_large_for_the_sealed_column_is_refused_before_writing(
+    proposals: QuestionProposals,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(module, "_seal", lambda *_: b"x" * 8193)
+    with pytest.raises(DecisionLoopError, match="invalid_request"):
+        proposals.create(SCOPE, "news", _sized(400, KANJI), NOW)
+    assert states(proposals) == {}

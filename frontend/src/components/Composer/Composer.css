@@ -330,6 +330,7 @@
    this one names a block Composer already knew about before any attempt, and self-clears the
    moment that block lifts or the user edits — a passing reminder, not returned words. */
 .composer-blocked {
+  overflow-wrap: anywhere;
   max-width: 760px;
   margin: 0 auto 6px;
   font-size: 13px;

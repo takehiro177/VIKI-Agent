@@ -57,6 +57,18 @@ it("dims every strip face while no Bot works", () => {
   expect(faces.map((face) => face.getAttribute("data-lit"))).toEqual(["false", "false"]);
 });
 
+it("resolves the longest complete name and keeps equal names ambiguous", () => {
+  const dev = bot("dev", "Dev");
+  const lead = bot("lead", "Dev Lead");
+  const text = "@Dev Lead review this";
+  expect(botMention(text, [dev, lead])).toMatchObject({ target: lead, body: "review this" });
+  expect(botMention(text, [lead, dev, bot("other", "DEV LEAD")])).toMatchObject({
+    incomplete: true,
+    target: undefined,
+    rest: "review this",
+  });
+});
+
 it("matches unique, enabled names and leaves the message intact after the address", () => {
   const a = bot("a", "Code Review");
   const b = bot("b", "Beta");

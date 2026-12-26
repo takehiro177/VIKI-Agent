@@ -146,6 +146,7 @@ def test_look_switches_default_on_round_trip_and_refuse_a_non_bool(tmp_path: Pat
     service = _service(_store(tmp_path))
     revision = 0
     for key, field in (
+        ("decision.watch.decisions", "watch_decisions"),
         ("decision.watch.vault_health", "watch_vault_health"),
         ("decision.watch.messaging", "watch_messaging"),
     ):
@@ -342,7 +343,8 @@ def test_idea_keys_default_on_and_three_round_trip_and_sit_after_inbox_triage(
 def test_look_switches_sit_after_watch_kanban() -> None:
     keys = list(settings_module.KEYS)
     kanban = keys.index("decision.watch.kanban")
-    assert keys[kanban + 1 : kanban + 3] == [
+    assert keys[kanban + 1 : kanban + 4] == [
+        "decision.watch.decisions",
         "decision.watch.vault_health",
         "decision.watch.messaging",
     ]

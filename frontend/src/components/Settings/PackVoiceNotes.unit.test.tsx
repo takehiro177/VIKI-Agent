@@ -5,6 +5,7 @@ import {
   PACK_LANGUAGES,
   type PackAction,
   type VoicePackApi,
+  VoicePackError,
   type VoicePackStatus,
 } from "../../voice/voicePackApi";
 import { PackVoiceNotes, usePackStatus } from "./PackVoiceNotes";
@@ -78,6 +79,39 @@ test("renders nothing while the first install is still running", () => {
 });
 
 // ---- (1) Add the fast voice / downloading it -----------------------------------------------
+
+test("the add-on download keeps the existing pack's notes and hides the add button", () => {
+  renderNotes(status({ state: "installing", installed: true }));
+  expect(screen.getByText(/Speed on this PC/)).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Add the fast voice" })).toBeNull();
+});
+
+test("a refused add shows the reason until the next attempt", async () => {
+  const ready = status({ state: "ready" });
+  const api: VoicePackApi = {
+    status: async () => ready,
+    act: vi.fn().mockRejectedValueOnce(new VoicePackError("pack_busy")).mockResolvedValue(ready),
+    openSpeechSettings: vi.fn(),
+  };
+  const services = { api, openUrl: vi.fn() };
+  function Notes() {
+    const pack = usePackStatus(services);
+    return <PackVoiceNotes {...pack} map={{}} onChange={vi.fn()} />;
+  }
+  render(<Notes />);
+  await act(async () => {});
+  const add = screen.getByRole("button", { name: "Add the fast voice" });
+  await act(async () => {
+    fireEvent.click(add);
+  });
+  expect(screen.getByRole("alert").textContent).toBe(
+    "Natural voices are busy with another change. Try again in a moment.",
+  );
+  await act(async () => {
+    fireEvent.click(add);
+  });
+  expect(screen.queryByRole("alert")).toBeNull();
+});
 
 test("offers to add the fast voice when Kokoro is missing", () => {
   const { act: actFn } = renderNotes(status({ state: "stopped", kokoro: false }));

@@ -97,6 +97,8 @@ class FakeOutside:
 class OutsideTrees(Trees):
     """`Trees` that also adopts, moves in and removes an outside tree."""
 
+    current = listed()
+
     async def adopt(
         self,
         workspace_id: str,
@@ -104,7 +106,14 @@ class OutsideTrees(Trees):
         root_physical_id: str,
         path: str,
         name: str | None = None,
+        *,
+        expect_branch: str | None = None,
+        expect_head: str | None = None,
     ) -> Worktree:
+        if (expect_branch is not None and expect_branch != self.current.branch) or (
+            expect_head is not None and expect_head != self.current.head
+        ):
+            raise WorktreeError("adopt_changed")
         self._enter("adopt", workspace_id, policy_revision, root_physical_id, path, name)
         return Worktree(ident(), workspace_id, path, "fix/login", OID, "ready", STAMP, STAMP)
 
@@ -322,6 +331,24 @@ def test_adopt_is_held_with_the_exact_summary_and_applies_with_what_was_recorded
     applied = rig.decide(change_id)
     assert applied.status_code == 200
     assert fake.calls == [("adopt", workspace_id, revision, physical_id, LISTED, "login-fix")]
+
+
+@pytest.mark.parametrize("changed", [listed(branch="release"), listed(head=HEAD_B)])
+def test_adopt_apply_refuses_a_change_of_branch_or_commit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, changed: OutsideRow
+) -> None:
+    rig, fake, _workspace_id = outside_rig(tmp_path, monkeypatch, FakeOutside())
+    change_id = rig.send("POST", "worktrees/adopt", adopt_body()).json()["pending"]["change_id"]
+    assert rig.held()[0]["summary"]["branch"] == "fix/login"
+    fake.current = changed
+    applied = rig.decide(change_id)
+    assert applied.status_code == 409
+    assert applied.json()["error"] == {
+        "code": "adopt_changed",
+        "message": "The worktree changed since you chose it. Look at it again, then adopt it.",
+    }
+    assert fake.calls == []
+    assert rig.held() == [] and rig.journal()[0]["state"] == "failed"
 
 
 def test_adopt_without_a_name_shows_the_branchs_last_segment_and_leaves_the_name_to_the_service(

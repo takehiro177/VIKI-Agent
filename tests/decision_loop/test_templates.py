@@ -124,6 +124,7 @@ _SAMPLE_REASON: Mapping[str, str] = {
     "seat_report": "seat_report",
     "vault_recovery": "recovery_needs_you",
     "memory_drift": "memory_source_changed",
+    "decision_notes": "decision_needs_you",
     "bridge_stopped": "bridge_stopped",
     "chat_waiting": "chat_waiting",
     "send_uncertain": "send_uncertain",
@@ -309,7 +310,14 @@ def _filled_candidate(candidate_type: str) -> Candidate:
     if candidate_type in contracts.SEATS:
         return _seat(candidate_type, reason="failed")
     if candidate_type in contracts.LOOKS:
-        return _look(candidate_type, reason="stopped", kind="plan")
+        return _look(
+            candidate_type,
+            reason="stopped",
+            kind="plan",
+            waiting=1,
+            due=1,
+            refs=("decisions/a.md", "decisions/b.md"),
+        )
     if candidate_type in contracts.LOOK_MISSIONS:
         return _code_look(folder="Notes")
     if candidate_type in contracts.SECOND_LOOKS:
@@ -1448,6 +1456,7 @@ _RECOVERY_FULL = (
 _MEMORY_WHY = (
     "Open Memory in the vault view, and Correct or Retire any memory that no longer holds."
 )
+_DECISION_WAITING_WHY = "VIKI follows a decision only once you accept it."
 _PAUSE_WHY = "Claude Code pauses that chat until you answer."
 _MCP_WHY = (
     "Its loaded tools take a tenth or more of that chat's context. Turn it off with the chat's "
@@ -1482,6 +1491,36 @@ _MCP_WHAT_WITHOUT_SERVER = "An MCP server fills a large part of a chat's context
             _look("memory_drift"),
             "A memory cites a note that changed after you approved it.",
             _MEMORY_WHY,
+        ),
+        (
+            _look("decision_notes", waiting=1, due=1),
+            "Some decisions wait for your answer or a second look.",
+            _DECISION_WAITING_WHY,
+        ),
+        (
+            _look("decision_notes", waiting=1, due=0),
+            "A decision waits for your answer.",
+            _DECISION_WAITING_WHY,
+        ),
+        (
+            _look("decision_notes", waiting=7, due=0),
+            "Some decisions wait for your answer.",
+            _DECISION_WAITING_WHY,
+        ),
+        (
+            _look("decision_notes", waiting=0, due=1),
+            "A decision is due a second look.",
+            "The date set for looking at it again has come.",
+        ),
+        (
+            _look("decision_notes", waiting=0, due=2),
+            "Some decisions are due a second look.",
+            "The dates set for looking at them again have come.",
+        ),
+        (
+            _look("decision_notes"),
+            "A recorded decision waits for your answer or a second look.",
+            "A recorded decision waits for your answer or a second look.",
         ),
         (
             _look("bridge_stopped", provider="slack", restart=False),
@@ -1582,6 +1621,30 @@ def test_look_items_open_their_feature(
     assert body.evidence == ()
 
 
+@pytest.mark.parametrize("model", [False, True])
+def test_decision_notes_chip_each_ref_and_draft_one_message(model: bool) -> None:
+    refs = ("decisions/Tea comes first.md", "decisions/Plan 2.md")
+    body = _look_body(_look("decision_notes", waiting=1, due=1, refs=refs), model=model)
+    assert [(chip.label, chip.workspace_id, chip.ref) for chip in body.evidence] == [
+        ("Tea comes first", "ws-1", refs[0]),
+        ("Plan 2", "ws-1", refs[1]),
+    ]
+    (action,) = body.actions
+    assert (action.type, action.label, action.primary) == ("draft_new", "Go through them", True)
+    assert action.text == (
+        "Go through the decisions in this vault that need me, one question at a time, your "
+        "recommendation first: each note in decisions/ that is still proposed, then each accepted "
+        "one whose revisit date has come. Use this vault's own decide skill if it has one. Change "
+        "a note only once I have answered. If an accepted one still holds, set its revisit date to "
+        "the day I name, or clear it."
+    )
+    for waiting, due in ((1, 0), (0, 1)):
+        (one,) = _look_body(_look("decision_notes", waiting=waiting, due=due), model=model).actions
+        assert (one.label, one.text) == ("Go through it", action.text)
+    (many,) = _look_body(_look("decision_notes", waiting=2, due=0), model=model).actions
+    assert many.label == "Go through them"
+
+
 # ---- the code look ------------------------------------------------------------------------------
 
 _CODE_LOOK_WHY = "VIKI can look them over in plan mode and tell you what is half-done or risky."
@@ -1593,14 +1656,14 @@ def _code_look_body(candidate: Candidate, *, model: bool) -> ItemBody:
     return render(candidate, _outcome(reason=reason), answers, mission=None, grants=_GRANTS)
 
 
-def test_a_code_look_words_its_folder_and_opens_it_in_code() -> None:
+def test_a_code_look_names_its_folder_and_opens_the_project() -> None:
     for model in (False, True):
         named = _code_look_body(_code_look(folder="Notes"), model=model)
         _assert_valid_body(named)
         assert named.what == "Notes has uncommitted changes, untouched for a day or more."
         assert named.why == _CODE_LOOK_WHY
         (action,) = named.actions
-        assert (action.type, action.label, action.primary) == ("open_code", "Open in Code", True)
+        assert (action.type, action.label, action.primary) == ("open_code", "Open project", True)
         assert action.workspace_id == "ws-code"
         assert named.evidence == ()
 
@@ -1632,11 +1695,11 @@ def test_a_code_look_offers_take_a_look_on_ask_first() -> None:
 
     code = _code_look(folder="Notes")
     assert labels(code, "ask") == [
-        ("open_code", "Open in Code", True),
+        ("open_code", "Open project", True),
         ("start_prepare", "Take a look", False),
     ]
-    assert labels(code, "allowed") == [("open_code", "Open in Code", True)]
-    assert labels(code, "off") == [("open_code", "Open in Code", True)]
+    assert labels(code, "allowed") == [("open_code", "Open project", True)]
+    assert labels(code, "off") == [("open_code", "Open project", True)]
     due = _candidate("tasks_due", related_ref="tasks.md", facts={"workspace_id": "ws-1"})
     assert ("start_prepare", "Prepare a plan", False) in labels(due, "ask")
 
@@ -1646,7 +1709,7 @@ def test_a_code_look_offers_take_a_look_on_ask_first() -> None:
 _CHECK_WHY_WAITING = (
     "VIKI can run the saved checks you have run there before and report how they went."
 )
-_CHECK_WHY = "The project page's Checks tab shows their output."
+_CHECK_WHY = "Open a worktree's page in Projects, then its Checks tab, to see their output."
 _CHECK_WHAT = {
     "waiting": "{} moved to a new commit that its saved checks have not run on.",
     "running": "{}'s saved checks are running on its new commit.",
@@ -1662,6 +1725,18 @@ def _check_body(
     outcome = _outcome(work=work, reason="model:scored" if model else "rules:checks_not_run")
     answers = _RICH_MODEL_ANSWERS if model else {}
     return render(candidate, outcome, answers, mission=None, grants={"run": run})
+
+
+def test_failed_checks_open_the_project_and_point_to_the_worktree_checks_tab() -> None:
+    body = _check_body(_saved_check(folder="Notes", phase="failed"), model=False)
+    (action,) = body.actions
+    assert ACTION_LABELS["open_code"] == "Open project"
+    assert (action.type, action.label, action.workspace_id) == (
+        "open_code",
+        "Open project",
+        "ws-code",
+    )
+    assert body.why == _CHECK_WHY
 
 
 def test_a_saved_check_item_words_each_phase_and_its_actions() -> None:
@@ -1702,7 +1777,7 @@ def test_a_saved_check_item_offers_run_checks_only_for_a_waiting_folder_on_ask_f
         )
         return [(a.type, a.label, a.primary, a.workspace_id) for a in body.actions]
 
-    open_code = ("open_code", "Open in Code", True, "ws-code")
+    open_code = ("open_code", "Open project", True, "ws-code")
     assert actions("waiting", work="run", run="ask") == [
         open_code,
         ("run_checks", "Run checks", False, "ws-code"),

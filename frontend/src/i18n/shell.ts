@@ -33,6 +33,8 @@ export const catalog = defineCatalog({
     "shell.agent_changes.routine": "Chat “{title}” asks to turn on routine “{name}”.",
     "shell.agent_changes.routine_added": "Chat “{title}” added routine “{name}”.",
     "shell.agent_changes.runs_as_bot": "Runs as this Bot.",
+    "shell.agent_changes.takes_cards":
+      "Starts waiting cards for {seat}. A run counts as the card's first Start.",
     "shell.agent_changes.pause": "Pause",
     "shell.agent_changes.remove": "Remove",
     "shell.agent_changes.dismiss": "Dismiss",
@@ -40,6 +42,8 @@ export const catalog = defineCatalog({
     "shell.agent_changes.paused": "Paused. The chat can't run it or turn it on.",
     "shell.agent_changes.added_one": "1 routine was added by a chat.",
     "shell.agent_changes.added_other": "{count} routines were added by chats.",
+    "shell.agent_changes.failed": "Couldn't finish this. Try again.",
+    "shell.agent_changes.not_applied": "The change did not apply.",
     "shell.agent_changes.made_one": "1 change was made by a chat.",
     "shell.agent_changes.made_other": "{count} changes were made by chats.",
     "shell.agent_changes.ask_routine_edit": "Chat “{title}” asks to change routine “{name}”.",
@@ -76,6 +80,8 @@ export const catalog = defineCatalog({
     "shell.agent_changes.fact_routines": "Routines: {value}.",
     "shell.agent_changes.fact_mode": "Mode: {value}.",
     "shell.agent_changes.fact_model": "Model: {value}.",
+    "shell.agent_changes.fact_cards":
+      "Starts waiting cards for {value}. A run counts as the card's first Start.",
     "shell.agent_changes.field_current": "{field}: current",
     "shell.agent_changes.field_new": "{field}: new",
     "shell.agent_changes.field_name": "Name",

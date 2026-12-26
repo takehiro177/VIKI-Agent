@@ -14,5 +14,8 @@ author: human
 ## Summary
 <Who they are, relationship, context.>
 
+## Owns and decides
+<What to ask them about, and what is theirs to decide.>
+
 ## Log
-- {{date}} — <interaction, dated>
+- {{date}}: <interaction, dated>

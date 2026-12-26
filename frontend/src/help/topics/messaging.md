@@ -32,7 +32,7 @@ Slack and Discord only take plain new top-level text: no files, and no thread re
 
 ## Bots
 
-A Bot gives one agent profile its own reopenable conversation, separate from your regular chats.
+A Bot works your organization's cards in one vault, in the role its agent profile gives it. It also has its own reopenable conversation, separate from your regular chats.
 Bot chats are listed in the **Bots** section of the left sidebar, above the dated **Chats** list. Starting the app lists your Bots without preparing conversations.
 
 In **Settings › Bots**, under **Agent for new chats**, choose **Claude Code** or **Codex** for each Bot. Choose **New task thread** to start with that agent. If the first Bot in a shared thread uses Codex, remove images before sending. Existing chats keep their agent. Routines and automatic card runs use Claude Code. A Bot chat keeps its agent when it receives a card.
@@ -75,8 +75,9 @@ cards yourself. Regular chats need no card.
 
 ### Does a card start a Bot?
 
-Kanban can start eligible cards without a routine. Vault cards start automatically by
-default unless you opted out. For code cards, turn on **Bots work on their own** in the
+Kanban can start eligible cards without a routine. A vault card, one
+without a project tag, waits for your first **Start**, even if a chat or a Bot wrote it. A
+run from a routine you turned on, or from Decision, counts as that Start. Later runs can then start automatically unless its vault opted out. For code cards, turn on **Bots work on their own** in the
 trusted project's **Settings**.
 
 To schedule work separately, create, test and enable a routine for the Bot's profile and
@@ -110,7 +111,7 @@ findings are the Bot's report. VIKI Agent asks Checker to verify each item and d
 what it saw. If evidence is missing, **Request evidence…** prepares a note for the worker.
 Edit it and choose **Send back** to proceed. You can still **Approve** the card yourself.
 
-A todo card with one `project/<slug>` tag naming a registered, trusted project, whose owner seat has a Bot of the vault, shows **Start**. It makes one worktree for the card, and the Engineer and the Checker share it. On a review card the Checker passed, **Publish** asks first, then pushes the card's branch and opens a draft pull request. A push guard refuses a Bot's pushes and GitHub changes in the spellings it recognises (a guard rail, so protect important branches on GitHub too); VIKI Agent publishes from the card on your click. In a project with **Bots work on their own** on, the card's Engineer, Checker and fix sessions run in auto mode (Claude Code's auto mode decides most of their commands instead of you, unless the Bot's profile pins a mode); a card whose chat still waits for you shows under **Needs you** with **Open chat**. While a VIKI Agent window is open on the vault, these apply in such a project:
+A To do or Working card whose owner seat has a Bot of the vault shows **Start**. A card with one `project/<slug>` tag naming a registered, trusted project gets one worktree, which the Engineer and the Checker share. A card with no project tag is worked in the vault. On a review card the Checker passed, **Publish** asks first, then pushes the card's branch and opens a draft pull request. A push guard refuses a Bot's pushes and GitHub changes in the spellings it recognises (a guard rail, so protect important branches on GitHub too); VIKI Agent publishes from the card on your click. In a project with **Bots work on their own** on, the card's Engineer, Checker and fix sessions run in auto mode (Claude Code's auto mode decides most of their commands instead of you, unless the Bot's profile pins a mode); a card whose chat still waits for you shows under **Needs you** with **Open chat**. While a VIKI Agent window is open on the vault, these apply in such a project:
 
 - Todo code cards that have never started also start by themselves, at most 2 at once, and show "Started by itself".
 - A stopped card tries once more by itself about a minute later, unless you stopped it yourself, then goes to Ops when a Bot holds the Ops seat.
@@ -159,7 +160,7 @@ include it (up to 64) and a button that opens that Bot's own chat. **Connectors*
 a shared thread has none of its own: each Bot's turn runs in a chat of that Bot. A thread that
 needs you also shows under **Needs you**; select it to open the tab.
 Bots hand off concise task details, criteria, artifact references and evidence. The log shows
-their replies, tools, permissions and questions. Each Checker review starts in a fresh chat;
+their replies, result summaries, questions and permission requests. Thinking and tool steps stay in each Bot's own chat. Each Checker review starts in a fresh chat;
 completion requires its PASS with criteria and proof. Turning Checker off leaves review pending.
 Finished turns release their live slots. Each handoff starts a fresh chat with the recipient's
 current agent. The task and results can reach another provider. Earlier source chats remain available.
@@ -173,7 +174,8 @@ files are in the box it is off, and the files go with your next message after th
 **Stop** in the message box, or Esc, stops the current Bot and further handoffs; a message still
 waiting then runs next in that Bot's chat. Turning a participant off also stops
 the handoff. A chain pauses after 24 turns, two handoffs without changed progress, a failed or
-uncertain send, or a connection or vault change.
+uncertain send, a connection or vault change, a reply with nothing to act on after one
+repair message, or Checker's third FAIL.
 
 Threads are saved and reopen paused. A thread tab comes back after a reload and after a restart;
 its history loads when the tab is in front. If the thread was removed, or the vault is another one,

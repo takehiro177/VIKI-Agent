@@ -84,10 +84,14 @@ describe("sortFiles", () => {
     expect(result.refused).toHaveLength(0);
   });
 
-  test("refuses an over-100-KiB text-insert file as unsupported_type rather than a document", () => {
-    const result = sortFiles([text("big.md", MAX_TEXT_INSERT_BYTES + 1)]);
-    expect(result.documents).toHaveLength(0);
-    expect(result.refused).toEqual([{ name: "big.md", reason: "unsupported_type" }]);
+  test("accepts text up to 100 KiB and reports the size limit above it", () => {
+    const big = new File([new Uint8Array(MAX_TEXT_INSERT_BYTES + 1)], "big.md", {
+      type: "text/markdown",
+    });
+    const allowed = text("notes.txt", MAX_TEXT_INSERT_BYTES);
+    const result = sortFiles([big, allowed]);
+    expect(result.documents).toEqual([allowed]);
+    expect(result.refused).toEqual([{ name: "big.md", reason: "text_too_large" }]);
   });
 
   test("checks per-file size before the running count: an oversize file at the count cap is refused for its size, not the count", () => {

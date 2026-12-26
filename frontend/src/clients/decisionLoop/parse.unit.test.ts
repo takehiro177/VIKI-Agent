@@ -532,8 +532,8 @@ function mutations(
  * - `learning.bias` and a topic's own fitted offset are the only learning numbers this client
  *   accepts negative (bounds [-3, 1] and [-1.5, 1.5]), so the
  *   sweep's generic "becomes -1" mutation on them is still in range and the page stays valid;
- * - a launcher item, or a page's held-back, recent or muted entry, whose name is a string this
- *   window cannot place is dropped on its own, so the junk-string mutation there still parses;
+ * - unknown string names drop launcher items, held-back, recent and muted entries, data topics
+ *   and history rows. A stored call keeps its row with a null topic;
  * - a missions block without `workers` parses as no workers (a new window on an older server
  *   until the restart), so dropping that key still parses;
  * - a page's `picture` that is missing or damaged reads as null and a damaged line is dropped,
@@ -541,7 +541,7 @@ function mutations(
  * Every other generated mutation is expected to fail the whole parse.
  */
 const EXPECTED_TO_STILL_PARSE =
-  /^(held_back|rows)\.\d+\.context is dropped|evidence\.\d+\.session_id is dropped|learning\.bias\.(start|now) is negative|learning\.topics\.\d+\.(start|now) is negative|missions\.workers is dropped|root\.workers is dropped|^picture[ .]|root\.picture is dropped|^items\.\d+\.candidate is too long|^(held_back|recent)\.\d+\.candidate is too long|^muted\.\d+ is too long/;
+  /^(held_back|rows)\.\d+\.context is dropped|evidence\.\d+\.session_id is dropped|learning\.bias\.(start|now) is negative|learning\.topics\.\d+\.(start|now) is negative|missions\.workers is dropped|root\.workers is dropped|^picture[ .]|root\.picture is dropped|^items\.\d+\.candidate is too long|^(held_back|recent)\.\d+\.candidate is too long|^muted\.\d+ is too long|^(topics|rows)\.\d+\.topic is too long/;
 
 /** Runs every one-field mutation of `example` through `parse` and asserts each is refused,
  * except the one documented case above, which this asserts still parses. */
@@ -649,6 +649,59 @@ describe("named array bounds are enforced", () => {
         days: [{ ...EXAMPLES.data_summary.days[0], day: "2026-1-21" }],
       }),
     ).toBeNull();
+  });
+});
+
+describe("stored topics from another release", () => {
+  it("drops just the unknown topic from the summary and keeps unwatched", () => {
+    const summary = EXAMPLES.data_summary;
+    const row = some(summary.topics[0]);
+    const old = { ...row, topic: "old_name" };
+    const unwatched = { ...row, topic: "unwatched" };
+    const read = (topics: unknown[]) => parseDataSummary({ ...summary, topics });
+    expect(read([old, unwatched, row])).toEqual({ ...summary, topics: [unwatched, row] });
+    expect(read([old])?.topics).toEqual([]);
+    expect(read([{ ...row, topic: 7 }])).toBeNull();
+    expect(read([{ ...old, held: -1 }])).toBeNull();
+  });
+
+  it.each([EXAMPLES.data_decisions, EXAMPLES.data_suggestions])(
+    "drops unknown $kind rows and keeps the server counts and cursor",
+    (view) => {
+      const row = some(view.rows[0]);
+      const old = { ...row, topic: "old_name" };
+      const read = (rows: unknown[]) => parseDataRecords({ ...view, rows });
+      expect(read([old, ...view.rows])).toEqual(view);
+      expect(read([old])).toEqual({ ...view, rows: [] });
+      expect(read([{ ...row, topic: "unwatched" }])?.rows).toHaveLength(
+        view.kind === "decisions" ? 1 : 0,
+      );
+      expect(read([{ ...row, topic: 7 }])).toBeNull();
+      expect(read([{ ...old, id: 7 }])).toBeNull();
+      expect(read([old, { ...row, id: 7 }])).toBeNull();
+      expect(read(Array(51).fill(old))).toBeNull();
+    },
+  );
+
+  it("keeps stored calls with a null topic for unknown candidates", () => {
+    const view = EXAMPLES.data_calls;
+    const [first, ...rest] = view.rows;
+    const call = some(first);
+    const read = (topic: unknown) =>
+      parseDataRecords({ ...view, rows: [{ ...call, topic }, ...rest] });
+    for (const topic of ["old_name", "unwatched", null]) {
+      expect(read(topic)).toEqual({ ...view, rows: [{ ...call, topic: null }, ...rest] });
+    }
+    expect(read(7)).toBeNull();
+    expect(
+      parseDataRecords({ ...view, rows: [{ ...call, topic: "old_name", tokens: -1 }] }),
+    ).toBeNull();
+  });
+
+  it("refuses a single decision or suggestion with an unknown topic", () => {
+    for (const view of [EXAMPLES.data_decision, EXAMPLES.data_suggestion]) {
+      expect(parseDataRecord({ ...view, topic: "old_name" })).toBeNull();
+    }
   });
 });
 

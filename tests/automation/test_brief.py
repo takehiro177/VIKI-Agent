@@ -127,14 +127,6 @@ def test_captured_at_returns_none_when_the_utc_conversion_would_overflow() -> No
     assert captured_at("9999-12-31T23:59:59-01:00") is None
 
 
-def _facts(reader: VaultService) -> VaultFacts:
-    try:
-        scan = reader.scan(WID)
-    except VaultError:
-        scan = None
-    return read_vault_facts(reader, WID, scan, TODAY)
-
-
 # --- read_vault_facts: the one scan, and its failure ----------------------------------------
 
 
@@ -147,7 +139,7 @@ def test_a_scan_failure_gives_empty_all_partial_facts_and_never_raises(
         raise VaultError("root_unavailable")
 
     monkeypatch.setattr(reader, "scan", _raise)
-    facts = _facts(reader)
+    facts = read_vault_facts(reader, WID, TODAY)
     assert facts == VaultFacts(
         inbox=InboxFacts(count=0, oldest=None, checked=0, undated=0, partial=True),
         tasks=TaskFacts(
@@ -174,7 +166,7 @@ def test_a_partial_scan_marks_both_inbox_and_tasks_partial(
         return dataclasses.replace(original_scan(workspace_id), partial=True)
 
     monkeypatch.setattr(reader, "scan", forced_partial)
-    facts = _facts(reader)
+    facts = read_vault_facts(reader, WID, TODAY)
     assert facts.inbox.partial is True
     assert facts.tasks.partial is True
 
@@ -182,7 +174,7 @@ def test_a_partial_scan_marks_both_inbox_and_tasks_partial(
 def test_an_empty_vault_gives_zeroed_unpartial_facts(tmp_path: Path) -> None:
     vault = tmp_path / "vault"
     vault.mkdir()
-    facts = _facts(service(vault))
+    facts = read_vault_facts(service(vault), WID, TODAY)
     assert facts == VaultFacts(
         inbox=InboxFacts(count=0, oldest=None, checked=0, undated=0, partial=False),
         tasks=TaskFacts(
@@ -209,7 +201,7 @@ def test_inbox_notes_at_any_depth_resolve_and_oldest_is_the_minimum(tmp_path: Pa
         vault / "00-inbox" / "sub" / "deep" / "d.md",
         "---\ncaptured: 2026-10-04T00:00:00+00:00\n---\nbody\n",
     )
-    facts = _facts(service(vault)).inbox
+    facts = read_vault_facts(service(vault), WID, TODAY).inbox
     assert (facts.count, facts.checked, facts.undated, facts.partial) == (4, 4, 0, False)
     # a's 09:00+09:00 is 00:00Z the same day as d: b (2026-10-01Z) is still the earliest.
     assert facts.oldest == "2026-10-01T00:00:00.000Z"
@@ -219,7 +211,7 @@ def test_a_naive_or_missing_capture_is_undated_and_not_oldest(tmp_path: Path) ->
     vault = tmp_path / "vault"
     write(vault / "00-inbox" / "naive.md", "---\ncaptured: 2026-10-02T00:00:00\n---\nbody\n")
     write(vault / "00-inbox" / "missing.md", "no frontmatter at all\n")
-    facts = _facts(service(vault)).inbox
+    facts = read_vault_facts(service(vault), WID, TODAY).inbox
     assert (facts.count, facts.checked, facts.undated, facts.oldest, facts.partial) == (
         2,
         2,
@@ -238,7 +230,7 @@ def test_an_oversized_inbox_note_is_skipped_without_a_read(
     write(vault / "00-inbox" / "huge.md", big_body)
     reader = service(vault)
     calls = spy_reads(reader, monkeypatch)
-    facts = _facts(reader).inbox
+    facts = read_vault_facts(reader, WID, TODAY).inbox
     assert calls == ["00-inbox/normal.md"]  # the oversized note is never opened
     assert (facts.count, facts.checked, facts.undated, facts.partial) == (2, 2, 1, False)
     assert facts.oldest == "2026-10-01T00:00:00.000Z"
@@ -248,7 +240,7 @@ def test_a_failed_inbox_read_sets_partial_but_is_not_counted_as_undated(tmp_path
     vault = tmp_path / "vault"
     write(vault / "00-inbox" / "normal.md", "---\ncaptured: 2026-10-01T00:00:00Z\n---\nbody\n")
     (vault / "00-inbox" / "broken.md").write_bytes(b"\xff\xfe not utf-8 at all")
-    facts = _facts(service(vault)).inbox
+    facts = read_vault_facts(service(vault), WID, TODAY).inbox
     assert (facts.count, facts.checked, facts.undated, facts.partial) == (2, 2, 0, True)
     assert facts.oldest == "2026-10-01T00:00:00.000Z"
 
@@ -261,7 +253,7 @@ def test_an_overflowing_captured_value_is_undated_and_read_vault_facts_does_not_
         vault / "00-inbox" / "extreme.md",
         "---\ncaptured: 0001-01-01T00:00:00+01:00\n---\nbody\n",
     )
-    facts = _facts(service(vault)).inbox
+    facts = read_vault_facts(service(vault), WID, TODAY).inbox
     assert (facts.count, facts.checked, facts.undated, facts.oldest, facts.partial) == (
         1,
         1,
@@ -282,7 +274,7 @@ def test_only_the_first_20_inbox_notes_are_read_and_more_marks_partial(
         )
     reader = service(vault)
     calls = spy_reads(reader, monkeypatch)
-    facts = _facts(reader).inbox
+    facts = read_vault_facts(reader, WID, TODAY).inbox
     assert facts.count == MAX_INBOX_READS + 1
     assert facts.checked == MAX_INBOX_READS
     assert facts.partial is True
@@ -315,7 +307,7 @@ def test_inbox_items_are_the_oldest_three_dated_captures_with_title_excerpt_and_
         vault / "00-inbox" / "d.md",
         "---\ncaptured: 2026-10-09T00:00:00+00:00\n---\n# D Title (too new)\nBody of d.\n",
     )
-    facts = _facts(service(vault)).inbox
+    facts = read_vault_facts(service(vault), WID, TODAY).inbox
     assert [item.ref for item in facts.items] == [
         "00-inbox/b.md",
         "00-inbox/c.md",
@@ -346,7 +338,7 @@ def test_inbox_item_tags_are_unknown_only_when_the_frontmatter_cannot_be_read(
         vault / "00-inbox" / "odd.md",
         "---\ncaptured: 2026-10-03T00:00:00+00:00\ntags: [c++]\n---\nbody\n",
     )
-    facts = _facts(service(vault)).inbox
+    facts = read_vault_facts(service(vault), WID, TODAY).inbox
     assert {item.ref: item.tags for item in facts.items} == {
         "00-inbox/none.md": (),
         "00-inbox/empty.md": (),
@@ -363,7 +355,7 @@ def test_tags_come_from_the_display_parser_past_a_block_list(tmp_path: Path) -> 
         "---\ncaptured: 2026-10-01T00:00:00+00:00\naliases:\n  - other\ntags: [Private]\n---\n"
         "body\n",
     )
-    facts = _facts(service(vault)).inbox
+    facts = read_vault_facts(service(vault), WID, TODAY).inbox
     assert [item.tags for item in facts.items] == [("private",)]
 
 
@@ -377,7 +369,7 @@ def test_tags_are_unknown_where_only_the_plain_key_reader_finds_a_frontmatter(
         vault / "00-inbox" / "a.md",
         "--- \ncaptured: 2026-10-01T00:00:00+00:00\ntags: [private]\n---\nbody\n",
     )
-    facts = _facts(service(vault)).inbox
+    facts = read_vault_facts(service(vault), WID, TODAY).inbox
     assert [item.tags for item in facts.items] == [None]
 
 
@@ -388,7 +380,7 @@ def test_inbox_item_excerpt_is_the_body_cut_to_2000_chars_with_no_ellipsis(tmp_p
         vault / "00-inbox" / "long.md",
         f"---\ncaptured: 2026-10-01T00:00:00+00:00\n---\n{long_body}",
     )
-    facts = _facts(service(vault)).inbox
+    facts = read_vault_facts(service(vault), WID, TODAY).inbox
     assert len(facts.items[0].excerpt) == INBOX_EXCERPT_CHARS
     assert facts.items[0].excerpt == "x" * INBOX_EXCERPT_CHARS
 
@@ -399,7 +391,7 @@ def test_inbox_items_exclude_undated_oversized_and_unreadable_notes(tmp_path: Pa
     write(vault / "00-inbox" / "undated.md", "no frontmatter\n")
     write(vault / "00-inbox" / "huge.md", "a" * (MAX_INBOX_NOTE_BYTES + 100))
     (vault / "00-inbox" / "broken.md").write_bytes(b"\xff\xfe not utf-8")
-    facts = _facts(service(vault)).inbox
+    facts = read_vault_facts(service(vault), WID, TODAY).inbox
     assert [item.ref for item in facts.items] == ["00-inbox/dated.md"]
 
 
@@ -415,7 +407,7 @@ def test_inbox_items_only_come_from_the_first_20_notes_read(tmp_path: Path) -> N
         vault / "00-inbox" / "zz-oldest.md",
         "---\ncaptured: 2020-01-01T00:00:00+00:00\n---\nbody\n",
     )
-    facts = _facts(service(vault)).inbox
+    facts = read_vault_facts(service(vault), WID, TODAY).inbox
     assert facts.partial is True
     assert all(item.ref != "00-inbox/zz-oldest.md" for item in facts.items)
 
@@ -431,7 +423,7 @@ def test_inbox_items_add_no_new_reads_beyond_the_existing_bound(
         )
     reader = service(vault)
     calls = spy_reads(reader, monkeypatch)
-    facts = _facts(reader).inbox
+    facts = read_vault_facts(reader, WID, TODAY).inbox
     assert len(facts.items) == MAX_INBOX_ITEMS
     assert len(calls) == 5  # one read per inbox note; items reuse them, no extra reads
 
@@ -566,7 +558,7 @@ def test_only_direct_project_tasks_files_are_matched(tmp_path: Path) -> None:
     write(vault / "10-projects" / "alpha" / "notes.md", "- [ ] wrong file 📅 2026-10-09\n")
     write(vault / "10-projects" / "alpha" / "sub" / "tasks.md", "- [ ] too deep 📅 2026-10-09\n")
     write(vault / "10-projects" / "tasks.md", "- [ ] missing the project segment 📅 2026-10-09\n")
-    facts = _facts(service(vault)).tasks
+    facts = read_vault_facts(service(vault), WID, TODAY).tasks
     assert facts.files == 1
     assert [item.text for item in facts.items] == ["counted"]
 
@@ -588,7 +580,7 @@ def test_items_are_ordered_overdue_then_today_then_soon_tie_broken_by_ref_then_l
         "- [ ] beta today 📅 2026-10-09\n"
         "- [ ] beta soon one 📅 2026-10-10\n",
     )
-    facts = _facts(service(vault)).tasks
+    facts = read_vault_facts(service(vault), WID, TODAY).tasks
     assert (facts.overdue, facts.today, facts.soon) == (3, 2, 2)  # totals, not just the top 3
     assert len(facts.items) == MAX_TASK_ITEMS
     assert facts.items == (
@@ -602,7 +594,7 @@ def test_files_key_is_the_sha256_of_ref_and_sha256_pairs_in_ref_order(tmp_path: 
     vault = tmp_path / "vault"
     write(vault / "10-projects" / "alpha" / "tasks.md", "- [ ] a 📅 2026-10-09\n")
     write(vault / "10-projects" / "beta" / "tasks.md", "- [ ] b 📅 2026-10-09\n")
-    facts = _facts(service(vault)).tasks
+    facts = read_vault_facts(service(vault), WID, TODAY).tasks
     refs = ["10-projects/alpha/tasks.md", "10-projects/beta/tasks.md"]
     pairs = [(ref, hashlib.sha256((vault / ref).read_bytes()).hexdigest()) for ref in refs]
     expected = hashlib.sha256(
@@ -619,7 +611,7 @@ def test_a_task_read_error_sets_partial_and_excludes_that_file_from_items_and_th
     write(vault / "10-projects" / "alpha" / "tasks.md", "- [ ] fine 📅 2026-10-09\n")
     (vault / "10-projects" / "broken").mkdir(parents=True)
     (vault / "10-projects" / "broken" / "tasks.md").write_bytes(b"\xff\xfe not utf-8")
-    facts = _facts(service(vault)).tasks
+    facts = read_vault_facts(service(vault), WID, TODAY).tasks
     assert facts.partial is True
     assert facts.files == 2  # both candidates are selected...
     assert [item.text for item in facts.items] == ["fine"]  # ...but only one contributes tasks
@@ -638,7 +630,7 @@ def test_only_the_first_32_task_files_are_read(
         write(vault / "10-projects" / f"proj-{i:02d}" / "tasks.md", "- [ ] t 📅 2026-10-09\n")
     reader = service(vault)
     calls = spy_reads(reader, monkeypatch)
-    facts = _facts(reader).tasks
+    facts = read_vault_facts(reader, WID, TODAY).tasks
     assert facts.files == MAX_TASK_FILES
     # The kept items' own project overviews (read for `tags`) add calls beyond the tasks files
     # themselves; what this test pins is that only the first 32 *tasks.md* files are ever read.
@@ -659,7 +651,7 @@ def test_a_large_task_set_matches_a_plain_sort_in_items_and_counts(tmp_path: Pat
             for i in range(2000)
         )
         write(vault / ref, bodies[ref])
-    facts = _facts(service(vault)).tasks
+    facts = read_vault_facts(service(vault), WID, TODAY).tasks
 
     all_items = [
         TaskItem(ref, line, text, due, ())  # no tags key and no overview: no tags
@@ -687,7 +679,7 @@ def test_ticked_counts_and_digest(tmp_path: Path) -> None:
         "- [ ] still open 📅 2026-10-09\n"
         "```\n- [x] fenced, not counted\n```\n",
     )
-    facts = _facts(service(vault)).tasks
+    facts = read_vault_facts(service(vault), WID, TODAY).tasks
     assert len(facts.ticked) == 1
     ticked = facts.ticked[0]
     assert ticked.ref == "10-projects/alpha/tasks.md"
@@ -703,7 +695,7 @@ def test_ticked_counts_and_digest(tmp_path: Path) -> None:
 def test_a_file_with_no_ticked_lines_still_appears_with_zero_count(tmp_path: Path) -> None:
     vault = tmp_path / "vault"
     write(vault / "10-projects" / "alpha" / "tasks.md", "- [ ] open only 📅 2026-10-09\n")
-    facts = _facts(service(vault)).tasks
+    facts = read_vault_facts(service(vault), WID, TODAY).tasks
     assert facts.ticked == (
         TickedFile("10-projects/alpha/tasks.md", 0, hashlib.sha256(b"").hexdigest(), ()),
     )
@@ -720,7 +712,7 @@ def test_ticked_tags_join_the_overview_tags_already_read_for_a_kept_item(
         "- [x] done\n- [ ] open 📅 2026-10-09\n",
     )
     write(vault / "10-projects" / "alpha" / "alpha.md", "---\ntags: [work]\n---\nOverview\n")
-    facts = _facts(service(vault)).tasks
+    facts = read_vault_facts(service(vault), WID, TODAY).tasks
     assert facts.items[0].tags == ("work",)  # confirms alpha's overview was read for this item
     assert facts.ticked[0].tags == ("work",)
 
@@ -733,7 +725,7 @@ def test_ticked_tags_are_none_when_the_overview_exists_but_was_never_read(
     vault = tmp_path / "vault"
     write(vault / "10-projects" / "alpha" / "tasks.md", "- [x] done\n")
     write(vault / "10-projects" / "alpha" / "alpha.md", "---\ntags: [work]\n---\nOverview\n")
-    facts = _facts(service(vault)).tasks
+    facts = read_vault_facts(service(vault), WID, TODAY).tasks
     assert facts.items == ()  # nothing kept: alpha's overview truly was never read
     assert facts.ticked[0].tags is None
 
@@ -746,7 +738,7 @@ def test_ticked_tags_are_its_own_when_the_project_has_no_overview_at_all(
         vault / "10-projects" / "beta" / "tasks.md",
         '---\ntags: ["Private"]\n---\n- [x] done\n',
     )
-    facts = _facts(service(vault)).tasks
+    facts = read_vault_facts(service(vault), WID, TODAY).tasks
     assert facts.ticked[0].tags == ("private",)
 
 
@@ -758,7 +750,7 @@ def test_ticked_tags_are_none_when_the_tasks_files_own_tags_are_unknown(
     # how the overview branch would otherwise resolve (no overview exists here either).
     vault = tmp_path / "vault"
     write(vault / "10-projects" / "gamma" / "tasks.md", "--- \ntags: [private]\n---\n- [x] done\n")
-    facts = _facts(service(vault)).tasks
+    facts = read_vault_facts(service(vault), WID, TODAY).tasks
     assert facts.ticked[0].tags is None
 
 
@@ -781,7 +773,7 @@ def test_ticked_tags_gain_an_inline_tag_on_a_line_other_than_the_ticked_ones(
     )
     reader = service(vault)
     calls = spy_reads(reader, monkeypatch)
-    facts = _facts(reader).tasks
+    facts = read_vault_facts(reader, WID, TODAY).tasks
     assert facts.ticked[0].tags == ("private",)
     assert calls == ["10-projects/alpha/tasks.md"]  # the inline tags cost no extra read
 
@@ -792,7 +784,7 @@ def test_ticked_tags_join_frontmatter_then_inline_each_once(tmp_path: Path) -> N
         vault / "10-projects" / "alpha" / "tasks.md",
         "---\ntags: [Alpha]\n---\nSee #alpha and #private twice: #private again.\n- [x] done\n",
     )
-    facts = _facts(service(vault)).tasks
+    facts = read_vault_facts(service(vault), WID, TODAY).tasks
     assert facts.ticked[0].tags == ("alpha", "private")  # frontmatter first, each tag once
 
 
@@ -807,7 +799,7 @@ def test_ticked_tags_stay_none_with_an_inline_tag_when_own_tags_are_unknown(
         vault / "10-projects" / "gamma" / "tasks.md",
         "--- \ntags: [private]\n---\n#work\n- [x] done\n",
     )
-    facts = _facts(service(vault)).tasks
+    facts = read_vault_facts(service(vault), WID, TODAY).tasks
     assert facts.ticked[0].tags is None
 
 
@@ -820,7 +812,7 @@ def test_ticked_facts_cover_every_candidate_with_no_extra_reads(
     write(vault / "10-projects" / "beta" / "beta.md", "---\ntags: [beta]\n---\nOverview\n")
     reader = service(vault)
     calls = spy_reads(reader, monkeypatch)
-    facts = _facts(reader).tasks
+    facts = read_vault_facts(reader, WID, TODAY).tasks
     assert {f.ref: f.count for f in facts.ticked} == {
         "10-projects/alpha/tasks.md": 2,
         "10-projects/beta/tasks.md": 0,
@@ -839,7 +831,7 @@ def test_a_failed_read_excludes_that_file_from_ticked_too(tmp_path: Path) -> Non
     write(vault / "10-projects" / "alpha" / "tasks.md", "- [x] fine\n")
     (vault / "10-projects" / "broken").mkdir(parents=True)
     (vault / "10-projects" / "broken" / "tasks.md").write_bytes(b"\xff\xfe not utf-8")
-    facts = _facts(service(vault)).tasks
+    facts = read_vault_facts(service(vault), WID, TODAY).tasks
     assert [f.ref for f in facts.ticked] == ["10-projects/alpha/tasks.md"]
     assert facts.partial is True
 
@@ -868,7 +860,7 @@ def test_task_item_tags_join_the_tasks_files_own_with_the_overviews(
     )
     reader = service(vault)
     calls = spy_reads(reader, monkeypatch)
-    facts = _facts(reader).tasks
+    facts = read_vault_facts(reader, WID, TODAY).tasks
     assert len(facts.items) == 2
     assert all(item.tags == expected for item in facts.items)
     # tasks.md's own tags come from the read that parsed it: no read is added for them.
@@ -880,7 +872,7 @@ def test_a_tasks_file_without_a_tags_key_adds_no_tags_of_its_own(tmp_path: Path)
     vault = tmp_path / "vault"
     write(vault / "10-projects" / "alpha" / "tasks.md", "- [ ] solo 📅 2026-10-01\n")
     write(vault / "10-projects" / "alpha" / "alpha.md", "---\ntags: [alpha]\n---\nOverview\n")
-    facts = _facts(service(vault)).tasks
+    facts = read_vault_facts(service(vault), WID, TODAY).tasks
     assert facts.items[0].tags == ("alpha",)
 
 
@@ -894,7 +886,7 @@ def test_a_project_without_an_overview_adds_no_tags(
     )
     reader = service(vault)
     calls = spy_reads(reader, monkeypatch)
-    facts = _facts(reader).tasks
+    facts = read_vault_facts(reader, WID, TODAY).tasks
     assert facts.items[0].tags == ("beta",)
     assert calls == ["10-projects/beta/tasks.md", "10-projects/beta/beta.md"]  # no new read
 
@@ -903,7 +895,7 @@ def test_task_item_tags_are_unknown_when_the_overview_cannot_be_read(tmp_path: P
     vault = tmp_path / "vault"
     write(vault / "10-projects" / "alpha" / "tasks.md", "- [ ] solo 📅 2026-10-01\n")
     (vault / "10-projects" / "alpha" / "alpha.md").write_bytes(b"\xff\xfe not utf-8")
-    facts = _facts(service(vault)).tasks
+    facts = read_vault_facts(service(vault), WID, TODAY).tasks
     assert facts.items[0].tags is None
 
 
@@ -924,7 +916,7 @@ def test_an_overview_the_scan_lists_in_another_case_is_not_taken_for_missing(
         return original(workspace_id, ref)
 
     monkeypatch.setattr(reader, "read", case_sensitive)
-    facts = _facts(reader).tasks
+    facts = read_vault_facts(reader, WID, TODAY).tasks
     assert facts.items[0].tags is None
 
 
@@ -945,7 +937,7 @@ def test_overview_tags_gain_an_inline_tag_for_both_task_item_and_ticked_file(
         vault / "10-projects" / "alpha" / "alpha.md",
         "# Alpha\n#private\nThe overview of a private project.\n",
     )
-    facts = _facts(service(vault)).tasks
+    facts = read_vault_facts(service(vault), WID, TODAY).tasks
     assert facts.items[0].tags == ("private",)
     assert facts.ticked[0].tags == ("private",)
 
@@ -967,7 +959,7 @@ def test_task_overview_is_read_once_per_project_and_only_for_kept_items(
     write(vault / "10-projects" / "gamma" / "gamma.md", "---\ntags: [gamma]\n---\nOverview\n")
     reader = service(vault)
     calls = spy_reads(reader, monkeypatch)
-    facts = _facts(reader).tasks
+    facts = read_vault_facts(reader, WID, TODAY).tasks
     assert [item.ref for item in facts.items] == [
         "10-projects/alpha/tasks.md",
         "10-projects/alpha/tasks.md",
@@ -1006,7 +998,7 @@ def test_untagged_tasks_and_captures_pass_a_tag_rule(tmp_path: Path) -> None:
         "---\ntype: project\nstatus: active\n---\n# Alpha\n",
     )
     write(vault / "00-inbox" / "a.md", "---\ncaptured: 2026-10-01T00:00:00+00:00\n---\nCall\n")
-    facts = _facts(service(vault))
+    facts = read_vault_facts(service(vault), WID, TODAY)
     assert [item.tags for item in facts.tasks.items] == [()]
     assert [item.tags for item in facts.inbox.items] == [()]
     built = built_under(facts, "#private")
@@ -1020,7 +1012,7 @@ def test_an_unreadable_overview_still_blocks_its_task_under_a_tag_rule(tmp_path:
     vault = tmp_path / "vault"
     write(vault / "10-projects" / "alpha" / "tasks.md", "- [ ] Renew the passport 📅 2026-10-09\n")
     (vault / "10-projects" / "alpha" / "alpha.md").write_bytes(b"\xff\xfe not utf-8")
-    facts = _facts(service(vault))
+    facts = read_vault_facts(service(vault), WID, TODAY)
     assert [item.tags for item in facts.tasks.items] == [None]
     assert built_under(facts, "#private")["tasks_due"].blocked is True
     assert built_under(facts, "health/")["tasks_due"].blocked is False
@@ -1040,7 +1032,7 @@ def test_an_inline_tag_below_the_excerpt_cut_holds_the_capture(tmp_path: Path) -
     body = "Medical result: biopsy came back, discuss with Dr K. " + "detail " * 330
     assert len(body) > INBOX_EXCERPT_CHARS
     _capture(vault, "a.md", body + "\n\n#private\n")
-    facts = _facts(service(vault))
+    facts = read_vault_facts(service(vault), WID, TODAY)
     assert facts.inbox.items[0].tags == ("private",)
     assert len(facts.inbox.items[0].excerpt) == INBOX_EXCERPT_CHARS  # the excerpt is not widened
     for send_level in ("excerpts", "sections"):
@@ -1048,12 +1040,23 @@ def test_an_inline_tag_below_the_excerpt_cut_holds_the_capture(tmp_path: Path) -
         assert (built.blocked, "biopsy" in str(built.state)) == (True, False)
 
 
+@pytest.mark.parametrize(
+    "tag", [chr(0x1F4CC), "work" + chr(0x1F4CC), chr(0x1F469) + chr(0x200D) + chr(0x1F4BB)]
+)
+def test_a_symbol_tag_after_the_excerpt_holds_the_capture(tmp_path: Path, tag: str) -> None:
+    vault = tmp_path / "vault"
+    _capture(vault, "a.md", "detail " * 330 + f"\n#{tag}/notes.\n")
+    facts = read_vault_facts(service(vault), WID, TODAY)
+    assert built_under(facts, "#" + tag)["inbox"].blocked
+    assert not built_under(facts, "#unrelated")["inbox"].blocked
+
+
 def test_a_capture_under_the_excerpt_cut_is_held_as_before(tmp_path: Path) -> None:
     vault = tmp_path / "vault"
     body = "Medical result: biopsy came back, discuss with Dr K. " + "detail " * 200
     assert len(body) < INBOX_EXCERPT_CHARS
     _capture(vault, "a.md", body + "\n\n#private\n")
-    built = built_under(_facts(service(vault)), "#private")["inbox"]
+    built = built_under(read_vault_facts(service(vault), WID, TODAY), "#private")["inbox"]
     assert (built.blocked, "biopsy" in str(built.state)) == (True, False)
 
 
@@ -1064,7 +1067,7 @@ def test_a_tag_at_the_end_of_a_capture_of_the_largest_size_holds_it(tmp_path: Pa
     text = _CAPTURE_HEAD + filler + tail
     write(vault / "00-inbox" / "a.md", text)
     assert (vault / "00-inbox" / "a.md").stat().st_size <= MAX_INBOX_NOTE_BYTES
-    facts = _facts(service(vault))
+    facts = read_vault_facts(service(vault), WID, TODAY)
     assert [item.tags for item in facts.inbox.items] == [("private",)]
     assert built_under(facts, "#private")["inbox"].blocked is True
 
@@ -1075,7 +1078,7 @@ def test_inline_tags_join_the_frontmatter_tags_once_each_and_nested_tags_count(
     vault = tmp_path / "vault"
     head = "---\ncaptured: 2026-10-01T00:00:00+00:00\ntags: [Work]\n---\n"
     _capture(vault, "a.md", "start\n" * 600 + "#Health/mood and #work and #health/mood\n", head)
-    facts = _facts(service(vault))
+    facts = read_vault_facts(service(vault), WID, TODAY)
     assert [item.tags for item in facts.inbox.items] == [("work", "health/mood")]
     assert built_under(facts, "#health")["inbox"].blocked is True
 
@@ -1083,7 +1086,7 @@ def test_inline_tags_join_the_frontmatter_tags_once_each_and_nested_tags_count(
 def test_a_hash_that_is_no_tag_below_the_cut_does_not_hold_a_capture(tmp_path: Path) -> None:
     vault = tmp_path / "vault"
     _capture(vault, "a.md", "start\n" * 600 + "C# notes, mail#private, #privateish, #2026\n")
-    facts = _facts(service(vault))
+    facts = read_vault_facts(service(vault), WID, TODAY)
     assert [item.tags for item in facts.inbox.items] == [("privateish",)]
     built = built_under(facts, "#private")["inbox"]
     assert (built.blocked, built.held_back) == (False, 0)
@@ -1097,7 +1100,7 @@ def test_a_capture_with_an_unclosed_frontmatter_has_unknown_tags_and_is_held(
         vault / "00-inbox" / "a.md",
         "---\ncaptured: 2026-10-01T00:00:00+00:00\n" + "start\n" * 600 + "#private\n",
     )
-    facts = _facts(service(vault))
+    facts = read_vault_facts(service(vault), WID, TODAY)
     assert [(item.tags, item.excerpt) for item in facts.inbox.items] == [(None, "")]
     built = built_under(facts, "#private")["inbox"]
     assert (built.blocked, "start" in str(built.state)) == (True, False)
@@ -1107,7 +1110,7 @@ def test_a_capture_whose_tags_cannot_be_read_is_held_under_a_tag_rule(tmp_path: 
     vault = tmp_path / "vault"
     head = "---\ncaptured: 2026-10-01T00:00:00+00:00\ntags: [c++]\n---\n"
     _capture(vault, "a.md", "private detail\n", head)
-    facts = _facts(service(vault))
+    facts = read_vault_facts(service(vault), WID, TODAY)
     assert [item.tags for item in facts.inbox.items] == [None]
     assert built_under(facts, "#private")["inbox"].blocked is True
     assert built_under(facts, "health/")["inbox"].blocked is False  # a folder rule needs no tags
@@ -1120,7 +1123,7 @@ def test_a_capture_over_the_size_cap_is_never_read_and_never_an_item(
     _capture(vault, "huge.md", "x " * (MAX_INBOX_NOTE_BYTES // 2) + "\n#private\n")
     reader = service(vault)
     calls = spy_reads(reader, monkeypatch)
-    facts = _facts(reader)
+    facts = read_vault_facts(reader, WID, TODAY)
     assert calls == []
     assert facts.inbox.items == ()
     assert "x x x" not in str(built_under(facts, "#private")["inbox"].state)
@@ -1138,7 +1141,7 @@ def test_a_capture_that_grew_past_the_size_cap_after_the_scan_is_not_used(
         scanned, entries=tuple(dataclasses.replace(e, bytes=100) for e in scanned.entries)
     )
     monkeypatch.setattr(reader, "scan", lambda workspace_id: stale)
-    facts = _facts(reader)
+    facts = read_vault_facts(reader, WID, TODAY)
     assert facts.inbox.items == ()
     # Not even with no Never send rule at all: the capture's text is never put in a request.
     assert "private detail" not in str(built_under(facts)["inbox"].state)
@@ -1160,7 +1163,7 @@ def test_a_capture_that_cannot_be_decoded_or_read_is_never_an_item(
         return original(workspace_id, ref)
 
     monkeypatch.setattr(reader, "read", failing)
-    facts = _facts(reader)
+    facts = read_vault_facts(reader, WID, TODAY)
     assert (facts.inbox.items, facts.inbox.partial) == ((), True)
     assert "private detail" not in str(built_under(facts)["inbox"].state)
 
@@ -1169,7 +1172,7 @@ def test_a_capture_that_cannot_be_decoded_or_read_is_never_an_item(
 
 
 def _tasks_under(vault: Path, *never_send: str) -> BuiltState:
-    return built_under(_facts(service(vault)), *never_send)["tasks_due"]
+    return built_under(read_vault_facts(service(vault), WID, TODAY), *never_send)["tasks_due"]
 
 
 def test_a_tag_on_another_line_of_a_tasks_file_holds_its_task(tmp_path: Path) -> None:
@@ -1178,7 +1181,7 @@ def test_a_tag_on_another_line_of_a_tasks_file_holds_its_task(tmp_path: Path) ->
         vault / "10-projects" / "alpha" / "tasks.md",
         "#private\n\n- [ ] Pay the divorce lawyer 📅 2026-10-09\n",
     )
-    facts = _facts(service(vault))
+    facts = read_vault_facts(service(vault), WID, TODAY)
     assert [item.tags for item in facts.tasks.items] == [("private",)]
     built = _tasks_under(vault, "#private")
     assert "divorce" not in str(built.state), (built.blocked, built.held_back)
@@ -1193,7 +1196,7 @@ def test_a_tag_at_the_top_of_a_tasks_file_holds_every_task_at_the_default_level(
         "---\ntags: [Work]\n---\n#private\n\n- [ ] Pay the divorce lawyer 📅 2026-10-09\n"
         "- [ ] Call the bank 📅 2026-10-10\n",
     )
-    facts = _facts(service(vault))
+    facts = read_vault_facts(service(vault), WID, TODAY)
     assert [item.tags for item in facts.tasks.items] == [("work", "private")] * 2
     sent = str(_tasks_under(vault, "#private").state)
     assert "divorce" not in sent and "bank" not in sent
@@ -1214,7 +1217,7 @@ def test_a_tasks_file_whose_tags_cannot_be_read_is_held_under_a_tag_rule(tmp_pat
         vault / "10-projects" / "alpha" / "tasks.md",
         "---\ntags: [c++]\n---\n- [ ] Pay the lawyer 📅 2026-10-09\n",
     )
-    facts = _facts(service(vault))
+    facts = read_vault_facts(service(vault), WID, TODAY)
     assert [item.tags for item in facts.tasks.items] == [None]
     assert "lawyer" not in str(_tasks_under(vault, "#private").state)
 
@@ -1236,7 +1239,7 @@ def test_a_tag_in_a_project_overview_body_is_one_of_its_goal_tags(tmp_path: Path
     # What a Decision request carries: the goal's title is held back under the tag rule.
     settings = DecisionSettings(never_send=("#private",))
     now = datetime(2026, 10, 9, 9, 0, tzinfo=UTC)
-    facts = _facts(reader)
+    facts = read_vault_facts(reader, WID, TODAY)
     obs = Observation(WID, "vault", facts, goals, (), None, ())
     candidates = detect(obs, settings, (), now)
     assert candidates

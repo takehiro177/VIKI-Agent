@@ -47,6 +47,7 @@ from viki_agent.profiles.profile_capabilities import (
     ADAPTER_VERSION,
     PROVEN_VERSIONS,
     START_CHECK_EVIDENCE,
+    START_CHECK_VERSION,
     UNREVIEWED,
     baseline,
     evidence_version,
@@ -178,6 +179,10 @@ def _reviewed(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     ]
 
 
+def _numbers(version: str) -> tuple[int, ...]:
+    return tuple(int(part) for part in version.split("."))
+
+
 class ProfileLaunchService:
     def __init__(
         self,
@@ -224,10 +229,16 @@ class ProfileLaunchService:
             raise ProfileError("workspace_unavailable")
         return replace(workspace, root=root)
 
-    def _catalog(self, *, connection_route: bool = False, observe: bool = True) -> dict[str, Any]:
+    def _catalog(
+        self,
+        *,
+        connection_route: bool = False,
+        observe: bool = True,
+        readiness: ProviderReadiness | None = None,
+    ) -> dict[str, Any]:
         """The catalog a launch is judged against. `observe=False` previews a missing or stale one
         instead of storing it, so a read-only caller writes nothing."""
-        readiness = self.readiness()
+        readiness = readiness or self.readiness()
         if connection_route:
             if not self._route_ready(readiness):
                 raise ProfileError("provider_unavailable")
@@ -256,8 +267,7 @@ class ProfileLaunchService:
             self.route_can_start()
             and readiness.cli == "ready"
             and checked_version is not None
-            and tuple(int(part) for part in readiness.version.split("."))
-            >= tuple(int(part) for part in PROVEN_VERSIONS[0].split("."))
+            and _numbers(readiness.version) >= _numbers(PROVEN_VERSIONS[0])
         )
 
     def _codex_catalog(self) -> dict[str, Any]:
@@ -903,9 +913,11 @@ class ProfileLaunchService:
         binding, document, prefs = self._binding(session_id)
         workspace = self._workspace(binding["workspace_id"])
         catalog = self._bound_catalog(binding)
-        # A full store may evict a bound catalog, one of another native version first. With
-        # nothing to evaluate against, the checks below supply the blocker (validate_launch's
-        # capability_changed), so the review says what a start would answer.
+        warnings: list[str] = []
+        try:
+            catalog = self._validate_launch(session_id, prefs, write=False)
+        except ProfileError as error:
+            warnings.append(error.code)
         evaluation = (
             {"fields": [], "blockers": [], "launchable": False}
             if catalog is None
@@ -917,21 +929,15 @@ class ProfileLaunchService:
                 binding["bot_id"],
             )
         )
-        warnings: list[str] = []
         codex = binding["runtime"] == "codex"
-        # The revocation check runs on its own, so another blocker never hides a revoked
-        # server and its preview.
-        for check in (
-            lambda: self.validate_launch(session_id, prefs),
-            lambda: self._require_unrevoked(
+        # A launch blocker must not hide a revoked server or expose its preview.
+        try:
+            self._require_unrevoked(
                 binding["profile_id"], None if codex else document["tools"]["mcp_configuration"]
-            ),
-        ):
-            try:
-                check()
-            except ProfileError as error:
-                if error.code not in warnings:  # the client refuses a repeated code
-                    warnings.append(error.code)
+            )
+        except ProfileError as error:
+            if error.code not in warnings:
+                warnings.append(error.code)
         try:
             code_copy = self._code_copy(binding, workspace)
         except ProfileError as error:
@@ -1333,6 +1339,9 @@ class ProfileLaunchService:
             raise ProfileError("launch_changed")
 
     def validate_launch(self, session_id: str, prefs: Prefs) -> None:
+        self._validate_launch(session_id, prefs, write=True)
+
+    def _validate_launch(self, session_id: str, prefs: Prefs, *, write: bool) -> dict[str, Any]:
         binding, document, stored_prefs = self._binding(session_id)
         self._require_bot(binding)
         if prefs != stored_prefs:
@@ -1353,7 +1362,7 @@ class ProfileLaunchService:
                 "launchable"
             ]:
                 raise ProfileError("launch_blocked")
-            return
+            return catalog
         runtime_model = document["runtime"]["model"]
         connection_ref = isinstance(runtime_model, str) and runtime_model.startswith(PREFIX)
         if not connection_ref and prefs.model and prefs.model.startswith(PREFIX):
@@ -1366,21 +1375,51 @@ class ProfileLaunchService:
         catalog = self.catalogs.get(binding["capability_key"])
         if not (self._route_ready(readiness) if connection_route else readiness.can_start):
             raise ProfileError("provider_unavailable")
-        # The binding holds across CLI updates and model-menu observations only while this
-        # version's evidence class and rows are the ones the session was reviewed with, the
-        # UNREVIEWED rows aside: no review reads them, so a change to one keeps the binding.
-        # Proven versions form one class, so a move between them keeps it too.
-        if (
-            catalog is None
-            or (catalog["provider"], catalog["adapter_version"]) != ("claude", ADAPTER_VERSION)
-            or not same_evidence_class(
-                catalog["native_version"], evidence_version(readiness.version)
-            )
-            or _reviewed(catalog["capabilities"])
-            != _reviewed(baseline(readiness.version, models_observed=bool(catalog["models"])))
-        ):
-            raise ProfileError("capability_changed")
-        self._require_unchanged(binding, document, prefs, workspace, catalog)
+        label = evidence_version(readiness.version)
+        # An update is newer than the proven version this chat was bound on, which a later
+        # proven version may already have passed. An evicted catalog's version is found below.
+        bound = PROVEN_VERSIONS if catalog is None else (catalog["native_version"],)
+        older = [
+            version
+            for version in bound
+            if label == START_CHECK_VERSION
+            and readiness.version != label
+            and version in PROVEN_VERSIONS
+            and _numbers(version) < _numbers(readiness.version)
+        ]
+        update = bool(older)
+        if catalog is None and update:
+            # A catalog can be evicted. The original launch hash still has to match
+            # every bound field, including one of the proven native versions.
+            for version in older:
+                previous = {
+                    "provider": "claude",
+                    "adapter_version": ADAPTER_VERSION,
+                    "native_version": version,
+                    "catalog_key": binding["capability_key"],
+                }
+                try:
+                    self._require_unchanged(binding, document, prefs, workspace, previous)
+                except ProfileError:
+                    continue
+                break
+            else:
+                raise ProfileError("capability_changed")
+        else:
+            if (
+                catalog is None
+                or (catalog["provider"], catalog["adapter_version"]) != ("claude", ADAPTER_VERSION)
+                or (not update and not same_evidence_class(catalog["native_version"], label))
+                or _reviewed(catalog["capabilities"])
+                != _reviewed(
+                    baseline(
+                        catalog["native_version"] if update else readiness.version,
+                        models_observed=bool(catalog["models"]),
+                    )
+                )
+            ):
+                raise ProfileError("capability_changed")
+            self._require_unchanged(binding, document, prefs, workspace, catalog)
         self._require_auto_allowed(binding, document, stored_prefs)
         if connection_route:
             with self.store._connection() as connection:
@@ -1393,10 +1432,68 @@ class ProfileLaunchService:
                 self.connections.resolve(runtime_model)
             except ConnectionError as error:
                 raise ProfileError(_connection_refusal(error)) from None
+        if update:
+            return self._rebind_after_update(
+                binding,
+                document,
+                prefs,
+                workspace,
+                readiness,
+                connection_route=connection_route,
+                write=write,
+            )
+        if catalog is None:
+            raise ProfileError("capability_changed")
         if not self._evaluation(launch_document, catalog, workspace, prefs, binding["bot_id"])[
             "launchable"
         ]:
             raise ProfileError("launch_blocked")
+        return catalog
+
+    def _rebind_after_update(
+        self,
+        binding: dict[str, Any],
+        document: dict[str, Any],
+        prefs: Prefs,
+        workspace: Workspace,
+        readiness: ProviderReadiness,
+        *,
+        connection_route: bool,
+        write: bool,
+    ) -> dict[str, Any]:
+        """Review a proven launch on a newer CLI. A preview changes neither stored row."""
+        catalog = self._catalog(
+            connection_route=connection_route, observe=write, readiness=readiness
+        )
+        launch = self._launch_document(document, prefs)
+        if not self._evaluation(launch, catalog, workspace, prefs, binding["bot_id"])["launchable"]:
+            raise ProfileError("capability_changed")
+        if write:
+            spec = self._spec(
+                binding["profile_id"],
+                binding["profile_revision"],
+                document,
+                prefs,
+                workspace,
+                binding["settings_revision"],
+                catalog,
+                binding["bot_id"],
+            )
+            with self.store._connection(write=True) as connection:
+                changed = connection.execute(
+                    "UPDATE session_profile_bindings SET capability_key=?, launch_spec_hash=? "
+                    "WHERE session_id=? AND capability_key=? AND launch_spec_hash=?",
+                    (
+                        catalog["catalog_key"],
+                        _hash(spec),
+                        binding["session_id"],
+                        binding["capability_key"],
+                        binding["launch_spec_hash"],
+                    ),
+                ).rowcount
+                if not changed:
+                    raise ProfileError("launch_changed")
+        return catalog
 
     def native_initialized(self, session_id: str, facts: StartFacts | None = None) -> None:
         """Mandatory post-initialize checkpoint before any profile text can be submitted.
