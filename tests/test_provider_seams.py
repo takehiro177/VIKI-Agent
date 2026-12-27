@@ -34,7 +34,10 @@ COMPARISON = re.compile(
     rf"""(?:[!=]==?|\bin)\s*(?:(?:frozenset|set|tuple)\()?\s*(?:[(\[{{][^)\]}}]*?)?{_NAME}
     |\bcase\s+[(\[]?\s*{_NAME}
     |{_NAME}(?:\s+as\s+const)?\s*[!=]==?
-    |{_NAME}[^\]]{{0,80}}\][^\n.]{{0,30}}\.(?:includes|has|some|indexOf)\(""",
+    |{_NAME}\s+(?:not\s+)?in\b
+    |\bcase\s+[^:\n]*?\|\s*{_NAME}
+    |\.(?:startswith|find|every)\(\s*{_NAME}
+    |{_NAME}[^\]]{{0,80}}\][^\n.]{{0,30}}\.(?:includes|has|some|indexOf|find|every)\(""",
     re.VERBOSE,
 )
 
@@ -75,7 +78,7 @@ HELD = {
     "frontend/src/state/store.ts": 2,
     "frontend/src/state/viki.ts": 1,
     "src/viki_agent/app/cli_updates.py": 4,
-    "src/viki_agent/app/codex_login.py": 1,
+    "src/viki_agent/app/codex_login.py": 2,
     "src/viki_agent/automation/routines.py": 1,
     "src/viki_agent/code/outside_worktrees.py": 1,
     "src/viki_agent/code/worker_chats.py": 3,
@@ -165,6 +168,19 @@ def test_the_comparison_pattern_matches_what_it_should() -> None:
         assert COMPARISON.search(text), text
     for text in ('provider="codex"', '"claude": claude', 'for agent in ("a", "b"): start("codex")'):
         assert not COMPARISON.search(text), text
+
+
+@pytest.mark.parametrize("name", ["claude", "codex"])
+def test_provider_membership_patterns_and_methods(name: str) -> None:
+    for sample in (
+        f'"{name}" in x',
+        f'["{name}"].find((id) => id === agent)',
+        f'["{name}"].every((id) => id !== agent)',
+        f'case None | "{name}":',
+        f'agent.startswith("{name}")',
+        f'agent.find("{name}")',
+    ):
+        assert COMPARISON.search(sample), sample
 
 
 def test_the_table_holds_every_provider_once() -> None:

@@ -38,7 +38,7 @@ from tests.test_codex_driver import (
     _start_result,
 )
 from tests.vaults.test_vault_excerpts import ACTIVE, part, vault
-from viki_agent import session
+from viki_agent import server, session
 from viki_agent.app import codex_login
 from viki_agent.app.codex_login import CodexLogin
 from viki_agent.code.projects import ProjectService
@@ -189,6 +189,23 @@ def _open(ws: WebSocketTestSession, sid: str, **fields: Any) -> dict[str, Any]:
         assert frame["type"] == "session.synced"
     assert frame["request_id"] == request
     return frame
+
+
+def test_third_provider_cannot_attach_a_stored_codex_chat(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rig, sid = Rig(tmp_path), ident()
+    manager = rig.manager()
+    monkeypatch.setattr(rig, "manager", lambda: manager)
+    monkeypatch.setattr(server, "CHAT_AGENTS", (*server.CHAT_AGENTS, "antigravity"))
+    store = rig.state.store
+    binding = store.create_codex_session(sid, draft_scope(rig.vault), "gpt-b", "2000-01-01")
+    with _client(rig) as client, authed(client) as ws:
+        frame = _open(ws, sid, provider="antigravity")
+        assert frame["type"] == "session.open.refused"
+        assert frame["data"] == {"reason": "unavailable"}
+        assert manager.get(sid) is None
+        assert store.codex_session(sid) == binding
 
 
 def _mutate(

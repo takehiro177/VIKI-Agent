@@ -66,7 +66,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
-from typing import Any, Literal, NamedTuple, Protocol, assert_never, get_args
+from typing import TYPE_CHECKING, Any, Literal, NamedTuple, Protocol, assert_never, get_args
 
 from viki_agent.code.review_copy import CopyRefused
 from viki_agent.code.review_folders import ReviewFolders
@@ -1078,7 +1078,9 @@ class WorkerChats:
                 if codex is None:
                     raise WorkerError("codex_unavailable")
             case _:
-                assert_never(agent)
+                if TYPE_CHECKING:
+                    assert_never(agent)
+                raise WorkerError("worker_unsupported")
         modes = provider(agent).worker_modes
         if modes is None:
             raise WorkerError("workers_off")

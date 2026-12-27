@@ -2666,6 +2666,7 @@ def create_app(
                     return
                 actor = manager.get(sid)
                 if actor is None:
+                    refuse("storage_unavailable")
                     return
                 if msg.get("provider") not in (None, actor.provider):
                     refuse("unavailable")

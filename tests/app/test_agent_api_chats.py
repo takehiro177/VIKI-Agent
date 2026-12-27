@@ -381,6 +381,14 @@ def test_each_refusal_has_its_status_and_changes_nothing(
     assert w.history.calls == []
 
 
+def test_worker_without_a_launch_branch_explains_the_refusal(w: World) -> None:
+    w.chats.refuse = WorkerError("worker_unsupported")
+    response = w.rig.send("POST", "chats", start_body(w.tree_id))
+    assert code(response) == (409, "worker_unsupported")
+    assert response.json()["error"]["message"] == "The selected agent can't start worker chats."
+    assert journal(w.rig) == []
+
+
 def test_chat_ended_names_who_ended_it(w: World) -> None:
     w.chats.refuse = WorkerError("chat_ended", ended_by="owner")
     response = w.rig.send("POST", f"chats/{CHAT}/send", {"message": "next"})
