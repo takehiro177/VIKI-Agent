@@ -58,12 +58,14 @@ test("sectionOf reads the vault's three review folders and nothing else", () => 
 
 test("fallbackTitle falls back to the stem for an ordinary note", () => {
   expect(fallbackTitle("30-knowledge/deny-rules-hold.md")).toBe("deny-rules-hold");
+  expect(fallbackTitle("a/NOTES.v2.Markdown")).toBe("NOTES.v2");
 });
 
 test("fallbackTitle names SKILL/README/index by their parent directory, any case", () => {
   expect(fallbackTitle(".claude/skills/research/SKILL.md")).toBe("research / SKILL.md");
   expect(fallbackTitle("docs/guide/readme.MD")).toBe("guide / readme.MD");
   expect(fallbackTitle("a/b/Index.md")).toBe("b / Index.md");
+  expect(fallbackTitle("a/ReadMe.markdown")).toBe("a / ReadMe.markdown");
 });
 
 test("fallbackTitle has no parent to borrow at the vault root", () => {

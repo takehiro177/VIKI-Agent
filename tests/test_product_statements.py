@@ -14,6 +14,7 @@ import ast
 import json
 import os
 import re
+from collections.abc import Iterator
 from pathlib import Path
 
 TESTS = Path(__file__).parent
@@ -63,27 +64,18 @@ ALLOWED: dict[str, str] = {
 }
 
 
-def network_imports(source: str) -> set[str]:
-    """The `NETWORK_MODULES` entries `source` imports, at any depth.
-
-    Matches `ast.Import` names, level-0 (absolute) `ast.ImportFrom` modules, and the literal
-    first argument of `importlib.import_module`, `import_module` and `__import__` calls, when
-    it equals, or is a dotted submodule of (`m + "."`), one of `NETWORK_MODULES`. A module name
-    built at run time is not seen.
-    """
-    tree = ast.parse(source)
-    found: set[str] = set()
-    for node in ast.walk(tree):
+def _imports(source: str) -> Iterator[str]:
+    """Absolute imports at any depth, including dynamic imports with literal names."""
+    for node in ast.walk(ast.parse(source)):
         if isinstance(node, ast.Import):
             for alias in node.names:
-                found |= _matching_modules(alias.name)
+                yield alias.name
         elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
-            found |= _matching_modules(node.module)
+            yield node.module
         elif isinstance(node, ast.Call) and _is_dynamic_import(node.func) and node.args:
             first = node.args[0]
             if isinstance(first, ast.Constant) and isinstance(first.value, str):
-                found |= _matching_modules(first.value)
-    return found
+                yield first.value
 
 
 def _is_dynamic_import(func: ast.expr) -> bool:
@@ -92,8 +84,31 @@ def _is_dynamic_import(func: ast.expr) -> bool:
     return isinstance(func, ast.Name) and func.id in {"import_module", "__import__"}
 
 
-def _matching_modules(module: str) -> set[str]:
-    return {m for m in NETWORK_MODULES if module == m or module.startswith(m + ".")}
+def network_imports(source: str) -> set[str]:
+    return {
+        m
+        for module in _imports(source)
+        for m in NETWORK_MODULES
+        if module == m or module.startswith(m + ".")
+    }
+
+
+def test_runtime_imports_stay_in_their_modules() -> None:
+    allowed = {
+        "PIL": "viki_agent/media/media_worker.py",
+        "cryptography": "viki_agent/protection.py",
+    }
+    for path in SRC.rglob("*.py"):
+        source = path.read_text(encoding="utf-8")
+        if not any(name in source for name in (*allowed, "nuitka")):
+            continue
+        for module in _imports(source):
+            package = module.partition(".")[0]
+            assert package != "nuitka", f"{path}: run Nuitka from scripts/compile.py"
+            if package in allowed:
+                assert path.relative_to(SRC).as_posix() == allowed[package], (
+                    f"{path}: use {package} in {allowed[package]}"
+                )
 
 
 # --- the modules that import a network client are exactly the ALLOWED ones -----------------

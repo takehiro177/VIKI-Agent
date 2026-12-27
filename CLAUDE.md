@@ -1,7 +1,3 @@
-# viki-agent — agent instructions
-
-All agent instructions live in [AGENTS.md](AGENTS.md). If your coding agent supports imports:
+Read [AGENTS.md](AGENTS.md) before working in this repository.
 
 @AGENTS.md
-
-Otherwise, read `AGENTS.md` in full before touching this app.

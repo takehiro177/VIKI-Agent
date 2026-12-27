@@ -82,6 +82,13 @@ preview = true
 explicit-preview-rules = true
 
 [tool.ruff.lint.flake8-tidy-imports.banned-api]
+"fastapi".msg = "Use Starlette routes."
+"pydantic.BaseModel".msg = "Use a dataclass for app models."
+"pydantic.RootModel".msg = "Use a dataclass for app models."
+"pydantic.main.BaseModel".msg = "Use a dataclass for app models."
+"pydantic.create_model".msg = "Use a dataclass for app models."
+"pydantic.v1.BaseModel".msg = "Use a dataclass for app models."
+"pydantic.v1.create_model".msg = "Use a dataclass for app models."
 "claude_agent_sdk._internal".msg = "Public SDK API only (M0a gate)."
 "subprocess".msg = "Spawn through viki_agent.winproc.spawn() / run()."
 "asyncio.create_subprocess_exec".msg = "Spawn through viki_agent.winproc.spawn()."
