@@ -14530,9 +14530,12 @@ export function App({
         readOnly={id !== null && (handovers?.reads(id) ?? false)}
         confirmCurrentMode={firstModes.current.has(key)}
         modeLocked={
-          (!draft && !codex && binding !== undefined && binding !== "unbound") ||
-          (!draft && codex && (offline || running || modePending.has(key))) ||
-          (id !== null && switching.has(id))
+          // The session a chat goes back to may not be there yet, and a choice would be lost.
+          !draft && modeId !== id && offline
+            ? "loading"
+            : (!draft && !codex && binding !== undefined && binding !== "unbound") ||
+              (!draft && codex && (offline || running || modePending.has(key))) ||
+              (id !== null && switching.has(id))
         }
         onMode={(mode) => {
           if (draft) {

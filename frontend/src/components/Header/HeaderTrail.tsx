@@ -87,7 +87,8 @@ export function HeaderTrail({
   running?: number;
   onShowRuns?: () => void;
   mode?: string;
-  modeLocked?: boolean;
+  /** `"loading"`: the session that holds the mode is still on its way. */
+  modeLocked?: boolean | "loading";
   confirmCurrentMode?: boolean;
   onMode?: (mode: ModeChoice) => void;
   codex?: boolean;
@@ -102,11 +103,14 @@ export function HeaderTrail({
   const current = mode === "manual" ? "default" : mode;
   const items = itemsOf(codex, codexBot);
   const label = modeName(mode, codex);
-  const modeTitle = modeLocked
-    ? codex
-      ? "Change permissions between turns"
-      : "Set by the bound profile"
-    : "Permission mode for this chat";
+  const modeTitle =
+    modeLocked === "loading"
+      ? t("common.state.loading")
+      : modeLocked
+        ? codex
+          ? "Change permissions between turns"
+          : "Set by the bound profile"
+        : "Permission mode for this chat";
   const findLabel = tools?.historyOnly
     ? "Send history"
     : `Find, select and export (${isMac() ? "⌘F" : "Ctrl+F"})`;
@@ -149,7 +153,7 @@ export function HeaderTrail({
         <Dropdown.Root open={open} onOpenChange={setOpen}>
           <Dropdown.Trigger
             className="mode-chip"
-            disabled={modeLocked}
+            disabled={Boolean(modeLocked)}
             title={modeTitle}
             aria-label={`Mode: ${label}. Change mode`}
             onClick={() => {
@@ -171,7 +175,7 @@ export function HeaderTrail({
               {items.map((item) => (
                 <Dropdown.Item
                   key={item.value}
-                  disabled={modeLocked}
+                  disabled={Boolean(modeLocked)}
                   className={`mi${item.value === current ? " on" : ""}`}
                   onSelect={() => {
                     if (confirmCurrentMode || item.value !== current) onMode(item.value);

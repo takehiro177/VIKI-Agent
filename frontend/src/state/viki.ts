@@ -344,28 +344,28 @@ export function createViki(options: VikiOptions): Viki {
       }));
       return;
     }
-    // Opened again while it closes, a session still answers as it was. Only its end counts: a
-    // choice made on what it says would be refused.
-    const ending = leaving.has(id) && leaving.get(id)?.subscription !== message.request_id;
+    // Opened again while it closes, a session still answers as it was, and refuses any choice made
+    // on that. Only its end counts: then it is opened once more.
+    if (leaving.has(id) && leaving.get(id)?.subscription !== message.request_id) {
+      if (message.type !== "session.closed") return;
+      leaving.delete(id);
+      client.untrack(id);
+      trackSession(id, true);
+      return;
+    }
     if (message.type === "session.snapshot") {
-      if (!ending) store.dispatch(message);
+      store.dispatch(message);
       return;
     }
     const current = view(id);
     if (!current || current.generation !== message.generation) return;
     if (message.type === "session.closed") {
       if (message.seq <= current.seq) return;
-      if (ending) {
-        client.untrack(id);
-        trackSession(id, true);
-        return;
-      }
       closing.add(id);
       closedSeen.add(id);
       untrack(id);
       return;
     }
-    if (ending) return;
     store.dispatch(message);
     if (message.type === "session.synced" && view(id)?.synced) {
       // After the Codex binding is committed, reconnect can only reattach. A missing binding

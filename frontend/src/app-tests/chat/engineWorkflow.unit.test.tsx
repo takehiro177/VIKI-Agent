@@ -179,7 +179,7 @@ function mount(
     />,
   );
   act(() => socket.open());
-  return { ...view, socket };
+  return { ...view, socket, viki };
 }
 
 function frame<K extends keyof EventMap>(
@@ -882,6 +882,58 @@ test(
     await send(durable, "Let's review the changes", 1);
     await screen.findByRole("button", { name: /^Mode: Full access/ }, WAIT);
     expect(socket.sent.some((item) => item.type === "session.set_mode")).toBe(false);
+  },
+  TEST_HANG_GUARD_MS,
+);
+
+// Its process can take seconds to end after the chat left it, and refuses a choice meanwhile.
+test(
+  "a chat that goes back while the agent's session ends offers its mode only once it is there",
+  async () => {
+    const chat = "44444444-4444-4444-8444-444444444444";
+    const sessions = [sessionRow({ session_id: EDIT_TURN, title: "Meeting chat" })];
+    const { socket, viki } = mount(fakeDurable(), sessions);
+    await reopenMeetingChat(socket, EDIT_TURN, "", "auto");
+    const parts = [
+      { session_id: EDIT_TURN, provider: "claude" as const, model: null },
+      { session_id: chat, provider: "codex" as const, model: null },
+    ];
+    sessions.splice(
+      0,
+      1,
+      sessionRow({ session_id: chat, title: "Meeting chat", provider: "codex", parts }),
+    );
+    const live = { others: [], live: [chat, EDIT_TURN] };
+    act(() => socket.receive(frame("", 1, "vault.sessions" as never, live as never)));
+    act(() => {
+      socket.receive(
+        frame(chat, 1, "user.message", {
+          text: "Go on in Codex",
+          command: "",
+          at: "",
+          earlier: { messages: [], left_out: 0 },
+        }),
+      );
+      socket.receive(frame(chat, 2, "turn.done", COMPLETED));
+    });
+    await screen.findByRole("button", { name: "Agent: Codex" }, WAIT);
+
+    const acknowledge = socket.acknowledge.bind(socket);
+    const closes: Record<string, unknown>[] = [];
+    vi.spyOn(socket, "acknowledge").mockImplementation((message, status) => {
+      if (message.type === "session.close") closes.push(message);
+      else acknowledge(message, status);
+    });
+    act(() => void viki.actions.closeSession(EDIT_TURN));
+    fireEvent.click(screen.getByRole("button", { name: "Agent: Codex" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: /Continue with Claude Code/ }));
+    const mode = () => screen.getByRole<HTMLButtonElement>("button", { name: /^Mode: Auto/ });
+    await waitFor(() => expect(mode().disabled).toBe(true), WAIT);
+    expect(mode().title).toBe("Loading…");
+
+    nextChatMode(socket, "auto");
+    await act(async () => acknowledge(closes[0] ?? {}, "applied"));
+    await waitFor(() => expect(mode().disabled).toBe(false), WAIT);
   },
   TEST_HANG_GUARD_MS,
 );

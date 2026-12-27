@@ -352,6 +352,41 @@ test("an open that meets the session while it ends is asked again after that", a
   expect(viki.store.getSnapshot().sessions.a).toMatchObject({ synced: true });
 });
 
+// The view goes with its last observer, and the new one knows nothing of the session that ends.
+test("a session that was let go while it closes and is opened again comes back", async () => {
+  const socket = new FakeSocket(false);
+  const viki = createViki({
+    url: "ws://127.0.0.1:8765/ws",
+    token: "tok",
+    createSocket: () => socket,
+  });
+  viki.client.connect();
+  socket.onopen?.({});
+  const release = viki.actions.observeHistorySession?.("a");
+  socket.synchronize("a");
+  const closed = viki.actions.closeSession("a");
+  const close = socket.sent.find((message) => message.type === "session.close");
+  if (!close) throw new Error("missing session.close");
+  release?.();
+  viki.actions.openExistingSession("a");
+  socket.synchronize("a");
+  socket.receive({
+    v: 2,
+    type: "session.closed",
+    session_id: "a",
+    generation: GENERATION,
+    request_id: viki.client.subscriptionId("a"),
+    seq: 1,
+    data: { reason: "requested" },
+  });
+  // Its answer may come before that of the close.
+  const again = "44444444-4444-4444-8444-444444444444";
+  socket.synchronize("a", again);
+  socket.acknowledge(close, "applied");
+  expect(await closed).toBe("applied");
+  expect(viki.store.getSnapshot().sessions.a).toMatchObject({ generation: again, synced: true });
+});
+
 test("a session that is opened and closed again while it closes ends with that close", async () => {
   const socket = new FakeSocket(false);
   const viki = createViki({
