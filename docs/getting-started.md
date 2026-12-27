@@ -32,7 +32,7 @@ illustrated overview; these manuals have the full steps.
 - **Codex.** Install Codex CLI 0.166.0 or later for Codex chats. See the
   [Codex CLI setup guide](https://developers.openai.com/codex/cli).
 - **GitHub CLI (`gh`)** is optional for chat. Sign in to read a project's GitHub issues and
-  pull requests or publish a code card's draft pull request. Without it, you can choose
+  pull requests, or to let VIKI Agent push and merge proven code. Without it, you can choose
   **Push, then open on GitHub** for an unpublished branch.
 
 Choose the agent you want to use for a chat. Claude Code and Codex have separate sign-ins.

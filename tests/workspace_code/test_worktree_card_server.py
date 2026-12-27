@@ -12,12 +12,8 @@ Start is `auto_held`, and with a reading it starts a never-started todo card of 
 trusted project, which the Bots list marks `auto`; Stop all reaches the card line and interrupts
 that card's running turn through the session manager; the owner's Start is unchanged.
 
-A checked card's automatic publish (E2) through the same app, over the copy's real Git with a
-bare `origin` and stand-ins for the pull request reads and writes (no `gh` runs): the publisher's
-gate is the card line's switch and hold; a fresh check claim notes the copy's head before its
-answer and a replayed one notes nothing; the manager's observer hands the check's `turn.done` to
-the publisher; once that check ran a turn and ended, `auto: true` pushes and opens the draft, the
-Bots list marks the card's runs `auto_published`, and a second one is `auto_done`.
+The check's commit is recorded once, before the claim's answer. A successful turn without a
+verdict cannot move the branch, including through the window's older automatic draft endpoint.
 
 Why a Bot can't start, through the same app: `create_app` binds the profile's launch check to the
 card line and the Bots list, so a Bot pinning a model the observed menu lacks is refused
@@ -33,7 +29,7 @@ import json
 import logging
 import time
 import uuid
-from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
+from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass
 from pathlib import Path
 from types import SimpleNamespace
@@ -56,6 +52,7 @@ from tests.workspace_code.test_roots_server import (
 )
 from tests.workspace_code.test_worktree_ready_server import App, _build
 from viki_agent import server
+from viki_agent.automation.card_runner import FIRST_CARD
 from viki_agent.code.card_line import CardLine
 from viki_agent.code.card_publish import CardPublish
 from viki_agent.code.pr_actions import Created, PullActions
@@ -191,7 +188,10 @@ READING = {"status": "allowed", "windows": {"five_hour": {"utilization": 0.0}}}
 
 
 def auto_card(title: str) -> bytes:
-    return f"---\nstatus: todo\ntags: [owner/engineer, project/demo]\n---\n\n# {title}\n".encode()
+    return (
+        f"---\nstatus: todo\ntags: [owner/engineer, project/demo]\n---\n\n# {title}\n"
+        "## Request\nFix the redirect.\n## Done when\n- [ ] The redirect works.\n"
+    ).encode()
 
 
 @dataclass
@@ -220,7 +220,7 @@ class FakeActor:
 
 
 class Noted(CardPublish):
-    """The app's card publisher, recording each check it was told of and each envelope it saw."""
+    """The app's card publisher, recording each check it was told of ."""
 
     made: list[Noted]  # set by the fixture: every one `create_app` built
 
@@ -228,16 +228,11 @@ class Noted(CardPublish):
         super().__init__(*args, **kwargs)
         self.gate = kwargs.get("auto_gate")
         self.noted: list[tuple[str, str, str, str]] = []
-        self.seen: list[tuple[str, object]] = []
         Noted.made.append(self)
 
     def note_check(self, vault_id: str, ref: str, run_id: str, session_id: str) -> None:
         self.noted.append((vault_id, ref, run_id, session_id))
         super().note_check(vault_id, ref, run_id, session_id)
-
-    def observe(self, session_id: str, envelope: Mapping[str, Any]) -> None:
-        self.seen.append((session_id, envelope.get("type")))
-        super().observe(session_id, envelope)
 
 
 class AutoStack:
@@ -341,6 +336,14 @@ class AutoStack:
         head = _git(path, "rev-parse", "HEAD").strip()
         return {"worktree_id": copy["worktree_id"], "branch": copy["branch"], "head_oid": head}
 
+    async def verifier(self) -> dict[str, Any]:
+        profile = str(uuid.uuid4())
+        data = document()
+        data["identity"]["name"] = "Verifier"
+        ProfileService(self.stack.store).create(profile, str(uuid.uuid4()), data)
+        self.stack.profiles.append(profile)
+        return await self.stack.bot(profile=len(self.stack.profiles) - 1)
+
     async def claim(self, bot: dict[str, Any], session_id: str, review_key: str) -> Any:
         return await self.stack.client.post(
             f"/api/v2/bots/{bot['bot_id']}/card-run",
@@ -378,9 +381,14 @@ async def auto_stack(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> AsyncIt
             super().__init__(*args, **kwargs)
             wired.append(Wired(self, kwargs["interrupt"], []))
 
-        def bind_hold(self, held: Callable[..., bool], stops: Callable[[], int]) -> None:
+        def bind_hold(
+            self,
+            held: Callable[..., bool],
+            stops: Callable[[], int],
+            landing_held: Callable[[], bool] | None = None,
+        ) -> None:
             wired[-1].holds.append(held)
-            super().bind_hold(held, stops)
+            super().bind_hold(held, stops, landing_held)
 
     publishers: list[Noted] = []
     monkeypatch.setattr(Noted, "made", publishers, raising=False)
@@ -400,20 +408,40 @@ async def test_the_hold_is_decisions_and_bound_before_any_route_serves(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     holds: list[tuple[Callable[..., bool], Callable[[], int]]] = []
+    calls: list[tuple[DecisionLoopEngine, bool]] = []
+    starts_held = DecisionLoopEngine.starts_held
+
+    def record(engine: DecisionLoopEngine, *account: Any, probe: bool = False) -> bool:
+        calls.append((engine, probe))
+        return starts_held(engine, *account, probe=probe)
+
+    monkeypatch.setattr(DecisionLoopEngine, "starts_held", record)
 
     class Recorded(CardLine):
-        def bind_hold(self, held: Callable[..., bool], stops: Callable[[], int]) -> None:
+        def bind_hold(
+            self,
+            held: Callable[..., bool],
+            stops: Callable[[], int],
+            landing_held: Callable[[], bool] | None = None,
+        ) -> None:
             holds.append((held, stops))
-            super().bind_hold(held, stops)
+            super().bind_hold(held, stops, landing_held)
 
     monkeypatch.setattr(server, "CardLine", Recorded)
     Stack(tmp_path)  # `create_app` returned; nothing serves yet
     assert len(holds) == 1
     [(held, stops)] = holds
-    assert getattr(held, "__func__", None) is DecisionLoopEngine.starts_held
     assert getattr(stops, "__func__", None) is DecisionLoopEngine.stop_alls
-    assert held.__self__ is stops.__self__  # type: ignore[attr-defined]
-    assert held() is True  # no plan reading yet: held
+    engine: DecisionLoopEngine = stops.__self__  # type: ignore[attr-defined]
+    calls.clear()
+    assert held(None, None) is True  # an ordinary start has no reading
+    with FIRST_CARD.set(frozenset()):
+        assert held(None, None) is False  # only the runner can try a first card
+        before = stops()
+        engine.note_stop_all()
+        assert stops() == before + 1
+        assert held(None, None) is True  # Stop all also blocks the probe
+    assert calls == [(engine, False), (engine, True), (engine, True)]
 
 
 @needs_git
@@ -480,7 +508,9 @@ async def test_a_stop_all_before_the_cards_first_turn_interrupts_that_turn(
         auto_stack.turn(session_id)
         await auto_stack.ended(session_id)
         session_id = str(uuid.uuid4())
-        assert (await auto_stack.claim(bot, session_id, "a" * 64)).status_code == 201
+        verifier = await auto_stack.verifier()
+        claimed = await auto_stack.claim(verifier, session_id, "a" * 64)
+        assert claimed.status_code == 201, claimed.text
     manager = auto_stack.stack.manager
     actor, own = FakeActor(busy=True), manager.get
     present = [False]
@@ -656,11 +686,10 @@ class FakePulls:
 
 
 @needs_git
-async def test_the_publisher_s_gate_is_the_card_line_s_switch_and_hold(
+async def test_the_window_cannot_auto_publish_even_if_the_project_is_enabled(
     auto_stack: AutoStack,
 ) -> None:
-    """The card line's `require_auto`: `auto_off` with the project's switch off, `auto_held` with
-    it on and no plan reading (an unwired gate would answer `auto_off` both times)."""
+    """The server now owns automatic landing, regardless of the legacy draft gate."""
     [publisher], [wired] = auto_stack.publishers, auto_stack.wired
     assert publisher.gate == wired.line.require_auto
     auto_stack.origin()
@@ -668,11 +697,11 @@ async def test_the_publisher_s_gate_is_the_card_line_s_switch_and_hold(
     copy = await auto_stack.reviewed(bot)
     refused(await auto_stack.publish(copy), "auto_off")
     auto_stack.switch_on()
-    refused(await auto_stack.publish(copy), "auto_held")
+    refused(await auto_stack.publish(copy), "auto_off")
 
 
 @needs_git
-async def test_a_check_claim_notes_the_head_and_a_turned_ended_check_publishes_by_itself(
+async def test_a_check_claim_notes_the_head_but_a_turn_alone_cannot_publish(
     auto_stack: AutoStack, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     pulls = FakePulls(monkeypatch)
@@ -683,31 +712,27 @@ async def test_a_check_claim_notes_the_head_and_a_turned_ended_check_publishes_b
     copy = await auto_stack.reviewed(bot)
     [publisher] = auto_stack.publishers
     check, review_key = str(uuid.uuid4()), "c" * 64
-    claimed = await auto_stack.claim(bot, check, review_key)
+    verifier = await auto_stack.verifier()
+    claimed = await auto_stack.claim(verifier, check, review_key)
     assert claimed.status_code == 201, claimed.text
     run_id = claimed.json()["run_id"]
-    # Noted before the claim's answer: the head the Checker's thread starts from.
+    # Noted before the claim's answer: the head the Verifier's thread starts from.
     assert publisher.noted == [(auto_stack.stack.workspace_id, AUTO_REF, run_id, check)]
     card = auto_stack.stack.vault / AUTO_REF
     card.write_bytes(card.read_bytes() + b"\n## Check\nVerdict: PASS\n")
     auto_stack.turn(check)
-    assert (check, "turn.done") in publisher.seen
     await auto_stack.ended(check)
+    with auto_stack.stack.store._connection() as db:
+        row = db.execute(
+            "SELECT check_worktree_id,head_oid,verdict FROM card_runs WHERE run_id=?", (run_id,)
+        ).fetchone()
+    assert tuple(row) == (copy["worktree_id"], copy["head_oid"], "NOT PROVEN")
     assert all("auto_published" not in run for run in await auto_stack.runs(bot))
-    response = await auto_stack.publish(copy)
-    assert response.status_code == 201, response.text
-    assert response.json() == {
-        "outcome": "published",
-        "pushed_oid": copy["head_oid"],
-        "number": 12,
-        "url": "https://github.com/octo/repo/pull/12",
-    }
-    assert pulls.created == [(copy["worktree_id"], copy["head_oid"], "Fix login -> main")]
+    refused(await auto_stack.publish(copy), "auto_off")
+    refused(await auto_stack.publish(copy, auto=False), "not_proven")
+    assert pulls.created == []
     remote = _git(bare, "for-each-ref", "--format=%(objectname)", f"refs/heads/{copy['branch']}")
-    assert remote.strip() == copy["head_oid"]
-    runs = await auto_stack.runs(bot)
-    assert runs and all(run.get("auto_published") is True for run in runs)
-    refused(await auto_stack.publish(copy), "auto_done")
+    assert not remote.strip()
 
 
 @needs_git
@@ -721,11 +746,12 @@ async def test_a_check_that_ran_no_turn_does_not_publish_by_itself(
     bot = await auto_stack.stack.bot()
     copy = await auto_stack.reviewed(bot)
     check = str(uuid.uuid4())
-    assert (await auto_stack.claim(bot, check, "d" * 64)).status_code == 201
+    verifier = await auto_stack.verifier()
+    assert (await auto_stack.claim(verifier, check, "d" * 64)).status_code == 201
     auto_stack.stack.sql(
         "UPDATE card_runs SET state='ended',ended_at=? WHERE session_id=?", now_iso(), check
     )
-    refused(await auto_stack.publish(copy), "auto_unchecked")
+    refused(await auto_stack.publish(copy), "auto_off")
     assert pulls.refused == pulls.created == []
 
 
@@ -737,8 +763,9 @@ async def test_a_replayed_check_claim_notes_nothing(auto_stack: AutoStack) -> No
     await auto_stack.reviewed(bot)
     [publisher] = auto_stack.publishers
     check, review_key = str(uuid.uuid4()), "e" * 64
-    first = await auto_stack.claim(bot, check, review_key)
-    again = await auto_stack.claim(bot, check, review_key)
+    verifier = await auto_stack.verifier()
+    first = await auto_stack.claim(verifier, check, review_key)
+    again = await auto_stack.claim(verifier, check, review_key)
     assert (first.status_code, again.status_code) == (201, 200), again.text
     assert again.json() == {"run_id": first.json()["run_id"], "replayed": True}
     assert [noted[3] for noted in publisher.noted] == [check]

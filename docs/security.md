@@ -300,6 +300,8 @@ trusted project's open GitHub issues and its branch's pull request, checks and r
   mark. A chat names only the fields of the profile's name,
   purpose, color, shape, instructions, model, effort, permission mode and MCP servers: it can't
   change allowed folders, denied tools, memory or limits, or give a server a key.
+  A chat cannot add a Bot to any vault while a project has a saved proof command, or while
+  settings are read-only. Use **New Bot** on the [Bots page](bots.md#create-and-open-a-bot).
 - **If it doesn't answer:** a command that times out exits with code 4, and its JSON error code
   `no_reply` means the request may already have gone through; its own guidance checks `status`
   before running anything again rather than assuming nothing happened.
@@ -624,54 +626,45 @@ gh pr merge <number> --repo=<owner>/<name> --squash --match-head-commit=<40-hex 
   A removal also deletes the worktree's git-ignored files (such as `.env`, build
   output or local notes), and the Merge confirm says so.
 - **Card Publish:** the **Publish** button on a Kanban review card is window only, like the three
-  routes above, and no chat, Bot or `viki-agent` command reaches it. It checks the branch, the base,
+  routes above, and no chat, Bot or `viki-agent` command reaches it. A card with a proof record
+  needs the server's completed **PROVEN** for that card, copy, criteria and commit. The server reads
+  the card again before the push and before the draft, and refuses with `not_proven`,
+  `proof_moved` (the branch has another commit) or `card_landing` (the server is landing it). A
+  card from before proof records needs only your confirm. While the server lands a project's cards,
+  Kanban hides the button for them. It checks the branch, the base,
   the title and the commit the confirm showed, that the worktree is the card's own and no Bot is
   working on the card, and that no open pull request exists on the branch. It then pushes that
   commit to the card's own branch, never forced, never to the base and with hooks off, and opens a
   draft with the same `gh pr create` as above. A retry pushes the same commit again, which changes
   nothing, and then opens the draft.
-- **Automatic Card Publish:** in a project whose **Bots work on their own** switch is on, the
-  Checker launcher in the window sends the same Publish with `auto: true` for a review card the
-  Checker passed. The window's reading of the verdict is not trusted: the server decides every
-  time, from what it recorded itself. It publishes only when all of these hold:
-  - the switch is on and Decision's **Stop all** or the plan-usage pause is not holding starts;
-  - the card's newest run is a check that has ended, and that check ran a turn that finished
-    successfully (a turn that failed or was stopped does not count);
-  - the branch head is the commit that check started from, and that check's work was not
-    published before (at most once per check, whoever clicked);
-  - the branch has never had a pull request, open, closed or merged: a branch that had one
-    waits for your **Publish**;
-  - no other local branch contains a commit this branch adds to the base (that work may never
-    have left this computer);
-  - the change touches nothing under `.github/` and no private file, and every workflow file in
-    both the branch's tree and the base's tree provably cannot start on a push or a pull request
-    (a small fail-closed reader of each file's `on:` key; anything it cannot read refuses);
-  - the base read is the remote's base now: the server asks the remote where its base is
-    (`git ls-remote`) and refuses when it moved since the last fetch, since the new base's
-    workflows were not read; a remote it can't reach answers `unavailable`, and the window
-    asks again later. The Checker launcher fetches the base just before it asks, so this rarely
-    holds a card back.
-
-  The server reads the commits as `git push` sends them, so a replacement ref (`git replace`)
-  can't show it different content. **Stop all** and the plan usage pause delay automatic publishing
-  (`auto_held`). When the pause ends, VIKI Agent can retry and push without asking if the card
-  still qualifies. To prevent future automatic pushes, turn off **Bots work on their own** in
-  the project's **Settings** (`auto_off`).
-
-  After a refusal (`auto_unchecked`, `auto_moved`, `auto_done`, `auto_ci` or `auto_foreign`),
-  use **Publish** for any unpublished work. The server keeps the starting commit, the check's
-  turn status and the publication record in memory. After an app restart, use **Publish** unless
-  the card passes a new check. Like manual **Publish**, automatic publishing pushes to the
-  card's own branch with hooks off, without force, and opens a draft into the project's base.
-  Residual risk: a card text or a verdict that is forged can still make the server publish the
-  commit the real check started from, once, with no look from you. That push leaves this computer:
-  anyone who can see the repository can see it, and on a public repository it is public. A Bot
-  steered by text it read could put something it saw on this machine into that commit. The
-  workflow check reads only the repository's own workflow files: a service connected to the
-  repository, such as a preview deploy, can still run on the push or the pull request.
-  Turning the switch on means accepting this for every code card in the project, including cards
-  you started yourself: VIKI Agent pushes the checked commit and opens a draft pull request with
-  no look from you.
+- **Automatic code landing** requires a trusted project with **Bots work on their own** turned on
+  and a locally saved proof command. The server uses the newest ended Verifier check, its original
+  criteria and the exact commit. An old PASS, a successful turn or a note edit alone cannot
+  publish. The window's automatic draft request is off.
+- **Execution** uses a temporary detached checkout of the candidate merged with a fresh base. The
+  command runs as you. It can execute project code, access local files and use the network. Git
+  hooks are disabled for these Git operations. Bot and proof processes omit the standard GitHub
+  token variables and use separate GitHub CLI configuration paths. This reduces accidental access.
+  It does not isolate a process from your other credentials or files.
+- **Holds** cover changes under `.github/`, dependency files and private content. Dependency files
+  are recognized by common names, so a project with an unusual one should not rely on this hold
+  alone. The window-only `POST /api/v2/kanban/{vault_id}/let-it-land` releases a specific hold, or a
+  refused merge, for the recorded commit. Workflow triggers require separate project permission. Landing is held while
+  any Codex chat of the vault's Bots uses **Approve for me**, or when that setting cannot be read.
+  A ruleset requiring review is respected.
+- **No GitHub checks:** when a repository has workflows but its pull request shows no check, a commit
+  message may have told GitHub to skip them. After 10 minutes the change goes on by itself only if
+  every workflow in the base and in the proven commit provably cannot start for that branch or pull
+  request. Otherwise it waits for **Let it land**, for that commit only. Only those two versions of
+  the workflows are read, not one that exists only on another default branch.
+- **Pauses:** **Stop all** also pauses landing for one check interval. The Claude plan usage pause
+  holds new model runs, not landing.
+- **Merge** pins the checked commit and uses the repository's normal rules. A failed command or
+  forge check sends the work back. A failed check after the merge holds further work in that
+  project. A rollback can restore the prior verified tree only for the matching squash and an
+  unchanged tip. A later unrelated commit prevents it. After a rollback the previous worktree stays
+  on disk. A new repair starts from the restored commit and needs its own review. See
+  [Prove and merge](bots.md#prove-and-merge).
 - **Missing or signed-out `gh`:** the buttons say so and offer GitHub's own compare page; VIKI
   Agent reads no GitHub token and never runs `gh auth`.
 
@@ -737,9 +730,7 @@ the card through Claude Code's permissions, as in their other chats.
   check ([Bot rules](bots.md#bot-memory)). The Bot's settings ask Claude Code to skip the vault's
   own instruction files ([What a Bot reads](bots.md#what-a-bot-reads)).
 - **Pushing:** a Bot's instructions can tell it not to push; the Engineer's say never to push, and
-  publishing is not the Bot's: it is your click on the card, or, once the Checker passes a card in
-  a project switched to **Bots work on their own**, the app's own automatic Publish (see
-  **Automatic Card Publish** in
+  publishing is not the Bot's: it is the app's job (see
   [Pull request writes from the window](#pull-request-writes-from-the-window)). The instruction not to push is
   a request to the model. Every Claude Code Bot session, including a routine run, also has
   a push guard. [Codex Bots](#bots-and-routine-results) use the same checks in **Full access**
@@ -1272,33 +1263,25 @@ minutes, at most six reflect runs and one dream run a day per Bot.
 - **Results:** proposals wait sealed in the app's own storage; nothing in your vault changes
   until you apply one.
 
-#### The Checker launcher
+#### The Verifier launcher
 
-While a VIKI Agent window is open on an ordinary or protected vault, and a Bot holds the
-team's Checker seat, VIKI Agent starts the Checker on a card a Bot sets to review, and starts
-the reviewed seat's Bot again after a FAIL. This is a second automatic start path, entirely
-outside Decision's **Start Bots' work** setting: it has no setting of its own to turn it off. See
-[A team using Kanban](bots.md#a-team-using-kanban) for what starts a check, what a FAIL does, and
-what it leaves out.
+The server dispatches checks from the active vault. The author cannot claim their
+own verification. A task claim binds the request and ordered acceptance items.
+A routine or shared thread working on an existing card also records its assignment.
+The check must start with an empty report. A new proof requires a completed turn with
+a successful tool event, a fresh card edit, a consistent result per item and a matching
+predicate. The server compares the checklist and author handoff against the check
+claim. Code additionally requires the bound copy and original commit.
 
-- **Bounded:** one check and one send-back per review, at most two send-backs per card, and one
-  start at a time per window. The per-card bound is counted from the card's card-run records.
-  Unregistering the vault deletes them, and past 256 rows the oldest ones of cards whose Bot
-  worktree is gone go too.
-- **Only while conditions hold:** closing every window open on that vault, or taking the Checker
-  Bot off its seat, stops it; turning **Proactive VIKI** off or pausing it does not. A card set
-  to review while no window is open is still checked once one is.
-- **Message:** the same unread, task-thread card-name message **Resume** sends (see
-  [Card names in a Bot's own message](#card-names-in-a-bots-own-message)), never the card's own
-  text.
-- **Publishes a passed card:** in a project switched to **Bots work on their own**, the launcher
-  also publishes a card the Checker passed, after fetching the base: the automatic Publish in
-  [Automatic Card Publish](#pull-request-writes-from-the-window).
+The file-tool fence refuses another Bot's edit to the card during the check. A plain
+Verifier may edit only that note with those tools. This is not a shell sandbox.
+The report is a model's judgment. A tool event alone cannot prove its observations.
+Up to two repairs return to the author. Chief can re-plan once.
 - **What it sends:** each check or send-back is an ordinary Bot task thread that reads the card
   and the notes it names and sends what it reads to the model provider through Claude Code, like
   any Bot chat, with the Bot profile's own tools and permissions.
 - **Fenced after outside text:** in a vault where a Bot session has read web or MCP content and
-  you have not cleared it, a check or send-back from the Checker launcher still starts, but
+  you have not cleared it, a check or send-back from the Verifier launcher still starts, but
   marked the same way: its write fence also refuses a write into `system/memory/`, any `.claude`
   folder or an instruction file, and its turns are not evidence for a proposal. It is listed
   under that Bot's **Sessions with writing restrictions** on its Learning card, where
@@ -1306,25 +1289,26 @@ what it leaves out.
 
 #### The card starter
 
-While a VIKI Agent window is open on an ordinary or protected vault, it can start code cards
-in a project with **Bots work on their own** turned on. For a vault card without a project tag,
-choose **Start** the first time. This includes cards written by a chat or a Bot. A run from a
-routine you turned on, or from Decision, takes a card you never started and gives the same
-approval. A vault in
-`bots.manual_vaults` opts out of automatic starts. That list starts empty, has no switch in
-the window and waits for Apply when a chat edits it.
+The server chooses a Bot for an eligible card in the active ordinary or protected vault. It
+reuses the card claim, profile preparation, draft and command outbox. A code card needs its
+project's **Bots work on their own** switch. A vault card without a project tag needs your first
+**Start**, also when a chat or a Bot wrote it. A run from a routine you turned on, or from
+Decision, takes a card you never started and gives the same approval. A vault in
+`bots.manual_vaults` opts out of automatic starts. That list starts empty, has no switch in the
+window and waits for Apply when a chat edits it.
 
-VIKI Agent records your approval with the vault card's claim. It remembers the path within
-that vault on this computer, including after edits, replacement at the same path or a claim
-given back when the chat fails to open. The upgrade keeps approval for cards with recorded
-runs. Handing a card on, retrying it or replying to a chat cannot approve a new vault card.
-Ops, Checker and fixes also need approval unless the card already has a bound project copy.
-A project tag alone does not supply that copy.
+VIKI Agent records your approval with the vault card's claim. It remembers the path within that
+vault on this computer, including after edits, replacement at the same path or a claim given back
+when the chat fails to open. The upgrade keeps approval for cards with recorded runs. Handing a
+card on, retrying it or replying to a chat cannot approve a new vault card. Ops, Verifier and fixes
+also need approval unless the card already has a bound project copy. A project tag alone does not
+supply that copy. A repair that follows a rollback of the server's own merge may start without a
+new approval.
 
-The card starter sends the same Start as the button, with `auto: true`. It runs separately
-from Decision's routines and the Checker launcher, as a third automatic start path. Like Start, it takes the window token only: no
-Bot, routine or other client can send it. The server decides every time and trusts nothing the
-window says:
+Decision's routine settings are separate. The HTTP Start route takes the window token only: no
+Bot, routine or other client can send it. A manual Start of a code card with the switch off still
+allows a check and two repairs of that assignment. It grants no new project or publication
+permission. The server applies these checks.
 
 - **What it checks:** the card is a `todo` card with one project tag, the Bot works in the card's
   vault, the project is registered, switched on, trusted and persistent, the card was
@@ -1339,16 +1323,9 @@ window says:
 - **At most 2 cards:** no more than two automatic cards have a live run at once, counted in the
   same write that claims the card, so concurrent starts cannot pass the limit. Your own Starts are
   not counted.
-- **Keyed starts:** a card that already ran can start again when the team passes it on. The
-  window sends `start_key` (64 lowercase hex digits, with `auto` only), the SHA-256 of the card's
-  state text, and the session id it derives from it; the server accepts only the one session id
-  `keyed_session(vault id, ref, start_key)` makes. Each key starts the card once: while a
-  `card_runs` row or a prepared session holds that session id the start is `card_started`, unless
-  it replays its own live, never-prepared claim. A card with `MAX_CARD_STARTS` (8) task runs of
-  other sessions is `auto_budget`; your own Start has no budget. The server does not read the
-  card's hand-off marker or its `waits:` line: the window decides, and the key rule, the budget
-  and the cap of 2 bound it. An automatic Start of a code card whose Bot worktree belongs to
-  another Bot is `card_seat`, keyed or not; the card waits for your Start.
+- **Keyed starts** combine handoffs, owners and waits. A unique session per key
+  prevents duplicates. At most eight task starts are allowed for one card. Waiting
+  cards require current proof or an explicit owner completion.
 - **Refusals:** `auto_off` (project not switched on or not trusted, or settings unreadable or
   read-only), `auto_vault_off` (vault's Bots don't work on their own, or settings unreadable or read-only),
   `auto_held`, `auto_full`, `card_started`, `auto_budget`, `card_seat` and `auto_unapproved` (a
@@ -1364,28 +1341,9 @@ window says:
   run is kept and still counts, so your **Stop** stays sticky.
 - **Delivering to Ops:** `POST /api/v2/kanban/{vault_id}/ops` takes the window token only and
   claims a task run for the Ops Bot on a stuck card (see [The card healer](#the-card-healer)).
-- **What the window asks again:** it asks again, with the same session id, after `auto_held`,
-  `auto_full`, `card_held`, `card_busy`, `tasks_full`, `overloaded` (other card requests in
-  flight), the four profile-check codes above (so a fixed Bot's card starts by itself), `card_cleaning` (the card's earlier worktree is still being cleaned up), `vault_unavailable` (the server could not read the card just then), `limit` (VIKI
-  Agent keeps at most 32 worktrees, until you remove one), `folder_busy` (VIKI Agent is busy
-  with the project for another task), a Bot with no room for another task chat or blocked sessions, and an
-  answer that did not arrive. It tries those cards again on each new Kanban read, and about a
-  minute after the answer if no newer read comes first. While a card waits for any of these but
-  `auto_held` and `auto_full`, the window moves on to the next card, so a card whose Bot is free
-  is not held up behind it. After `auto_held` or
-  `auto_full`, which every card would get, the pass stops: no other card is asked until the next
-  read or the minute is up. A start still in flight when the card starter stops (another vault or a code project is
-  opened, the window goes offline, or the switch is turned off) is asked again when it next runs,
-  unless it had started. That holds when the claim had landed and only its answer was lost: the
-  Bots list then already shows the card's live automatic run, the window still sends the same
-  session id, and the replay goes ahead of cards that have not started, because that claim
-  already holds one of the 2 places. The window
-  keeps that session id only while the card has no run or its newest run is that live automatic
-  one. When the claim has ended without a task chat (about two minutes), or you started the card
-  yourself, it stops asking and the card waits for your **Start**. Any other refusal, and a card
-  whose claim landed but whose task chat did not start, is not asked again in that window until it
-  reloads. A start refused after its claim
-  that made no worktree takes its claim back, so the card still counts as never started.
+- **After a refusal:** the server reads the cards again when Kanban changes and on a timer. A card
+  it cannot start does not block the next one. A start refused after its claim that made no
+  worktree takes its claim back, so the card still counts as never started.
 - **Held:** **Stop all** holds new automatic starts for one check interval and interrupts the cards
   that started by themselves. A card's chat whose agents or commands still run in the background is
   closed too, since only that ends them. A start that Stop all or the plan-usage pause lands on while the
@@ -1393,21 +1351,22 @@ window says:
   for your Start. A card whose start was answered before Stop all, but whose task chat had not yet
   begun its first turn, is interrupted when that turn begins, and so is a check or repair chat of
   a card that started by itself. Automatic card starts also
-  wait during the Claude plan usage pause and until Claude Code first reports usage
-  after a restart. This initial wait applies even when the usage pause is **Off**.
+  wait during the Claude plan usage pause of the account their Bot uses. After a restart there is no
+  plan usage report, so one eligible card may start to get it and the others wait, even when the
+  usage pause is **Off**.
 - **Not held by Proactive VIKI:** **Off**, **Pause** and quiet hours do not hold it; the project
   or the vault's `bots.manual_vaults` setting does.
-- **Label:** "Started by itself" on the card comes from server memory only, so it ends with an app
+- **Label:** "Started by itself" on the card is stored with the run, so it stays after an app
   restart.
 
 #### The card healer
 
-While a VIKI Agent window is open, the window can retry a stopped card once and hand a stuck card
+The server can retry a stopped card or deliver a troubled card
 to the Ops Bot. The scope is the card starter's: a plain card needs its vault out of
 `bots.manual_vaults` (no vault is listed there by default), and a code card needs its project in
 `bots.auto_projects`.
-Both are fresh card starts in a new session, as an automatic first start is, and not a respawn or a
-resent turn. Like Start, both take the window token only, and the server decides every time.
+Each starts a fresh session. The server checks eligibility for every claim. The
+corresponding window routes still require the window token.
 
 - **The retry:** `CardLine.start(retry=True)` is a keyed automatic Start (`auto` and the retry
   key, else `invalid_body`) of a `todo` or `working` card. `_require_retry` reads the card's newest
@@ -1417,7 +1376,9 @@ resent turn. Like Start, both take the window token only, and the server decides
   prepared session already holds is `retry_used`, unless it replays its own live, never-prepared
   claim. Then the keyed Start's `auto_budget` applies. The dry run takes no `retry`.
   If **Stop all** or a plan pause blocks a fresh retry before its chat opens, `unclaim` frees
-  the unused retry and keeps any worktree. The window can retry once the hold clears.
+  the unused retry and keeps any worktree. The server can retry once the hold clears.
+  A process exit marks live automatic runs interrupted. A fresh start after that
+  interruption keeps the ordinary retry available. An explicit owner stop still holds.
 - **The Ops route:** `POST /api/v2/kanban/{vault_id}/ops` takes the window token only and the body
   `{ref, bot_id, session_id, ops_key}`. It claims a task run for the Ops Bot under
   `keyed_session(vault id, ref, ops key)` (any other session id is `invalid_body`), on a card in
@@ -1432,8 +1393,8 @@ resent turn. Like Start, both take the window token only, and the server decides
   when the card has one; a code card that never started has no copy, so the run is in the vault and
   no worktree is made. When the hold or the Stop-all count moved since the admission, the delivery
   gives its claim back as `unclaim` does.
-- **The window decides:** which trouble a card has, and so which key and text, is the window's
-  reading of the card. The server doesn't read the card's trouble, only its scope.
+- **The server decides:** which trouble a card has comes from the server's own read of the card
+  and its run history.
 - **The owner's stop is final:** a retry (`owner_stopped`, 409) and an Ops delivery refuse a card
   whose newest non-thread run, for Ops of a Bot other than Ops, ended after its owner stopped it.
   The server reads that from the run's session's newest `bot_episodes` row
@@ -2165,7 +2126,7 @@ card's first Start, as does choosing **Start** on a vault card for the
 
 A Bot can write a card's name as well as its contents. A routine bound to a card or a fresh
 task thread can receive the card's path without a preview. This includes **Start**, **Resume**,
-a task for a busy Bot, an automatic start, a check by Checker and a repair after **FAIL**.
+a task for a busy Bot, an automatic start, a check by Verifier and a repair after **NOT PROVEN**.
 The app quotes the path as a JSON string on its own line in the first message. A card
 reference must fit within 200 characters. If a path contains a hidden character, such as
 a control or formatting character or a line or paragraph separator, the app omits the path.
@@ -2211,11 +2172,10 @@ fixed attention or delivery states.
 
 - **Not held:** they hold no instructions, prompts, reply text, credentials or Mattermost
   settings. They also do not record whether delivery is on, which starts off at each launch.
-- **Card runs:** a record of each run a Bot, a relay member, a Kanban task thread, a routine, a
-  Checker check or a FAIL send-back makes against one card holds the card's file name, its chat
-  ids, the run's kind and its times, and, for a check or a send-back, a review key: a hash of
-  the card's `## Handoff` entries other than the Checker's. It holds no prompt or reply text
-  either.
+- **Card runs** store the card reference, Bot, session, timestamps and action. A check
+  can also hold hashes of criteria and evidence, commit IDs, the verdict, reason codes,
+  landing state and pull request number. A separate send-back table supports the Ops
+  review by project, seat and reason without storing the report text.
 - **Profile instructions and chat drafts:** these are stored where they are for any profile or
   chat.
 

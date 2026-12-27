@@ -19,7 +19,7 @@ const WRITES_BULLETS: readonly string[] = [
   "Welcome.md, Home.md, 50-maps/, and empty folders for your notes, decisions, cards, originals and attachments",
   "_templates/: one template per note type",
   "system/: empty memory files, a retro folder and the log",
-  ".claude/: the librarian, curator, connector, researcher and checker agents, fourteen skills, and settings with deny rules only",
+  ".claude/: the librarian, curator, connector, researcher and verifier agents, fourteen skills, and settings with deny rules only",
   ".viki/vault.json: the vault's id, the starter version and a fingerprint of each file",
 ];
 
@@ -80,7 +80,7 @@ export function StarterChoice({
           A vault ready for what your organization knows and decides: folders, note templates, empty
           memory, Kanban, five agents and fourteen skills, with a persona in AGENTS.md you can
           change at any time. No hooks. Your team's Bots come with it: Chief, Ops, Research, Writer,
-          Engineer, Desk and Checker.
+          Engineer, Desk and Verifier.
         </p>
       </div>
       <div className="starter-choice-option">

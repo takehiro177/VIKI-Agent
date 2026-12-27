@@ -1,9 +1,9 @@
 """Claim task, check and send-back (fix) runs: the window's claim of a fresh session before it
 starts a Kanban card's task thread (`claim_task`, the card's Start) or a check or fix task thread
-(`claim_run`, the Checker launcher).
+(`claim_run`, the Verifier launcher).
 
 `claim_run` is `card_runs.bind_run`'s sibling for the two kinds `bind_run` refuses: a window
-claims a brand-new session id for the Checker Bot (a check) or the review seat's Bot (a fix)
+claims a brand-new session id for the Verifier Bot (a check) or the review seat's Bot (a fix)
 *before* that session's task thread exists, so the card's row is live the instant the launch is
 decided and a second launcher, window or reload sees it at once (`card_runs_live`). `MAX_FIXES`
 caps the number of send-backs one card ever gets, across every review key: the window client
@@ -26,17 +26,23 @@ import sqlite3
 import uuid
 from typing import Literal
 
-from viki_agent.automation.card_body import parse_card_body, review_handoff_key
+from viki_agent.automation.card_body import check_context, parse_card_body, review_handoff_key
 from viki_agent.automation.kanban import card_key
 from viki_agent.messaging import bot_episodes, bot_team
 from viki_agent.messaging.bot_taint import join_sources
 from viki_agent.messaging.card_runs import (
+    _INSERT,
+    AUTHOR_SQL,
+    LATEST_WORK_SQL,
     MAX_FIXES,
     CardRunError,
     _id,
     _live_holder,
     card_ref,
+    claim_predicate,
+    latest_stopped,
     prune,
+    resume_card,
     routine_holds,
 )
 from viki_agent.profiles.service import _decode
@@ -67,9 +73,9 @@ def _review_row(
     connection: sqlite3.Connection, workspace_id: str, key: str, kind: str, review_key: str | None
 ) -> sqlite3.Row | None:
     return connection.execute(
-        "SELECT run_id,state,bot_id,session_id,started_at,"
+        "SELECT run_id,state,bot_id,session_id,started_at,proof_key,verdict,"
         "NOT EXISTS(SELECT 1 FROM bots WHERE bot_id=card_runs.bot_id) AS removed FROM card_runs "
-        "WHERE workspace_id=? AND card_key=? AND kind=? AND review_key=?",
+        "WHERE workspace_id=? AND card_key=? AND kind=? AND review_key=? AND interrupted IS NULL",
         (workspace_id, key, kind, review_key),
     ).fetchone()
 
@@ -77,7 +83,7 @@ def _review_row(
 def unanswered_check(
     store: SessionStore, reader: VaultService, bot_id: str, ref: object, review_key: object
 ) -> str | None:
-    """Read the card outside the write transaction, only for a removed Checker's run.
+    """Read the card outside the write transaction, only for a removed Verifier's run.
 
     Return its id so a concurrent replacement cannot be replaced in turn.
     """
@@ -107,7 +113,7 @@ def unanswered_check(
     return old["run_id"]
 
 
-def _checker(connection: sqlite3.Connection, workspace_id: str) -> str | None:
+def _verifier(connection: sqlite3.Connection, workspace_id: str) -> str | None:
     """The same seat as the window, over the roster at claim time."""
     rows = connection.execute(
         "SELECT b.bot_id,r.* FROM bots b JOIN profiles p ON p.profile_id=b.profile_id "
@@ -118,7 +124,7 @@ def _checker(connection: sqlite3.Connection, workspace_id: str) -> str | None:
     team = bot_team.roster(
         [(row["bot_id"], row["profile_id"], _decode(dict(row))["identity"]["name"]) for row in rows]
     )
-    return team["checker"][0] if "checker" in team else None
+    return team["verifier"][0] if "verifier" in team else None
 
 
 def _inherit_taint(
@@ -171,7 +177,15 @@ def _ungranted(connection: sqlite3.Connection, workspace_id: str, key: str) -> b
 
 
 def claim_task(
-    connection: sqlite3.Connection, *, bot_id: str, session_id: str, ref: object, now: str
+    connection: sqlite3.Connection,
+    *,
+    bot_id: str,
+    session_id: str,
+    ref: object,
+    now: str,
+    reader: VaultService | None = None,
+    automatic: bool = False,
+    require_predicate: bool = False,
 ) -> tuple[str, bool]:
     """Claim a fresh session for the task run of the card at `ref`, before that session's task
     thread starts (a code card's Start): the run id, and whether this call replayed an
@@ -185,6 +199,9 @@ def claim_task(
         kind="task",
         review_key=None,
         now=now,
+        reader=reader,
+        automatic=automatic,
+        require_predicate=require_predicate,
     )
 
 
@@ -197,6 +214,8 @@ def claim_run(
     kind: Literal["check", "fix"],
     review_key: object,
     now: str,
+    reader: VaultService | None = None,
+    automatic: bool = False,
     replace_run: str | None = None,
 ) -> tuple[str, bool]:
     """Claim a fresh session id for a check or a fix run against the card at `ref`, before that
@@ -215,7 +234,7 @@ def claim_run(
     Bot, session, card, kind and review key as an existing row - returns that row's id, whatever its
     state; a session is never inserted twice (`card_runs.session_id` is globally unique).
 
-    Only the current Checker may take over an unanswered check of a removed Bot.
+    Only the current Verifier may take over an unanswered check of a removed Bot.
     `replace_run` names the run that `unanswered_check` verified before this transaction.
 
     There is no separate `workspace_id` parameter: the Bot's own workspace is the card's. Passing
@@ -237,6 +256,8 @@ def claim_run(
         kind=kind,
         review_key=_review_key(review_key),
         now=now,
+        reader=reader,
+        automatic=automatic,
         replace_run=replace_run,
     )
 
@@ -250,6 +271,9 @@ def _claim(
     kind: Literal["task", "check", "fix"],
     review_key: str | None,
     now: str,
+    reader: VaultService | None = None,
+    automatic: bool = False,
+    require_predicate: bool = False,
     replace_run: str | None = None,
 ) -> tuple[str, bool]:
     connection.row_factory = sqlite3.Row
@@ -292,18 +316,22 @@ def _claim(
     ):
         raise CardRunError("card_held")
 
+    if automatic and latest_stopped(connection, workspace_id, key):
+        raise CardRunError("owner_stopped")
+
     if kind == "check":
         old = _review_row(connection, workspace_id, key, "check", review_key)
         if old is not None:
             if (
                 old["run_id"] != replace_run
                 or old["state"] != "ended"
+                or old["verdict"] == "PROVEN"
                 or not old["removed"]
                 or _review_row(connection, workspace_id, key, "fix", review_key) is not None
                 or bot_episodes.owner_stopped(
                     connection, old["bot_id"], {old["session_id"]: old["started_at"]}
                 )
-                or _checker(connection, workspace_id) != bot_id
+                or _verifier(connection, workspace_id) != bot_id
             ):
                 raise CardRunError("checked")
             # Each check needs its own non-null key. Keep the run, session, Bot and timestamps
@@ -316,17 +344,44 @@ def _claim(
             )
         elif replace_run is not None:
             raise CardRunError("checked")
+        if connection.execute(
+            "SELECT 1 FROM card_runs WHERE workspace_id=? AND card_key=? AND bot_id=? "
+            "AND (kind IN ('task','fix') OR (kind IN ('thread','routine') "
+            "AND proof_key IS NOT NULL)) LIMIT 1",
+            (workspace_id, key, bot_id),
+        ).fetchone():
+            raise CardRunError("self_check")
     elif kind == "fix":
         check_row = _review_row(connection, workspace_id, key, "check", review_key)
         if check_row is None or check_row["state"] != "ended":
             raise CardRunError("invalid_input")
         if _review_row(connection, workspace_id, key, "fix", review_key) is not None:
             raise CardRunError("checked")
+        if check_row["proof_key"]:
+            # A protocol-three repair belongs to the latest author and to the
+            # newest failed check. A stale window cannot displace a proven result.
+            rejected = connection.execute(
+                f"SELECT r.run_id FROM card_runs r WHERE r.run_id=? AND {LATEST_WORK_SQL}",
+                (check_row["run_id"],),
+            ).fetchone()
+            author = connection.execute(
+                "SELECT a.bot_id FROM card_runs a WHERE a.workspace_id=? AND a.card_key=? "
+                f"AND {AUTHOR_SQL} AND a.rowid < (SELECT rowid FROM card_runs WHERE run_id=?) "
+                "ORDER BY a.rowid DESC LIMIT 1",
+                (workspace_id, key, check_row["run_id"]),
+            ).fetchone()
+            if (
+                check_row["verdict"] != "NOT PROVEN"
+                or not rejected
+                or not author
+                or author[0] != bot_id
+            ):
+                raise CardRunError("invalid_input")
         # Name the workspace and the partial index's own condition, so this searches
         # the covering index `card_runs_review` instead of scanning the whole table.
         (fixes,) = connection.execute(
             "SELECT count(*) FROM card_runs WHERE workspace_id=? AND card_key=? AND kind='fix' "
-            "AND review_key IS NOT NULL",
+            "AND review_key IS NOT NULL AND interrupted IS NULL",
             (workspace_id, key),
         ).fetchone()
         if fixes >= MAX_FIXES:
@@ -335,7 +390,7 @@ def _claim(
     run_id = str(uuid.uuid4())
     try:
         connection.execute(
-            "INSERT INTO card_runs VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+            _INSERT,
             (
                 run_id,
                 workspace_id,
@@ -349,6 +404,15 @@ def _claim(
                 "live",
                 now,
                 None,
+                claim_predicate(
+                    connection,
+                    workspace_id,
+                    ref,
+                    key,
+                    reader,
+                    task=kind == "task",
+                    require=require_predicate,
+                ),
             ),
         )
     except sqlite3.IntegrityError as error:
@@ -358,6 +422,19 @@ def _claim(
         if message == _LIVE_CONFLICT:
             raise CardRunError("card_held") from None
         raise
+    if kind == "task" and not automatic:
+        resume_card(connection, workspace_id, key)
+    if kind == "check" and reader is not None:
+        try:
+            note = reader.read(workspace_id, ref)
+        except VaultError:
+            pass  # an unavailable card cannot yield a passing verdict
+        else:
+            if note.display_metadata and note.display_metadata.status == "review":
+                connection.execute(
+                    "UPDATE card_runs SET check_context=? WHERE run_id=?",
+                    (check_context(note.source, claiming=True), run_id),
+                )
     prune(connection, workspace_id)
     _inherit_taint(connection, workspace_id, bot_id, session_id, now)
     return run_id, False

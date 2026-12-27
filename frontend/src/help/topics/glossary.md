@@ -22,11 +22,11 @@ these cards when **Kanban** is on under **What VIKI watches** in **Decision**.
 
 ### Bot
 An agent with a saved profile and its own Claude Code or Codex conversation. With the Kanban
-pack, Chief assigns a card to a specialist Bot. Checker reviews the work and reports
+pack, Chief assigns a card to a specialist Bot. Verifier reviews the work and reports
 what it found. Routines and automatic card runs use Claude Code. To send routine
 results to Mattermost, enable delivery for that Bot each time you start VIKI Agent.
 
-The Bots page lists Chief, Ops, Research, Writer, Engineer, Desk and Checker under
+The Bots page lists Chief, Ops, Research, Writer, Engineer, Desk and Verifier under
 **Core team** in every registered vault, before you create any Bot. Their conversations
 work without the optional Kanban skills.
 
@@ -82,7 +82,7 @@ Set each agent's default in **Settings** › **Chat**. Profile chats keep their 
 A saved set of launch settings (provider, model, tools and instructions) you can start a session from.
 
 ### Project
-A code repository you added to VIKI Agent. Trust it before starting a chat there. A code card's author and Checker share one worktree in separate chats. Manage worktrees in **Projects**.
+A code repository you added to VIKI Agent. Trust it before starting a chat there. A code card's author and Verifier share one worktree in separate chats. Manage worktrees in **Projects**.
 
 ### Proposal
 A suggested change to a note in a protected vault, or to a skill, shown as a
@@ -109,7 +109,7 @@ the skills available in that chat.
 Where a worktree stands: Needs you, Merged, Ready to merge, Working, In review, Setting up, Idle or Missing. Most stages have one main button in **Projects**.
 
 ### Subagent
-An agent a chat calls for one task, such as the checker in your vault's `.claude/agents/`. The right sidebar's **Home** tab lists them under VIKI and subagents (your **Assistant name** in place of VIKI, if you changed it), and the header counts the ones running.
+An agent a chat calls for one task, such as the verifier in your vault's `.claude/agents/`. The right sidebar's **Home** tab lists them under VIKI and subagents (your **Assistant name** in place of VIKI, if you changed it), and the header counts the ones running.
 
 ### Terminal
 A shell or coding agent that runs on this computer in a tab beside your chats. Start one from the terminal button beside **New session**; **End terminal** stops it.

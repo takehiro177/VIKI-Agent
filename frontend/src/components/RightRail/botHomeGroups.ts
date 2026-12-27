@@ -29,7 +29,7 @@ export function botCardGroups(input: {
   runs: ReadonlyMap<string, CardRunView>;
   botId: string;
   seat: SeatId | null;
-  /** The cards that wait for the owner's first Start. */
+  /** The cards that wait for the owner's first Start (`cardsAwaitingStart`). */
   starts?: readonly KanbanCard[];
 }): BotCardGroup[] {
   const { lanes, set, runs, botId, seat, starts = [] } = input;

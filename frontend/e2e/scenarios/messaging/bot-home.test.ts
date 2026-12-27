@@ -42,13 +42,14 @@ afterAll(async () => {
   await server?.stop();
 });
 
-function writeCard(): void {
+function writeCard(legacy = false): void {
   mkdirSync(join(running().scratch, "workspaces", "vault", "kanban"), { recursive: true });
   writeFileSync(
     CARD(),
     "---\ntype: card\nstatus: review\ntags: [owner/chief]\n---\n\n# Home card\n\n" +
       "## Summary\n\nWhat: Answer this card from the Bot's Home.\n\n" +
-      "## Done when\n\n- [x] The card is answered in the right sidebar.\n",
+      "## Done when\n\n- [x] The card is answered in the right sidebar.\n" +
+      (legacy ? "\n## Check\nVerdict: PASS\n" : "\n## Check\nVerdict: PROVEN\n"),
     "utf-8",
   );
 }
@@ -71,13 +72,17 @@ test(
       await page.locator('[data-region="shell"]').waitFor();
       await navigateSidebar(page, "Bots");
       const roster = page.getByRole("group", { name: "Bot roster", exact: true });
-      await roster.getByRole("button", { name: "Chief", exact: true }).click();
       const desk = page.getByRole("region", { name: "Selected Bot", exact: true });
       const open = desk.getByRole("button", { name: "Open conversation", exact: true });
-      await expect.poll(() => open.isEnabled()).toBe(true);
-      await open.click();
       const activity = page.getByRole("region", { name: "Bot activity", exact: true });
-      await activity.waitFor();
+      // A team with no Verifier leaves a review to the owner, so this one has a Verifier.
+      for (const seat of ["Verifier", "Chief"]) {
+        await navigateSidebar(page, "Bots");
+        await roster.getByRole("button", { name: seat, exact: true }).click();
+        await expect.poll(() => open.isEnabled()).toBe(true);
+        await open.click();
+        await activity.waitFor();
+      }
 
       // The rail opens on Home; select it only when another tab is in front.
       const home = page
@@ -88,6 +93,11 @@ test(
       // Written after the page is open: the live `kanban.changed` push brings the card in.
       writeCard();
       expect(cardStatus()).toBe("review");
+      await activity.getByRole("button", { name: "Request evidence…", exact: true }).waitFor();
+      expect(await activity.getByRole("button", { name: "Approve", exact: true }).count()).toBe(0);
+
+      // Only an old-format review retains the explicit owner completion path.
+      writeCard(true);
       await activity
         .getByRole("button", { name: "Approve", exact: true })
         .click({ timeout: 30_000 });

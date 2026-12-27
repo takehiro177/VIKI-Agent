@@ -219,8 +219,9 @@ separately. A refusal for one category leaves any completed resets in effect.
   to their defaults. It keeps permission modes, your Claude accounts and where each is used, the
   choice in **Let Claude Code use its other sign-in methods**, whether idle worktrees are cleaned
   up, Never send rules, the send level, what Decision watches, its permissions and limits, and
-  paused routines. It also keeps which agent runs worker chats and each Bot, Bot task limits, automatic learning and project
-  choices, the vaults where Bots ask first, and disabled MCP servers.
+  paused routines. It also keeps which agent runs worker chats and each Bot, Bot task limits, the
+  daily run limit, automatic learning and project choices, the vaults where Bots ask first, and
+  disabled MCP servers.
 - **Send history** removes affected Bot thread groupings and releases the Bot worktree of
   each chat whose send history it deletes. A shared thread's worktree is released when none
   of its chats retains send history, even when automatic cleanup is off.

@@ -99,15 +99,22 @@ Bot has room: the setting less its chats with a reply running and its open routi
 sends and <strong>New task thread</strong> are not limited. Across every Bot, at most 10 routine runs go at
 once. The setting is stored as <code>bots.max_tasks</code> in the app settings document. An older VIKI Agent
 keeps the key but ignores it.</p>
-<h3 id="automatic-cards">Automatic cards</h3>
-<p>In a trusted project&#x27;s <strong>Settings</strong>, turn on <strong>Bots work on their own</strong> to let Kanban
-start eligible code cards. VIKI Agent stores the project&#x27;s folder ID in <code>bots.auto_projects</code>.
-This also lets VIKI Agent push a checked commit and open a draft pull request under the
-<a href="security.html#pull-request-writes-from-the-window">automatic publication rules</a>. You merge it.</p>
+<h3 id="automatic-cards-and-code-landing">Automatic cards and code landing</h3>
+<p>In a trusted project&#x27;s <strong>Settings</strong>, turn on <strong>Bots work on their own</strong> to let Kanban start
+eligible code cards. VIKI Agent stores the project&#x27;s folder ID in <code>bots.auto_projects</code>. The
+switch alone does not push anything.</p>
+<p>To authorize pushes and merges, save a command under <strong>Prove and merge</strong> in the same project.
+<code>bots.proof_commands</code> maps each folder ID to an argument array (<code>command</code>), a timeout
+(<code>timeout_s</code>, 1 to 3,600 seconds) and a boolean <code>workflows</code> choice. The command runs project code
+as you. <strong>Remove proof command</strong> takes the permission back, and turning the switch off clears it.
+Importing settings cannot set executable commands or turn on automatic projects. Read
+<a href="security.html#pull-request-writes-from-the-window">the landing conditions</a> first.</p>
+<p><code>bots.daily_runs</code> sets the daily limit of automatic runs in each vault: starts, checks, repairs,
+recovery runs and the author&#x27;s turn to close a merged card. Choose 1 to 500 under <strong>Chat</strong> in
+<strong>Settings</strong>. The default is 50 and the day is the UTC day.</p>
 <p>A card without a project tag waits for your first <strong>Start</strong>. A run from a routine you turned
-on, or from Decision, counts as that Start.
-<code>bots.manual_vaults</code> lists vault IDs that opted out. <a href="decision-engine.html#start-bots-work">Decision</a>
-has its own settings for starting routines.</p>
+on, or from Decision, counts as that Start. <code>bots.manual_vaults</code> lists vault IDs that opted out.
+<a href="decision-engine.html#start-bots-work">Decision</a> has its own settings for starting routines.</p>
 <h3 id="several-claude-accounts">Several Claude accounts</h3>
 <p>Besides the default Claude Code home (the <code>CLAUDE_CONFIG_DIR</code> folder above, else <code>~/.claude</code>),
 the app settings document can list up to 8 more as <code>chat.claude_accounts</code>: a JSON array of

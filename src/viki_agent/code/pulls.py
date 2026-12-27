@@ -9,7 +9,8 @@ at once across the readers that share one `GhCli`. This module only reads; the w
 `pr_actions`. A read holds one slot for all of its runs. The runs are `gh pr list` (the branch's
 pull requests and their checks), `gh pr view` for an open one with more checks than a list
 gives, and, only when asked, `gh pr view` (reviews and conversation comments) and a fixed GET of
-`gh api` (line comments). Nothing is stored on disk; a read happens only when asked.
+`gh api` (line comments). A landing also asks one fixed GraphQL query, never a mutation
+(`merge_queued`). Nothing is stored on disk; a read happens only when asked.
 
 `PullReader.pull` reads one checkout's branch (and holds its own slot); `status_of` does the same
 for an admitted `GhTarget` and holds none, for a caller that holds a slot already. `project`
@@ -94,6 +95,11 @@ LIST_FIELDS = (
     "isCrossRepository,statusCheckRollup,mergeable,mergeStateStatus,baseRefName"
 )
 VIEW_FIELDS = "reviews,comments"
+# `gh pr view` cannot show a merge queue. This reads one pull request and changes nothing.
+_QUEUE_QUERY = (
+    "query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){"
+    "pullRequest(number:$number){state headRefOid isInMergeQueue autoMergeRequest{enabledAt}}}}"
+)
 # A folder's pull requests for all its worktrees: one page of a repository's newest, in any
 # state, for at most this many repositories (the rows of any other are `not_listed`).
 # GitHub answers a larger page of a busy repository's checks and merge states with an error.
@@ -252,10 +258,15 @@ class PullReader:
             target = self._gh.target(workspace_id, worktree_id)
             return self.status_of(target, comments=comments)
 
-    def status_of(self, target: GhTarget, *, comments: bool = False) -> PullStatus:
+    def status_of(
+        self, target: GhTarget, *, comments: bool = False, landing: bool = False
+    ) -> PullStatus:
         """What `pull` answers for an admitted `target`. Holds no slot: the caller holds one for
-        as long as it uses the answer and its own runs."""
+        as long as it uses the answer and its own runs. `landing` answers for a landing's writes
+        (`_landing_status`)."""
         repo = "/".join(target.repo)
+        if landing:
+            return self._landing_status(target)
         found = self._on_branch(target.root, target.repo, target.branch, git_dir=target.git_dir)
         status = _status(found, target.head_oid)
         if not comments:
@@ -271,6 +282,84 @@ class PullReader:
             lines = _pages(out)
             read = _comments(talk, lines, status.pull.url)
         return replace(status, comments=read)
+
+    def _landing_status(self, target: GhTarget) -> PullStatus:
+        """The branch's one pull request, or none. An answer too weak to authorize a write is
+        `forge`, which holds the card: a truncated, ambiguous, cross-repository or malformed one,
+        one of a repository that was renamed, or a closed pull request."""
+        args = ["pr", "list", "--repo", "/".join(target.repo), "--head", target.branch]
+        args += ["--state", "all", "--limit", str(MAX_PULLS), "--json", LIST_FIELDS]
+        found = self._gh.read(target.root, args, MAX_OUTPUT_CHARS, git_dir=target.git_dir)
+        if not isinstance(found, list):
+            raise CodeError("gh_invalid_output")
+        if not found:
+            return PullStatus(None, (), False, None)
+        parsed = _pull(found[0]) if len(found) == 1 else None
+        if parsed is None or parsed[1]:
+            raise CodeError("forge")
+        item, pull = found[0], parsed[0]
+        checks = item.get("statusCheckRollup")
+        if (
+            not _in_repo(pull, target.repo)
+            or pull.head_ref_name != target.branch
+            or item.get("reviewDecision") not in (None, "", *REVIEW_DECISIONS)
+            or not isinstance(checks, list)
+            or not all(isinstance(check, dict) for check in checks)
+            or len(_standing(checks)) != len(pull.checks)
+            or _checks_cut(item, pull)
+        ):
+            raise CodeError("forge")
+        status = _status([parsed], target.head_oid)
+        if status.pull is None or status.pull.state == "CLOSED":
+            raise CodeError("forge")
+        return status
+
+    def merged_pulls(self, target: GhTarget) -> list[tuple[int, str, str]]:
+        """The number, head commit and base branch of each merged pull request of the target's
+        branch, none while one is open. An answer that may lack one is `gh_invalid_output`. Holds
+        no slot, as `status_of`."""
+        args = ["pr", "list", "--repo", "/".join(target.repo), "--head", target.branch]
+        args += ["--state", "all", "--limit", str(MAX_PULLS), "--json", LIST_FIELDS]
+        found = self._gh.read(target.root, args, MAX_OUTPUT_CHARS, git_dir=target.git_dir)
+        if not isinstance(found, list) or len(found) >= MAX_PULLS:
+            raise CodeError("gh_invalid_output")
+        merged = []
+        for item in found:
+            parsed = _pull(item)
+            if parsed is None or not _in_repo(parsed[0], target.repo):
+                raise CodeError("gh_invalid_output")
+            pull, cross = parsed
+            if cross or pull.head_ref_name != target.branch:
+                continue
+            if pull.state == "OPEN":
+                return []
+            if pull.state == "MERGED":
+                merged.append((pull.number, pull.head_ref_oid, pull.base_ref_name))
+        return merged
+
+    def merge_queued(self, target: GhTarget, number: int, head: str) -> bool:
+        """Whether GitHub will still merge open pull request `number` at `head` by itself: it is in
+        a merge queue or has auto-merge on. Any other answer than a plain one is `pr_changed`.
+        Holds no slot, as `status_of`."""
+        owner, name = target.repo
+        args = ["api", "graphql", f"--raw-field=query={_QUEUE_QUERY}"]
+        args += [f"--raw-field=owner={owner}", f"--raw-field=name={name}"]
+        args += [f"--field=number={number}"]
+        answer = self._gh.read(target.root, args, MAX_OUTPUT_CHARS, git_dir=target.git_dir)
+        try:
+            pull = answer["data"]["repository"]["pullRequest"]
+            state, oid = pull["state"], pull["headRefOid"]
+            queued, auto = pull["isInMergeQueue"], pull["autoMergeRequest"]
+        except KeyError, TypeError:
+            raise CodeError("pr_changed") from None
+        if (
+            state != "OPEN"
+            or oid != head
+            or not isinstance(queued, bool)
+            or not (auto is None or isinstance(auto, dict))
+        ):
+            raise CodeError("pr_changed")
+        return queued or auto is not None
 
     def project(self, workspace_id: str, *, wait: float | None = None) -> tuple[ProjectRow, ...]:
         """The pull request of every ready worktree of a trusted code folder, its newest
@@ -659,6 +748,14 @@ def _pull(item: object) -> tuple[Pull, bool] | None:
     return pull, item.get("isCrossRepository") is not False
 
 
+def _in_repo(pull: Pull, repo: tuple[str, str]) -> bool:
+    link = _PULL_URL.fullmatch(pull.url)
+    return link is not None and (link[1].lower(), link[2].lower()) == (
+        repo[0].lower(),
+        repo[1].lower(),
+    )
+
+
 def _checks(value: object) -> tuple[Check, ...]:
     """At most `MAX_CHECKS` checks, each a check run or a commit status with a name; others are
     dropped, and so is a cancelled run that a later run of its workflow and name replaced. Every
@@ -668,24 +765,28 @@ def _checks(value: object) -> tuple[Check, ...]:
     makes itself is `_on_branch`'s to undo."""
     if not isinstance(value, list):
         return ()
-    items = [item for item in value if isinstance(item, dict)]
+    items = _standing([item for item in value if isinstance(item, dict)])
+    checks = [check for item in items if (check := _check(item))]
+    if len(checks) > MAX_CHECKS:
+        checks.sort(key=_unsettled)
+    return tuple(checks[:MAX_CHECKS])
+
+
+def _standing(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """`items` without the cancelled runs that a later run of their workflow and name replaced."""
     latest: dict[tuple[str, str], str] = {}
     for item in items:
         if (run := _run_of(item)) is not None:
             latest[run[0]] = max(run[1], latest.get(run[0], ""))
-    checks = [
-        check
+    return [
+        item
         for item in items
         if not (
             item.get("conclusion") == "CANCELLED"
             and (run := _run_of(item)) is not None
             and run[1] < latest[run[0]]
         )
-        if (check := _check(item))
     ]
-    if len(checks) > MAX_CHECKS:
-        checks.sort(key=_unsettled)
-    return tuple(checks[:MAX_CHECKS])
 
 
 def _run_of(item: dict[str, Any]) -> tuple[tuple[str, str], str] | None:

@@ -381,7 +381,7 @@ class SessionBlocked(Event):
 @dataclass(frozen=True, kw_only=True)
 class SessionClosed(Event):
     TYPE: ClassVar[str] = "session.closed"
-    reason: Literal["requested", "browser_gone"]
+    reason: Literal["requested", "browser_gone", "stalled"]
 
 
 @dataclass(frozen=True, kw_only=True)

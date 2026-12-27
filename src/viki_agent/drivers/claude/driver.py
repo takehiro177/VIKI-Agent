@@ -63,6 +63,7 @@ from claude_agent_sdk import (
     ToolPermissionContext,
 )
 
+from viki_agent import winproc
 from viki_agent.app.agent_grants import AgentGrant
 from viki_agent.daemon_thread import in_daemon_thread
 from viki_agent.drivers.app_tools import AppToolCall, AppToolCard, AppTools
@@ -896,6 +897,20 @@ class ClaudeDriver:
             effort=effort,
             model=route.connection.model if route else model,
         )
+        environment = {
+            **config.env,
+            # The account's home, set for this process only; no argv element changes.
+            **(
+                {"CLAUDE_CONFIG_DIR": launch.claude_config_dir}
+                if launch.claude_config_dir is not None
+                else {}
+            ),
+            **(route.environment() if route else {}),
+            **(config.agent_grant.environment() if config.agent_grant else {}),
+            **({TEMP_ENV: str(config.session_temp.path)} if config.session_temp else {}),
+        }
+        if launch.bot_memory_settings is not None:
+            environment = winproc.bot_env(environment, Path(launch.bot_memory_settings).parent)
         self._app = (
             AppServer(config.app_tools, self._ask_app_tool)
             if config.app_tools is not None
@@ -904,18 +919,7 @@ class ClaudeDriver:
         self._transport = ClaudeTransport(
             argv,
             cwd=self._cwd,
-            env={
-                **config.env,
-                # The account's home, set for this process only; no argv element changes.
-                **(
-                    {"CLAUDE_CONFIG_DIR": launch.claude_config_dir}
-                    if launch.claude_config_dir is not None
-                    else {}
-                ),
-                **(route.environment() if route else {}),
-                **(config.agent_grant.environment() if config.agent_grant else {}),
-                **({TEMP_ENV: str(config.session_temp.path)} if config.session_temp else {}),
-            },
+            env=environment,
             sink=self._enqueue_frame,
             spawner=config.spawner,
             grace_s=config.grace_s,

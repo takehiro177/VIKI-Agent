@@ -1945,7 +1945,7 @@ describe("ProfilesView", () => {
       within(starters)
         .getAllByRole("button")
         .map((button) => button.textContent),
-    ).toEqual(["Chief", "Ops", "Research", "Writer", "Engineer", "Desk", "Checker"]);
+    ).toEqual(["Chief", "Ops", "Research", "Writer", "Engineer", "Desk", "Verifier"]);
     fireEvent.click(within(starters).getByRole("button", { name: "Research" }));
     expect(screen.queryByRole("alertdialog")).toBeNull();
     expect((screen.getByRole("textbox", { name: "Name" }) as HTMLInputElement).value).toBe(

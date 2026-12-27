@@ -253,7 +253,7 @@ BOT_LESSON_SCORE_SCHEMAS = {
 # One row per run a Bot, a relay member, a Kanban task thread, a routine, a check or a fix makes
 # against one card: identifiers, state and timestamps only, no prompt or reply text.
 BOT_CARD_RUN_SCHEMA_STEP = 45
-CARD_RUN_SCHEMAS = {
+CARD_RUN_SCHEMAS_V45 = {
     "card_runs": """CREATE TABLE card_runs (
     run_id TEXT PRIMARY KEY NOT NULL CHECK(length(run_id) = 36),
     workspace_id TEXT NOT NULL CHECK(length(workspace_id) = 36),
@@ -273,7 +273,7 @@ CARD_RUN_SCHEMAS = {
     CHECK((kind IN ('check','fix')) = (review_key IS NOT NULL))
 ) STRICT""",
 }
-CARD_RUN_INDEXES = {
+CARD_RUN_INDEXES_V45 = {
     "card_runs_live": "CREATE UNIQUE INDEX card_runs_live "
     "ON card_runs(workspace_id,card_key) WHERE state='live'",
     "card_runs_review": "CREATE UNIQUE INDEX card_runs_review "
@@ -291,4 +291,54 @@ CARD_APPROVAL_SCHEMA = """CREATE TABLE card_approvals (
     card_key TEXT NOT NULL,
     approved_at TEXT NOT NULL,
     PRIMARY KEY (workspace_id, card_key)
+) STRICT"""
+
+# Step 60 adds nullable columns and a ledger. No existing check has a server verdict, including
+# a check whose note said PASS. Match SQLite's ADD COLUMN spelling before the table checks.
+CARD_PROOF_SCHEMA_STEP = 60
+# A lost process cannot sign a proof, and must not spend the repair slot.
+# Keep its session history without reserving the next check of that handoff.
+CARD_RUN_INDEXES = {
+    **CARD_RUN_INDEXES_V45,
+    "card_runs_review": CARD_RUN_INDEXES_V45["card_runs_review"] + " AND interrupted IS NULL",
+}
+CARD_PROOF_COLUMNS = (
+    "verdict TEXT CHECK(verdict IN ('PROVEN','NOT PROVEN'))",
+    "head_oid TEXT CHECK(length(head_oid) IN (40,64) AND head_oid NOT GLOB '*[^0-9a-f]*')",
+    "base_oid TEXT CHECK(length(base_oid) IN (40,64) AND base_oid NOT GLOB '*[^0-9a-f]*')",
+    "proof_key TEXT CHECK(length(proof_key)=64 AND proof_key NOT GLOB '*[^0-9a-f]*')",
+    "reasons TEXT CHECK(length(reasons) BETWEEN 1 AND 256)",
+    "check_worktree_id TEXT CHECK(length(check_worktree_id)=36)",
+    "check_context TEXT CHECK(length(check_context)=64 AND check_context NOT GLOB '*[^0-9a-f]*')",
+    "landing TEXT CHECK(length(landing) BETWEEN 1 AND 256)",
+    "landing_releases TEXT CHECK(length(landing_releases)<=1024)",
+    "landing_pr INTEGER CHECK(landing_pr>0)",
+    "landing_at TEXT CHECK(length(landing_at) BETWEEN 20 AND 32)",
+    "completion_at TEXT CHECK(length(completion_at) BETWEEN 20 AND 32)",
+    "landing_detail TEXT CHECK(length(landing_detail) BETWEEN 1 AND 160)",
+    "revert_head TEXT CHECK(length(revert_head)=40 AND revert_head NOT GLOB '*[^0-9a-f]*')",
+    "restored_oid TEXT CHECK(length(restored_oid)=40 AND restored_oid NOT GLOB '*[^0-9a-f]*')",
+    "revert_creating INTEGER CHECK(revert_creating=1)",
+    "revert_pr INTEGER CHECK(revert_pr>0)",
+    "landing_project TEXT CHECK(length(landing_project) BETWEEN 1 AND 128)",
+    "landing_context TEXT CHECK(length(landing_context)=64 AND "
+    "landing_context NOT GLOB '*[^0-9a-f]*')",
+    "interrupted INTEGER CHECK(interrupted=1)",
+    "owner_stopped INTEGER CHECK(owner_stopped IS NULL OR (owner_stopped=1 AND state='ended'))",
+    "auto_kind TEXT CHECK(auto_kind IN ('start','retry','check','fix','ops','chief'))",
+)
+CARD_RUN_SCHEMAS = {
+    "card_runs": CARD_RUN_SCHEMAS_V45["card_runs"].replace(
+        ",\n    CHECK((state", ", " + ", ".join(CARD_PROOF_COLUMNS) + ",\n    CHECK((state"
+    )
+}
+# Keep a countable record independent of run pruning, without card refs or Bot/session ids.
+CARD_SEND_BACK_SCHEMA = """CREATE TABLE card_send_backs (
+    workspace_id TEXT NOT NULL CHECK(length(workspace_id)=36),
+    run_id TEXT NOT NULL CHECK(length(run_id)=36),
+    project TEXT NOT NULL CHECK(length(project)<=128),
+    seat TEXT NOT NULL CHECK(length(seat) BETWEEN 1 AND 32),
+    reason TEXT NOT NULL CHECK(length(reason) BETWEEN 1 AND 64 AND reason NOT GLOB '*[^a-z_]*'),
+    recorded_at TEXT NOT NULL CHECK(length(recorded_at)=24),
+    PRIMARY KEY(workspace_id,run_id,reason)
 ) STRICT"""

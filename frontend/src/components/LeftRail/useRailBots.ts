@@ -5,13 +5,14 @@
  * a new client object drops the list, because it belongs to the old client. A visible rail polls while the Bots page is not already doing the same.
  */
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { BotRow, BotsApi } from "../../clients/messaging/botsApi";
+import type { BotProject, BotRow, BotsApi } from "../../clients/messaging/botsApi";
 
 export type RailBotsRead = "loading" | "ready" | "failed";
 
 interface Held {
   api: BotsApi;
   bots: BotRow[] | null;
+  projects?: BotProject[] | undefined;
   read: RailBotsRead;
 }
 
@@ -20,7 +21,13 @@ export function useRailBots(
   vaultId: string | null | undefined,
   refreshKey: string,
   auto = true,
-): { bots: BotRow[] | null; read: RailBotsRead; retry(): void } {
+): {
+  bots: BotRow[] | null;
+  /** The registered projects of the same read. */
+  projects?: BotProject[] | undefined;
+  read: RailBotsRead;
+  retry(): void;
+} {
   // Tagged with its client, so a new client reads as empty in the very render that receives it.
   const [held, setHeld] = useState<Held | null>(null);
   const automatic = useRef(auto);
@@ -38,13 +45,14 @@ export function useRailBots(
       api?.list(request.signal).then(
         (list) => {
           if (request.signal.aborted || !api) return;
-          setHeld({ api, bots: list.bots, read: "ready" });
+          setHeld({ api, bots: list.bots, projects: list.projects, read: "ready" });
         },
         () => {
           if (request.signal.aborted || !api) return;
           setHeld((was) => ({
             api,
             bots: was?.api === api ? was.bots : null,
+            projects: was?.api === api ? was.projects : undefined,
             read: "failed",
           }));
         },
@@ -70,5 +78,5 @@ export function useRailBots(
   }, []);
 
   if (!api || held?.api !== api) return { bots: null, read: "loading", retry };
-  return { bots: held.bots, read: held.read, retry };
+  return { bots: held.bots, projects: held.projects, read: held.read, retry };
 }

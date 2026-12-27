@@ -39,12 +39,27 @@ function cardSource(
 ): string {
   const lines = ["---", "type: card", `status: ${over.status ?? "todo"}`];
   if (over.waits) lines.push(`waits: "${over.waits.map((name) => `[[${name}]]`).join(" ")}"`);
-  lines.push("---", "", "## Summary", "What: Do it.", "");
+  lines.push(
+    "---",
+    "",
+    "## Summary",
+    "What: Do it.",
+    "",
+    "## Request",
+    "Do it",
+    "## Done when",
+    "- [ ] It works",
+    "",
+  );
   if (over.check) lines.push("## Check", over.check, "");
   if (over.handoff) lines.push("## Handoff", over.handoff === true ? HANDOFF : over.handoff, "");
   return lines.join("\n");
 }
 
+const CLOSED = cardSource({
+  status: "done",
+  handoff: "- 2026-12-01 · owner · done · this card · approved · none",
+});
 function bodyOf(source: string): CardRead {
   const read = readCard({ note: { source, sha256: "a".repeat(64) } });
   if (read === null) throw new Error("unreadable test card");
@@ -264,7 +279,7 @@ describe("startActions", () => {
     const engineer = bot("engineer", {
       runs: [run("kanban/live.md"), run("kanban/ended.md", { state: "ended", ended_at: "x" })],
     });
-    const checker = bot("checker", {
+    const verifier = bot("verifier", {
       runs: [
         run("kanban/check.md", { kind: "check" }),
         run("kanban/routine.md", { kind: "routine" }),
@@ -272,7 +287,7 @@ describe("startActions", () => {
     });
     const out = startActions({
       workspaceId: WORKSPACE,
-      bots: [engineer, checker],
+      bots: [engineer, verifier],
       lanes: [
         lane("todo", [
           card("kanban/live.md"),
@@ -434,8 +449,8 @@ describe("startActions", () => {
 
     // One card's auto run seen under two Bots (a task and its check) is still one card.
     const worker = bot("engineer", { runs: [run("kanban/z.md", { auto: true })] });
-    const checker = bot("checker", { runs: [run("kanban/z.md", { auto: true, kind: "check" })] });
-    expect(refs(startActions({ ...base, bots: [worker, checker] }))).toEqual(["kanban/a.md"]);
+    const verifier = bot("verifier", { runs: [run("kanban/z.md", { auto: true, kind: "check" })] });
+    expect(refs(startActions({ ...base, bots: [worker, verifier] }))).toEqual(["kanban/a.md"]);
   });
 
   it("a skipped card is passed over before the cap, so it does not use a slot", () => {
@@ -577,14 +592,22 @@ describe("startActions v2 table (the first row that matches wins)", () => {
       const base = scene(source, [], {});
       const waiting = { ...base, lanes: [...base.lanes, lane("working", [dep("working")])] };
       expect(startOf(waiting)).toEqual([]);
-      const done = { ...base, lanes: [...base.lanes, lane("done", [dep("done")])] };
+      const done = {
+        ...base,
+        bodies: new Map(base.bodies).set("kanban/Dep.md", bodyOf(CLOSED)),
+        lanes: [...base.lanes, lane("done", [dep("done")])],
+      };
       expect(startOf(done)).toHaveLength(1);
     }
     // After an ended run the same wait gates the hand-off start.
     const ended = scene(cardSource({ waits, handoff: true }), [run(REF, ENDED)]);
     const working = { ...ended, lanes: [...ended.lanes, lane("working", [dep("working")])] };
     expect(startOf(working)).toEqual([]);
-    const done = { ...ended, lanes: [...ended.lanes, lane("done", [dep("done")])] };
+    const done = {
+      ...ended,
+      bodies: new Map(ended.bodies).set("kanban/Dep.md", bodyOf(CLOSED)),
+      lanes: [...ended.lanes, lane("done", [dep("done")])],
+    };
     expect(startOf(done)).toEqual([{ ref: REF, startKey: K1, message: "wait_over" }]);
   });
 
@@ -623,6 +646,7 @@ describe("startActions v2 table (the first row that matches wins)", () => {
     const waits = scene(cardSource({ handoff: true, waits: ["Dep"] }), ended);
     const done = {
       ...waits,
+      bodies: new Map(waits.bodies).set("kanban/Dep.md", bodyOf(CLOSED)),
       lanes: [...waits.lanes, lane("done", [card("kanban/Dep.md", { status: "done" })])],
     };
     expect(startOf(done)).toEqual([{ ref: REF, startKey: K1, message: "wait_over" }]);
@@ -632,11 +656,11 @@ describe("startActions v2 table (the first row that matches wins)", () => {
     const held = [run(REF, { session_id: S1, ...ENDED })];
     expect(startOf(scene(cardSource({ handoff: true }), held))).toEqual([]);
     // The check run of another Bot in that session counts too.
-    const checker = {
+    const verifier = {
       ...scene(cardSource({ handoff: true })),
-      bots: [bot("engineer"), bot("checker", { runs: held })],
+      bots: [bot("engineer"), bot("verifier", { runs: held })],
     };
-    expect(startOf(checker)).toEqual([]);
+    expect(startOf(verifier)).toEqual([]);
   });
 
   it("row 10: an attempt in skip is dropped, and a refused key does not block a new key", () => {
@@ -710,7 +734,7 @@ describe("waitState", () => {
   function ctxOf(
     over: {
       cards?: KanbanCard[];
-      archive?: Record<string, { ref: string; status: string | null }>;
+      archive?: Record<string, { ref: string; status: string | null; read?: CardRead }>;
       bodies?: Record<string, string>;
       hashes?: [string, string][];
       runs?: BotCardRun[];
@@ -719,7 +743,7 @@ describe("waitState", () => {
     const cards = over.cards ?? [];
     return waitContext({
       workspaceId: WORKSPACE,
-      bots: [bot("engineer", { runs: over.runs ?? [] })],
+      bots: [bot("verifier", { runs: over.runs ?? [] })],
       lanes: [lane("todo", cards)],
       listing: listingOf(Object.fromEntries(cards.map((c) => [c.ref, dated]))),
       bodies: new Map(Object.entries(over.bodies ?? {}).map(([ref, src]) => [ref, bodyOf(src)])),
@@ -749,8 +773,11 @@ describe("waitState", () => {
     expect(waitState(source, ctxOf({ cards: [DONE] }))).toEqual({ state: "dead", card: "Nowhere" });
   });
 
-  it("a done card is met", () => {
-    expect(waitState(waits("Done"), ctxOf({ cards: [DONE] }))).toEqual({
+  it("a done card needs proof or an owner closing line", () => {
+    expect(waitState(waits("Done"), ctxOf({ cards: [DONE] })).state).toBe("waiting");
+    expect(
+      waitState(waits("Done"), ctxOf({ cards: [DONE], bodies: { [DONE.ref]: CLOSED } })),
+    ).toEqual({
       state: "met",
       card: null,
     });
@@ -759,7 +786,8 @@ describe("waitState", () => {
   it.each([" Done.md", "Done .md", "Done.markdown", "Done.MD"])(
     "resolves a waits link to the completed card %s",
     (file) => {
-      const ctx = ctxOf({ cards: [card(`kanban/${file}`, { status: "done" })] });
+      const done = card(`kanban/${file}`, { status: "done" });
+      const ctx = ctxOf({ cards: [done], bodies: { [done.ref]: CLOSED } });
       expect(waitState(waits("Done"), ctx).state).toBe("met");
       expect(waitState(waits(" Done "), ctx).state).toBe("met");
     },
@@ -793,7 +821,7 @@ describe("waitState", () => {
     }
   });
 
-  it("a review card is met only with a passed check on its current key", () => {
+  it("waits require current proof and either a closing line or a landed commit", () => {
     const review = card("kanban/Review.md", { status: "review" });
     const pass = reviewSource("Verdict: PASS");
     const key = handoffKeyText(pass) ?? "";
@@ -804,7 +832,45 @@ describe("waitState", () => {
       hashes: [[key, K1]],
       runs: [check],
     });
-    expect(waitState(waits("Review"), met)).toEqual({ state: "met", card: null });
+    expect(waitState(waits("Review"), met).state).toBe("waiting");
+    const proven = { ...check, proof_key: K2, check_context: K1, verdict: "PROVEN" as const };
+    for (const completion of [undefined, "verifier"] as const) {
+      const read: CardRead = {
+        ...bodyOf(pass),
+        proofKey: K2,
+        checkContext: K1,
+        ...(completion ? { completion } : {}),
+      };
+      expect(
+        waitState(waits("Review"), {
+          ...met,
+          cards: new Map([["Review", { ...review, status: "done" }]]),
+          bodies: new Map([[review.ref, read]]),
+          bots: [bot("verifier", { runs: [proven] })],
+        }).state,
+      ).toBe(completion ? "met" : "waiting");
+    }
+    for (const [landing, landing_reason] of [
+      ["waiting"],
+      ["trunk_red"],
+      ["merged"],
+      ["merged", "base_unproven"],
+      ["merged_other"],
+    ] as const) {
+      const code = {
+        ...proven,
+        head_oid: "a".repeat(40),
+        landing,
+        ...(landing_reason ? { landing_reason } : {}),
+      };
+      expect(
+        waitState(waits("Review"), {
+          ...met,
+          bodies: new Map([[review.ref, { ...bodyOf(pass), proofKey: K2, checkContext: K1 }]]),
+          bots: [bot("verifier", { runs: [code] })],
+        }).state,
+      ).toBe(landing === "merged" && !landing_reason ? "met" : "waiting");
+    }
     // The same review with a FAIL verdict, no check run, or no hash yet is still waiting.
     const fail = reviewSource("Verdict: FAIL");
     const failKey = handoffKeyText(fail) ?? "";
@@ -842,11 +908,17 @@ describe("waitState", () => {
     expect(waitState(waits("Nowhere"), ctxOf())).toEqual({ state: "dead", card: "Nowhere" });
   });
 
-  it("an archived card counts by its status: done is met, cancelled is dead, else waiting", () => {
+  it("an archived done card also needs proof or an owner closing line", () => {
     const archive = (status: string | null) => ({
       Old: { ref: "90-archive/kanban/Old.md", status },
     });
-    expect(waitState(waits("Old"), ctxOf({ archive: archive("done") })).state).toBe("met");
+    expect(waitState(waits("Old"), ctxOf({ archive: archive("done") })).state).toBe("waiting");
+    expect(
+      waitState(
+        waits("Old"),
+        ctxOf({ archive: { Old: { ...archive("done").Old, read: bodyOf(CLOSED) } } }),
+      ).state,
+    ).toBe("met");
     expect(waitState(waits("Old"), ctxOf({ archive: archive("cancelled") })).state).toBe("dead");
     expect(waitState(waits("Old"), ctxOf({ archive: archive("review") })).state).toBe("waiting");
     expect(waitState(waits("Old"), ctxOf({ archive: archive(null) })).state).toBe("waiting");
@@ -861,7 +933,12 @@ describe("waitState", () => {
     const names = Array.from({ length: MAX_WAITS + 1 }, (_, i) => `Card ${i}`);
     const cards = names.map((name) => card(`kanban/${name}.md`, { status: "done" }));
     expect(waitState(waits(...names), ctxOf({ cards }))).toEqual({ state: "dead", card: null });
-    expect(waitState(waits(...names.slice(0, MAX_WAITS)), ctxOf({ cards })).state).toBe("met");
+    expect(
+      waitState(
+        waits(...names.slice(0, MAX_WAITS)),
+        ctxOf({ cards, bodies: Object.fromEntries(cards.map((card) => [card.ref, CLOSED])) }),
+      ).state,
+    ).toBe("met");
   });
 
   it("the first dead name wins over the first waiting one", () => {
@@ -872,7 +949,9 @@ describe("waitState", () => {
       state: "dead",
       card: "Gone",
     });
-    expect(waitState(waits("Done", "Busy"), ctxOf({ cards }))).toEqual({
+    expect(
+      waitState(waits("Done", "Busy"), ctxOf({ cards, bodies: { [DONE.ref]: CLOSED } })),
+    ).toEqual({
       state: "waiting",
       card: "Busy",
     });
@@ -949,8 +1028,8 @@ describe("the keyed session and the state text", () => {
 
   it("the state text joins the worker Handoff lines, owners and waits", () => {
     const source = cardSource({ handoff: true, waits: ["A", "B"] });
-    expect(stateText(card(REF, { owners: ["writer", "checker"] }), source)).toBe(
-      `${HANDOFF}\nwriter,checker\nA,B`,
+    expect(stateText(card(REF, { owners: ["writer", "verifier"] }), source)).toBe(
+      `${HANDOFF}\nwriter,verifier\nA,B`,
     );
   });
 });

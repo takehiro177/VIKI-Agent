@@ -92,6 +92,11 @@ export const CARD_LINE_REFUSALS = [
   "card_started",
   "auto_vault_off",
   "card_seat",
+  "no_predicate",
+  "predicate_changed",
+  "not_proven",
+  "proof_moved",
+  "card_landing",
   "auto_unapproved",
   "auto_budget",
   "provider_unavailable",
@@ -169,6 +174,12 @@ export interface CardCheckItem {
   /** As on `CardStartBody`; sent only when present. */
   start_key?: string;
 }
+export type LandingHold = {
+  run_id: string;
+  head_oid: string;
+  reason: "github" | "dependency" | "private_text" | "merge_refused" | "no_checks";
+};
+
 export interface CardUnclaimBody {
   ref: string;
   session_id: string;
@@ -202,6 +213,7 @@ export interface CardLineApi {
     signal?: AbortSignal,
   ): Promise<(string | null)[]>;
   /** Takes back a claim whose chat never opened; true when the server deleted it. */
+  letItLand?(vaultId: string, body: LandingHold, signal?: AbortSignal): Promise<void>;
   unclaim(vaultId: string, body: CardUnclaimBody, signal?: AbortSignal): Promise<boolean>;
   /** Claims a keyed task run of the Ops Bot for a troubled card. */
   ops(vaultId: string, body: CardOpsBody, signal?: AbortSignal): Promise<CardOpsJson>;
@@ -294,7 +306,7 @@ function parseOps(answer: Record<string, unknown>): CardOpsJson {
 export function createCardLineApi(token: string, fetchImpl: typeof fetch = fetch): CardLineApi {
   async function post(
     vaultId: string,
-    action: "start" | "publish" | "release" | "check" | "unclaim" | "ops",
+    action: "start" | "publish" | "release" | "check" | "unclaim" | "ops" | "let-it-land",
     body: unknown,
     timeout: number,
     signal?: AbortSignal,
@@ -397,6 +409,22 @@ export function createCardLineApi(token: string, fetchImpl: typeof fetch = fetch
         ),
       };
       return parseCheck(await post(vaultId, "check", body, CHECK_TIMEOUT, signal), cards.length);
+    },
+    async letItLand(vaultId, { run_id, head_oid, reason }, signal) {
+      if (
+        !uuid(run_id) ||
+        !OID.test(head_oid) ||
+        !["github", "dependency", "private_text", "merge_refused", "no_checks"].includes(reason)
+      )
+        throw invalidBody();
+      const answer = await post(
+        vaultId,
+        "let-it-land",
+        { run_id, head_oid, reason },
+        RELEASE_TIMEOUT,
+        signal,
+      );
+      if (!exact(answer, ["released"]) || answer.released !== true) throw unavailable();
     },
     async unclaim(vaultId, body, signal) {
       if (!text(body.ref) || !uuid(body.session_id)) throw invalidBody();

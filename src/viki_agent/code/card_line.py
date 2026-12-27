@@ -116,7 +116,7 @@ in place of the start rule, in the admission and again in the claim's write. The
 that is not a Bot-thread run decides: none is `card_changed`; a live one is `card_held`, unless it
 is that session's own live task run, remembered as started by itself and never prepared (a replay);
 one that ended after a turn its owner stopped (its session's newest `bot_episodes` row reads
-`cancelled`, `bot_episodes.owner_stopped`) is `owner_stopped`, final, also after a restart; one that
+`cancelled`, `card_runs.owner_stopped`) is `owner_stopped`, final, also after a restart; one that
 ended less than `RETRY_WAIT_S` before now is `retry_early`. Then a `card_runs` row or a
 `session_profile_bindings` row that holds the key's session is `retry_used`, again except a replay;
 then the keyed start's `auto_budget`. If a hold lands after a fresh retry claim, `unclaim` frees
@@ -167,6 +167,7 @@ from viki_agent.app.settings import (
     auto_project_ids,
     vault_switched_off,
 )
+from viki_agent.automation.card_body import proof_key
 from viki_agent.automation.kanban import CodeCard, PlainCard, card_key, code_card, work_card
 from viki_agent.automation.routines import parse_stamp, stamp
 from viki_agent.code import bot_code
@@ -175,11 +176,11 @@ from viki_agent.code.code_files import CodeError
 from viki_agent.conversations.command_runtime import storage_call
 from viki_agent.domain import CARD_VAULT_POLICIES
 from viki_agent.drivers.base import StartError
-from viki_agent.messaging import bot_episodes, card_claims, card_runs
+from viki_agent.messaging import card_claims, card_runs
 from viki_agent.messaging.card_run_watch import CardRunWatch
 from viki_agent.messaging.card_runs import MAX_CARD_STARTS
 from viki_agent.storage import BotCodeCopyRow, SessionStore, StateError, WorktreeCardRow
-from viki_agent.vaults.vault import VaultService
+from viki_agent.vaults.vault import VaultError, VaultService
 from viki_agent.workspaces import WorkspaceError, WorkspaceService
 
 _LOGGER = logging.getLogger(__name__)
@@ -217,7 +218,29 @@ def card_auto_approved(
         "WHERE l.vault_id=? AND l.card_key=? AND c.state='bound' AND l.linked_at<=?",
         (vault_id, key, copy_at),
     ).fetchone()
-    return copy is not None
+    if copy is not None:
+        return True
+    # The claim of the server's own repair after a rollback. Its new copy is made before launch
+    # (`CardLine.repair_copy`), so it never runs in the vault.
+    repair = connection.execute(
+        "SELECT review_key FROM card_runs WHERE workspace_id=? AND card_key=? AND kind='fix' "
+        "AND state='live' AND auto_kind='fix'",
+        (vault_id, key),
+    ).fetchone()
+    return repair is not None and rolled_back(connection, vault_id, key, repair[0])
+
+
+def rolled_back(
+    connection: sqlite3.Connection, vault_id: str, key: str, review_key: str | None
+) -> bool:
+    """Whether this check's merge was undone and its copy retired, so its repair gets a new one."""
+    found = connection.execute(
+        "SELECT 1 FROM card_runs WHERE workspace_id=? AND card_key=? AND review_key=? "
+        "AND kind='check' AND landing='reverted' AND restored_oid IS NOT NULL "
+        "AND interrupted IS NULL",
+        (vault_id, key, review_key),
+    ).fetchone()
+    return found is not None
 
 
 class CardLine:
@@ -255,6 +278,7 @@ class CardLine:
         self._settings = settings
         self._interrupt = interrupt
         self._held: Callable[[str | None, str | None], bool] | None = None
+        self._landing_held: Callable[[], bool] | None = None
         self._stops: Callable[[], int] | None = None
         self._launch: Callable[[str], str | None] | None = None
         # Releases refused `card_busy`, by (vault id, card key), oldest first: the ref.
@@ -268,16 +292,24 @@ class CardLine:
         # Check and fix sessions that have not started their first turn, oldest first: the card
         # and the Stop-all count their claim was admitted with. Under `_auto_lock`.
         self._claims: dict[str, tuple[tuple[str, str], int]] = {}
+        # Author main chats are shared with the owner. Hold a command id only
+        # from admission inside the actor's send lock through this one turn.
+        self._completions: dict[str, tuple[str, int, bool]] = {}
+        self._stopped_completions: dict[str, None] = {}  # commands whose turn was stopped
         self._auto_lock = threading.Lock()
         self._tasks: set[asyncio.Task[bool]] = set()  # first turns being interrupted
 
     def bind_hold(
-        self, held: Callable[[str | None, str | None], bool], stops: Callable[[], int]
+        self,
+        held: Callable[[str | None, str | None], bool],
+        stops: Callable[[], int],
+        landing_held: Callable[[], bool] | None = None,
     ) -> None:
         """Bind whether automatic Starts in a project (None: the vault) and of a Bot are held now
-        (Stop all, the plan pause of the account they run on), and how many Stop alls ran since
-        launch."""
+        (Stop all, the plan pause of the account they run on), how many Stop alls ran since
+        launch, and whether landings are held (Stop all alone)."""
         self._held = held
+        self._landing_held = landing_held
         self._stops = stops
 
     def bind_launch(self, check: Callable[[str], str | None]) -> None:
@@ -290,21 +322,57 @@ class CardLine:
         with self._auto_lock:
             return frozenset(self._auto)
 
+    def begin_completion(self, session: str, command: str, count: int) -> bool:
+        """Idempotent for the checks before and after command acceptance."""
+        with self._auto_lock:
+            current = self._completions.setdefault(session, (command, count, False))
+            return current == (command, count, False)
+
+    def end_completion(self, session: str, command: str) -> None:
+        with self._auto_lock:
+            current = self._completions.get(session)
+            if current and current[0] == command:
+                del self._completions[session]
+
+    def completing(self, session: str, command: str | None = None) -> bool:
+        with self._auto_lock:
+            current = self._completions.get(session)
+            return bool(current and (command is None or current[0] == command))
+
+    def finishing(self, command: str) -> bool:
+        """Whether this command's turn is queued or running."""
+        with self._auto_lock:
+            return any(current[0] == command for current in self._completions.values())
+
+    def completion_stopped(self, command: str) -> bool:
+        """Whether the owner or Stop all stopped this command's turn since launch."""
+        with self._auto_lock:
+            return command in self._stopped_completions
+
+    def finishing_count(self) -> int:
+        with self._auto_lock:
+            return len(self._completions)
+
     async def stop_auto(self) -> int:
         """Stop, for every card started by itself, the session that holds its live task,
-        check or fix run (the Engineer's task session, or the Checker's or fixer's own): how
+        check or fix run (the Engineer's task session, or the Verifier's or fixer's own): how
         many had work and were stopped. Logs instead of raising."""
         with self._auto_lock:
             remembered = set(self._auto)
-        if not remembered:
-            return 0
-        try:
-            live = await asyncio.to_thread(self._live_work)
-        except Exception as exc:
-            _LOGGER.warning("card auto starts not stopped: %s", type(exc).__name__)
-            return 0
-        sessions = [session for card, session in live.items() if card in remembered]
-        return sum(await asyncio.gather(*(self._stop(session) for session in sessions)))
+            commands = {
+                sid: command for sid, (command, _, started) in self._completions.items() if started
+            }
+        work: dict[str, str | None] = {**commands}
+        if remembered:
+            try:
+                live = await asyncio.to_thread(self._live_work)
+            except Exception as exc:
+                _LOGGER.warning("card auto starts not stopped: %s", type(exc).__name__)
+            else:
+                for card, session in live.items():
+                    if card in remembered:
+                        work.setdefault(session, None)
+        return sum(await asyncio.gather(*(self._stop(sid, cmd) for sid, cmd in work.items())))
 
     def note_claim(self, vault_id: str, ref: str, session_id: str, admitted: int) -> None:
         """Note a check or fix run just claimed for `session_id`, with the Stop-all count read
@@ -314,30 +382,110 @@ class CardLine:
                 del self._claims[next(iter(self._claims))]
             self._claims[session_id] = ((vault_id, card_key(vault_id, ref)), admitted)
 
+    def admit_review(
+        self, vault_id: str, ref: str, bot_id: str, *, repair: str | None = None
+    ) -> None:
+        """Before an automatic check or fix: the switches, then the owner's approval
+        (`auto_unapproved`). `repair` is a fix's review key, which may follow a rollback. That
+        fix needs a new copy, which only the project's switch allows (`repair_copy`)."""
+        key = card_key(vault_id, ref)
+        with self._store._connection() as db:
+            undone = repair is not None and rolled_back(db, vault_id, key, repair)
+        if undone:
+            self._admit_ops(vault_id, ref, bot_id)
+            return
+        self._admit_review(vault_id, ref, bot_id)
+        with self._store._connection() as db:
+            if not card_auto_approved(db, vault_id, key, copy_at=self._now()):
+                raise CodeError("auto_unapproved")
+
+    def _admit_review(self, vault_id: str, ref: str, bot_id: str) -> None:
+        """A manual Start includes its own proof and bounded repairs, never a landing."""
+        try:
+            self._admit_ops(vault_id, ref, bot_id)
+            return
+        except CodeError as exc:
+            if exc.code not in ("auto_off", "auto_vault_off"):
+                raise
+        key = card_key(vault_id, ref)
+        with self._store._connection() as db:
+            task = db.execute(
+                "SELECT auto_kind,proof_key,state FROM card_runs WHERE workspace_id=? "
+                "AND card_key=? AND kind='task' ORDER BY rowid DESC LIMIT 1",
+                (vault_id, key),
+            ).fetchone()
+        if not task or task[0] or not task[1] or task[2] != "ended" or self._settings is None:
+            raise CodeError("auto_off")
+        if self._settings.read().document.read_only:
+            raise CodeError("auto_off")
+        projects = {p["slug"]: p["workspace_id"] for p in self._store.list_projects()}
+        card = work_card(self._reader, vault_id, ref, projects)
+        copy = self._store.card_copy(vault_id, key)
+        if isinstance(card, CodeCard):
+            folder_id = projects[card.slug]
+            if not copy:
+                raise CodeError("card_changed")
+            self._usable(copy, folder_id)
+            try:
+                folder = self._workspaces.get(folder_id, kind="code")
+            except WorkspaceError:
+                raise CodeError("untrusted") from None
+            if folder.policy != "ordinary" or not folder.persistent:
+                raise CodeError("untrusted")
+        elif not isinstance(card, PlainCard) or copy is not None:
+            raise CodeError("card_changed")
+        self._require_unheld(bot_id)
+
+    def follow_review(self, vault_id: str, ref: str, session_id: str, admitted: int) -> None:
+        """Cover automatic checks and repairs even after a restart or a manual task."""
+        card = vault_id, card_key(vault_id, ref)
+        self._remember(card, session_id)
+        self._await_first_turn(card, session_id, admitted)
+
     def observe(self, session_id: str, envelope: Mapping[str, Any]) -> None:
         """The session observer's envelope, on the loop: the first `turn.started` of a card
         started by itself, or of a check or fix run on one, is interrupted (`interrupt`, in a
         task) when a Stop all ran since its Start or claim was admitted, as a Stop all after that
         answer found no turn to stop yet. Later turns are left alone."""
-        if envelope.get("type") != "turn.started":
+        event = envelope.get("type")
+        if event in ("turn.done", "session.closed"):
+            data = envelope.get("data") or {}
+            stopped = data.get("status") == "cancelled" or data.get("reason") == "requested"
+            with self._auto_lock:
+                ended = self._completions.pop(session_id, None)
+                if ended and stopped:
+                    if len(self._stopped_completions) >= MAX_AUTO_REMEMBERED:
+                        del self._stopped_completions[next(iter(self._stopped_completions))]
+                    self._stopped_completions[ended[0]] = None
+        if event != "turn.started":
             return
+        command = None
         with self._auto_lock:
-            card, admitted = self._claims.pop(session_id, (None, 0))
-            if card is None:
+            card, claimed = self._claims.pop(session_id, (None, 0))
+            completion = self._completions.get(session_id)
+            if completion:
+                command, admitted, _ = completion
+                self._completions[session_id] = (command, admitted, True)
+            elif card is not None:
+                if card not in self._auto:  # as in `stop_auto`: only cards started by themselves
+                    return
+                admitted = claimed
+            else:
                 card = next((card for card, own in self._auto.items() if own == session_id), None)
                 if card is None or card not in self._first:
                     return
                 admitted = self._first.pop(card)
-            elif card not in self._auto:  # as in `stop_auto`: only cards started by themselves
-                return
         if self._stop_count() == admitted:
             return
-        task = asyncio.get_running_loop().create_task(self._stop(session_id))
+        task = asyncio.get_running_loop().create_task(self._stop(session_id, command))
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
 
-    async def _stop(self, session_id: str) -> bool:
-        """Whether `interrupt` stopped work of that session; logs instead of raising."""
+    async def _stop(self, session_id: str, command: str | None = None) -> bool:
+        """Whether `interrupt` stopped work of that session; logs instead of raising. With
+        `command`, only while that command's turn runs: the owner may have started another."""
+        if command and not self.completing(session_id, command):
+            return False
         interrupt = self._interrupt
         if interrupt is None:
             _LOGGER.warning("card auto start not stopped: no interrupt")
@@ -447,7 +595,14 @@ class CardLine:
         }
 
     async def hand_to_ops(
-        self, vault_id: str, ref: str, bot_id: str, session_id: str, ops_key: str
+        self,
+        vault_id: str,
+        ref: str,
+        bot_id: str,
+        session_id: str,
+        ops_key: str,
+        *,
+        chief: bool = False,
     ) -> dict[str, str]:
         """Claim `session_id` for the Ops Bot's task run of a troubled card: `{run_id}`. The
         session id must be `keyed_session(vault_id, ref, ops_key)` (`ops_key`: 64 lowercase hex
@@ -475,6 +630,7 @@ class CardLine:
                     auto=True,
                     start_key=ops_key,
                     ops=True,
+                    chief=chief,
                 ),
                 held.append,
             )
@@ -544,6 +700,35 @@ class CardLine:
         if deleted:
             self._forget((vault_id, key), session_id)
         return deleted
+
+    async def abandon(self, vault_id: str, ref: str, session_id: str, run_id: str) -> None:
+        """Release an automatic claim if its preparation stopped before any submit."""
+        key = card_key(vault_id, ref)
+
+        def end() -> bool:
+            with self._store._connection(write=True) as db:
+                params = (run_id, session_id, vault_id, key)
+                match = (
+                    "WHERE run_id=? AND session_id=? AND workspace_id=? AND card_key=? "
+                    "AND state='live' AND auto_kind IS NOT NULL"
+                )
+                if db.execute(
+                    "DELETE FROM card_runs " + match + " AND NOT EXISTS (SELECT 1 FROM "
+                    "session_profile_bindings WHERE session_id=?)",
+                    (*params, session_id),
+                ).rowcount:
+                    return True
+                return (
+                    db.execute(
+                        "UPDATE card_runs SET state='ended',ended_at=?,interrupted=1 " + match,
+                        (self._now(), *params),
+                    ).rowcount
+                    == 1
+                )
+
+        if await storage_call(end):
+            self._watch.abandon(session_id, run_id)
+            self._forget((vault_id, key), session_id)
 
     async def release(self, vault_id: str, ref: str) -> dict[str, list[str]]:
         """Release the card's bound copy once the card reads `done` or `cancelled` (else
@@ -836,6 +1021,9 @@ class CardLine:
         if found.status not in _STARTABLE:
             raise CodeError("card_changed")
         self._require_bot(vault_id, bot_id)
+        predicate = auto is not None and dry
+        if predicate and not isinstance(found, PlainCard):
+            self._require_predicate(vault_id, ref)
         require = self._require_retry if retry else self._require_start
         if isinstance(found, PlainCard):
             if auto is not None:
@@ -845,6 +1033,9 @@ class CardLine:
                 with self._store._connection() as connection:
                     if not card_auto_approved(connection, vault_id, key):
                         raise CodeError("auto_unapproved")
+                if predicate:  # after the approval, so a card missing both waits for Start
+                    self._require_predicate(vault_id, ref)
+                with self._store._connection() as connection:
                     require(connection, vault_id, ref, key, auto, start_key)
             with self._store._connection() as connection:
                 linked = connection.execute(
@@ -868,13 +1059,26 @@ class CardLine:
             with self._store._connection() as connection:
                 require(connection, vault_id, ref, key, auto, start_key)
         copy = self._store.card_copy(vault_id, key)
-        if copy is not None and not (self._removed(copy) if dry else self._gone(copy)):
+        if copy is not None and not (
+            self._removed(copy) or self._merged_away(copy)
+            if dry
+            else self._retired(copy) or self._gone(copy)
+        ):
             if auto is not None and copy["bot_id"] != bot_id:
                 raise CodeError("card_seat")  # the code stays with the Bot whose worktree it is
             if self._kept_open(copy, folder_id):
                 return folder_id, copy["worktree_id"]
             self._usable(copy, folder_id)
         return folder_id, None
+
+    def _require_predicate(self, vault_id: str, ref: str) -> None:
+        """`no_predicate` unless the card has a Request and a Done when item."""
+        try:
+            source = self._reader.read(vault_id, ref).source
+        except VaultError:
+            raise CodeError("vault_unavailable") from None
+        if not proof_key(source):
+            raise CodeError("no_predicate")
 
     def _admit_ops(self, vault_id: str, ref: str, bot_id: str) -> None:
         """A delivery to Ops's refusals before the claim: the vault and the Bot as `_admit` reads
@@ -931,6 +1135,30 @@ class CardLine:
             and Path(row["path"]).is_dir()
         )
 
+    def _merged_away(self, copy: BotCodeCopyRow) -> bool:
+        """Whether the copy's pull request merged at another commit than the proven one. Its
+        branch can open no new one, so the card's next work gets a new copy."""
+        with self._store._connection() as connection:
+            return (
+                connection.execute(
+                    "SELECT 1 FROM card_runs WHERE check_worktree_id=? AND kind='check' "
+                    "AND landing='merged_other' LIMIT 1",
+                    (copy["worktree_id"],),
+                ).fetchone()
+                is not None
+            )
+
+    def _retired(self, copy: BotCodeCopyRow) -> bool:
+        """`_merged_away`, and the copy is now `former`: its files stay. `card_busy` while a
+        session of the card is live."""
+        if not self._merged_away(copy):
+            return False
+        try:
+            self._store.retire_card_copy(copy["worktree_id"], live=self._live)
+        except StateError as exc:
+            raise CodeError("card_busy" if exc.code == "card_busy" else "unavailable") from None
+        return True
+
     def _removed(self, copy: BotCodeCopyRow) -> bool:
         """Whether the card's copy is bound but its worktree row is `removed` or missing."""
         if copy["state"] != "bound":
@@ -973,6 +1201,16 @@ class CardLine:
         `bots.auto_projects` of settings that read and are not read-only, and is still a
         trusted (`ordinary`), persistent code folder; `auto_held` while the bound hold holds
         `bot_id`'s starts, or when it is unbound or fails."""
+        self._require_project(folder_id)
+        self._require_unheld(bot_id)
+
+    def require_landing(self, folder_id: str) -> None:
+        """Landing spends no plan tokens. Stop all and the project switch still apply, Stop all
+        first: with the switch off the server still records merges, but not during a Stop all."""
+        self._require_unheld(None)
+        self._require_project(folder_id)
+
+    def _require_project(self, folder_id: str) -> None:
         if self._settings is None:
             raise CodeError("auto_off")
         try:
@@ -989,7 +1227,6 @@ class CardLine:
             raise CodeError("auto_off") from None
         if folder.policy != "ordinary" or not folder.persistent:
             raise CodeError("auto_off")
-        self._require_unheld(bot_id)
 
     def require_auto_vault(self, vault_id: str, bot_id: str) -> None:
         """A plain card's automatic Start's switch and hold: `auto_vault_off` when the vault is
@@ -1007,12 +1244,16 @@ class CardLine:
             raise CodeError("auto_vault_off")
         self._require_unheld(bot_id)
 
-    def _require_unheld(self, bot_id: str) -> None:
-        """`auto_held` while the bound hold holds `bot_id`'s starts, or when it is unbound or
-        fails. A code card's Bot also runs in the vault and only reaches its copy, so its account
-        is the Bot's or the vault's, never the project's."""
+    def _require_unheld(self, bot_id: str | None) -> None:
+        """`auto_held` while the bound hold holds `bot_id`'s starts (None: a landing, which only
+        Stop all holds), or when it is unbound or fails. A code card's Bot also runs in the vault
+        and only reaches its copy, so its account is the Bot's or the vault's, never the
+        project's."""
         try:
-            held = self._held is None or self._held(None, bot_id)
+            if bot_id is None:
+                held = self._landing_held is None or self._landing_held()
+            else:
+                held = self._held is None or self._held(None, bot_id)
         except Exception as exc:
             _LOGGER.warning("card auto start held: %s", type(exc).__name__)
             held = True
@@ -1117,7 +1358,7 @@ class CardLine:
         run that is not a Bot-thread run decides: none is `card_changed`; live is `card_held`,
         unless it replays: `session_id` is the key's session (`keyed_session`), the card is
         remembered as started by itself by it, the run is its live task run, and it was never
-        prepared; ended after a turn its owner stopped (`bot_episodes.owner_stopped`) is
+        prepared; ended after a turn its owner stopped (`card_runs.owner_stopped`) is
         `owner_stopped`; ended less than `RETRY_WAIT_S` from now is `retry_early` (an end far
         ahead was stamped before the computer's clock was set back, and has waited). Then
         `retry_used` while a `card_runs` row or a `session_profile_bindings` row holds the key's
@@ -1136,7 +1377,11 @@ class CardLine:
         elif _owner_stopped(connection, newest[4], newest[0], newest[5]):
             raise CodeError("owner_stopped")  # final: before the wait and the one retry
         elif (
-            abs((parse_stamp(self._now()) - parse_stamp(newest[3])).total_seconds()) < RETRY_WAIT_S
+            not connection.execute(
+                "SELECT 1 FROM card_runs WHERE session_id=? AND interrupted=1", (newest[0],)
+            ).fetchone()
+            and abs((parse_stamp(self._now()) - parse_stamp(newest[3])).total_seconds())
+            < RETRY_WAIT_S
         ):
             raise CodeError("retry_early")
         if used and not replay:
@@ -1193,7 +1438,7 @@ class CardLine:
         """A delivery to Ops's rule on the card's history and the Bot's load; a replay of its own
         live claim (`_own_history`) passes them all. `owner_stopped` when the card's newest
         non-thread run of a Bot other than `bot_id` ended after a turn its owner stopped
-        (`bot_episodes.owner_stopped`; Ops's own runs do not mask it). `ops_given` while a
+        (`card_runs.owner_stopped`; Ops's own runs do not mask it). `ops_given` while a
         `card_runs` row or a `session_profile_bindings` row holds the key's session
         (`keyed_session`); `ops_busy` while `bot_id` has a live task run; `ops_capped` once it has
         `MAX_OPS_RUNS_DAY` task runs started less than `OPS_DAY_S` before now (the line's own
@@ -1245,6 +1490,7 @@ class CardLine:
         start_key: str | None = None,
         retry: bool = False,
         ops: bool = False,
+        chief: bool = False,
     ) -> tuple[str, bool]:
         """Claim the task run: its id, and whether the claim replayed the session's own.
         `rebind` (vault id, card key, released copy or None) binds that copy to the session in
@@ -1278,14 +1524,39 @@ class CardLine:
                     )
                 if others >= MAX_AUTO_CARDS:
                     raise CodeError("auto_full")
+            prior = None
+            if retry:
+                prior = connection.execute(
+                    "SELECT interrupted,auto_kind FROM card_runs WHERE workspace_id=? "
+                    "AND card_key=? AND kind<>'thread' ORDER BY rowid DESC LIMIT 1",
+                    (vault_id, key),
+                ).fetchone()
             try:
                 run_id, replayed = card_claims.claim_task(
-                    connection, bot_id=bot_id, session_id=session_id, ref=ref, now=now
+                    connection,
+                    bot_id=bot_id,
+                    session_id=session_id,
+                    ref=ref,
+                    now=now,
+                    reader=self._reader,
+                    automatic=auto,
+                    require_predicate=auto and not ops,
                 )
                 # A retried Start: its run may have ended with the earlier try.
                 if replayed and not card_runs.set_live(connection, run_id, True, now):
                     raise card_runs.CardRunError("card_held")
                 if auto:  # only a claim that held: a refused one must not replace the holder's
+                    if not replayed:
+                        label = (
+                            ("chief" if chief else "ops")
+                            if ops
+                            else ("retry" if retry else "start")
+                        )
+                        if prior and prior[0] and prior[1] == "start":
+                            label = "start"
+                        connection.execute(
+                            "UPDATE card_runs SET auto_kind=? WHERE run_id=?", (label, run_id)
+                        )
                     self._remember((vault_id, key), session_id, live)
                 elif not project_start and not wake:
                     connection.execute(
@@ -1306,6 +1577,53 @@ class CardLine:
                 ) from None
         return run_id, replayed
 
+    async def repair_copy(self, vault: str, ref: str, bot_id: str, session_id: str) -> None:
+        """A reverted PR cannot be updated. Bind a new, owned branch before launch."""
+        key = card_key(vault, ref)
+
+        def target() -> tuple[str, str] | None:
+            with self._store._connection() as db:
+                row = db.execute(
+                    "SELECT c.landing_project,c.restored_oid,c.check_worktree_id "
+                    "FROM card_runs f JOIN card_runs c ON c.workspace_id=f.workspace_id "
+                    "AND c.card_key=f.card_key AND c.review_key=f.review_key "
+                    "AND c.kind='check' AND c.landing='reverted' AND c.interrupted IS NULL "
+                    "WHERE f.session_id=? AND f.workspace_id=? AND f.card_key=? "
+                    "AND f.bot_id=? AND f.kind='fix' AND f.state='live' AND f.auto_kind='fix'",
+                    (session_id, vault, key, bot_id),
+                ).fetchone()
+            if row is None:
+                return None
+            folder, restored, original = row
+            self.require_auto(folder, bot_id)
+            projects = {p["slug"]: p["workspace_id"] for p in self._store.list_projects()}
+            found = work_card(self._reader, vault, ref, projects)
+            if (
+                not restored
+                or not original
+                or not isinstance(found, CodeCard)
+                or found.status != "review"
+                or projects.get(found.slug) != folder
+            ):
+                raise CodeError("card_changed")
+            if copy := self._store.card_copy(vault, key):
+                # A cancelled preparation may already have made the new branch.
+                tree = self._store.get_worktree(copy["worktree_id"])
+                if not tree or tree["worktree_id"] == original or tree["base_oid"] != restored:
+                    raise CodeError("card_changed")
+            return folder, restored
+
+        if pair := await _off_loop(target):
+            folder, restored = pair
+            await self._copy(
+                bot_id,
+                session_id,
+                WorktreeCardRow(vault_id=vault, card_ref=ref, card_key=key),
+                folder,
+                auto=True,
+                restored=restored,
+            )
+
     async def _copy(
         self,
         bot_id: str,
@@ -1313,13 +1631,16 @@ class CardLine:
         card: WorktreeCardRow,
         folder_id: str,
         auto: bool = False,
+        restored: str | None = None,
     ) -> tuple[dict[str, str], bool]:
         """The card's copy for the claimed session, and whether this call made it. `auto`: a copy
         of another Bot, made since the admission, is `card_seat` (as `_admit` refuses it)."""
         copy = await _off_loop(self._store.card_copy, card["vault_id"], card["card_key"])
         if copy is None:
             try:
-                made = await self._code.make_card(bot_id, session_id, card, folder_id)
+                made = await self._code.make_card(
+                    bot_id, session_id, card, folder_id, restored=restored
+                )
             except StartError as exc:
                 raise CodeError(_MADE_CODES.get(exc.message, "failed")) from None
             if made is not None:
@@ -1406,8 +1727,8 @@ def _owner_stopped(
     connection: sqlite3.Connection, bot_id: str, session_id: str, started_at: str
 ) -> bool:
     """Whether the card run of `session_id` (Bot `bot_id`, started `started_at`) ended after a turn
-    its owner stopped: `bot_episodes.owner_stopped` names its session."""
-    stopped = bot_episodes.owner_stopped(connection, bot_id, {session_id: started_at})
+    its owner stopped: `card_runs.owner_stopped` names its session."""
+    stopped = card_runs.owner_stopped(connection, bot_id, {session_id: started_at})
     return session_id in stopped
 
 

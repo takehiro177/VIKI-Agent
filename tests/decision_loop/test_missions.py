@@ -1542,7 +1542,9 @@ def test_owner_chat_refuses_profile_rooted_run_bot_and_viki_chats(rig: Rig) -> N
             [("task", None, None), ("check", None, "a" * 64), ("thread", uid(59), None)]
         ):
             connection.execute(
-                "INSERT INTO card_runs VALUES (?,?,?,?,?,?,?,?,?,'ended',?,?)",
+                "INSERT INTO card_runs (run_id,workspace_id,bot_id,session_id,thread_id,"
+                "card_key,ref,kind,review_key,state,started_at,ended_at) "
+                "VALUES (?,?,?,?,?,?,?,?,?,'ended',?,?)",
                 (
                     uid(51 + n), SCOPE, uid(41), uid(61 + n), thread, str(n) * 64,
                     "kanban/card.md", kind, review, at, at,

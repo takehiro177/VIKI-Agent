@@ -47,6 +47,7 @@ from viki_agent.code.issues import (
     MAX_OUTPUT_CHARS,
     MAX_TITLE_CHARS,
     GhCli,
+    GhRefused,
     GhTarget,
     _plain,
     valid_number,
@@ -135,6 +136,36 @@ class KnownMerge:
         return PrAnswer(merged=self.number)
 
 
+class WriteRefused(CodeError):
+    """GitHub answered a write with a refusal, so it changed nothing."""
+
+
+class MergeNotSubmitted(CodeError):
+    """No merge is under way: `gh` could not start or needs a sign-in, or GitHub refused the merge
+    (`merge_refused`)."""
+
+
+class MergedElsewhere(CodeError):
+    """The pull request merged at another commit or into another base (`merged_other`)."""
+
+    def __init__(self, number: int, head: str) -> None:
+        super().__init__("merged_other")
+        self.number = number
+        self.head = head
+
+
+@dataclass(frozen=True)
+class LandingGate:
+    """A server-owned PR and a local admission to repeat just before each write."""
+
+    base: str
+    body: str
+    settled: Callable[[Pull], bool]
+    guard: Callable[[], None]
+    reserve: Callable[[int], None]
+    creating: Callable[[], None]
+
+
 class PullActions:
     """The three pull request writes for a trusted code folder's ready worktrees. `gh` is the
     `GhCli` the readers share (and its run limit), `reader` reads the branch's pull request,
@@ -194,6 +225,7 @@ class PullActions:
         title: str,
         base: str,
         *,
+        landing: LandingGate | None = None,
         before_create: Callable[[], None] | None = None,
     ) -> Created:
         """`create` for a Kanban card's Bot copy, which `create` refuses (`bot_copy`), called
@@ -211,8 +243,29 @@ class PullActions:
             exact_title(title),
             base,
             card=True,
+            landing=landing,
             before_create=before_create,
         )
+
+    def landing_pull(
+        self, workspace_id: str, worktree_id: str, branch: str, head_oid: str, base: str
+    ) -> Pull | None:
+        with self._gh.slot(wait=GH_TIMEOUT_S):
+            target, status = self._target(workspace_id, worktree_id, branch, head_oid, strict=True)
+            if self._base(workspace_id, target).branch != base:
+                raise CodeError("no_base")
+            return status.pull
+
+    def merged_pulls(
+        self, workspace_id: str, worktree_id: str, branch: str, head_oid: str
+    ) -> list[tuple[int, str, str]]:
+        """The number, head commit and base branch of each merged pull request of the worktree's
+        branch, none while one is open."""
+        with self._gh.slot(wait=GH_TIMEOUT_S):
+            target = self._gh.target(workspace_id, worktree_id)
+            if target.branch != branch or target.head_oid != head_oid:
+                raise CodeError("stale_review")
+            return self._reader.merged_pulls(target)
 
     async def refuse_open_pull(self, workspace_id: str, worktree_id: str, head_oid: str) -> None:
         """Before `CardPublish` pushes: the worktree's branch at `head_oid` (`stale_review`), the
@@ -276,6 +329,7 @@ class PullActions:
         base: str,
         *,
         card: bool,
+        landing: LandingGate | None = None,
         before_create: Callable[[], None] | None = None,
     ) -> Created:
         _require_oid(head_oid)
@@ -293,6 +347,7 @@ class PullActions:
                 head_oid,
                 text,
                 base,
+                landing,
                 before_create,
             )
 
@@ -303,6 +358,8 @@ class PullActions:
         root_physical_id: str,
         number: int,
         head_oid: str,
+        *,
+        landing: LandingGate | None = None,
     ) -> Readied:
         """Mark draft `number`, the branch's pull request at `head_oid`, ready for review."""
         _require_number(number)
@@ -312,7 +369,7 @@ class PullActions:
         )
         with self._one_action(worktree_id):
             await asyncio.to_thread(
-                self._ready, workspace_id, worktree_id, branch, number, head_oid
+                self._ready, workspace_id, worktree_id, branch, number, head_oid, landing
             )
         return Readied(number)
 
@@ -324,6 +381,8 @@ class PullActions:
         number: int,
         head_oid: str,
         base: str,
+        *,
+        landing: LandingGate | None = None,
     ) -> Merged:
         """Squash-merge `number`, the branch's open pull request at `head_oid` into `base` (the
         base the window showed), pinned to that commit; once GitHub shows it merged at that commit
@@ -338,25 +397,157 @@ class PullActions:
         )
         with self._one_action(worktree_id):
             after = await asyncio.to_thread(
-                self._merge, workspace_id, worktree_id, branch, number, head_oid, base
+                self._merge, workspace_id, worktree_id, branch, number, head_oid, base, landing
             )
             if after.state == "OPEN":
                 return Merged("queued", number, None)
+            if landing is not None:
+                if after.base_ref_name != base:
+                    raise CodeError("pr_changed")
+                # Automatic cleanup waits until the post-merge proof is durable.
+                return Merged("merged", number, None)
             if after.base_ref_name != base:
                 _LOGGER.warning("merged into a base other than the one shown: %s", "pr_changed")
                 return Merged("merged", number, None)
             known = KnownMerge(after.head_ref_name, head_oid, number, after.base_ref_name)
-            try:
-                cleanup: Decision | None = await self._finish(worktree_id, known)
-            except (WorktreeError, CodeError) as exc:
-                # The merge stands; only the cleanup did not run.
-                _LOGGER.warning("cleanup after a merge refused: %s", exc.code)
-                cleanup = None
-            except Exception as exc:
-                # The type alone: an error's text may name a path.
-                _LOGGER.warning("cleanup after a merge failed (%s)", type(exc).__name__)
-                cleanup = None
-            return Merged("merged", number, cleanup)
+            return Merged("merged", number, await self.finish_known(worktree_id, known))
+
+    async def finish_known(self, worktree_id: str, known: KnownMerge) -> Decision | None:
+        try:
+            return await self._finish(worktree_id, known)
+        except (WorktreeError, CodeError) as exc:
+            _LOGGER.warning("cleanup after a merge refused: %s", exc.code)
+        except Exception as exc:
+            _LOGGER.warning("cleanup after a merge failed (%s)", type(exc).__name__)
+        return None
+
+    def recover_draft(
+        self,
+        workspace_id: str,
+        worktree_id: str,
+        pull: Pull,
+        title: str,
+        body: str,
+    ) -> None:
+        """A draft without a saved number must belong to the signed-in GitHub user."""
+        with self._gh.slot(wait=GH_TIMEOUT_S):
+            target = self._gh.target(workspace_id, worktree_id)
+            self.require_own_draft(target, pull, title, body)
+
+    def require_own_draft(self, target: GhTarget, pull: Pull, title: str, body: str) -> None:
+        """Inside a gh slot, bind recovery to this account and the exact creation intent."""
+        if target.branch != pull.head_ref_name or target.head_oid != pull.head_ref_oid:
+            raise CodeError("forge")
+        item = self._gh.read(
+            target.root,
+            [
+                "pr",
+                "view",
+                str(pull.number),
+                f"--repo={'/'.join(target.repo)}",
+                "--json",
+                "number,state,isDraft,baseRefName,headRefName,headRefOid,isCrossRepository,"
+                "author,title,body",
+            ],
+            git_dir=target.git_dir,
+        )
+        if not isinstance(item, dict):
+            raise CodeError("forge")
+        author = item.pop("author", None)
+        if (
+            not isinstance(author, dict)
+            or author.get("is_bot") is not False
+            or item
+            != {
+                "number": pull.number,
+                "state": "OPEN",
+                "isDraft": True,
+                "baseRefName": pull.base_ref_name,
+                "headRefName": target.branch,
+                "headRefOid": target.head_oid,
+                "isCrossRepository": False,
+                "title": title,
+                "body": body,
+            }
+        ):
+            raise CodeError("forge")
+        own = self._gh.read(
+            target.root,
+            [
+                "pr",
+                "list",
+                f"--repo={'/'.join(target.repo)}",
+                "--author=@me",
+                f"--head={target.branch}",
+                "--state=open",
+                "--limit=2",
+                "--json",
+                "number,headRefOid,author",
+            ],
+            git_dir=target.git_dir,
+        )
+        if (
+            not isinstance(author.get("id"), str)
+            or not author["id"]
+            or not isinstance(author.get("login"), str)
+            or not author["login"]
+            or own != [{"number": pull.number, "headRefOid": target.head_oid, "author": author}]
+        ):
+            raise CodeError("forge")
+
+    def recover_landing(
+        self, workspace_id: str, base: str, number: int, head: str
+    ) -> tuple[str, str, str | None]:
+        """Inspect the exact PR from the admitted project, even after the Bot copy is gone. One
+        that GitHub shows at another commit or base is `pr_moved`: a merge pinned to `head` can no
+        longer happen there. When it merged there, the code is `merged_other`. An answer that
+        cannot be read is `pr_changed`."""
+        _require_oid(head)
+        _require_number(number)
+        with self._gh.slot(wait=GH_TIMEOUT_S):
+            target = self._gh.target(workspace_id, None)
+            if target.branch != base:
+                raise CodeError("pr_changed")
+            item = self._gh.read(
+                target.root,
+                [
+                    "pr",
+                    "view",
+                    str(number),
+                    f"--repo={'/'.join(target.repo)}",
+                    "--json",
+                    "state,baseRefName,headRefName,headRefOid,isCrossRepository,mergeCommit",
+                ],
+                MAX_OUTPUT_CHARS,
+                git_dir=target.git_dir,
+            )
+        if (
+            not isinstance(item, dict)
+            or item.get("isCrossRepository") is not False
+            or not isinstance(item.get("headRefOid"), str)
+            or _OID.fullmatch(item["headRefOid"]) is None
+            or not isinstance(item.get("baseRefName"), str)
+            or item.get("state") not in ("OPEN", "MERGED", "CLOSED")
+            or not isinstance(item.get("headRefName"), str)
+            or not valid_branch(item["headRefName"])
+        ):
+            raise CodeError("pr_changed")
+        if item["headRefOid"] != head or item["baseRefName"] != base:
+            if item["state"] == "MERGED":
+                raise MergedElsewhere(number, item["headRefOid"])
+            raise CodeError("pr_moved")
+        merge = item.get("mergeCommit")
+        oid = merge.get("oid") if isinstance(merge, dict) else None
+        if item["state"] == "MERGED":
+            _require_oid(oid)
+        return item["state"], item["headRefName"], oid
+
+    def merge_queued(self, workspace_id: str, number: int, head: str) -> bool:
+        """Whether GitHub will still merge open pull request `number` at `head` by itself."""
+        _require_oid(head)
+        _require_number(number)
+        with self._gh.slot(wait=GH_TIMEOUT_S):
+            return self._reader.merge_queued(self._gh.target(workspace_id, None), number, head)
 
     async def _admitted(
         self, worktree_id: str, policy_revision: int, root_physical_id: str, *, card: bool = False
@@ -391,14 +582,20 @@ class PullActions:
                 self._acting.discard(worktree_id)
 
     def _target(
-        self, workspace_id: str, worktree_id: str, branch: str, head_oid: str
+        self,
+        workspace_id: str,
+        worktree_id: str,
+        branch: str,
+        head_oid: str,
+        *,
+        strict: bool = False,
     ) -> tuple[GhTarget, PullStatus]:
         """Inside the caller's slot: the worktree's target on its row's `branch` at `head_oid`,
         and its pull request."""
         target = self._gh.target(workspace_id, worktree_id)
         if target.branch != branch or target.head_oid != head_oid:
             raise CodeError("stale_review")
-        return target, self._reader.status_of(target)
+        return target, self._reader.status_of(target, landing=strict)
 
     def _run(self, target: GhTarget, args: list[str], refused: str) -> str:
         """`gh`'s output for one write; a non-zero exit but a sign-in is `refused`."""
@@ -410,7 +607,7 @@ class PullActions:
             if exc.code != "gh_failed":
                 raise
             _LOGGER.warning("pull request write refused: %s", refused)
-            raise CodeError(refused) from None
+            raise (WriteRefused if isinstance(exc, GhRefused) else CodeError)(refused) from None
 
     def _create(
         self,
@@ -420,10 +617,17 @@ class PullActions:
         head_oid: str,
         title: str,
         shown: str,
+        landing: LandingGate | None = None,
         before_create: Callable[[], None] | None = None,
     ) -> Created:
         with self._gh.slot(wait=GH_TIMEOUT_S):
-            target, status = self._target(workspace_id, worktree_id, branch, head_oid)
+            target, status = self._target(
+                workspace_id,
+                worktree_id,
+                branch,
+                head_oid,
+                strict=landing is not None,
+            )
             base = self._base(workspace_id, target)
             # The main checkout may have switched branch since the window showed its confirm.
             if base.branch.casefold() != shown.casefold():
@@ -438,6 +642,12 @@ class PullActions:
             repo = "/".join(target.repo)
             args = ["pr", "create", f"--repo={repo}", "--draft", f"--head={target.branch}"]
             args += [f"--base={base.branch}", f"--title={title}", "--body="]
+            if landing is not None:
+                if status.pull is not None or base.branch != landing.base:
+                    raise CodeError("pr_changed")
+                args[-1] = f"--body={landing.body}"
+                landing.guard()
+                landing.creating()
             out = self._run(target, args, "create_refused")
         return _created(out)
 
@@ -470,14 +680,30 @@ class PullActions:
             raise CodeError("not_pushed")
 
     def _ready(
-        self, workspace_id: str, worktree_id: str, branch: str, number: int, head_oid: str
+        self,
+        workspace_id: str,
+        worktree_id: str,
+        branch: str,
+        number: int,
+        head_oid: str,
+        landing: LandingGate | None = None,
     ) -> None:
         with self._gh.slot(wait=GH_TIMEOUT_S):
-            target, status = self._target(workspace_id, worktree_id, branch, head_oid)
+            target, status = self._target(
+                workspace_id,
+                worktree_id,
+                branch,
+                head_oid,
+                strict=landing is not None,
+            )
             pull = status.pull
             if not _is(pull, number, head_oid) or not pull.is_draft:
                 raise CodeError("pr_changed")
             repo = "/".join(target.repo)
+            if landing is not None:
+                if pull.base_ref_name != landing.base:
+                    raise CodeError("pr_changed")
+                landing.guard()
             self._run(target, ["pr", "ready", str(number), f"--repo={repo}"], "ready_refused")
 
     def _merge(
@@ -488,13 +714,20 @@ class PullActions:
         number: int,
         head_oid: str,
         base: str,
+        landing: LandingGate | None = None,
     ) -> Pull:
         """The pull request as GitHub shows it after the merge: merged at `head_oid` (into any
         base: the caller compares it with `base`) or still open at `head_oid` into `base`, else
         `gh_failed`. Once `gh pr merge` exited 0, a read that fails is `merge_unconfirmed`:
         the merge was sent and its result is unknown."""
         with self._gh.slot(wait=GH_TIMEOUT_S):
-            target, status = self._target(workspace_id, worktree_id, branch, head_oid)
+            target, status = self._target(
+                workspace_id,
+                worktree_id,
+                branch,
+                head_oid,
+                strict=landing is not None,
+            )
             pull = status.pull
             if not _is(pull, number, head_oid) or pull.is_draft or pull.base_ref_name != base:
                 raise CodeError("pr_changed")
@@ -504,11 +737,30 @@ class PullActions:
             repo = "/".join(target.repo)
             args = ["pr", "merge", str(number), f"--repo={repo}", "--squash"]
             args += [f"--match-head-commit={head_oid}"]
-            self._run(target, args, "merge_refused")
+            if landing is not None:
+                if (
+                    not landing.settled(pull)
+                    or pull.mergeable != "MERGEABLE"
+                    or pull.merge_state != "CLEAN"
+                ):
+                    raise CodeError("forge")
+                args += ["--subject=Land a proven Bot change", f"--body={landing.body}"]
+                landing.guard()
+                landing.reserve(number)
+            try:
+                self._run(target, args, "merge_refused")
+            except CodeError as error:
+                # A read after this write can lose authentication too. Only the
+                # write itself can say definitively it did not submit a merge.
+                if landing is not None and (
+                    isinstance(error, WriteRefused) or error.code in ("gh_missing", "gh_signed_out")
+                ):
+                    raise MergeNotSubmitted(error.code) from None
+                raise
             try:
                 # By number: the branch may have another pull request, and an open one is shown
                 # before a merged one.
-                found = self._reader.status_of(target).candidates
+                found = self._reader.status_of(target, landing=landing is not None).candidates
                 after = next((pull for pull in found if pull.number == number), None)
             except CodeError as exc:
                 _LOGGER.warning("read after a merge failed: %s", exc.code)

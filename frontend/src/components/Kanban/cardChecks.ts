@@ -1,5 +1,5 @@
 /**
- * Decides, from a Kanban read, whether a reviewed card needs the window-side Checker launcher
+ * Decides, from a Kanban read, whether a reviewed card needs the window-side Verifier launcher
  * (`CardCheckRunner.tsx`) to claim a check or a send-back fix, or just needs a note while it
  * waits. Pure and read-only: takes one snapshot of Bots and
  * cards, answers what to do; the caller claims the run and starts the thread.
@@ -10,8 +10,16 @@
  * across every Bot, losing the per-kind detail a check/fix decision needs).
  */
 import type { BotCardRun, BotRow } from "../../clients/messaging/botsApi";
-import { teamRoster } from "../Bots/team";
-import { type CardBody, type CardRead, newestHandoff } from "./kanbanBody";
+import { type SeatId, teamRoster } from "../Bots/team";
+import {
+  type CardBody,
+  type CardRead,
+  handoffKeyText,
+  matchesProof,
+  newestHandoff,
+  predicateText,
+  proofContext,
+} from "./kanbanBody";
 import { type CardRunView, type KanbanCard, wakeTarget } from "./kanbanCards";
 
 /**
@@ -24,6 +32,26 @@ export async function reviewKey(text: string): Promise<string> {
   const bytes = new TextEncoder().encode(text);
   const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
   return [...digest].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+export async function withProofKeys(read: CardRead): Promise<CardRead> {
+  const predicate = predicateText(read.source);
+  if (predicate === null) return read;
+  const handoff = handoffKeyText(read.source);
+  const newest = newestHandoff(read.source);
+  const previous =
+    newest?.status === "done" && newest.seat !== "verifier"
+      ? handoffKeyText(read.source, true)
+      : null;
+  const context = proofContext(read.source, read.projectTags);
+  return {
+    ...read,
+    proofKey: await reviewKey(predicate),
+    checkContext: await reviewKey(context.text),
+    ...(context.completion !== undefined ? { completion: context.completion } : {}),
+    ...(handoff ? { reviewKey: await reviewKey(handoff) } : {}),
+    ...(previous ? { priorReviewKey: await reviewKey(previous) } : {}),
+  };
 }
 
 export type CheckAction = {
@@ -56,11 +84,27 @@ export function runsForRef(bots: readonly BotRow[], workspaceId: string, ref: st
   const out: RunEntry[] = [];
   for (const bot of bots) {
     if (bot.workspace_id !== workspaceId) continue;
-    for (const run of bot.card_runs ?? []) {
+    for (const run of bot.kanban_runs ?? bot.card_runs ?? []) {
       if (run.ref === ref) out.push({ bot, run });
     }
   }
   return out;
+}
+
+/** Keep the worker visible through an Ops/Chief delivery without making
+ * an earlier check count as the latest proof. */
+export function workerEntries(
+  bots: readonly BotRow[],
+  workspaceId: string,
+  ref: string,
+): RunEntry[] {
+  const entries = runsForRef(bots, workspaceId, ref);
+  for (const bot of bots) {
+    if (bot.workspace_id !== workspaceId) continue;
+    const worker = bot.kanban_workers?.find((run) => run.ref === ref);
+    if (worker) entries.push({ bot, run: worker });
+  }
+  return entries;
 }
 
 /** W, the card's worker run: the newest entry by `started_at` that is not a thread run, leaving
@@ -73,7 +117,13 @@ export function workerRun(
 ): CardRunView | null {
   const ownsOps = card.owners.includes("ops");
   return newestOf(
-    entries.filter(({ bot, run }) => run.kind !== "thread" && (ownsOps || bot.bot_id !== opsBotId)),
+    entries.filter(
+      ({ bot, run }) =>
+        run.kind !== "thread" &&
+        run.auto_kind !== "chief" &&
+        run.auto_kind !== "ops" &&
+        (ownsOps || bot.bot_id !== opsBotId),
+    ),
   );
 }
 
@@ -102,13 +152,20 @@ const NOTHING: Decision = { action: null, note: null };
 /** A check's verdict counts only once the card changed at or after the check started: fail closed
  * otherwise, same as an unread body or a missing Verdict line. */
 function countedVerdict(
-  check: RunEntry,
+  run: BotCardRun,
   read: CardRead,
   modifiedS: number | undefined,
 ): CardBody["verdict"] {
-  const counted =
-    modifiedS !== undefined && modifiedS * 1000 >= Date.parse(check.run.started_at) - 999;
-  return counted ? read.body.verdict : null;
+  const counted = modifiedS !== undefined && modifiedS * 1000 >= Date.parse(run.started_at) - 999;
+  if (run.stopped || run.state !== "ended") return null;
+  if (run.verdict === "NOT PROVEN") return run.verdict;
+  if (run.verdict === "PROVEN") {
+    return matchesProof(read, run) ? run.verdict : null;
+  }
+  // Old checks carry no server proof. Keep their manual controls only.
+  return counted && !run.proof_key && (read.body.verdict === "PASS" || read.body.verdict === "FAIL")
+    ? read.body.verdict
+    : null;
 }
 
 /** The whole decision table for one card, over every Bot's `card_runs` for its ref. */
@@ -116,10 +173,10 @@ function decide(entry: CardCheckEntry, bots: readonly BotRow[], workspaceId: str
   const { card, read, modifiedS, key } = entry;
 
   // Eligibility: a review card whose newest Handoff line is itself a review, from a seat that is
-  // neither the owner (so Review as is never checks) nor the Checker (who adds no Handoff line).
+  // neither the owner (so Review as is never checks) nor the Verifier (who adds no Handoff line).
   if (card.status !== "review" || read === null || key === null) return NOTHING;
   const handoff = newestHandoff(read.source);
-  if (handoff?.status !== "review" || handoff.seat === "owner" || handoff.seat === "checker")
+  if (handoff?.status !== "review" || handoff.seat === "owner" || handoff.seat === "verifier")
     return NOTHING;
 
   const runs = runsForRef(bots, workspaceId, card.ref);
@@ -133,36 +190,56 @@ function decide(entry: CardCheckEntry, bots: readonly BotRow[], workspaceId: str
     if (endedAt === null || modifiedS === undefined || modifiedS * 1000 <= endedAt) return NOTHING;
   }
 
-  const checkEntry = runs.find((r) => r.run.kind === "check" && r.run.review_key === key) ?? null;
+  const checkEntry = newestOf(
+    runs.filter((r) => r.run.kind === "check" && r.run.review_key === key),
+  );
   if (!checkEntry) {
     // No check has this key yet. Check when the Check section is empty, or when the app has
     // already been checking this card (any check or fix entry at all, any key) — otherwise a
     // verdict written by someone else (a worker's subagent, or by hand) is kept.
     const anyCheckOrFix = runs.some((r) => r.run.kind === "check" || r.run.kind === "fix");
-    if (read.body.verdict !== null && !anyCheckOrFix) return NOTHING;
-    const checker = teamRoster(bots, workspaceId).seats.find((s) => s.seat.seat === "checker")?.bot;
-    return checker
-      ? { action: { kind: "check", ref: card.ref, reviewKey: key, bot: checker }, note: null }
+    if (
+      (read.body.verdict === "PASS" || read.body.verdict === "FAIL") &&
+      !anyCheckOrFix &&
+      !runs.some(({ run }) => run.proof_key)
+    )
+      return NOTHING;
+    const verifier = teamRoster(bots, workspaceId).seats.find(
+      (s) => s.seat.seat === "verifier",
+    )?.bot;
+    return verifier?.profile && !verifier.profile.archived
+      ? { action: { kind: "check", ref: card.ref, reviewKey: key, bot: verifier }, note: null }
       : NOTHING;
   }
 
   // A check already ran for this exact key (and, since no run is live, it has ended).
-  const verdict = countedVerdict(checkEntry, read, modifiedS);
+  const verdict = countedVerdict(checkEntry.run, read, modifiedS);
   if (verdict === null) return { action: null, note: "missing" };
-  if (verdict === "PASS") return NOTHING;
+  if (verdict === "PASS" || verdict === "PROVEN") return NOTHING;
 
-  // FAIL: send back once per key, capped at two fixes per card, to a Bot if one can be found.
+  // Send back once per key, capped at two fixes per card, to a Bot if one can be found.
   const fixEntry = runs.find((r) => r.run.kind === "fix" && r.run.review_key === key);
   if (fixEntry) return NOTHING;
   if (checkEntry.run.fixes >= 2) return { action: null, note: "capped" };
 
   // An Ops hand-off is a repair, not the worker's: the fix goes to the card's owner Bot.
   const seatBot =
-    handoff.seat === "ops"
+    handoff.seat === "ops" || handoff.seat === "chief"
       ? undefined
       : teamRoster(bots, workspaceId).seats.find((s) => s.seat.seat === handoff.seat)?.bot;
-  const bot = seatBot ?? botOf(wakeTarget(card.owners, bots, workspaceId));
-  if (!bot) return { action: null, note: "no_worker" };
+  const managers = teamRoster(bots, workspaceId).seats.filter(
+    ({ seat }) => seat.seat === "chief" || seat.seat === "ops" || seat.seat === "verifier",
+  );
+  const author = newestOf(
+    runs.filter(
+      ({ bot, run }) =>
+        (run.kind === "task" || run.kind === "fix") &&
+        !managers.some((seat) => seat.bot?.bot_id === bot.bot_id),
+    ),
+  )?.bot;
+  const bot = author ?? seatBot ?? botOf(wakeTarget(card.owners, bots, workspaceId));
+  if (!bot || bot.bot_id === checkEntry.bot.bot_id || !bot.profile || bot.profile.archived)
+    return { action: null, note: "no_worker" };
   return { action: { kind: "fix", ref: card.ref, reviewKey: key, bot }, note: null };
 }
 
@@ -184,29 +261,139 @@ export function checkActions({
   return actions;
 }
 
-/** A card's own Check text alone cannot identify a Checker run for this handoff. */
+/** A card's own Check text alone cannot identify a Verifier run for this handoff. */
+export function currentCheck(
+  entry: CardCheckEntry,
+  bots: readonly BotRow[],
+  workspaceId: string,
+): BotCardRun | null {
+  const { card, read, key } = entry;
+  if ((card.status !== "review" && card.status !== "done") || read === null || key === null)
+    return null;
+  const runs = runsForRef(bots, workspaceId, card.ref);
+  if (runs.some((r) => r.run.state === "live")) return null;
+  const check = newestOf(runs);
+  if (check?.run.kind !== "check") return null;
+  // The author closes a merged card from the main chat. Match exactly the
+  // previous handoff only when the latest check records that merge.
+  const closedAfterMerge =
+    card.status === "done" &&
+    check.run.landing === "merged" &&
+    !!read.priorReviewKey &&
+    check.run.review_key === read.priorReviewKey;
+  if (!closedAfterMerge && check.run.review_key !== key) return null;
+  if (!check.run.verdict && !check.run.proof_key) return check.run;
+  const verifier = teamRoster(bots, workspaceId).seats.find((s) => s.seat.seat === "verifier")?.bot;
+  if (!verifier?.profile || verifier.profile.archived || verifier.bot_id !== check.bot.bot_id)
+    return null;
+  if (check.run.state !== "ended" || check.run.stopped) return null;
+  if (check.run.verdict === "PROVEN" && !matchesProof(read, check.run)) return null;
+  return check.run;
+}
+
 function currentVerdict(
   entry: CardCheckEntry,
   bots: readonly BotRow[],
   workspaceId: string,
 ): CardBody["verdict"] {
-  const { card, read, modifiedS, key } = entry;
-  if (card.status !== "review" || read === null || key === null) return null;
-  const runs = runsForRef(bots, workspaceId, card.ref);
-  if (runs.some((r) => r.run.state === "live")) return null;
-  const check = runs.find((r) => r.run.kind === "check" && r.run.review_key === key);
-  return check ? countedVerdict(check, read, modifiedS) : null;
+  const check = currentCheck(entry, bots, workspaceId);
+  return check && entry.read ? countedVerdict(check, entry.read, entry.modifiedS) : null;
 }
 
+export function requiresProof(
+  card: KanbanCard,
+  bots: readonly BotRow[],
+  workspaceId: string,
+): boolean {
+  return (
+    removedRuns(bots, workspaceId, card.ref).length > 0 ||
+    workerEntries(bots, workspaceId, card.ref).some(({ run }) => run.proof_key || run.verdict)
+  );
+}
+
+export function isProven(
+  entry: CardCheckEntry,
+  bots: readonly BotRow[],
+  workspaceId: string,
+): boolean {
+  return currentVerdict(entry, bots, workspaceId) === "PROVEN";
+}
+
+/** The server has begun to land the commit and settles it itself (`card_landing.LANDING`). */
+export const LANDING_IN_FLIGHT: ReadonlySet<string> = new Set([
+  "checking",
+  "creating",
+  "waiting",
+  "merging",
+  "queued",
+  "postcheck",
+  "trunk_red",
+  "reverting",
+]);
+
+/** Whether a Bot with a profile that is not archived holds the seat, or is `seat` and holds one. */
+export function seatUsable(
+  bots: readonly BotRow[],
+  workspaceId: string,
+  seat: SeatId | BotRow,
+): boolean {
+  const bot = teamRoster(bots, workspaceId).seats.find((s) =>
+    typeof seat === "string" ? s.seat.seat === seat : s.bot?.bot_id === seat.bot_id,
+  )?.bot;
+  return Boolean(bot?.profile && !bot.profile.archived);
+}
+
+/** Whether a Bot that can check holds the Verifier seat; the server skips archived profiles too. */
+export function verifierUsable(bots: readonly BotRow[], workspaceId: string): boolean {
+  return seatUsable(bots, workspaceId, "verifier");
+}
+
+const removedRuns = (bots: readonly BotRow[], workspaceId: string, ref: string): BotCardRun[] =>
+  bots
+    .flatMap((bot) => bot.kanban_removed ?? [])
+    .filter((item) => item.workspace_id === workspaceId && item.run.ref === ref)
+    .map((item) => item.run);
+
+/** The card's newest run, a removed Verifier's landing check included. */
+export function newestRun(
+  bots: readonly BotRow[],
+  workspaceId: string,
+  ref: string,
+): BotCardRun | null {
+  const runs = [
+    ...runsForRef(bots, workspaceId, ref).map(({ run }) => run),
+    ...removedRuns(bots, workspaceId, ref),
+  ];
+  return runs.reduce<BotCardRun | null>(
+    (best, run) =>
+      best === null || Date.parse(run.started_at) > Date.parse(best.started_at) ? run : best,
+    null,
+  );
+}
+
+/** A code dependency becomes available only once the merged base has passed proof. */
+export function satisfiesWait(
+  entry: CardCheckEntry,
+  bots: readonly BotRow[],
+  workspaceId: string,
+): boolean {
+  const check = currentCheck(entry, bots, workspaceId);
+  if (check?.verdict !== "PROVEN") return false;
+  return (
+    !check.head_oid || (check.landing === "merged" && check.landing_reason !== "base_unproven")
+  );
+}
+
+/** The manual Publish button belongs to legacy cards only. */
 export function checkPassed(
   entry: CardCheckEntry,
   bots: readonly BotRow[],
   workspaceId: string,
 ): boolean {
-  return currentVerdict(entry, bots, workspaceId) === "PASS";
+  return entry.card.status === "review" && currentVerdict(entry, bots, workspaceId) === "PASS";
 }
 
-/** "A publish is waiting": a review card whose Checker passed on its current key, with a copy
+/** "A publish is waiting": a review card whose Verifier passed on its current key, with a copy
  * whose pull request is neither open nor merged. */
 export function publishWaits(
   entry: CardCheckEntry,

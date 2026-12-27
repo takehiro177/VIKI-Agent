@@ -2,7 +2,7 @@
 and its description for the lists.
 
 A Kanban card's Start makes the card's one copy (`make_card`) of the card's project folder: a
-worktree made with the repository's hooks off from the folder's HEAD on
+worktree with hooks off from the folder's HEAD (the restored tip after rollback) on
 `viki/bot-<yyyymmdd>-<hex6>`, its binding reserved with its `creating` row and linked to the card
 in one transaction, so the tree is a Bot copy to Git from the start. The folder's first copy
 records the Git-settings baseline every later Git action is checked against. One creation runs
@@ -169,6 +169,7 @@ class _Make:
     folder_id: str
     session_id: str
     card: WorktreeCardRow | None = None
+    restored: str | None = None
 
 
 def _refused(code: str) -> StartError:
@@ -458,7 +459,13 @@ class BotCode:
             done.exception()  # retrieved here: the spawn that asked for it may be gone
 
     async def make_card(
-        self, bot_id: str, session_id: str, card: WorktreeCardRow, folder_id: str
+        self,
+        bot_id: str,
+        session_id: str,
+        card: WorktreeCardRow,
+        folder_id: str,
+        *,
+        restored: str | None = None,
     ) -> WorktreeRow | None:
         """Start's copy of a Kanban card: a copy of the card's project folder `folder_id` for
         `bot_id` (hooks off, the folder's first baseline), bound to `session_id` and linked to
@@ -471,7 +478,7 @@ class BotCode:
         if session_id in self._making:
             return None
         making = self._making[session_id] = asyncio.ensure_future(
-            self._make(_Make(bot_id, folder_id, session_id, card))
+            self._make(_Make(bot_id, folder_id, session_id, card, restored))
         )
         making.add_done_callback(lambda done: self._made(session_id, done))
         return await asyncio.shield(making)
@@ -531,6 +538,14 @@ class BotCode:
                 # checked here. One that `repository` already checked is not read again.
                 with git.operation(root.path, fresh=first):
                     base_oid = git.head(root.path)
+                    if make.restored is not None:
+                        # The owner's checkout can be behind the remote or on
+                        # an unrelated branch. Start at the exact proven tip.
+                        base_oid = git.output(
+                            root.path, "rev-parse", "--verify", f"{make.restored}^{{commit}}"
+                        ).strip()
+                        if base_oid != make.restored:
+                            raise _not_made("missing")
         except (CodeError, MutationError, StateError) as exc:
             raise _not_made(exc.code) from None
         try:

@@ -27,14 +27,17 @@
  * A row 4, 7 or 9 start whose attempt id (`attemptId`: workspace, ref and key) is in `skip` is
  * dropped before the cap, so a refused key never blocks a new key and holds no slot.
  */
+import type { CardCheckItem } from "../../clients/code/cardLineApi";
 import type { BotCardRun, BotRow } from "../../clients/messaging/botsApi";
-import { checkPassed } from "./cardChecks";
+import { satisfiesWait } from "./cardChecks";
 import {
   type CardRead,
   cardsByName,
   cardWaits,
   handOffSeat,
   handoffKeyText,
+  newestHandoff,
+  predicateText,
   waitsLine,
 } from "./kanbanBody";
 import {
@@ -135,31 +138,61 @@ export function waitContext(
   };
 }
 
-function reviewPassed(card: KanbanCard, ctx: WaitContext): boolean {
+function proofMet(card: KanbanCard, ctx: WaitContext): boolean {
   const read = ctx.bodies.get(card.ref) ?? null;
   const text = read === null ? null : handoffKeyText(read.source);
-  const key = text === null ? null : (ctx.hashes.get(text) ?? null);
+  const key = read?.reviewKey ?? (text === null ? null : (ctx.hashes.get(text) ?? null));
   const modifiedS = ctx.modified.get(card.ref);
-  return checkPassed({ card, read, modifiedS, key }, ctx.bots, ctx.workspaceId);
+  return satisfiesWait({ card, read, modifiedS, key }, ctx.bots, ctx.workspaceId);
+}
+
+function ownerClosed(read: CardRead | undefined): boolean {
+  const handoff = read && newestHandoff(read.source);
+  return handoff?.seat === "owner" && handoff.status === "done";
 }
 
 function nameState(name: string, ctx: WaitContext): WaitState["state"] {
   const card = ctx.cards.get(name);
   if (card === null) return "waiting";
   if (card) {
-    if (card.status === "done") return "met";
+    if (card.status === "done") {
+      const read = ctx.bodies.get(card.ref);
+      return ownerClosed(read) || proofMet(card, ctx) ? "met" : "waiting";
+    }
     if (card.status === "cancelled") return "dead";
-    return card.status === "review" && reviewPassed(card, ctx) ? "met" : "waiting";
+    return card.status === "review" && proofMet(card, ctx) ? "met" : "waiting";
   }
   const archived = ctx.archive.get(name);
   if (archived === undefined) return "dead";
-  if (archived.status === "done") return "met";
+  if (archived.status === "done") {
+    const read = archived.read;
+    if (ownerClosed(read)) return "met";
+    if (!read?.proofKey || !read.reviewKey) return "waiting";
+    // The run was recorded under the file's name in kanban/, which can differ from the link's.
+    const ref = `kanban/${archived.ref.slice(archived.ref.lastIndexOf("/") + 1)}`;
+    const card: KanbanCard = {
+      ref,
+      title: name,
+      owners: [],
+      status: "done",
+      ageDays: null,
+      stale: false,
+      unread: null,
+    };
+    return satisfiesWait(
+      { card, read, key: read.reviewKey, modifiedS: undefined },
+      ctx.bots,
+      ctx.workspaceId,
+    )
+      ? "met"
+      : "waiting";
+  }
   return archived.status === "cancelled" ? "dead" : "waiting";
 }
 
 /** Whether the cards `source` waits on are ready: a card is met when it is done, or in review with a
  * current passed check; waiting while it is anything else; dead when it is cancelled or missing. A
- * card in the archive counts only by its status (done is met, cancelled is dead). More than
+ * done card, in the vault or archive, needs a current proof or the owner’s closing line. More than
  * `MAX_WAITS` names is dead. */
 export function waitState(source: string, ctx: WaitContext): WaitState {
   const { names, unreadable } = waitsLine(source);
@@ -194,6 +227,63 @@ export function handOffNote(
   const owner = wakeTarget(card.owners, bots, workspaceId);
   if (owner === null) return null;
   return { kind: "handed", bot: "bot" in owner ? owner.name : owner.seat };
+}
+
+/** The cards of `lanes` that show a Start button, in lane order, as the server's dry run takes
+ * them. A handed card is left out until its state text is hashed: without its start key the first
+ * answer would be `card_started`. */
+export function startChecks({
+  workspaceId,
+  bots,
+  projects,
+  lanes,
+  bodies,
+  hashes,
+  autoIds,
+  autoVault,
+}: {
+  workspaceId: string;
+  bots: readonly BotRow[];
+  projects: ReadonlyMap<string, string>;
+  lanes: readonly KanbanLane[];
+  bodies: ReadonlyMap<string, CardRead>;
+  hashes: ReadonlyMap<string, string>;
+  autoIds: ReadonlySet<string> | undefined;
+  autoVault: boolean | undefined;
+}): CardCheckItem[] {
+  const runs = cardRuns(bots, workspaceId);
+  const items: CardCheckItem[] = [];
+  for (const card of lanes.flatMap((lane) => lane.cards)) {
+    if (runs.get(card.ref)?.run.state === "live") continue;
+    const target = startTarget(card, bots, workspaceId);
+    if (target?.kind !== "start") continue;
+    const project = card.project === undefined ? undefined : projects.get(card.project);
+    const auto =
+      card.status === "todo" &&
+      (card.project === undefined
+        ? autoVault === true
+        : project !== undefined && autoIds?.has(project) === true);
+    const source = bodies.get(card.ref)?.source;
+    let startKey: string | undefined;
+    if (auto && source !== undefined && handOffSeat(source) !== null) {
+      startKey = hashes.get(stateText(card, source));
+      if (startKey === undefined) continue;
+    }
+    items.push({
+      ref: card.ref,
+      bot_id: target.botId,
+      auto,
+      ...(startKey === undefined ? {} : { start_key: startKey }),
+    });
+  }
+  return items;
+}
+
+/** What an automatic dry run's answer says of the owner's first Start: still needed, already
+ * given, or null when the refusal is about something else. */
+export function firstStartMissing(code: string | null | undefined): boolean | null {
+  if (code === "auto_unapproved") return true;
+  return code === null || code === "card_started" || code === "auto_budget" ? false : null;
 }
 
 export interface StartActionsInput {
@@ -290,7 +380,7 @@ export function startActions(input: StartActionsInput): StartAction[] {
       if (project === undefined || !autoIds.has(project)) continue;
     }
     const read = bodies.get(card.ref);
-    if (read === undefined) continue;
+    if (read === undefined || predicateText(read.source) === null) continue;
     const newest = runs.get(card.ref);
     let start: KeptStart;
     let replay = false;

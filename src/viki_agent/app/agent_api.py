@@ -66,7 +66,9 @@ field can be reached (`agent_manage`). What acts at once and what waits for Appl
   a duplicate; an Applied edit adds no mark;
 - a Bot is created at once only on a plain profile no chat wrote and no such routine runs under;
   any other waits, with the instructions on the card, so a chat cannot write a Bot's instructions
-  and start it alone.
+  and start it alone. While a project has a proof command, or the settings are read-only, a new Bot
+  is refused instead (403 `bot_creation_in_window`), at the request and again at Apply: only the
+  window adds one. A replay still answers its Bot.
 A change that waits is one kind of hold (`manage`) and one made at once lists a notice (`managed`,
 `bot_added`), both with every changed value whole; a summary over `agent_manage.MAX_SUMMARY` is
 refused, never cut, at once or held. An Apply is refused once its target moved: a routine edit or
@@ -540,6 +542,11 @@ _REFUSALS = {
         422,
         "This profile is archived. The owner can unarchive it in Bot settings.",
     ),
+    "bot_creation_in_window": (
+        403,
+        "If settings are read-only, follow the recovery instructions in Settings first. "
+        "With a saved proof command, add Bots on the Bots page.",
+    ),
     "too_long_to_review": (422, "The value is too long to review on the Apply card."),
     "dictation_busy": (
         409,
@@ -720,6 +727,9 @@ def _refusal(error: Exception) -> tuple[str, int, str, dict[str, Any]]:
         message = "The routine operation could not be completed."
         if error.code == "not_ready":
             extra["blockers"] = list(error.blockers)
+    elif isinstance(error, BotError) and error.code == "bot_creation_in_window":
+        code = error.code
+        status, message = _REFUSALS[code]
     elif isinstance(error, BotError) and error.code in bots_api._STATUS:
         code, status = error.code, bots_api._STATUS[error.code]
         message = "The Bot operation could not be completed."
@@ -1723,6 +1733,7 @@ def agent_routes(
             raise BotError("workspace_missing" if missing else "workspace_unavailable") from None
         if not workspace.persistent or workspace.kind != "vault":
             raise BotError("workspace_unavailable")
+        service.require_chat_creation()
         if service.find(profile_id, workspace_id) is not None:
             raise BotError("conflict")
         document = profile["document"]
@@ -1759,7 +1770,7 @@ def agent_routes(
         expected = _bot_revision(body["expected_profile_revision"])
 
         def make() -> tuple[dict[str, Any], bool]:
-            return service.create(bot_id, profile_id, expected, workspace_id)
+            return service.create(bot_id, profile_id, expected, workspace_id, from_chat=True)
 
         def view(bot: dict[str, Any]) -> dict[str, Any]:
             return {key: bot[key] for key in ("bot_id", "profile_id", "workspace_id")}
