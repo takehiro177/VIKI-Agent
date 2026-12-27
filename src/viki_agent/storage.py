@@ -981,7 +981,10 @@ _STAGE_NAME = re.compile(r"\.viki-migration-[A-Za-z0-9_]+\.sqlite3(?:-journal|-w
 _COPY_CHUNK = 1 << 20
 _log = logging.getLogger(__name__)
 _MESSAGES = {
-    "busy": "The app store is busy. Close the other app that has it open, then try again.",
+    "busy": (
+        "VIKI Agent is still saving other changes. Try again in a moment. "
+        "If this keeps happening, close any other program that has the app's data open."
+    ),
     "not_found": "Record not found.",
     "unavailable": (
         "Couldn't read or write the data. "
@@ -1033,6 +1036,31 @@ class StateError(RuntimeError):
         self.code = code
         self.message = _MESSAGES[code]
         super().__init__(self.message)
+
+
+async def patiently[**P, T](call: Callable[P, T], /, *args: P.args, **kwargs: P.kwargs) -> T:
+    """Make one store call from the event loop. When another commit holds the store, make it
+    again in a thread, where it may wait (`BUSY_WAIT_S`): a call answered "busy" saved nothing."""
+    try:
+        return call(*args, **kwargs)
+    except StateError as exc:
+        if exc.code != "busy":
+            raise
+    return await asyncio.to_thread(call, *args, **kwargs)
+
+
+async def patiently_on_loop[T](store: SessionStore, call: Callable[[], T]) -> T:
+    """Make a `call` that can't move to a thread, since after its reads it attaches a chat on the
+    event loop. While another commit holds the store, a thread waits for it and the call is made
+    again, for about `BUSY_WAIT_S`."""
+    give_up = time.monotonic() + BUSY_WAIT_S
+    while True:
+        try:
+            return call()
+        except StateError as exc:
+            if exc.code != "busy" or time.monotonic() >= give_up:
+                raise
+        await asyncio.to_thread(store.wait_until_free)
 
 
 SessionRecord = dict[str, Any]
@@ -1956,6 +1984,11 @@ class SessionStore:
                     connection.execute("COMMIT")
             except (OSError, sqlite3.Error) as exc:
                 raise _error(exc) from None
+
+    def wait_until_free(self) -> None:
+        """In a thread: return once no other commit holds the store, or raise "busy"."""
+        with self._connection():
+            pass  # it reads the schema as it opens, and a commit holds that up
 
     @contextlib.contextmanager
     def shared_read(self) -> Iterator[None]:

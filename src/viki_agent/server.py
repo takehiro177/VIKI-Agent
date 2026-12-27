@@ -298,7 +298,14 @@ from viki_agent.session import (
 )
 from viki_agent.session_temp import SessionTemp
 from viki_agent.state import MAX_MODEL_BYTES, MODEL_UNSPECIFIED, Prefs
-from viki_agent.storage import CodexSessionRow, SessionStore, StateError, check_file
+from viki_agent.storage import (
+    CodexSessionRow,
+    SessionStore,
+    StateError,
+    check_file,
+    patiently,
+    patiently_on_loop,
+)
 from viki_agent.vault_storage import VaultBootstrap
 from viki_agent.vaults.capture_api import capture_routes
 from viki_agent.vaults.capture_suggest import CaptureSuggester
@@ -1671,10 +1678,14 @@ def create_app(
             # A result that names the session is its committed profile binding.
             exists = await asyncio.to_thread(catalog.exists, session_id)
             await asyncio.to_thread(profile_launch.reopenable, session_id, exists)
-            if admitted is not None and not admitted():
-                raise BotError("app_closing")
+
+            def attach() -> SessionActor:
+                if admitted is not None and not admitted():
+                    raise BotError("app_closing")
+                return attach_profile(session_id, exists, result["runtime"])
+
             try:
-                actor = attach_profile(session_id, exists, result["runtime"])
+                actor = await patiently_on_loop(manager.app_state.store, attach)
             except SessionTargetUnavailable:
                 raise ProfileError("provider_unavailable") from None
             result["generation"] = actor.generation
@@ -1839,14 +1850,18 @@ def create_app(
             )
             return result
         preview, exists, source_actor = await bot_chat_source(bot)
-        require_bot_chat(bot)
-        actor = manager.get(session_id)
-        if source_actor is not None and actor is not source_actor:
-            raise BotError("transcript_missing")
-        if actor is not None and (not actor._profile or actor.history_source != session_id):
-            raise BotError("session_exists")
+
+        def attach() -> SessionActor:
+            require_bot_chat(bot)
+            actor = manager.get(session_id)
+            if source_actor is not None and actor is not source_actor:
+                raise BotError("transcript_missing")
+            if actor is not None and (not actor._profile or actor.history_source != session_id):
+                raise BotError("session_exists")
+            return attach_profile(session_id, exists, preview["runtime"])
+
         try:
-            actor = attach_profile(session_id, exists, preview["runtime"])
+            actor = await patiently_on_loop(manager.app_state.store, attach)
         except SessionTargetUnavailable:
             raise BotError("provider_unavailable") from None
         preview["generation"] = actor.generation
@@ -2274,13 +2289,14 @@ def create_app(
         ):
             raise SessionTargetUnavailable
         reader = worker is not None and worker.role == "review"
+        own_tree = None if worker is None else worker.worktree_id
         if profile and (
             profile_launch is None or binding["rooted"] or prefs["mode"] not in CODEX_MODES
         ):
             raise SessionTargetUnavailable
 
         async def folders(session_id: str) -> tuple[Path, ...]:
-            if profile or worker is not None or session_roots is None:
+            if profile or reader or own_tree is not None or session_roots is None:
                 return ()
             return await session_roots.codex_folders(session_id)
 
@@ -2313,15 +2329,11 @@ def create_app(
             ):
                 raise StartError("bad_request", "This Codex chat's roots have changed.")
             if worker is not None:
-                # One handed work runs where the chat that asked runs: in its root, which may be
-                # a worktree, or in the vault when it has none.
-                own_tree = worker.worktree_id
-                if (
-                    worker_chats is None
-                    or (
-                        own_tree is not None and (row is None or row.get("worktree_id") != own_tree)
-                    )
-                    or extra
+                # One handed work gets the folders of the chat that asked, or the one that chat
+                # named for it. One in a worktree of its own gets that alone.
+                if worker_chats is None or (
+                    own_tree is not None
+                    and (row is None or row.get("worktree_id") != own_tree or extra)
                 ):
                     raise StartError("bad_request", MSG_WORKERS_UNAVAILABLE)
                 worker_chats.check_codex(worker, mode)
@@ -2395,9 +2407,8 @@ def create_app(
                 )
 
             if reader:
-                # Its own copy and nothing else: no workspace, no share, no protected place.
-                if row is not None:
-                    raise StartError("bad_request", "This Codex chat's roots have changed.")
+                # Its own copy and nothing else: no workspace, no share, no protected place. A
+                # root only names the folder that is copied.
                 info = cwd.stat()
                 admitted.append(cwd)
                 pins.append((str(cwd), info.st_dev, info.st_ino))
@@ -2426,7 +2437,7 @@ def create_app(
                 # A project shares its registered root and, when admitted by ProjectService,
                 # its work-home folder. Pin ready checkouts inside it without adding any
                 # folder to the launch. A replacement invalidates a pending review.
-                shared = settings is not None and not profile and worker is None
+                shared = settings is not None and not profile and own_tree is None
                 selected = settings.workspace_ids() if shared and settings is not None else ()
                 # The launch leaves out a share that is gone or no longer trusted (`folders`).
                 shares = map(session_roots.share, selected) if session_roots is not None else ()
@@ -2525,6 +2536,8 @@ def create_app(
                 raise SessionTargetUnavailable
             return actor
 
+        # Each attachment looks for a held actor itself, so it may be made again after a wait.
+        attach = functools.partial(patiently_on_loop, manager.app_state.store)
         actor = manager.get(session_id)
         if actor is not None:
             return check_provider(actor)
@@ -2533,7 +2546,7 @@ def create_app(
             if binding is not None:
                 if provider not in (None, "codex"):
                     raise SessionTargetUnavailable
-                return _attach_codex(binding)
+                return await attach(functools.partial(_attach_codex, binding))
         if provider == "codex" and not codex_enabled:
             raise SessionTargetUnavailable
         # Only Claude Code keeps a chat this app holds no binding for.
@@ -2557,7 +2570,7 @@ def create_app(
             # The worker made the complete source proof; no await separates this held-actor
             # recheck from allocation, and neither attachment starts a provider.
             if profile:
-                return attach_profile(session_id, exists, provider)
+                return await attach(functools.partial(attach_profile, session_id, exists, provider))
             actor = manager.get(session_id)
             if actor is not None:
                 return check_provider(actor)
@@ -2566,7 +2579,7 @@ def create_app(
         # An id with any label row (pinned, titled, archived, or an all-default row left by an
         # unpin) whose transcript is gone is a missing source, not a new chat: starting a fresh
         # process under it would fabricate a conversation the label never described. Read before
-        # the re-check below, so no await separates that re-check from manager.create().
+        # the re-check below, so no await separates that re-check from the new actor.
         labelled = (
             not exists
             and await asyncio.to_thread(
@@ -2598,23 +2611,38 @@ def create_app(
                 await asyncio.to_thread(profile_launch.reopenable, session_id, exists)
             except ProfileError:
                 raise StateError("corrupt") from None
-            return attach_profile(session_id, exists, provider)
+            return await attach(functools.partial(attach_profile, session_id, exists, provider))
         if provider == "codex":
             if exists or origin is not None or labelled:
                 raise SessionTargetUnavailable
             model = expected_model if isinstance(expected_model, str) else None
             if model and model.startswith(PREFIX):
                 raise SessionTargetUnavailable
-            mode = settings.codex_mode() if settings is not None else DEFAULT_CODEX_MODE
-            binding = manager.app_state.store.create_codex_session(
-                session_id,
-                scope,
-                model,
-                now_iso(),
-                effort=expected_effort,
-                mode=mode,
-            )
-            return _attach_codex(binding)
+            mode = DEFAULT_CODEX_MODE
+            if settings is not None:
+                # In a thread, since it answers "ask" for a store that is busy too.
+                mode = await run_sync(settings.codex_mode)
+            store = manager.app_state.store
+            try:
+                binding = await patiently(
+                    store.create_codex_session,
+                    session_id,
+                    scope,
+                    model,
+                    now_iso(),
+                    effort=expected_effort,
+                    mode=mode,
+                )
+            except StateError as exc:
+                # Another window can have made this chat while this one waited.
+                binding = (
+                    await run_sync(store.codex_session, session_id)
+                    if exc.code == "conflict"
+                    else None
+                )
+                if binding is None:
+                    raise
+            return await attach(functools.partial(_attach_codex, binding))
         if provider not in (None, "claude"):
             _refuse_unbranched(provider)
         if exists:
@@ -2623,10 +2651,8 @@ def create_app(
             # A resume actor that never starts here: its history answers transcript_missing,
             # and a send reaches the CLI's own "no conversation found".
             return manager.open(session_id, profile=False, agent_cli=True)
-        actor = (
-            manager.create(session_id, agent_cli=True)
-            if expected_model is MODEL_UNSPECIFIED
-            else manager.create(session_id, expected_model=expected_model, agent_cli=True)
+        actor = await manager.create_patiently(
+            session_id, expected_model=expected_model, agent_cli=True
         )
         if start_if_new:
             await actor.start()
@@ -2827,7 +2853,14 @@ def create_app(
                             "data": {},
                         }
                         if actor.provider == "codex":
-                            model, effort = manager.app_state.store.codex_preferences(sid)
+                            store = manager.app_state.store
+                            try:
+                                model, effort = store.codex_preferences(sid)
+                            except StateError as exc:
+                                if exc.code != "busy":
+                                    raise
+                                await asyncio.to_thread(store.wait_until_free)
+                                continue
                             synced["data"] = {
                                 "provider": "codex",
                                 "model": model,
@@ -3058,7 +3091,7 @@ def create_app(
             if kind == "session.set_effort":
                 if msg["effort"] not in EFFORTS:
                     return receipt(msg, "rejected", "invalid_effort")
-                saved = actor.set_effort(msg["effort"], **guard)
+                saved = await actor.set_effort(msg["effort"], **guard)
                 return receipt(
                     msg, "applied" if saved else "unknown", "" if saved else "storage_unavailable"
                 )
@@ -3982,6 +4015,10 @@ def create_app(
         await asyncio.to_thread(worker_row_refuses, manager.app_state.store, session_id)
         return None
 
+    async def leave_worktree(worktree_id: str) -> None:
+        if worker_chats is not None:
+            await worker_chats.leave(worktree_id)
+
     # In every launch, with or without the keys, the settings or the CLI binary: a worker row's
     # spawn is always guarded, and until a worker check is bound no chat gets a key.
     manager.bind_workers(resolve_worker)
@@ -4260,6 +4297,7 @@ def create_app(
                     or manager.code_copy_in_use(worktree_id)
                     or terminals.in_worktree(worktree_id)
                 ),
+                leave=leave_worktree,
                 pr_index=pull_index.run,
                 enabled=lambda: (
                     settings is not None and settings.flag("workbench.worktree_cleanup") is True

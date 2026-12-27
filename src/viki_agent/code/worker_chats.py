@@ -62,6 +62,7 @@ already counts as at work and can be stopped; a refused copy or a stop meanwhile
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 import time
 import uuid
@@ -74,16 +75,23 @@ from typing import TYPE_CHECKING, Any, Literal, NamedTuple, Protocol, assert_nev
 
 from viki_agent.code.review_copy import CopyRefused
 from viki_agent.code.review_folders import ReviewFolders
-from viki_agent.code.session_roots import RootError
+from viki_agent.code.session_roots import NamedFolder, RootError
 from viki_agent.code.worktrees import WorktreeView
 from viki_agent.domain import ActiveWorkspace, EffectiveSettings, Workspace
 from viki_agent.drivers.base import StartError
 from viki_agent.drivers.provider import AgentProvider, ModeReach
 from viki_agent.drivers.roster import PROVIDERS, provider
 from viki_agent.messaging.bot_fence import FenceRoots, WriteFence
-from viki_agent.session import ReaderLaunch, WorkerLaunch, now_iso
+from viki_agent.session import FolderLost, ReaderLaunch, WorkerLaunch, now_iso
 from viki_agent.state import Prefs
-from viki_agent.storage import CodexSessionRow, SessionStore, StateError
+from viki_agent.storage import (
+    CodexSessionRow,
+    SessionRootRow,
+    SessionStore,
+    StateError,
+    patiently,
+    patiently_on_loop,
+)
 from viki_agent.turn_input import TurnInput, TurnInputError
 from viki_agent.vaults.vault import BOT_MEMORY_FOLDER
 
@@ -106,6 +114,10 @@ MSG_WORKER_UNREADABLE = (
 MSG_WORKER_ASKER_NOT_AUTO = (
     "The chat that handed over this work is no longer in Auto or Approve for me, so Codex can't "
     "approve its own requests here. Put that chat back, then send again."
+)
+MSG_WORKER_FOLDER_LOST = (
+    "The chat that handed over this work can no longer change this folder, so this chat can't "
+    "either. Share the project with vault chats again, then send again."
 )
 MSG_REVIEW_STOPPED = "This check was stopped before it began, so nothing was sent."
 Role = Literal["work", "review"]
@@ -141,6 +153,13 @@ class WorkerStart:
     session_id: str
     worktree_id: str | None
     delivery: Literal["sent", "unknown"]
+
+
+class Cleared(NamedTuple):
+    """A start beside the asking chat that nothing refuses."""
+
+    must_ask: bool  # the owner agrees to it first
+    folder: Path | None = None  # the one project or worktree it is for; None: the caller's own
 
 
 @dataclass(frozen=True)
@@ -191,7 +210,9 @@ class WorkerHost(Protocol):
     """What the service reaches of `SessionManager`."""
 
     def get(self, session_id: str) -> WorkerSession | None: ...
-    def create(self, session_id: str, *, agent_cli: bool = False) -> WorkerSession: ...
+    async def create_patiently(
+        self, session_id: str, *, agent_cli: bool = False
+    ) -> WorkerSession: ...
     def open(
         self, session_id: str, *, profile: bool | None = None, agent_cli: bool = False
     ) -> WorkerSession: ...
@@ -208,10 +229,11 @@ class WorkerRoots(Protocol):
     async def prepare(
         self, session_id: str, workspace_id: str, worktree_id: str | None
     ) -> object: ...
-    async def continue_in(
-        self, source_id: str, target_id: str, *, primary: bool = False
-    ) -> object: ...
+    async def continue_in(self, source_id: str, target_id: str) -> object: ...
     async def resolve(self, session_id: str) -> Path | None: ...
+    def beside(self, session_id: str) -> tuple[Path, ...]: ...
+    def named(self, session_id: str, folder: str) -> NamedFolder | None: ...
+    def reaches(self, session_id: str, root: SessionRootRow) -> bool: ...
 
 
 class WorkerTrees(Protocol):
@@ -395,11 +417,17 @@ class WorkerChats:
         model: str | None = None,
         effort: str | None = None,
         role: Role = "work",
+        folder: str | None = None,
     ) -> WorkerStart:
-        """Start `session_id`, a chat of `agent`, in the caller's own folder, or for a `review` in
-        a copy of it, and send it `message` as it is."""
+        """Start `session_id`, a chat of `agent`, and send it `message` as it is. It gets the
+        caller's folders, or only the project or worktree at `folder`, the path `check_beside`
+        answered, and for a `review` a copy of the first."""
         admitted = self._stop_count()
         codex, choice, mode, vault_id = await self._admit_beside(caller, message, agent, role)
+        named = await self._named(caller, folder)
+        if folder is not None and (named is None or str(named.path) != folder):
+            # Gone since the owner agreed to it: what holds that path now is another folder.
+            raise WorkerError("unknown_folder")
         rooted = await self._read(self._store.get_session_root, caller) is not None
         asking, _ = await self._read(self._asking, caller)
         account = self._account_of(caller) if asking == agent else None
@@ -412,8 +440,10 @@ class WorkerChats:
                 raise WorkerError("worker_mode_changed")
 
         async def place(target: str) -> None:
-            if rooted and role == "work":
-                await self._roots.continue_in(caller, target, primary=True)
+            if named is not None:
+                await self._roots.prepare(target, named.workspace_id, named.worktree_id)
+            elif rooted and role == "work":
+                await self._roots.continue_in(caller, target)
 
         return await self._launch(
             _Launch(
@@ -434,23 +464,57 @@ class WorkerChats:
             place,
         )
 
+    async def _named(self, caller: str, folder: str | None) -> NamedFolder | None:
+        """The one project or worktree that work goes to, None for the caller's own folders."""
+        if folder is None:
+            return None
+        try:
+            return await self._read(self._roots.named, caller, folder)
+        except RootError, StartError:
+            raise WorkerError("unknown_folder") from None
+
+    async def works_in(self, caller: str, session_id: str, folder: str) -> bool:
+        """Whether a chat the caller handed work to runs in the folder that `folder` names."""
+        named = await self._named(caller, folder)
+        root = await self._read(self._store.get_session_root, session_id)
+        if named is None or root is None:
+            return named is root
+        return (named.workspace_id, named.worktree_id) == (
+            root["workspace_id"], root["worktree_id"],
+        )  # fmt: skip
+
+    def _check_folder(self, row: WorkerChatRow) -> None:
+        """Blocks. Refuse (`FolderLost`) a chat that was handed work for one project or worktree
+        once the chat that asked can't change that one any more, as when its project is no longer
+        shared."""
+        if row.worktree_id is not None:
+            return
+        root = self._store.get_session_root(row.session_id)
+        if root is not None and not self._roots.reaches(row.parent_session, root):
+            raise FolderLost("bad_request", MSG_WORKER_FOLDER_LOST)
+
     async def check_beside(
-        self, caller: str, message: str, agent: AgentProvider, role: Role = "work"
-    ) -> bool:
-        """Refuse a `start_beside` that cannot happen now, and else say whether the owner must
-        agree to it first: always under Ask, and under Auto for a caller that itself asks before
-        it changes something or while the plan is not known (`_plan_counts`). Starts and closes
-        nothing."""
+        self,
+        caller: str,
+        message: str,
+        agent: AgentProvider,
+        role: Role = "work",
+        folder: str | None = None,
+    ) -> Cleared:
+        """Refuse a `start_beside` that cannot happen now. Else the owner must agree to it first
+        under Ask, and under Auto for a caller that itself asks before it changes something or
+        while the plan is not known (`_plan_counts`). Starts and closes nothing."""
         _, choice, _, vault_id = await self._admit_beside(caller, message, agent, role)
+        named = await self._named(caller, folder)
         if sum(works for _, _, works in await self._others()) >= MAX_LIVE_WORKERS:
             raise WorkerError("workers_full")
         if len(await self._read(self.rows, caller)) >= MAX_WORKERS_PER_CHAT:
             raise WorkerError("workers_used_up")
         if role == "review":
-            await self._check_copy(caller, vault_id)
+            await self._check_copy(caller, vault_id, named)
         asking, mode = await self._read(self._asking, caller)
         reach = provider(asking).modes.get(mode)
-        return (
+        must_ask = (
             _CHOICES[choice] != "auto"
             or reach is None
             or _reach(reach) < _reach("auto")
@@ -459,6 +523,7 @@ class WorkerChats:
                 and not await self._read(self._plan_counts, caller, agent, caller)
             )
         )
+        return Cleared(must_ask, None if named is None else named.path)
 
     async def _admit_beside(
         self, caller: str, message: str, agent: AgentProvider, role: Role
@@ -529,12 +594,13 @@ class WorkerChats:
                 if codex is None:
                     if new.worktree_id is None:
                         self._manager.choose_account(session_id, new.account)
-                    session = self._manager.create(session_id, agent_cli=False)
+                    session = await self._manager.create_patiently(session_id, agent_cli=False)
                 else:
                     # Bind after root preparation. Once the binding can commit, keep the worker
-                    # guard even if attachment fails. As for window chats, bind and attach
-                    # without yielding or inheriting ordinary Codex Full access.
-                    binding = self._store.create_codex_session(
+                    # guard even if attachment fails: whoever attaches this chat reads its row,
+                    # so it never inherits ordinary Codex Full access.
+                    binding = await patiently(
+                        self._store.create_codex_session,
                         session_id,
                         codex.scope,
                         new.model,
@@ -542,7 +608,7 @@ class WorkerChats:
                         effort=new.effort,
                         mode=new.mode,
                     )
-                    session = codex.attach(binding)
+                    session = await patiently_on_loop(self._store, partial(codex.attach, binding))
             except Exception as exc:
                 log.warning("worker chat not created: %s", type(exc).__name__)
                 await self._fail(session_id)
@@ -605,6 +671,11 @@ class WorkerChats:
                     raise WorkerError("worker_mode_changed")
 
         await check_mode(settings)
+        try:
+            await self._read(self._check_folder, row)
+        except StartError:
+            await self._close(session_id, idle_only=True)  # its process still can change it
+            raise WorkerError("folder_lost") from None
         session = self._idle_session(session_id)
         reopened = False
         if session is None or not session.live or row.worktree_id is None:
@@ -632,7 +703,9 @@ class WorkerChats:
                     else:
                         assert self._codex is not None
                         try:
-                            session = self._codex.attach(binding)
+                            session = await patiently_on_loop(
+                                self._store, partial(self._codex.attach, binding)
+                            )
                         except Exception:
                             raise WorkerError("codex_unavailable") from None
                     reopened = True
@@ -789,12 +862,15 @@ class WorkerChats:
             raise StartError("bad_request", MSG_REVIEW_STOPPED)
         return folder
 
-    async def _check_copy(self, caller: str, vault_id: str) -> None:
+    async def _check_copy(self, caller: str, vault_id: str, named: NamedFolder | None) -> None:
         """Refuse a review of a folder that no copy can be made of, before the owner is asked
         about it."""
         assert self._copies is not None  # `_admit_beside`, just now
         try:
-            folder, _ = await self._folder_to_copy(caller, vault_id)
+            if named is None:
+                folder, _ = await self._folder_to_copy(caller, vault_id)
+            else:
+                folder = named.path
             await self._copies.check(folder)
         except CopyRefused as exc:
             raise WorkerError(exc.code) from None
@@ -802,14 +878,18 @@ class WorkerChats:
             raise WorkerError("not_sent") from None
 
     async def _copied_folder(self, session_id: str) -> tuple[Path, str | None]:
-        """What a reviewer reads a copy of."""
+        """What a reviewer reads a copy of: the folder its own root names, else the asking
+        chat's."""
         try:
             row = await asyncio.to_thread(self._row, session_id)
+            root = await asyncio.to_thread(self._store.get_session_root, session_id)
         except StateError:
-            row = None
+            row = root = None
         if row is None:
             raise StartError("bad_request", MSG_WORKER_UNREADABLE)
-        return await self._folder_to_copy(row.parent_session, row.vault_id)
+        await asyncio.to_thread(self._check_folder, row)
+        chat = row.parent_session if root is None else session_id
+        return await self._folder_to_copy(chat, row.vault_id)
 
     async def _folder_to_copy(self, asking: str, vault_id: str) -> tuple[Path, str | None]:
         """The asking chat's primary folder, else the vault, and the commit an app-made worktree
@@ -878,12 +958,17 @@ class WorkerChats:
         try:
             vault = Path(self._workspaces.get(row.vault_id).root.display)
             folder = self._folder(row, vault)
+            # One in a worktree of its own gets no other folder.
+            beside = () if row.worktree_id is not None else self._roots.beside(session_id)
+            self._check_folder(row)
             settings = self._settings_or_none()
             auto = (
                 settings is not None
                 and _auto_allowed(settings)
                 and self._auto_beside(row, "claude", settings)
             )
+        except StartError:
+            raise  # one of its folders, by its own words
         except Exception as exc:
             log.warning("worker chat not readable: %s", type(exc).__name__)
             raise StartError("bad_request", MSG_WORKER_UNREADABLE) from None
@@ -895,6 +980,7 @@ class WorkerChats:
                 vault=vault,
                 app_memory=self._data_dir / BOT_MEMORY_FOLDER,
                 claude_homes=self._claude_homes,
+                beside=beside,
             )
         )
         return WorkerLaunch(fence, auto)
@@ -1102,6 +1188,27 @@ class WorkerChats:
             and (held := self._manager.get(row.session_id)) is not None
         ]
 
+    async def leave(self, worktree_id: str) -> None:
+        """Close the chats that were handed work in this worktree and are done with it, also one
+        the owner stopped, since it is about to go. One at work stays, and keeps the worktree, as
+        all do while the store cannot be read."""
+
+        def workers() -> list[WorkerChatRow]:
+            rows = map(self._row, self._store.sessions_using_worktree(worktree_id))
+            return [row for row in rows if row is not None]
+
+        with contextlib.suppress(WorkerError):
+            there = await self._read(workers)
+            async with self._lock:
+                done = [
+                    row.session_id
+                    for row in there
+                    if (held := self._manager.get(row.session_id)) is not None
+                    and held.live
+                    and not self._works(row, held)
+                ]
+                await asyncio.gather(*(self._close(x, idle_only=True) for x in done))
+
     async def _full(self, but: str = "") -> bool:
         """Whether 3 others are at work, over every chat; `but` is the one that would be the next.
         If not, those that are done are closed until its process is the third at most. Under the
@@ -1217,6 +1324,8 @@ class WorkerChats:
             or self._vault_id() != worker.vault_id
         ):
             raise StartError("bad_request", MSG_WORKER_UNREADABLE)
+        if current.role != "review":  # whose copy is refused instead (`_copied_folder`)
+            self._check_folder(current)
         settings = self._settings_or_none()
         if settings is None or not _codex_allowed(mode, settings):
             raise StartError("bad_request", "Check Hand work to other agents in Settings › Chat.")

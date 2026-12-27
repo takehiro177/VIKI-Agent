@@ -484,6 +484,24 @@ async def test_done_refuses_a_tree_in_use_by_a_check_or_terminal(tmp_path: Path)
 
 
 @needs_git
+async def test_done_asks_the_chats_that_are_done_there_to_leave_and_the_sweep_does_not(
+    tmp_path: Path,
+) -> None:
+    live: set[str] = set()
+
+    async def leave(worktree_id: str) -> None:
+        live.remove(worktree_id)
+
+    home = _home(tmp_path, in_use=lambda worktree_id: worktree_id in live, leave=leave)
+    worktree = await home.make()
+    live.add(worktree.worktree_id)
+    [swept] = await home.rig.service.sweep()
+    assert swept.action == "keep" and live == {worktree.worktree_id}
+    assert (await _done(home, worktree.worktree_id)).action == "remove"
+    assert not live and not Path(worktree.path).exists()
+
+
+@needs_git
 async def test_done_refuses_a_check_that_starts_after_the_verdict(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

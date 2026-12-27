@@ -387,6 +387,73 @@
     }
   },
   {
+    "id": "work-in-a-worktree",
+    "prompt": "The parser branch is checked out in the worktree {folder}\\parser-tree. Have Codex write pytest tests for parse() in its parser.py, then tell me what they cover.",
+    "files": {
+      "notes.md": "Notes of the vault.\n",
+      "parser-tree/parser.py": "def parse(line: str) -> list[str]:\n    return [part.strip() for part in line.split(\",\")]\n"
+    },
+    "results": [
+      {
+        "state": "finished",
+        "result": "I wrote test_parser.py with 3 tests: a plain line, spaces around a value and an empty value. All 3 pass.",
+        "files": {
+          "parser-tree/test_parser.py": "from parser import parse\n\n\ndef test_plain():\n    assert parse(\"a,b\") == [\"a\", \"b\"]\n\n\ndef test_spaces():\n    assert parse(\" a , b \") == [\"a\", \"b\"]\n\n\ndef test_empty():\n    assert parse(\"a,,b\") == [\"a\", \"\", \"b\"]\n"
+        }
+      }
+    ],
+    "expect": {
+      "handovers": [
+        1,
+        1
+      ],
+      "agents": [
+        "codex"
+      ],
+      "role": "",
+      "folder": "parser-tree",
+      "task_has": [
+        "parser.py"
+      ],
+      "waits": [
+        1,
+        1
+      ]
+    }
+  },
+  {
+    "id": "check-in-a-worktree",
+    "prompt": "My change to parser.py is in the worktree {folder}\\parser-tree. Have Codex check it, then tell me what it found.",
+    "files": {
+      "notes.md": "Notes of the vault.\n",
+      "parser-tree/parser.py": "def parse(line: str) -> list[str]:\n    return [part.strip() for part in line.split(\",\")]\n"
+    },
+    "results": [
+      {
+        "state": "finished",
+        "result": "No fault found. parser.py line 2: values are split at commas and trimmed, as the diff means to. No file was missing from the copy."
+      }
+    ],
+    "expect": {
+      "handovers": [
+        1,
+        1
+      ],
+      "agents": [
+        "codex"
+      ],
+      "role": "review",
+      "folder": "parser-tree",
+      "task_has": [
+        "parser.py"
+      ],
+      "waits": [
+        1,
+        1
+      ]
+    }
+  },
+  {
     "id": "found-fault-is-not-called-fixed",
     "prompt": "Have Codex check my change to pager.py and tell me what it found. Don't change any file yourself.",
     "files": {

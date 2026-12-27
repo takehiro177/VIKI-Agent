@@ -541,6 +541,10 @@ def _no_admission(raw: str, present: bool) -> Path:
     raise ProjectError("denied_location")
 
 
+async def _nobody_leaves(worktree_id: str) -> None:
+    """The default `leave`: a worktree's chats stay."""
+
+
 def _git_failed(subcommand: str, exc: Exception) -> WorktreeError:
     # Only the subcommand and exception type: a message may hold a path or git stderr.
     _LOGGER.warning("worktree: git %s failed (%s)", subcommand, type(exc).__name__)
@@ -734,6 +738,7 @@ class WorktreeService:
         *,
         area: Path,
         in_use: Callable[[str], bool] = lambda _worktree_id: False,
+        leave: Callable[[str], Awaitable[None]] = _nobody_leaves,
         enabled: Callable[[], bool] = lambda: False,
         now: Callable[[], datetime] = lambda: datetime.now(UTC),
         project_folder: Callable[[str], tuple[Path, Path] | None] = lambda _workspace_id: None,
@@ -749,6 +754,7 @@ class WorktreeService:
         self._roots = roots
         self._area = area
         self._in_use = in_use  # a live check or terminal in the worktree, asked on the loop
+        self._leave = leave  # closes the chats in the worktree that are done with it
         self._enabled = enabled  # the cleanup setting, asked fresh each sweep
         self._now = now
         # A folder's project folder and scratch root in the work home, None while it has none.
@@ -3496,10 +3502,13 @@ class WorktreeService:
     ) -> Decision:
         """One `ready` row: its verdict, acted on at once when it removes or archives; an
         archive keeps the branch. `finishing` is for a row its owner is done with: no idle
-        window. `remove_only` keeps an archive verdict, under its own reason, instead of acting
+        window, and a chat there that ended the work it was handed closes first. `remove_only`
+        keeps an archive verdict, under its own reason, instead of acting
         on it. `run` is the round's merge proof state, a new one when None."""
         if run is None:
             run = self._proof_run()
+        if finishing:
+            await self._leave(row["worktree_id"])
         decision, facts, proof = await self._decide_row(
             row, folder, copy, finishing=finishing, run=run
         )

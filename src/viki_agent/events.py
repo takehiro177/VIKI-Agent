@@ -132,11 +132,12 @@ class HandoverStart:
     """A call of the app's handover tools (conversations/handovers.py reads it)."""
 
     tool: HandoverTool
-    agent: str = ""  # hand_over only, like the four below
+    agent: str = ""  # hand_over only, like the five below
     title: str = ""
     model: str = ""
     follow_up_to: str = ""
     role: str = ""  # "review" for a check that reads a copy
+    folder: str = ""  # the project or worktree it was sent to, as the agent wrote it
 
 
 @dataclass(frozen=True, kw_only=True)
