@@ -347,7 +347,7 @@ def test_covers_never_reaches_the_apply_routes() -> None:
 
 
 def test_covers_never_reaches_the_owner_gates() -> None:
-    assert len(OWNER_GATES) == 20
+    assert len(OWNER_GATES) == 21
     for pairs in COVERS.values():
         assert not pairs & OWNER_GATES
         assert not [path for _method, path in pairs if "/pull-request/" in path]
