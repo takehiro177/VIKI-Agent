@@ -263,6 +263,24 @@ async def test_a_message_waits_until_its_new_chat_is_saved_once(
     await actor.close()
 
 
+async def test_a_window_that_opens_a_new_chat_again_waits_for_the_first_save(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    manager = gated(tmp_path, Drivers())
+    held = Held(manager.app_state.remember)
+    monkeypatch.setattr(manager.app_state, "remember", held)
+    creating = asyncio.create_task(manager.create_patiently(SID, expected_model=None))
+    await held.waits()
+    actor = manager.get(SID)
+    assert actor is not None
+    again = asyncio.create_task(actor.register_preview(None))
+    await some_steps()
+    assert not again.done()  # neither refused as busy nor let in unsaved
+    held.release.set()
+    await asyncio.wait_for(asyncio.gather(creating, again), HANG_GUARD_S)
+    assert manager.app_state.ours(SID) and held.entered == 1
+
+
 @pytest.mark.parametrize("typed", [False, True])
 async def test_a_message_goes_out_with_the_effort_picked_before_it(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, typed: bool
