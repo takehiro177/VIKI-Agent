@@ -21,6 +21,13 @@ export function tf(key: Key, vars: Readonly<Record<string, unknown>>): string {
   );
 }
 
+const countFormatter = new Intl.NumberFormat("en-US");
+
+/** "12,345": a count that can pass 999 is read with its thousands grouped. */
+export function formatCount(value: number): string {
+  return countFormatter.format(value);
+}
+
 /** A key that has a `<key>.one` row beside it. */
 type CountedKey = { [K in Key]: `${K}.one` extends Key ? K : never }[Key];
 
@@ -31,6 +38,11 @@ export function tn(
   vars: Readonly<Record<string, unknown>>,
 ): string {
   return tf(count === 1 ? (`${key}.one` as Key) : key, vars);
+}
+
+/** "1 source", "12,345 sources": the counted words a component writes itself. */
+export function counted(count: number, noun: string): string {
+  return `${formatCount(count)} ${noun}${count === 1 ? "" : "s"}`;
 }
 
 /**

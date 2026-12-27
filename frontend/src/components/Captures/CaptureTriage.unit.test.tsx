@@ -970,3 +970,19 @@ describe("rechecking a capture before filing", () => {
     expect(onFile).not.toHaveBeenCalled();
   });
 });
+
+describe("CaptureTriage: accept all counts in words that agree", () => {
+  it.each([
+    [1, "Accept 1 suggestion"],
+    [2, "Accept all 2 suggestions"],
+  ])("%i", async (n, name) => {
+    const captures = Array.from({ length: n }, (_, i) =>
+      capture({ ref: `00-inbox/s${i}.md`, suggestion: suggestion({ to: "knowledge" }) }),
+    );
+    const list = vi.fn(async () =>
+      listing({ captures, run: run({ state: "done", suggested: n }) }),
+    );
+    render(<CaptureTriage {...baseProps({ api: fakeApi({ list }) })} />);
+    expect(await screen.findByRole("button", { name })).toBeTruthy();
+  });
+});

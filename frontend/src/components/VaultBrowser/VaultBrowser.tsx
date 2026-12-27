@@ -13,7 +13,7 @@ import {
   useState,
 } from "react";
 import type { CapturesApi } from "../../clients/vaults/capturesApi";
-import { t, tf } from "../../i18n/t";
+import { formatCount, t, tf } from "../../i18n/t";
 import { platformKind } from "../../platform";
 import { type DecisionsApi, DecisionsApiError } from "../../state/decisionsApi";
 import type { ExcerptApi, VaultExcerpt, VaultExcerptPart } from "../../state/excerptApi";
@@ -2490,11 +2490,6 @@ export function VaultBrowser({
           <h1 ref={headingRef} tabIndex={-1} className="page-title">
             Vault
           </h1>
-          <p className="page-intro">
-            {effectiveView === "overview"
-              ? "Recent notes, your inbox and how your knowledge grows."
-              : "Browse your notes and their context."}
-          </p>
         </div>
         <label className="vault-search">
           <svg
@@ -2551,7 +2546,7 @@ export function VaultBrowser({
                   {t(`vault.nav.${key}`)}
                   {listingReady ? (
                     <span className="vault-tab-count" aria-hidden="true">
-                      {`${sectionCounts[key]}${visibleListing.phase === "partial" ? "+" : ""}`}
+                      {`${formatCount(sectionCounts[key])}${visibleListing.phase === "partial" ? "+" : ""}`}
                     </span>
                   ) : null}
                 </button>
@@ -2579,7 +2574,7 @@ export function VaultBrowser({
                 {t("vault.nav.all")}
                 {listingReady ? (
                   <span className="vault-tab-count" aria-hidden="true">
-                    {`${visibleRows.length}${visibleListing.phase === "partial" ? "+" : ""}`}
+                    {`${formatCount(visibleRows.length)}${visibleListing.phase === "partial" ? "+" : ""}`}
                   </span>
                 ) : null}
               </button>
@@ -2629,7 +2624,7 @@ export function VaultBrowser({
       ) : null}
       {markError ? <p role="alert">{markError}</p> : null}
       {draft?.mode === "create" ? (
-        <section aria-label="New note editor">
+        <section className="vault-editor" aria-label="New note editor">
           <label>
             Note path
             <input
@@ -2649,6 +2644,7 @@ export function VaultBrowser({
           <label>
             Markdown
             <textarea
+              rows={16}
               value={draft.content}
               readOnly={saveState === "saving"}
               onChange={(event) => setDraft({ ...draft, content: event.target.value })}
@@ -2661,6 +2657,7 @@ export function VaultBrowser({
           {write ? null : <p>{EDITOR_COPY.readOnly}</p>}
           <button
             type="button"
+            className="btn go sm"
             disabled={
               !write ||
               draftControls > 0 ||
@@ -3027,7 +3024,7 @@ export function VaultBrowser({
                   <div className="vault-reader-actions">
                     <button
                       type="button"
-                      className="vault-reader-bookmark"
+                      className="btn alt sm vault-reader-bookmark"
                       aria-label={`${t(markedRefs?.has(note.ref) ? "vault.reader.remove_bookmark" : "vault.reader.bookmark")} ${note.ref}`}
                       aria-pressed={markedRefs?.has(note.ref) ?? false}
                       aria-describedby={`${noteListId}-bookmark-hint`}
@@ -3111,11 +3108,12 @@ export function VaultBrowser({
                   </p>
                 </header>
                 {editingThisNote ? (
-                  <section aria-label="Note editor">
+                  <section className="vault-editor" aria-label="Note editor">
                     <div style={draft.disk ? editorRow : undefined}>
                       <label style={draft.disk ? editorColumn : undefined}>
                         Markdown
                         <textarea
+                          rows={16}
                           ref={editorRef}
                           value={draft.content}
                           readOnly={saveState === "saving"}
@@ -3147,6 +3145,7 @@ export function VaultBrowser({
                     {write ? (
                       <button
                         type="button"
+                        className="btn go sm"
                         disabled={
                           draftControls > 0 ||
                           saveState === "saving" ||
@@ -3170,6 +3169,7 @@ export function VaultBrowser({
                     ) : proposalApi ? (
                       <button
                         type="button"
+                        className="btn go sm"
                         disabled={saveState === "saving"}
                         onClick={() => void propose()}
                       >
@@ -3187,7 +3187,7 @@ export function VaultBrowser({
                     ) : (
                       <>
                         <p>{EDITOR_COPY.readOnly}</p>
-                        <button type="button" disabled>
+                        <button type="button" className="btn go sm" disabled>
                           Save note
                         </button>
                       </>

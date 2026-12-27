@@ -382,7 +382,7 @@ async def test_create_root_override_stays_with_only_its_actor(tmp_path: Path) ->
     ]
     assert roots == [other.session_id]
     assert drivers.made[1][1].read_only_tools
-    assert own.set_effort("medium")
+    assert await own.set_effort("medium")
     assert await own.send("synthetic respawn")
     assert drivers.made[2][1].cwd == tmp_path / "fixed"
     assert roots == [other.session_id]

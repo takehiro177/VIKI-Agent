@@ -323,7 +323,7 @@ test("the approvals category shows its scope sentence, resets, and reports what 
   await mount(api);
   expect(
     screen.getByText(
-      "Deletes this vault's recorded permission answers, apart from the ones this launch recorded — reopen VIKI Agent and run this again to clear those too.",
+      "Deletes this vault's recorded permission answers, apart from the ones this launch recorded. Reopen VIKI Agent and run this again to clear those too.",
     ),
   ).toBeTruthy();
   await act(async () => {

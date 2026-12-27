@@ -1,633 +1,173 @@
 /**
- * Synthetic Vault browser captures against Vite and real Edge. Vault REST requests are answered
- * here; no backend, vault folder or provider is used. The app's WebSocket stays offline.
+ * The Vault view for a person to look at: the front page, Knowledge, Everything else and an open
+ * note, wide and narrow, light and dark, and the note at 150% text. Real Edge against the real
+ * server over a small made-up vault, so nothing here has to follow the app's own requests.
  *
- * Run from frontend/ with the shot harness after a fresh build:
+ * Run from frontend/ after a build, since the server serves `frontend/dist`:
  *   npx vitest run --config vitest.shots.config.ts e2e/vault.shots.ts
  *
  * PNGs land in `frontend/test-results/vault/`.
  */
 // @ts-expect-error the shot harness's node.d.ts only declares its server helpers.
-import { mkdirSync } from "node:fs";
+import { mkdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+// @ts-expect-error see above
+import { join } from "node:path";
 import type { Browser, Page } from "playwright-core";
-import { createServer, type ViteDevServer } from "vite";
 import { afterAll, beforeAll, test } from "vitest";
-import type { PlanLimitReading } from "../src/clients/app/accountApi";
-import type { ModelConnectionsListing } from "../src/clients/app/modelConnectionsApi";
-import type {
-  Capabilities,
-  FolderPickerStatus,
-  SettingsView,
-  WorkspacesListing,
-} from "../src/clients/app/shellApi";
-import type { SchedulerStatus } from "../src/clients/automation/routinesApi";
-import type { ArchiveSummary } from "../src/clients/conversations/chatArchivesApi";
-import type { Draft, DraftPage } from "../src/clients/conversations/durableApi";
-import type { SessionMetadata } from "../src/clients/conversations/sessionMetadataApi";
-import type { ChatPrefs } from "../src/clients/conversations/sessionPrefsApi";
-import type { BotsList } from "../src/clients/messaging/botsApi";
-import type { NativeCatalog, NativeSource } from "../src/clients/profiles/nativeAssetsApi";
-import type { ProviderModelView } from "../src/clients/profiles/profileLaunchApi";
-import type { CaptureListing } from "../src/clients/vaults/capturesApi";
-import type { Rails, SessionsResult } from "../src/protocol";
-import type { DecisionInbox } from "../src/state/decisionsApi";
-import type {
-  OverviewNote,
-  VaultBookmark,
-  VaultEntry,
-  VaultNote,
-  VaultNoteHistory,
-  VaultOverview,
-} from "../src/state/vaultApi";
-import type { MemoryListing } from "../src/state/vaultKnowledgeApi";
-import type { RecoveryList } from "../src/state/vaultOpsApi";
-import {
-  ACCEPTED_MEDIA_TYPES,
-  MAX_ATTACHMENTS,
-  MAX_FILE_BYTES,
-  MAX_TURN_BYTES,
-} from "../src/turnInput";
-import type { VoiceStatus } from "../src/voice/dictationTypes";
-import { launchEdge } from "./harness";
+import { appUrl, launchEdge, openApp, TEST_TOKEN } from "./harness";
+import { type Server, startServer } from "./server";
 import { navigateSidebar } from "./sidebar-navigation";
 
-const PORT = 5197;
-const ORIGIN = `http://127.0.0.1:${PORT}`;
 const OUT = "test-results/vault";
-const WORKSPACE = "22222222-2222-4222-8222-222222222222";
-const DAY = 24 * 60 * 60 * 1000;
-const today = new Date();
-const date = (daysAgo: number): string =>
-  new Date(today.getTime() - daysAgo * DAY).toISOString().slice(0, 10);
-const stamp = (daysAgo: number): string => new Date(today.getTime() - daysAgo * DAY).toISOString();
+const DAY_S = 24 * 60 * 60;
+const day = (age: number) => new Date(Date.now() - age * DAY_S * 1000).toISOString().slice(0, 10);
 
-const entries: readonly [string, string, number][] = [
-  ["00-inbox/capture.md", "Inbox capture", 1],
-  ["30-knowledge/summary.md", "A useful summary", 0],
-  ["30-knowledge/old-knowledge.md", "Old Knowledge", 45],
-  ["50-maps/research-map.md", "Research map", 3],
-  ["90-archive/legacy.md", "Legacy folder note", 6],
-  ["unknown folder/field-note.md", "Field note", 8],
-  ["30-knowledge/unread.md", "Unread listing-only note", 2],
-] as const;
-const listing: VaultEntry[] = entries.map(([ref, title, age]) => ({
-  ref,
-  title,
-  modified: Math.floor(today.getTime() / 1000) - age * 24 * 60 * 60,
-  bytes: 480,
-}));
-const overviewRow = (
-  ref: string,
-  title: string,
-  summary: string | null,
-  age: number,
-  tags: string[] | null = [],
-  type: string | null = null,
-  links: number | null = 0,
-): OverviewNote => ({
-  ref,
-  state: "ready",
-  title,
-  type,
-  status: "active",
-  confidence: null,
-  tags,
-  created: date(age + 20),
-  modified: date(age),
-  summary,
-  links,
-  complete: true,
-});
-const overview: VaultOverview = {
-  notes: [
-    overviewRow(
-      "30-knowledge/summary.md",
+const note = (title: string, age: number, fields: string, body: string) =>
+  `---\n${fields}\ncreated: ${day(age + 20)}\nmodified: ${day(age)}\n---\n\n# ${title}\n\n${body}\n`;
+
+/** What the vault holds: the file, how many days ago it changed, and its text. */
+const NOTES: readonly (readonly [ref: string, age: number, text: string])[] = [
+  ["00-inbox/capture.md", 1, `---\ncaptured: ${day(1)}\n---\n\nA captured idea ready to sort.\n`],
+  [
+    "30-knowledge/summary.md",
+    0,
+    note(
       "A useful summary",
-      "A concise authored summary for this workspace.",
       0,
-      ["planning"],
-    ),
-    overviewRow(
-      "30-knowledge/old-knowledge.md",
-      "Old Knowledge",
-      "An older note worth rediscovering.",
-      45,
-      ["research"],
-    ),
-    overviewRow(
-      "50-maps/research-map.md",
-      "Research map",
-      "Map of related research notes.",
-      3,
-      ["research"],
-      "map",
-      2,
+      "type: note\nstatus: evergreen\nconfidence: high\ntags: [planning]",
+      "## Summary\n\nA concise summary a person wrote for this vault. It links to [[research-map]].\n\n" +
+        "## Next steps\n\n- Keep the note's own path in sight.\n- Read the links and the history below.",
     ),
   ],
-  partial: false,
-  partial_reasons: [],
-  omitted: 0,
-  read_bytes: 2048,
-};
-const noteSource = `---\ntitle: A useful summary\ntags: [planning]\nsummary: A concise authored summary for this workspace.\n---\n\n# A useful summary\n\nThis synthetic article has a clear opening paragraph and enough detail to inspect its reader layout.\n\n## Next steps\n\nKeep the exact note reference visible while related notes, backlinks and history remain available below.\n`;
-const note: VaultNote = {
-  ref: "30-knowledge/summary.md",
-  title: "A useful summary",
-  text: noteSource,
-  source: noteSource,
-  byte_size: new TextEncoder().encode(noteSource).length,
-  sha256: "a".repeat(64),
-  frontmatter: {
-    title: "A useful summary",
-    tags: "[planning]",
-    summary: "A concise authored summary for this workspace.",
-  },
-  frontmatter_error: null,
-  links: ["50-maps/research-map.md"],
-};
+  [
+    "30-knowledge/old-knowledge.md",
+    45,
+    note(
+      "Old knowledge",
+      45,
+      "type: thinking\nstatus: draft\ntags: [research]",
+      "## Summary\n\nAn older note worth finding again.",
+    ),
+  ],
+  [
+    "50-maps/research-map.md",
+    3,
+    note(
+      "Research map",
+      3,
+      "type: moc\nstatus: evergreen\ntags: [research]",
+      "## Summary\n\nThe research notes in one place: [[summary]], [[old-knowledge]].",
+    ),
+  ],
+  ["30-knowledge/moved.md", 2, "# Moved\n\nThis file goes away after its bookmark.\n"],
+  ["90-archive/legacy.md", 6, "# Legacy note\n\nAn archived note.\n"],
+  ["field notes/field-note.md", 8, "# Field note\n\nA note in a folder of one's own.\n"],
+];
 
-interface VoicePackWire {
-  state: "not_installed";
-  reason: null;
-  error: null;
-  progress: null;
-  download_bytes: number;
-  disk_bytes: number;
-  need_bytes: number;
-  free_bytes: null;
-  gpu: null;
-  kokoro: boolean;
-  speed: { kokoro: null; qwen: null };
-  fallbacks: [];
-}
-
-let server: ViteDevServer | undefined;
 let browser: Browser | undefined;
+let server: Server | undefined;
+
+async function api(path: string, method = "GET", body?: unknown): Promise<Record<string, unknown>> {
+  if (!server) throw new Error("the server did not start");
+  const response = await fetch(`${server.origin}/api/v2/${path}`, {
+    method,
+    headers: {
+      Authorization: `Bearer ${TEST_TOKEN}`,
+      Origin: server.origin,
+      "Content-Type": "application/json",
+    },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  });
+  if (!response.ok) throw new Error(`${method} ${path}: ${response.status}`);
+  return (await response.json()) as Record<string, unknown>;
+}
 
 beforeAll(async () => {
   mkdirSync(OUT, { recursive: true });
-  server = await createServer({
-    server: { host: "127.0.0.1", port: PORT, strictPort: true },
-    logLevel: "silent",
-  });
-  await server.listen();
   browser = await launchEdge();
-});
-
-afterAll(async () => {
-  await browser?.close();
-  await server?.close();
-});
-
-function answer(
-  path: string,
-  searchParams: URLSearchParams,
-  theme: Theme,
-  fontScale: number,
-): unknown | undefined {
-  if (path === "/api/v2/capabilities")
-    return {
-      app: { mode: "normal" },
-      workspace: {
-        active: {
-          id: WORKSPACE,
-          kind: "vault",
-          name: "Field Notes",
-          policy: "ordinary",
-          layout: "unknown",
-          source: "registration",
-          aliased: false,
-          root_available: true,
-        },
-        chat_only: false,
-        selected_id: WORKSPACE,
-        selected_by: "registration",
-        restart_required: false,
-        shared_scratch: false,
-      },
-      provider: {
-        claude: {
-          cli: "missing",
-          version: "",
-          login: "unknown",
-          billing: "unknown",
-          last_checked_at: null,
-          can_start: false,
-          problems: [],
-          source: "",
-          version_status: "unknown",
-          tested: ["", ""],
-        },
-      },
-      git: { state: "missing", version: "" },
-      storage: { state: "ready", reason: null, private: true },
-      features: {},
-      launch: { id: "synthetic" },
-    } satisfies Capabilities;
-  if (path === "/api/v2/workspaces") {
-    const workspace: WorkspacesListing["workspaces"][number] = {
-      workspace_id: WORKSPACE,
-      kind: "vault",
-      root: "<vault>",
-      root_available: true,
-      root_physical_id: "1:2",
-      aliased: false,
-      name: "Field Notes",
-      policy: "ordinary",
-      policy_revision: 1,
-      revision: 1,
-      source: "registration",
-      layout: "unknown",
-      portable_id: null,
-      identity: { established: false, git_root_oids: 0, inherits_from: null, probed_at: stamp(0) },
-      face_dir: null,
-      bootstrap: "complete",
-      persistent: true,
-      created_at: stamp(30),
-      updated_at: stamp(0),
-    };
-    return {
-      workspaces: [workspace],
-      active_id: WORKSPACE,
-      selected_id: WORKSPACE,
-      selected_by: "registration",
-      chat_only: false,
-      scratch: {
-        workspace_id: "33333333-3333-4333-8333-333333333333",
-        kind: "scratch",
-        shared: true,
-      },
-    } satisfies WorkspacesListing;
+  server = await startServer({ git: true });
+  const vault = join(server.scratch, "vault");
+  for (const [ref, age, text] of NOTES) {
+    const path = join(vault, ...ref.split("/"));
+    mkdirSync(join(path, ".."), { recursive: true });
+    writeFileSync(path, text, "utf-8");
+    const changed = Date.now() / 1000 - age * DAY_S;
+    utimesSync(path, changed, changed);
   }
-  if (path === "/api/v2/settings")
-    return {
-      version: 1,
-      revision: 1,
-      read_only: false,
-      reason: null,
-      values: {},
-      effective: {
-        "appearance.theme": theme,
-        "appearance.density": "comfortable",
-        "accessibility.font_scale": fontScale,
-      },
-      sources: {},
-      keys: {},
-    } satisfies SettingsView;
-  if (path === "/api/v2/folders/pick")
-    return {
-      available: false,
-      multiple: false,
-      reason: "unsupported",
-    } satisfies FolderPickerStatus;
-  if (path === "/api/v2/voice/pack")
-    return {
-      pack: {
-        state: "not_installed",
-        reason: null,
-        error: null,
-        progress: null,
-        download_bytes: 0,
-        disk_bytes: 0,
-        need_bytes: 0,
-        free_bytes: null,
-        gpu: null,
-        kokoro: false,
-        speed: { kokoro: null, qwen: null },
-        fallbacks: [],
-      },
-    } satisfies { pack: VoicePackWire };
-  if (path === "/api/v2/voice")
-    return {
-      voice: {
-        state: "setup_needed",
-        running: false,
-        model: null,
-        backend: "system",
-        device: null,
-        languages: [],
-        language: "en",
-        language_unavailable: false,
-        models: [],
-        backends: [],
-        fallback: null,
-        cpu_model: null,
-        slow_on_cpu: false,
-      },
-    } satisfies { voice: VoiceStatus };
-  if (path === "/api/v2/conversation-archives") return { archives: [] satisfies ArchiveSummary[] };
-  if (path === "/api/v2/attachment-capabilities")
-    return {
-      provider: "claude",
-      media_types: [...ACCEPTED_MEDIA_TYPES],
-      max_files: MAX_ATTACHMENTS,
-      max_file_bytes: MAX_FILE_BYTES,
-      max_turn_bytes: MAX_TURN_BYTES,
-      max_dimension: 40_000_000,
-    };
-  if (/^\/api\/v2\/sessions\/[0-9a-f-]{36}\/prefs$/.test(path))
-    return { model: null, effort: "medium" } satisfies ChatPrefs;
-  if (path === "/api/v2/providers/claude/models")
-    return {
-      provider: "claude",
-      adapter_version: "profile-v1",
-      native_version: null,
-      observed_at: null,
-      catalog_key: null,
-      status: "unverified",
-      models: [],
-    } satisfies ProviderModelView;
-  if (path === "/api/v2/llm/connections")
-    return { revision: 0, connections: [], default_model: null } satisfies ModelConnectionsListing;
-  if (path === "/api/v2/native-assets") {
-    const sourceId = searchParams.get("source_id");
-    if (sourceId === null) return { sources: [] satisfies NativeSource[] };
-    if (sourceId !== `claude:workspace:${WORKSPACE}`) return undefined;
-    return {
-      source_id: sourceId,
-      provider: "claude",
-      source_scope: "workspace",
-      assets: [],
-      partial: false,
-      partial_reasons: [],
-      scanned_entries: 0,
-      scanned_bytes: 0,
-      omitted: 0,
-    } satisfies NativeCatalog;
-  }
-  if (path === "/api/v2/session-metadata") return { sessions: [] satisfies SessionMetadata[] };
-  if (path === "/api/v2/routines")
-    return {
-      routines: [],
-      scheduler: { state: "stopped", attended: false, paused: false } satisfies SchedulerStatus,
-    };
-  if (path === "/api/v2/session-roots") return { roots: [], truncated: false };
-  if (path === "/api/v2/worktrees") return { worktrees: [], truncated: false };
-  if (path === "/api/v2/decisions") return { items: [] } satisfies DecisionInbox;
-  if (path === "/api/v2/bots")
-    return {
-      bots: [],
-      scheduler: { state: "stopped", attended: false, paused: false },
-    } satisfies BotsList;
-  if (path === "/api/v2/limits")
-    return { observation: null } satisfies { observation: PlanLimitReading | null };
-  if (path === `/api/v2/vaults/${WORKSPACE}/memories`)
-    return { items: [], invalid: [], partial: false } satisfies MemoryListing;
-  if (path === `/api/v2/vaults/${WORKSPACE}/recovery`)
-    return { entries: [], stuck: [] } satisfies RecoveryList;
-  if (path === "/api/v2/vault-publications/recovery") return { publications: [] };
-  if (path === `/api/v2/vaults/${WORKSPACE}/entries`)
-    return { entries: listing, partial: false, partial_reasons: [], omitted: 0 };
-  if (path === `/api/v2/vaults/${WORKSPACE}/overview`) return overview;
-  if (path === `/api/v2/vaults/${WORKSPACE}/bookmarks`)
-    return {
-      bookmarks: [
-        { ref: "30-knowledge/summary.md", created_at: stamp(5) },
-        { ref: "missing/moved.md", created_at: stamp(2) },
-      ] satisfies VaultBookmark[],
-    };
-  if (path === `/api/v2/vaults/${WORKSPACE}/captures`)
-    return {
-      captures: [
-        {
-          ref: "00-inbox/capture.md",
-          revision: "b".repeat(64),
-          modified: stamp(1),
-          captured: "A thought from the inbox",
-          preview: "A captured idea ready to sort.",
-          cut: false,
-          unread: null,
-          suggestion: null,
-        },
-      ],
-      projects: [],
-      partial: false,
-      omitted: 0,
-      omitted_projects: 0,
-      run: null,
-    } satisfies CaptureListing;
-  if (path === `/api/v2/vaults/${WORKSPACE}/notes/30-knowledge/summary.md`)
-    return {
-      note,
-      resolved_links: [
-        {
-          target: "50-maps/research-map.md",
-          state: "resolved",
-          candidates: ["50-maps/research-map.md"],
-        },
-      ],
-      partial: false,
-      partial_reasons: [],
-    };
-  if (path === `/api/v2/vaults/${WORKSPACE}/backlinks/30-knowledge/summary.md`)
-    return {
-      backlinks: [{ source: "50-maps/research-map.md", line: 4 }],
-      partial: false,
-      partial_reasons: [],
-      omitted: 0,
-    };
-  if (path === `/api/v2/vaults/${WORKSPACE}/history/30-knowledge/summary.md`)
-    return {
-      commits: [{ short: "f19c02a", at: stamp(3), subject: "Add summary and map links" }],
-      state: "ready",
-    } satisfies VaultNoteHistory;
-  if (path === `/api/v2/vaults/${WORKSPACE}/notes/50-maps/research-map.md`)
-    return {
-      note: {
-        ...note,
-        ref: "50-maps/research-map.md",
-        title: "Research map",
-        text: "# Research map\n\nA synthetic map note.",
-        source: "# Research map\n\nA synthetic map note.",
-        frontmatter: {},
-        links: [],
-      },
-      resolved_links: [],
-      partial: false,
-      partial_reasons: [],
-    };
-  if (path === `/api/v2/vaults/${WORKSPACE}/backlinks/50-maps/research-map.md`)
-    return { backlinks: [], partial: false, partial_reasons: [], omitted: 0 };
-  if (path === `/api/v2/vaults/${WORKSPACE}/history/50-maps/research-map.md`)
-    return { commits: [], state: "ready" } satisfies VaultNoteHistory;
-  if (path === "/api/rails")
-    return {
-      agents: [],
-      gates: [],
-      routines: [],
-      counts: { knowledge: 4, sources: 0, inbox: 1 },
-      git: {
-        state: "not_repository",
-        ref_state: "unknown",
-        branch: "",
-        head: "",
-        committed_at: "",
-        dirty: null,
-      },
-      counts_state: "ready",
-    } satisfies Rails;
-  if (path === "/api/sessions")
-    return { sessions: [], state: "ready", reason: "", omitted: 0 } satisfies SessionsResult;
-  if (path === "/api/v2/drafts") return { drafts: [], next_after: null } satisfies DraftPage;
-  if (/^\/api\/v2\/drafts\/[0-9a-f-]{36}$/.test(path)) {
-    const key = path.slice("/api/v2/drafts/".length);
-    return { key, revision: 0, text: "", saved_at: null } satisfies Draft;
-  }
-  return undefined;
-}
-
-type Theme = "light" | "dark";
-interface Size {
-  width: number;
-  height: number;
-}
-const SIZES: readonly Size[] = [
-  { width: 1440, height: 1000 },
-  { width: 400, height: 700 },
-];
-const THEMES: readonly Theme[] = ["light", "dark"];
-const unmatchedRestRoutes = new WeakMap<Page, string[]>();
-
-async function open(size: Size, theme: Theme, fontScale = 1): Promise<Page> {
-  if (!browser) throw new Error("Edge did not launch");
-  const page = await browser.newPage({ viewport: size, colorScheme: theme });
-  unmatchedRestRoutes.set(page, []);
-  page.on("response", (response) => {
-    if (response.status() === 501) unmatchedRestRoutes.get(page)?.push(response.url());
-  });
-  await page.route("**/api/**", async (route) => {
-    const url = new URL(route.request().url());
-    const body = answer(url.pathname, url.searchParams, theme, fontScale);
-    if (body === undefined) {
-      await route.fulfill({
-        status: 501,
-        contentType: "text/plain",
-        body: `Unmatched synthetic route: ${route.request().method()} ${url.pathname}`,
-      });
-      return;
-    }
-    await route.fulfill({
-      status: 200,
-      contentType: "application/json",
-      body: JSON.stringify(body),
-    });
-  });
-  await page.goto(`${ORIGIN}/#token=vault-shots`);
-  await page.locator('[data-region="shell"]').waitFor({ timeout: 15_000 });
-  await page.waitForFunction((value) => document.documentElement.dataset.theme === value, theme);
-  await navigateSidebar(page, "Vault");
-  await page.getByRole("region", { name: "Vault browser" }).waitFor({ timeout: 15_000 });
-  await page.getByRole("button", { name: "Front page", exact: true }).waitFor({ timeout: 15_000 });
-  await page.waitForFunction(
-    (value) => document.documentElement.style.getPropertyValue("--font-scale") === String(value),
-    fontScale,
-  );
-  await page.evaluate(() => document.fonts.ready);
-  return page;
-}
-
-async function capture(view: string, ready: (page: Page) => Promise<void>): Promise<void> {
-  for (const size of SIZES)
-    for (const theme of THEMES) {
-      const page = await open(size, theme);
-      try {
-        await ready(page);
-        assertNoUnmatchedVaultRoutes(page);
-        await page.evaluate(() => document.fonts.ready);
-        await page.screenshot({ path: `${OUT}/vault-${view}-${size.width}-${theme}.png` });
-      } finally {
-        await page.close();
-      }
-    }
-}
-
-function assertNoUnmatchedVaultRoutes(page: Page): void {
-  const unmatched = unmatchedRestRoutes.get(page) ?? [];
-  if (unmatched.length) throw new Error(`Unmatched REST routes: ${unmatched.join(", ")}`);
-}
-
-test("front page, Knowledge, Everything else and article reader at both sizes and themes", async () => {
-  await capture("front", async (page) => {
-    await page.getByRole("region", { name: "Vault overview" }).waitFor();
-    await page.getByText("1 capture waiting", { exact: true }).waitFor();
-    await page.getByText("Not in the vault listing", { exact: true }).waitFor();
-    if (page.viewportSize()?.width === 1440) {
-      const gap = await page.evaluate(() => {
-        const featured = document.querySelector(".vo-featured");
-        const recent = document.querySelector(".vo-recent");
-        if (!featured || !recent) throw new Error("Vault overview cards are not rendered");
-        return recent.getBoundingClientRect().top - featured.getBoundingClientRect().bottom;
-      });
-      if (gap < 0 || gap > 32) throw new Error(`Front page recent gap is outside 0–32px: ${gap}px`);
-    }
-  });
-  await capture("knowledge", async (page) => {
-    await page.getByRole("button", { name: "Knowledge", exact: true }).click();
-    await page.getByRole("heading", { name: "Knowledge", level: 1, exact: true }).waitFor();
-    await page
-      .locator('button[data-vault-kind="row"][data-vault-ref="30-knowledge/old-knowledge.md"]')
-      .waitFor({ state: "visible" });
-    await page.getByText("30-knowledge/old-knowledge.md", { exact: true }).waitFor();
-  });
-  await capture("else", async (page) => {
-    await page.getByRole("button", { name: "Everything else", exact: true }).click();
-    await page.getByRole("heading", { name: "Everything else", level: 1, exact: true }).waitFor();
-  });
-  await capture("reader", async (page) => {
-    await page
-      .locator('button[data-vault-kind="lead"][data-vault-ref="30-knowledge/summary.md"]')
-      .click();
-    await page.getByRole("article").getByRole("heading", { name: "A useful summary" }).waitFor();
-    await waitForBookmarkedReader(page);
-  });
-}, 300_000);
-
-test("article reader at font scale 1.5 in both themes", async () => {
-  for (const theme of THEMES) {
-    const page = await open({ width: 400, height: 700 }, theme, 1.5);
-    try {
-      await page
-        .locator('button[data-vault-kind="lead"][data-vault-ref="30-knowledge/summary.md"]')
-        .click();
-      await page.getByRole("article").getByRole("heading", { name: "A useful summary" }).waitFor();
-      await waitForBookmarkedReader(page);
-      assertNoUnmatchedVaultRoutes(page);
-      await page.evaluate(() => document.fonts.ready);
-      await page.screenshot({ path: `${OUT}/vault-reader-400-${theme}-scale-1_5.png` });
-    } finally {
-      await page.close();
-    }
-  }
+  const { active_id } = await api("workspaces");
+  for (const ref of ["30-knowledge/summary.md", "30-knowledge/moved.md"])
+    await api(`vaults/${active_id}/bookmarks/${ref}`, "PUT");
+  rmSync(join(vault, "30-knowledge", "moved.md"));
 }, 120_000);
 
-async function waitForBookmarkedReader(page: Page): Promise<void> {
-  await page.waitForFunction(() => {
-    const button = document.querySelector<HTMLButtonElement>(".vault-reader-bookmark");
-    return (
-      button !== null &&
-      !button.disabled &&
-      button.getAttribute("aria-pressed") === "true" &&
-      button.getAttribute("aria-label") === "Remove bookmark 30-knowledge/summary.md"
-    );
+afterAll(async () => {
+  await server?.stop();
+  await browser?.close();
+});
+
+const tab = (page: Page, name: string) =>
+  page.getByRole("group", { name: "Vault view" }).getByRole("button", { name, exact: true });
+
+async function openNote(page: Page): Promise<void> {
+  await page.locator('[data-vault-kind="lead"][data-vault-ref="30-knowledge/summary.md"]').click();
+  const open = page.getByRole("article", { name: "Selected note" });
+  await open.getByRole("heading", { name: "Next steps" }).waitFor();
+  await open.getByRole("button", { name: "Remove bookmark 30-knowledge/summary.md" }).waitFor();
+}
+
+/** What each picture shows, and what must be on screen before it is taken. */
+const VIEWS: Readonly<Record<string, (page: Page) => Promise<void>>> = {
+  front: async (page) => {
+    await page.getByText("1 capture waiting", { exact: true }).waitFor();
+    await page.getByText("Not in the vault listing", { exact: true }).waitFor();
+  },
+  knowledge: async (page) => {
+    await tab(page, "Knowledge").click();
+    await page.locator('[data-vault-ref="30-knowledge/old-knowledge.md"]').first().waitFor();
+  },
+  else: async (page) => {
+    await tab(page, "Everything else").click();
+    await page.locator('[data-vault-ref="field notes/field-note.md"]').first().waitFor();
+  },
+  reader: openNote,
+};
+
+async function take(view: string, width: number, theme: "light" | "dark", name: string) {
+  if (!browser || !server) throw new Error("not started");
+  const page = await openApp(browser, {
+    url: appUrl(server.port),
+    viewport: { width, height: width === 400 ? 700 : 1000 },
   });
-  await page.waitForFunction(() => {
-    const markdown = document.querySelector(".vault-note-content > .md");
-    return (
-      markdown !== null &&
-      !markdown.hasAttribute("aria-busy") &&
-      [...markdown.querySelectorAll("h2")].some((heading) => heading.textContent === "Next steps")
+  try {
+    await page.emulateMedia({ colorScheme: theme });
+    await navigateSidebar(page, "Vault");
+    await page.getByRole("region", { name: "Vault overview" }).waitFor();
+    await VIEWS[view]?.(page);
+    await page.evaluate(() => document.fonts.ready);
+    const sideways = await page.evaluate(
+      () => document.documentElement.scrollWidth - window.innerWidth,
     );
-  });
-  if (page.viewportSize()?.width === 400) {
-    const overflow = await page.evaluate(() => {
-      const article = document.querySelector(".vault-inspector");
-      if (!article) throw new Error("Vault article is not rendered");
-      return {
-        document: document.documentElement.scrollWidth - window.innerWidth,
-        article: article.scrollWidth - article.clientWidth,
-      };
-    });
-    if (overflow.document > 1 || overflow.article > 1)
-      throw new Error(`Reader has horizontal overflow at 400px: ${JSON.stringify(overflow)}`);
+    if (sideways > 1) throw new Error(`${name} scrolls ${sideways} px sideways`);
+    await page.screenshot({ path: `${OUT}/${name}.png` });
+  } finally {
+    await page.close();
   }
 }
+
+test("every Vault view, wide and narrow, light and dark", async () => {
+  for (const view of Object.keys(VIEWS))
+    for (const width of [1440, 400])
+      for (const theme of ["light", "dark"] as const)
+        await take(view, width, theme, `vault-${view}-${width}-${theme}`);
+}, 300_000);
+
+test("an open note at 150% text", async () => {
+  const { revision } = await api("settings");
+  await api("settings", "PATCH", {
+    command_id: crypto.randomUUID(),
+    expected_revision: revision,
+    changes: { "accessibility.font_scale": 1.5 },
+  });
+  for (const theme of ["light", "dark"] as const)
+    await take("reader", 400, theme, `vault-reader-400-${theme}-scale-1_5`);
+}, 120_000);

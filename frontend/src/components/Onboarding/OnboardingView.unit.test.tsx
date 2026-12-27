@@ -84,7 +84,7 @@ describe("the first run is a three-step setup guide", () => {
   it("lists the steps in order, each with a visible state", async () => {
     const { store, api } = await readyStore();
     renderView(store, api);
-    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Welcome to VIKI");
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Set up VIKI Agent");
     const items = within(screen.getByRole("list", { name: "Setup steps" })).getAllByRole(
       "listitem",
     );

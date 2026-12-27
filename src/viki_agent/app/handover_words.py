@@ -33,14 +33,17 @@ Do small changes and answer questions yourself. For help from the models you run
 subagents.
 
 The other agent sees nothing of this chat and cannot ask you. Write a task that stands alone: the \
-goal, the files, what you already know, what must hold at the end and how to check it. Unless the \
-role is "review", it works in this same folder at the same time, so give it files that you and \
-other agents leave alone.
+goal, the files, what you already know, what must hold at the end and how to check it.
 
-With role "review" it gets a copy of this folder as it is now, with the change as one diff, and \
-can only read. Name an agent that did not write the change. Give the change's goal and the user's \
-worries, not your own verdict. On the main branch the diff holds only uncommitted work, so name \
-committed work in the task.
+It starts in this chat's folder and can change what you can: that folder and the projects the user \
+shares with this chat. When the work is in one project or worktree, pass that as folder: it starts \
+there, reads the instructions there and can change nothing else. It works at the same time as you, \
+so give it files that you and other agents leave alone.
+
+With role "review" it gets a copy of the folder as it is now, with the change as one diff, and can \
+only read. Pass folder when the change is not in this chat's own folder. Name an agent that did \
+not write the change. Give the change's goal and the user's worries, not your own verdict. On the \
+main branch the diff holds only uncommitted work, so name committed work in the task.
 
 It starts at once. Go on with your own part and do not redo the work you handed over. When nothing \
 else is left to do, call handover_result once. It waits for you, so do not poll or sleep.
@@ -86,6 +89,9 @@ RefusalCode = Literal[
     "declined",
     "not_sent",
     "wrong_role",
+    "unknown_folder",
+    "wrong_folder",
+    "folder_lost",
     "no_history",
     "submodule",
     "too_large",
@@ -155,6 +161,20 @@ REFUSALS: dict[RefusalCode, str] = {
         'role is "work" or "review", and a follow-up keeps the role its handover has. '
         "Leave role out of a follow-up, or start a new handover."
     ),
+    "unknown_folder": (
+        "folder is not the full path of a project or worktree that this chat can change. Check "
+        "the path. For a Git folder inside a project, pass the project and name that folder in the "
+        "task. Or leave folder out: {agent} then starts in this chat's own folder and can change "
+        "what you can."
+    ),
+    "wrong_folder": (
+        "{handover} works in another folder, and a follow-up stays where it is. "
+        "Leave folder out, or start a new handover."
+    ),
+    "folder_lost": (
+        "this chat can no longer change the folder {handover} works in, so {agent} can't either. "
+        "Tell the user."
+    ),
     "no_history": ("a review needs Git history, and this folder has none. " + _CHECK_OTHERWISE),
     "submodule": (
         "this folder has a submodule, which a review copy cannot hold. " + _CHECK_OTHERWISE
@@ -168,16 +188,26 @@ REFUSALS: dict[RefusalCode, str] = {
 
 
 def start_card(
-    name: str, title: str, task: str, model: str, effort: str, *, review: bool = False
+    name: str,
+    title: str,
+    task: str,
+    model: str,
+    effort: str,
+    *,
+    review: bool = False,
+    folder: str = "",
 ) -> AppToolCard:
     """What the user reads before a start: `task` whole, as the asking agent wrote it."""
     lines = [title, task]
+    if folder:
+        lines.append(f"Folder: {folder}")
     if model:
         lines.append(f"Model: {model}")
     if effort:
         lines.append(f"Effort: {effort}")
     if review:
-        lines.append(f"{name} reads a copy of this folder and changes nothing in it.")
+        where = "that" if folder else "this"
+        lines.append(f"{name} reads a copy of {where} folder and changes nothing in it.")
         return AppToolCard(
             question=f"May I ask {name} to check this?",
             label="Ask for a check",
@@ -272,6 +302,10 @@ def tools(agents: Sequence[AgentOffer]) -> tuple[AppTool, ...]:
                         **_text('"review" for a check that only reads; else leave it out.'),
                         "enum": ["work", "review"],
                     },
+                    "folder": _text(
+                        "Absolute path of the project or worktree the work is in. "
+                        "Leave it out for this chat's own folder."
+                    ),
                     "model": _text(
                         "Only when the user or the task calls for one. "
                         "Leave it out for the agent's usual model."

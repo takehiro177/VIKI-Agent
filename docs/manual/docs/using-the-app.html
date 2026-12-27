@@ -240,7 +240,7 @@ and shows with the agent&#x27;s logo once sent. The chat&#x27;s agent still deci
 again. In Codex, start a new chat: a Codex chat keeps the tools it began with, so one from before
 can&#x27;t hand work over.</p>
 <p>A card in the chat shows the logos of both agents, the title, the time and the other agent&#x27;s newest
-step. It shows the model too when the chat&#x27;s agent chose one.</p>
+step. It shows the model and the folder too when the chat&#x27;s agent chose them.</p>
 <ul class="label-list">
 <li><strong class="label-term">When the other agent needs you</strong><div class="label-body">its permission request, question or plan is on the card.
 Answer it there, or in the other agent&#x27;s own chat.</div></li>
@@ -286,8 +286,14 @@ mode no wider than the asking chat&#x27;s, and never in <strong>Full access</str
 Claude Code in <strong>Manual</strong>, whatever the setting says. Codex can edit files in the folder in each of
 its modes, as in a chat of its own. From a chat in <strong>Plan</strong>, only Claude Code can take work.</p>
 <ul class="label-list">
-<li><strong class="label-term">Where it works</strong><div class="label-body">in the same folder as your chat, at the same time. The chat&#x27;s agent is told to
-give the other one separate files, but nothing locks a file that both change.</div></li>
+<li><strong class="label-term">Where it works</strong><div class="label-body">in your chat&#x27;s folder, at the same time as the chat. It can change what the
+chat can. For a chat that runs in your vault, that includes the projects with <strong>Share with vault
+chats</strong> on, and their worktrees.</div></li>
+<li><strong class="label-term">In one project or worktree</strong><div class="label-body">the chat&#x27;s agent can give the work just one of those, for example
+the worktree a branch is in. The other agent starts there, follows the instructions there and can
+change nothing else.</div></li>
+<li><strong class="label-term">At the same time</strong><div class="label-body">the chat&#x27;s agent is told to give the other one separate files, but nothing
+locks a file that both change.</div></li>
 <li><strong class="label-term">Limits</strong><div class="label-body">at most 3 at work over all chats, and 12 from one chat. Worker chats count toward
 both. Giving the same agent a follow-up doesn&#x27;t count again.</div></li>
 <li><strong class="label-term">What it costs</strong><div class="label-body">each piece of work is a chat of its own and uses that agent&#x27;s plan and
@@ -301,14 +307,14 @@ profile chats, a chat that was itself handed work, and an agent&#x27;s own subag
 </ul>
 <h4 id="have-a-change-checked">Have a change checked</h4>
 <p>Ask for a check by the agent that did not write the change, for example &quot;Have Codex check my
-change to the parser&quot;. The other agent reads a copy of the chat&#x27;s folder and can change nothing.
+change to the parser&quot;. The other agent reads a copy of the folder and can change nothing.
 The card says <strong>Reads a copy</strong>, and the result comes back like that of any other work. A chat in
 <strong>Plan</strong> can ask either agent for a check.</p>
 <ul class="label-list">
-<li><strong class="label-term">What it reads</strong><div class="label-body">the folder as it was when the check started, with your uncommitted work, and
-the change as one diff. On a branch of its own, the diff holds everything since the branch left
-the one it goes into. On the main branch, or with no branch checked out, it holds only what is
-not committed yet.</div></li>
+<li><strong class="label-term">What it reads</strong><div class="label-body">the chat&#x27;s folder, or the project or worktree the chat&#x27;s agent names, as it
+was when the check started. That includes your uncommitted work, and the change is there as one
+diff. On a branch of its own, the diff holds everything since the branch left the one it goes
+into. On the main branch, or with no branch checked out, it holds only what is not committed yet.</div></li>
 <li><strong class="label-term">What the copy leaves out</strong><div class="label-body">files Git ignores, such as build output or <code>.env</code>, and the
 folder&#x27;s settings, skills and MCP servers for agents. <code>AGENTS.md</code>, <code>CLAUDE.md</code> and the files
 they import are as they were before the change. The diff shows how they changed.</div></li>
@@ -2248,7 +2254,7 @@ shows &quot;Draft PR opened by itself&quot;.</li>
 <li>On the card&#x27;s worktree page, <strong>Open card</strong> takes you back to Kanban. To merge, choose
 <strong>Mark ready for review</strong> on the draft. Review the change and choose <strong>Merge #n</strong> when
 you see <strong>Ready to merge</strong>. VIKI Agent confirms &quot;The card is done.&quot; after a successful
-merge. If the merge is queued or you merge on GitHub, wait for &quot;Merged — Approve to finish&quot;
+merge. If the merge is queued or you merge on GitHub, wait for &quot;Merged. Approve to finish&quot;
 and choose <strong>Approve</strong> on Kanban.
 If the app couldn&#x27;t write the card, the page says &quot;Approve the card on Kanban to finish.&quot;</li>
 <li><strong>Approve</strong> or <strong>Cancel</strong> releases the worktree; the card asks for the release only then. Cleanup

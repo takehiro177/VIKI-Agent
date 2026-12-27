@@ -438,14 +438,4 @@ describe("saved sidebar widths", () => {
       expect(searchSettings(keys, query)).toEqual([]);
     expect(keysOnPage("general", keys).known).toContain("workbench.code_font_size");
   });
-  it("names portable width keys", () => {
-    expect(keyLabel("layout.left_rail_width")).toBe("Left sidebar width");
-    expect(keyLabel("layout.right_rail_width")).toBe("Right sidebar width");
-    expect(keyDesc("layout.left_rail_width")).toBe(
-      "Preferred width in pixels, from 220 to 480. Reset uses 272.",
-    );
-    expect(keyDesc("layout.right_rail_width")).toBe(
-      "Preferred width in pixels, from 240 to 560. Reset uses 320.",
-    );
-  });
 });

@@ -304,20 +304,19 @@ test("private changes and unavailable roots cannot emit file requests", async ()
   expect(props.onOpen).not.toHaveBeenCalled();
 });
 
-test("a trusted project's chip says so, with no way to choose another project or leave this one", async () => {
+test("no way to choose another project or leave this one, and the trust stays the page's to say", async () => {
   setup();
   await settle();
-  expect(screen.getByText("Trusted")).toBeTruthy();
+  expect(screen.queryByText("Trusted")).toBeNull();
   expect(screen.queryByRole("combobox")).toBeNull();
   expect(screen.queryByRole("button", { name: "Open in Projects" })).toBeNull();
 });
 
-test("an untrusted project says so and what trusting it shows", async () => {
+test("an untrusted project says what trusting it shows", async () => {
   setup({
     api: api({ changes: vi.fn().mockRejectedValue(new CodeApiError("trust_required")) }),
     folder: folder(A, "Alpha", { policy: "existing_readonly" }),
   });
-  expect(screen.getByText("Not trusted")).toBeTruthy();
   fireEvent.click(screen.getByRole("tab", { name: "Changes" }));
   await settle();
   expect(screen.getByText("Trust this project in Projects to see its Git changes.")).toBeTruthy();

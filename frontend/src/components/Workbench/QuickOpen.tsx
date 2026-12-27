@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { type CodeApi, CodeApiError } from "../../clients/code/codeApi";
+import "./QuickOpen.css";
 
 const DEBOUNCE_MS = 250;
 type Result = { hits: string[]; truncated: boolean } | { code: string };
@@ -84,6 +85,7 @@ export function QuickOpen({
       <input
         type="search"
         aria-label="Find a file"
+        placeholder="Find a file"
         value={query}
         disabled={!enabled}
         onChange={(event) => setQuery(event.target.value)}

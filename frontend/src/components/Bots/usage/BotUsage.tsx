@@ -18,7 +18,7 @@
  * controller when the answer lands — so a second click's trace always wins over an earlier one
  * that resolves later, and an unmount (which clears the ref too) drops a still-pending answer.
  */
-import { useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import type {
   BotUsageApi,
   UsageDays,
@@ -39,6 +39,8 @@ import "./BotUsage.css";
 export interface BotUsageProps {
   api: BotUsageApi;
   onOpenSession: (sessionId: string) => void;
+  /** The Bots page's section buttons, drawn under the head. */
+  sections?: ReactNode;
 }
 
 interface DaySeries {
@@ -147,7 +149,7 @@ function chartsData(summary: UsageSummary): ChartsData {
   return { allBots, panels };
 }
 
-export function BotUsage({ api, onOpenSession }: BotUsageProps) {
+export function BotUsage({ api, onOpenSession, sections }: BotUsageProps) {
   const [days, setDays] = useState<UsageDays>(30);
   const [reloadKey, setReloadKey] = useState(0);
   const [shown, setShown] = useState<{ days: UsageDays; summary: UsageSummary } | null>(null);
@@ -253,6 +255,7 @@ export function BotUsage({ api, onOpenSession }: BotUsageProps) {
           </button>
         </div>
       </header>
+      {sections}
 
       {summary === null && busy ? <Loading>{t("botUsage.dashboard.loading")}</Loading> : null}
       {summary === null && !busy && failed ? (

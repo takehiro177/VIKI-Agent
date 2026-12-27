@@ -7592,6 +7592,12 @@ export function App({
   }, [nav, recovery]);
   function renderBack(onBack: () => void): ReactNode {
     const unavailable = backTarget.context === null;
+    // On a page Back is an arrow beside the title; the chat view's row has room for the word.
+    const onPage = view !== "chat";
+    const reason =
+      backTarget.reason === "recovery_root"
+        ? "Back is unavailable in Recovery mode."
+        : "No earlier page in this window.";
     return (
       <div key="page-back" className="page-back">
         <button
@@ -7599,18 +7605,18 @@ export function App({
           className="btn txt sm"
           disabled={unavailable}
           aria-describedby={unavailable ? backReasonId : undefined}
+          title={unavailable ? reason : onPage ? "Back" : undefined}
           ref={(element) => {
             pageBack.current = element ? { element, navigation: nav } : null;
           }}
           onClick={onBack}
         >
-          Back
+          <Icon name="back" size={20} />
+          <span className={onPage ? "sr-only" : undefined}>Back</span>
         </button>
         {unavailable ? (
-          <span id={backReasonId} className="section-hint">
-            {backTarget.reason === "recovery_root"
-              ? "Back is unavailable in Recovery mode."
-              : "No earlier page in this window."}
+          <span id={backReasonId} className="sr-only">
+            {reason}
           </span>
         ) : null}
       </div>
@@ -9785,10 +9791,11 @@ export function App({
    * because a parent effect runs after its children and would steal the focus the data view
    * just put on the panel the user asked for. The one heading App renders itself, the Vault
    * view without a vault, focuses through its own ref. */
-  function renderBotProfiles(): ReactNode {
+  function renderBotProfiles(sections?: ReactNode): ReactNode {
     if (!profileApi) return null;
     return (
       <ProfilesView
+        sections={sections}
         title={view === "bots" ? t("bots.config") : "Profiles"}
         api={profileApi}
         botSettings={view === "bots"}
@@ -11086,54 +11093,59 @@ export function App({
             />
           ) : (
             <div className="bots-view">
-              <h1 ref={focusOnMount} tabIndex={-1}>
-                {t("kanban.title")}
-              </h1>
+              <header className="page-head">
+                <h1 className="page-title" ref={focusOnMount} tabIndex={-1}>
+                  {t("kanban.title")}
+                </h1>
+              </header>
               <p>{t("kanban.no_vault")}</p>
             </div>
           )}
         </>
       );
-    if (view === "bots")
+    if (view === "bots") {
+      const sections = (
+        <nav className="bot-thread-tabs" aria-label="Bots sections">
+          <button
+            type="button"
+            className="btn alt"
+            aria-current={botsSection === "team" ? "page" : undefined}
+            onClick={() => {
+              if (botsSection === "team" || confirmLeaveUnsaved()) setBotsSection("team");
+            }}
+          >
+            Team
+          </button>
+          <button
+            type="button"
+            className="btn alt"
+            aria-current={botsSection === "profiles" ? "page" : undefined}
+            onClick={openProfiles}
+          >
+            {t("bots.config")}
+          </button>
+          {botUsageApi ? (
+            <button
+              type="button"
+              className="btn alt"
+              aria-current={botsSection === "usage" ? "page" : undefined}
+              onClick={() => {
+                if (botsSection === "usage" || confirmLeaveUnsaved()) setBotsSection("usage");
+              }}
+            >
+              {t("botUsage.nav.usage")}
+            </button>
+          ) : null}
+        </nav>
+      );
       return botsApi && botsAvailable ? (
         <>
           {renderBack(goBack)}
-          <nav className="bot-thread-tabs" aria-label="Bots sections">
-            <button
-              type="button"
-              className="btn alt"
-              aria-current={botsSection === "team" ? "page" : undefined}
-              onClick={() => {
-                if (botsSection === "team" || confirmLeaveUnsaved()) setBotsSection("team");
-              }}
-            >
-              Team
-            </button>
-            <button
-              type="button"
-              className="btn alt"
-              aria-current={botsSection === "profiles" ? "page" : undefined}
-              onClick={openProfiles}
-            >
-              {t("bots.config")}
-            </button>
-            {botUsageApi ? (
-              <button
-                type="button"
-                className="btn alt"
-                aria-current={botsSection === "usage" ? "page" : undefined}
-                onClick={() => {
-                  if (botsSection === "usage" || confirmLeaveUnsaved()) setBotsSection("usage");
-                }}
-              >
-                {t("botUsage.nav.usage")}
-              </button>
-            ) : null}
-          </nav>
           {botsSection === "profiles" ? (
-            renderBotProfiles()
+            renderBotProfiles(sections)
           ) : botsSection === "usage" && botUsageApi ? (
             <BotUsage
+              sections={sections}
               api={botUsageApi}
               onOpenSession={(id) => {
                 if (navigate({ view: "chat" })) openSession(id, true);
@@ -11141,6 +11153,7 @@ export function App({
             />
           ) : (
             <BotsView
+              sections={sections}
               api={botsApi}
               taskLabelOf={taskLabelOf}
               {...(profileApi ? { profiles: profileApi } : {})}
@@ -11150,9 +11163,6 @@ export function App({
               selectedId={selectedBot}
               onSelect={(id) => {
                 leaveBotsAfterAdmission("bots", id);
-              }}
-              onBack={() => {
-                leaveBotsAfterAdmission("chat");
               }}
               onCreateProfile={() => {
                 if (leaveBotsAfterAdmission("bots")) {
@@ -11260,15 +11270,18 @@ export function App({
       ) : (
         <>
           {renderBack(goBack)}
-          <h1 ref={focusOnMount} tabIndex={-1}>
-            Bots
-          </h1>
+          <header className="page-head">
+            <h1 className="page-title" ref={focusOnMount} tabIndex={-1}>
+              Bots
+            </h1>
+          </header>
           <p>Bots require a ready app store and profile clients.</p>
           <button type="button" className="btn alt" onClick={() => navigate({ view: "chat" })}>
             Back to chat
           </button>
         </>
       );
+    }
     if (view === "messaging" && messagingApi)
       return (
         <>
@@ -11598,9 +11611,11 @@ export function App({
       ) : (
         <section>
           {renderBack(goBack)}
-          <h1 ref={focusOnMount} tabIndex={-1}>
-            Vault
-          </h1>
+          <header className="page-head">
+            <h1 className="page-title" ref={focusOnMount} tabIndex={-1}>
+              Vault
+            </h1>
+          </header>
           <p>
             {codeActive
               ? "The active folder is a project; it shows no notes."
@@ -12930,7 +12945,11 @@ export function App({
               label: shellSnapshot.capabilities?.workspace.active?.name ?? "Vault",
               ...(shellSnapshot.capabilities?.workspace.active
                 ? {
-                    detail: `${shellSnapshot.capabilities.workspace.active.policy} ${
+                    detail: `${
+                      shellSnapshot.capabilities.workspace.active.policy === "existing_readonly"
+                        ? "read-only"
+                        : shellSnapshot.capabilities.workspace.active.policy
+                    } ${
                       shellSnapshot.capabilities.workspace.active.kind === "code"
                         ? "project"
                         : "vault"
@@ -13565,6 +13584,7 @@ export function App({
         decision: workPullJson.review_decision,
       }
     : null;
+  const workReason = workRow ? workWhy(workRow.facts, workRow.stage, workPullWhy) : null;
   const workSummary = workRow ? (
     <section className="rail-worktree" aria-label={workRow.name}>
       <div className="rail-worktree-head">
@@ -13595,7 +13615,7 @@ export function App({
           ) : null}
         </p>
       ) : null}
-      <p className="rail-worktree-branch">{workWhy(workRow.facts, workRow.stage, workPullWhy)}</p>
+      {workReason !== null ? <p className="rail-worktree-branch">{workReason}</p> : null}
       {workAction?.kind === "waiting_checks" || workAction?.kind === "waiting_review" ? (
         // GitHub is the one to act: words, as the tree's row shows them, not a button.
         <p className="rail-worktree-branch">{actionLabel(workAction)}</p>

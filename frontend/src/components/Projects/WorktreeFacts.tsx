@@ -115,8 +115,9 @@ function pullText(f: ProjectFacts): string | null {
 }
 
 /** A stage's own line; Needs you names its cause, and Ready to merge names passed checks only
- * where there are some. */
-export function stageWhy(f: ProjectFacts, s: Stage): string {
+ * where there are some. Idle has none: the word beside it says it all. */
+export function stageWhy(f: ProjectFacts, s: Stage): string | null {
+  if (s === "idle") return null;
   if (s === "needs_you" && f.chats.waitingId === null) {
     const cause = stoppedGitText(f.git) ?? pullText(f);
     if (cause !== null) return cause;
@@ -141,8 +142,9 @@ function inReviewText(f: ProjectFacts): string {
   return t("projects.why.in_review");
 }
 
-/** Line 3's words: why the worktree stands where it does. An untrusted project says so first. */
-export function whyText(f: ProjectFacts, s: Stage): string {
+/** Line 3's words: why the worktree stands where it does; null when the stage beside it says it
+ * all. An untrusted project says so first. */
+export function whyText(f: ProjectFacts, s: Stage): string | null {
   if (f.protected) return t("projects.why.protected");
   if (!f.trusted) return t("projects.why.untrusted");
   if (f.phase === "failed") return t("projects.why.failed");
@@ -163,7 +165,7 @@ export function whyText(f: ProjectFacts, s: Stage): string {
       return inReviewText(f);
     case "idle":
       if (waitsForBase(f)) return tf("projects.why.base_unpushed", { base: f.git?.base ?? "" });
-      return ghText(f) ?? t("projects.why.idle");
+      return ghText(f);
   }
 }
 

@@ -287,7 +287,7 @@ again. In Codex, start a new chat: a Codex chat keeps the tools it began with, s
 can't hand work over.
 
 A card in the chat shows the logos of both agents, the title, the time and the other agent's newest
-step. It shows the model too when the chat's agent chose one.
+step. It shows the model and the folder too when the chat's agent chose them.
 
 - **When the other agent needs you:** its permission request, question or plan is on the card.
   Answer it there, or in the other agent's own chat.
@@ -343,8 +343,14 @@ mode no wider than the asking chat's, and never in **Full access**. For example,
 Claude Code in **Manual**, whatever the setting says. Codex can edit files in the folder in each of
 its modes, as in a chat of its own. From a chat in **Plan**, only Claude Code can take work.
 
-- **Where it works:** in the same folder as your chat, at the same time. The chat's agent is told to
-  give the other one separate files, but nothing locks a file that both change.
+- **Where it works:** in your chat's folder, at the same time as the chat. It can change what the
+  chat can. For a chat that runs in your vault, that includes the projects with **Share with vault
+  chats** on, and their worktrees.
+- **In one project or worktree:** the chat's agent can give the work just one of those, for example
+  the worktree a branch is in. The other agent starts there, follows the instructions there and can
+  change nothing else.
+- **At the same time:** the chat's agent is told to give the other one separate files, but nothing
+  locks a file that both change.
 - **Limits:** at most 3 at work over all chats, and 12 from one chat. Worker chats count toward
   both. Giving the same agent a follow-up doesn't count again.
 - **What it costs:** each piece of work is a chat of its own and uses that agent's plan and
@@ -359,14 +365,14 @@ its modes, as in a chat of its own. From a chat in **Plan**, only Claude Code ca
 #### Have a change checked
 
 Ask for a check by the agent that did not write the change, for example "Have Codex check my
-change to the parser". The other agent reads a copy of the chat's folder and can change nothing.
+change to the parser". The other agent reads a copy of the folder and can change nothing.
 The card says **Reads a copy**, and the result comes back like that of any other work. A chat in
 **Plan** can ask either agent for a check.
 
-- **What it reads:** the folder as it was when the check started, with your uncommitted work, and
-  the change as one diff. On a branch of its own, the diff holds everything since the branch left
-  the one it goes into. On the main branch, or with no branch checked out, it holds only what is
-  not committed yet.
+- **What it reads:** the chat's folder, or the project or worktree the chat's agent names, as it
+  was when the check started. That includes your uncommitted work, and the change is there as one
+  diff. On a branch of its own, the diff holds everything since the branch left the one it goes
+  into. On the main branch, or with no branch checked out, it holds only what is not committed yet.
 - **What the copy leaves out:** files Git ignores, such as build output or `.env`, and the
   folder's settings, skills and MCP servers for agents. `AGENTS.md`, `CLAUDE.md` and the files
   they import are as they were before the change. The diff shows how they changed.
@@ -2474,7 +2480,7 @@ of the vault that works its owner seat, shows **Start**.
 3. On the card's worktree page, **Open card** takes you back to Kanban. To merge, choose
    **Mark ready for review** on the draft. Review the change and choose **Merge #n** when
    you see **Ready to merge**. VIKI Agent confirms "The card is done." after a successful
-   merge. If the merge is queued or you merge on GitHub, wait for "Merged — Approve to finish"
+   merge. If the merge is queued or you merge on GitHub, wait for "Merged. Approve to finish"
    and choose **Approve** on Kanban.
    If the app couldn't write the card, the page says "Approve the card on Kanban to finish."
 4. **Approve** or **Cancel** releases the worktree; the card asks for the release only then. Cleanup

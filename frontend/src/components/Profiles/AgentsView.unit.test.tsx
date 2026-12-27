@@ -124,7 +124,7 @@ it("holds the title and actions in one page head", () => {
   const actions = head?.querySelector("div.page-actions");
   expect(
     Array.from(actions?.querySelectorAll("button") ?? []).map((button) => button.className),
-  ).toEqual(["btn alt", "btn txt sm"]);
+  ).toEqual(["btn alt sm", "btn txt sm"]);
   expect(container.querySelector(".agents-view-note")).toBeNull();
 });
 

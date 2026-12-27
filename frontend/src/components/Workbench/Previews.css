@@ -41,7 +41,6 @@
 
 .previews-bar select,
 .previews-form input {
-  box-sizing: border-box;
   max-width: 100%;
 }
 

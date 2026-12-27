@@ -211,8 +211,8 @@ test("what a message quoted for its agent stands beside its own text, live and f
   }
 });
 
-test("a check's call makes a block that says it reads a copy", () => {
-  const started = (id: string, role: string) => ({
+test("a call's block says that it reads a copy, and the folder it was given", () => {
+  const started = (id: string, role: string, folder = "") => ({
     type: "tool.started",
     data: {
       block_id: id,
@@ -226,12 +226,15 @@ test("a check's call makes a block that says it reads a copy", () => {
         model: "",
         follow_up_to: "",
         role,
+        folder,
       },
     },
   });
-  const view = live([fixture[0], started("c1", "review"), started("c2", "")]);
+  const view = live([fixture[0], started("c1", "review"), started("c2", "", "/work/parser")]);
   const found = blocks(view);
   expect(found[0]).toMatchObject({ kind: "handover", review: true });
+  expect(found[0]).not.toHaveProperty("folder");
+  expect(found[1]).toMatchObject({ kind: "handover", folder: "/work/parser" });
   expect(found[1]).not.toHaveProperty("review");
 });
 

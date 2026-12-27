@@ -562,7 +562,7 @@ export function MessagingView({
         <div className="page-actions">
           <button
             type="button"
-            className="btn alt"
+            className="btn alt sm"
             disabled={refreshing}
             onClick={() => void refresh()}
           >

@@ -203,3 +203,16 @@ test("a refresh in flight keeps the previous table on screen instead of blanking
   expect(screen.getByRole("status").textContent).toBe("Loading…");
   expect(screen.getByText("Home")).toBeTruthy(); // the stale-but-correct table stays up
 });
+
+test.each([
+  [1, "1 file"],
+  [12345, "12,345 files"],
+])("a row holding %i files says so", async (count, words) => {
+  const api = fakeShellApi({ locations: locationsFixture() });
+  api.data.locations.categories = [
+    { id: "app_data", items: [{ kind: "backups", path: "D:\\b", bytes: 0, count }] },
+  ];
+  mount(api);
+  await flush();
+  expect(screen.getByText(words)).toBeTruthy();
+});

@@ -18,11 +18,6 @@
   color: var(--t0);
 }
 
-.organized-session-menu .mi[data-disabled] {
-  color: var(--t3);
-  cursor: default;
-}
-
 .organized-session-close,
 .sess-copy-status {
   color: var(--or-hi);

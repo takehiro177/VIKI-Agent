@@ -943,3 +943,34 @@ test.each(["starts", "is refused"])(
     expect(api.list).toHaveBeenLastCalledWith(W, one.worktree_id, expect.anything());
   },
 );
+
+describe("a button that is off says why", () => {
+  const title = (name: string, scope: HTMLElement | Document = document) =>
+    within(scope as HTMLElement)
+      .getByRole("button", { name })
+      .getAttribute("title");
+
+  test("Add with an empty form", async () => {
+    await show(stub());
+    expect(title("Add")).toBe("Enter a name, a command and a time limit first.");
+  });
+
+  test("Run and Delete while the check runs", async () => {
+    await show(stub({ list: vi.fn().mockResolvedValue([check({ last_run: live() })]) }));
+    const words = "This check is running. Cancel it or wait until it ends.";
+    expect(title("Run", row("build"))).toBe(words);
+    expect(title("Delete", row("build"))).toBe(words);
+  });
+
+  test("Run at the limit of checks running at once", async () => {
+    const running = [1, 2, 3, 4].map((n) =>
+      check({ check_id: id(n), name: `c${n}`, last_run: live({ check_id: id(n) }) }),
+    );
+    await show(
+      stub({
+        list: vi.fn().mockResolvedValue([...running, check({ check_id: id(5), name: "idle" })]),
+      }),
+    );
+    expect(title("Run", row("idle"))).toBe("Four checks are running. Wait until one ends.");
+  });
+});

@@ -810,6 +810,15 @@ def test_appearance_and_accessibility_keys_accept_only_listed_values(tmp_path: P
     assert failure.value.fields == {"accessibility.font_scale": "not_allowed"}
 
 
+def test_every_display_size_is_saved_and_read_back(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    for size in (0.75, 0.85, 1, 1.15, 1.3, 1.5):
+        service = _service(store)
+        revision = service.read().document.revision
+        service.patch(str(uuid.uuid4()), revision, {"accessibility.font_scale": size})
+        assert _service(store).read().effective["accessibility.font_scale"] == size
+
+
 def test_privacy_flags_are_booleans(tmp_path: Path) -> None:
     service = _service(_store(tmp_path))
     saved, _replayed = service.patch(

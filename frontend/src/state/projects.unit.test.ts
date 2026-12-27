@@ -1184,7 +1184,7 @@ describe("projectsSummary", () => {
       }),
     );
     expect(summary.next).toMatchObject({ name: "a", action: { kind: "merge", number: 42 } });
-    expect(nextLine(summary)).toBe("Next: Merge #42 — a");
+    expect(nextLine(summary)).toBe("Next: Merge #42, a");
   });
 
   test("with a merged row first, the next action is Clean up", () => {

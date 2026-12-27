@@ -1,6 +1,6 @@
 /* BotUsage: the Bot usage dashboard container. Full content width (never `.bots-view`'s 1200px
    cap); no side padding of its own at any width — the page shell's `.app-view` (Shell.css)
-   already pads every view (24px, 16px below 800px), so a second copy here would double it.
+   already pads every view, so a second copy here would double it.
    Chrome stays on the monochrome --hair/--t0/--t1/--t2/--err tokens, the same ones
    UsageTables.css, UsageNotes.css, UsageTrace.css and UsageColumns.css use; no data colour of its
    own (UsageColumns.css already scopes --usage-series onto .bot-usage in styles/tokens.css). */
@@ -16,6 +16,11 @@
 
 .bot-usage > .page-head {
   margin-block-end: 0;
+}
+
+/* The grid's gap already spaces the section buttons from the numbers. */
+.bot-usage > .bot-thread-tabs {
+  padding-bottom: 0;
 }
 
 .bot-usage .page-title {

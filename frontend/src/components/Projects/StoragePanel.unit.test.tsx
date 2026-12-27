@@ -502,6 +502,25 @@ describe("Reclaim build output", () => {
     ]);
   });
 
+  test("one more folder is counted in the singular", async () => {
+    const { api } = setup();
+    api.preview.mockResolvedValueOnce(
+      preview({
+        worktrees: [
+          {
+            worktree_id: A,
+            workspace_id: "app",
+            bytes: 2_100_000_000,
+            entries: [{ name: "node_modules/", bytes: 1_900_000_000 }],
+            more: 1,
+          },
+        ],
+      }),
+    );
+    const dialog = await openConfirm();
+    expect(within(dialog).getByText("and 1 more folder")).toBeTruthy();
+  });
+
   test("sends the token of the preview on screen, not an earlier one", async () => {
     const { api } = setup();
     api.preview.mockResolvedValueOnce(preview({ token: TOKEN_A })).mockResolvedValueOnce(

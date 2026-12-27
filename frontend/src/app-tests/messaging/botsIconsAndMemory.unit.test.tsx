@@ -650,6 +650,8 @@ test.each(["protected", "existing_readonly"] as const)(
     const appMemoryApi = memoryFilesApi(APP_REF, APP_FOLDER);
     const { socket } = setup({ vaultApi, appMemoryApi }, inPolicy(policy), policy);
     await settled();
+    const kind = policy === "protected" ? "protected vault" : "read-only vault";
+    expect(screen.getByText(kind)).toBeTruthy();
     await openBots();
     await click("Planner");
     await settled();
