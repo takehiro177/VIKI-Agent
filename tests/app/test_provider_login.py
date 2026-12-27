@@ -531,6 +531,52 @@ async def test_a_client_that_leaves_does_not_cancel_the_sign_in(
     assert opened == [_console_argv(EXE)] and not workers
 
 
+async def test_shutdown_waits_for_a_sign_in_console_still_opening(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    app = _p1_app(tmp_path)
+    entered, gate, opened = _held(monkeypatch)
+    login_argv = control.login_argv
+    worker: asyncio.Task[Any] | None = None
+
+    def record_worker(cli: Sequence[str]) -> list[str]:
+        nonlocal worker
+        worker = asyncio.current_task()
+        return login_argv(cli)
+
+    monkeypatch.setattr(control, "login_argv", record_worker)
+    waiting = asyncio.Event()
+    gather = asyncio.gather
+
+    def observe_gather(*tasks: Any, **kwargs: Any):
+        # Wait for cleanup to reach this particular start, past all unrelated shutdown work.
+        if worker is not None and worker in tasks:
+            waiting.set()
+        return gather(*tasks, **kwargs)
+
+    async def run_app() -> None:
+        async with (
+            app.router.lifespan_context(app),
+            httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=BASE) as client,
+        ):
+            request = asyncio.create_task(client.post(PATH, headers=CLICK))
+            assert await asyncio.to_thread(entered.acquire, timeout=HANG_GUARD_S)
+            request.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await request
+            monkeypatch.setattr(asyncio, "gather", observe_gather)
+
+    shutdown = asyncio.create_task(run_app())
+    shutdown.add_done_callback(lambda _: waiting.set())
+    try:
+        await asyncio.wait_for(waiting.wait(), HANG_GUARD_S)
+        assert not shutdown.done() and not opened
+    finally:
+        gate.set()
+        await asyncio.wait_for(shutdown, HANG_GUARD_S)
+    assert opened == [_console_argv("fake")]
+
+
 def test_the_route_registers_with_readiness_only(tmp_path: Path) -> None:
     login = (PATH, "POST")
     assert login in _v2_routes(_p1_app(tmp_path / "p1"))
