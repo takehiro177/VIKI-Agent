@@ -45,7 +45,7 @@ from viki_agent.drivers.base import StartError
 from viki_agent.drivers.claude.record import CLAUDE
 from viki_agent.session import WorkerLaunch
 from viki_agent.state import AppState, Prefs
-from viki_agent.storage import SessionStore, StateError
+from viki_agent.storage import SessionRootRow, SessionStore, StateError
 from viki_agent.turn_input import MAX_TEXT_BYTES
 from viki_agent.workspaces import WorkspaceError
 
@@ -193,6 +193,11 @@ class FakeRoots:
         if folder not in self.folders:
             raise RootError("unknown_folder")
         return self.folders[folder]
+
+    def reaches(self, session_id: str, root: SessionRootRow) -> bool:
+        wanted = (root["workspace_id"], root["worktree_id"])
+        known = [folder for folder in self.folders.values() if folder is not None]
+        return wanted in [(folder.workspace_id, folder.worktree_id) for folder in known]
 
     async def resolve(self, session_id: str) -> Path | None:
         return None  # every asking chat of these fakes runs in the vault

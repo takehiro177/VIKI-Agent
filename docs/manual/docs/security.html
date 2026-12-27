@@ -1551,9 +1551,10 @@ takes only one that the asking chat can change: one of its folders, a worktree i
 it made with <code>viki-agent worktree</code>. The other agent starts there and gets nothing else. Any
 other path is refused before you are asked, and so is a Git worktree inside a project that VIKI
 Agent does not track. The card shows the folder as VIKI Agent found it.</div></li>
-<li><strong class="label-term">When you stop sharing a project</strong><div class="label-body">the other agent loses it at the next message its chat gets,
-and what that chat still runs in the background ends. A chat that works in that project alone
-refuses the message.</div></li>
+<li><strong class="label-term">When you stop sharing a project</strong><div class="label-body">a reply that runs in the other agent&#x27;s chat can go on to its
+end. From the next message on, that agent no longer has the project, and what its chat still ran
+in the background has ended. A chat that works in that project alone refuses the message. A check
+keeps the copy it has and gets no new one.</div></li>
 <li><strong class="label-term">When the asking chat&#x27;s mode changes later</strong><div class="label-body">the agent&#x27;s follow-up is refused when the asking
 chat is now in a stricter mode. When you write in the other agent&#x27;s chat yourself, it works in the
 mode that chat shows. <strong>Auto</strong> and <strong>Approve for me</strong> are the exception: they are refused unless

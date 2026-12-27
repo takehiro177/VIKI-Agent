@@ -1098,9 +1098,10 @@ async def test_a_chat_loses_the_one_folder_it_was_given_with_the_chat_that_asked
     for check in checks:
         with pytest.raises(FolderLost, match=MSG_WORKER_FOLDER_LOST):
             check()
-    sent = len(chats.actor(child).sent)
+    actor = chats.actor(child)
     assert await chats.refusal(chats.follow_up(1)) == "folder_lost"
-    assert len(chats.actor(child).sent) == sent
+    assert len(actor.sent) == 1
+    assert chats.host.get(child) is None  # its process could still change the folder
     chats.roots.folders = {path: tree}
     assert (await chats.follow_up(1)).state == "working"
 

@@ -23,11 +23,14 @@ from viki_agent.app.settings import SettingsService
 from viki_agent.code.projects import ProjectService
 from viki_agent.code.session_roots import NamedFolder, RootError, SessionRoots
 from viki_agent.code.worktrees import worktree_area
+from viki_agent.conversations.chat_parts import PartChange
 from viki_agent.drivers.base import StartError
 from viki_agent.drivers.claude.control import Launch, build_argv
+from viki_agent.events import ChatPart
 from viki_agent.session import SessionManager, now_iso
 from viki_agent.state import AppState, Prefs
-from viki_agent.workspaces import WorkspaceService
+from viki_agent.storage import SessionRootRow
+from viki_agent.workspaces import WorkspaceError, WorkspaceService
 
 from replay import init_frame, out, result_frame, user_in
 
@@ -510,6 +513,62 @@ async def test_a_git_folder_the_app_does_not_track_is_not_taken_for_the_one_arou
     (inner / ".git").write_text("gitdir: synthetic", encoding="utf-8")
     assert _names(roots, inner) == _names(roots, inner / "src") == "unknown_folder"
     assert _names(roots, inner.parent) == before
+
+
+def _root(workspace_id: str, worktree_id: str | None, path: Path) -> SessionRootRow:
+    """The folder of a chat that was handed work."""
+    return {
+        "session_id": str(uuid.uuid4()),
+        "workspace_id": workspace_id,
+        "worktree_id": worktree_id,
+        "display_root": str(path),
+        "created_at": now_iso(),
+    }
+
+
+@pytest.mark.parametrize("rooted", [False, True])
+async def test_what_a_chat_made_stays_its_own_when_its_agent_changes(
+    env: Env, rooted: bool
+) -> None:
+    """A project that is not shared, or a worktree outside of the project the chat runs in."""
+    code = env.code("code")
+    tree = env.tmp_path / "work" / "mine"
+    made = _tree(env, code, tree, made_by=SESSION)
+    roots, handed = _roots(env, []), _root(code, made, tree)
+    if rooted:
+        for session_id in (SESSION, FORK):
+            await roots.prepare(session_id, code, None)
+    assert roots.reaches(SESSION, handed) and not roots.reaches(FORK, handed)
+    assert _names(roots, tree, FORK) == "unknown_folder"
+    before = ChatPart(session_id=SESSION, provider="claude", model=None)
+    after = ChatPart(session_id=FORK, provider="codex", model=None)
+    change = PartChange(scope="scope", before=(before,), target=after, seen=())
+    with env.store._connection(write=True) as connection:
+        change.record(connection, str(uuid.uuid4()), now_iso())
+    assert roots.reaches(SESSION, handed) and roots.reaches(FORK, handed)
+    assert _names(roots, tree, FORK) == NamedFolder(code, made, tree)
+
+
+async def test_a_folder_where_no_new_one_may_lie_is_known_by_its_ids(
+    env: Env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Earlier versions kept worktrees in a private place, which no path names any more."""
+    code = env.code("code")
+    tree = env.tmp_path / "private" / "old"
+    old = _tree(env, code, tree)
+    roots = _roots(env, [])
+    await roots.prepare(SESSION, code, old)
+    canonicalise = env.service.canonicalise
+
+    def refuse(raw: str) -> Any:
+        if Path(raw) == tree:
+            raise WorkspaceError("denied_location")
+        return canonicalise(raw)
+
+    monkeypatch.setattr(env.service, "canonicalise", refuse)
+    assert _names(roots, tree) == "unknown_folder"
+    assert roots.reaches(SESSION, _root(code, old, tree))
+    assert not roots.reaches(SESSION, _root(code, None, tree))
 
 
 async def test_a_chat_in_a_project_can_name_its_worktrees_alone(env: Env) -> None:

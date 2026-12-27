@@ -233,6 +233,7 @@ class WorkerRoots(Protocol):
     async def resolve(self, session_id: str) -> Path | None: ...
     def beside(self, session_id: str) -> tuple[Path, ...]: ...
     def named(self, session_id: str, folder: str) -> NamedFolder | None: ...
+    def reaches(self, session_id: str, root: SessionRootRow) -> bool: ...
 
 
 class WorkerTrees(Protocol):
@@ -475,7 +476,12 @@ class WorkerChats:
     async def works_in(self, caller: str, session_id: str, folder: str) -> bool:
         """Whether a chat the caller handed work to runs in the folder that `folder` names."""
         named = await self._named(caller, folder)
-        return _is_root(named, await self._read(self._store.get_session_root, session_id))
+        root = await self._read(self._store.get_session_root, session_id)
+        if named is None or root is None:
+            return named is root
+        return (named.workspace_id, named.worktree_id) == (
+            root["workspace_id"], root["worktree_id"],
+        )  # fmt: skip
 
     def _check_folder(self, row: WorkerChatRow) -> None:
         """Blocks. Refuse (`FolderLost`) a chat that was handed work for one project or worktree
@@ -484,13 +490,7 @@ class WorkerChats:
         if row.worktree_id is not None:
             return
         root = self._store.get_session_root(row.session_id)
-        if root is None:
-            return
-        try:
-            named = self._roots.named(row.parent_session, root["display_root"])
-        except RootError:
-            named = None
-        if not _is_root(named, root):
+        if root is not None and not self._roots.reaches(row.parent_session, root):
             raise FolderLost("bad_request", MSG_WORKER_FOLDER_LOST)
 
     async def check_beside(
@@ -674,6 +674,7 @@ class WorkerChats:
         try:
             await self._read(self._check_folder, row)
         except StartError:
+            await self._close(session_id, idle_only=True)  # its process still can change it
             raise WorkerError("folder_lost") from None
         session = self._idle_session(session_id)
         reopened = False
@@ -1404,13 +1405,6 @@ class WorkerChats:
         self._closing.discard(task)
         if not task.cancelled() and task.exception() is not None:
             log.warning("worker chat close failed: %s", type(task.exception()).__name__)
-
-
-def _is_root(named: NamedFolder | None, root: SessionRootRow | None) -> bool:
-    """Whether `named` is where a chat with the row `root` runs; None for both is the vault."""
-    if named is None or root is None:
-        return named is root
-    return (named.workspace_id, named.worktree_id) == (root["workspace_id"], root["worktree_id"])
 
 
 def _codex_allowed(mode: str, settings: EffectiveSettings) -> bool:

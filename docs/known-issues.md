@@ -112,7 +112,7 @@ These rows cover saving and Git in projects, managing folders and previews, and 
 | Situation | What to expect |
 |---|---|
 | Removing a project with work still in progress | Stop its previews, checks and terminals and remove its worktrees before you remove the project. |
-| Turning off **Share with vault chats** on a project's **Settings** tab while a chat is using it | The open chat keeps the projects it started with until its process stops. The change applies to chats started afterwards. A chat it handed work to loses the project at its next message. |
+| Turning off **Share with vault chats** on a project's **Settings** tab while a chat is using it | The open chat keeps the projects it started with until its process stops. The change applies to chats started afterwards. A chat it handed work to loses the project when its next reply starts. |
 | The folder picker (**Browse…**) is left open | On Windows it has no timeout, so closing VIKI Agent waits until the picker closes. Off Windows, the picker program is stopped after 600 seconds. |
 
 ### Worktrees and cleanup
