@@ -21,7 +21,7 @@ from viki_agent.session import now_iso
 from viki_agent.storage import CheckRow, CheckRunRow, SessionStore, StateError
 from viki_agent.workspaces import WorkspaceError, WorkspaceService, chain_has_reparse
 
-CHECKS_SUPPORTED = sys.platform in {"win32", "darwin", "linux"}  # read at call time
+CHECKS_SUPPORTED = sys.platform in {"win32", "darwin", "linux"}
 MAX_CHECKS = 32
 MAX_NAME_CHARS = 100
 MAX_COMMAND_CHARS = 8000

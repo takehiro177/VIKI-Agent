@@ -88,7 +88,6 @@ export function ItemCard({ item, onAction, onFeedback }: ItemCardProps): ReactEl
   const wrapRef = useRef<HTMLDivElement>(null);
   const toggleRef = useRef<HTMLButtonElement>(null);
   const itemRefs = useRef<(HTMLButtonElement | null)[]>([]);
-  // The keys of the actions whose request is still in flight.
   const [pending, setPending] = useState<ReadonlySet<string>>(() => new Set());
   // The item_key whose own Useful click already succeeded; compared against the current item so
   // a different item never shows as pressed.

@@ -94,9 +94,6 @@ def test_rerun_on_a_copy_of_the_shipped_file_is_byte_identical(tmp_path: Path) -
     assert output.read_bytes() == before
 
 
-# --- FX5 N1 guard: no target changes at STARTER_VERSION without a version bump --------------
-
-
 def _assert_one_sha_per_target(history: starter.History) -> None:
     for target, shas in history.versions[starter.STARTER_VERSION].items():
         assert len(shas) == 1, (

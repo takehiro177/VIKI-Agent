@@ -455,7 +455,6 @@ COVERS: dict[tuple[str, str], frozenset[tuple[str, str]]] = {
 # on these. Every other non-credential key, one added to KEYS later included, waits for Apply.
 CHANGE_SETTINGS = frozenset(
     {
-        # How the window looks and moves.
         "appearance.theme",
         "appearance.density",
         "accessibility.font_scale",
@@ -465,10 +464,8 @@ CHANGE_SETTINGS = frozenset(
         "layout.right_rail_width",
         "layout.launcher",
         "layout.launcher_panel",
-        # How code reads in the editor.
         "workbench.code_font_size",
         "workbench.line_wrap",
-        # A Bot's colour and emblem in the window.
         "bots.hues",
         "bots.icons",
         # Read-aloud speed and voice; the window speaks only with voices installed here.
@@ -544,7 +541,6 @@ _REFUSALS = {
     "vault_unavailable": (409, "VIKI Agent can't read the vault's Kanban just now."),
 }
 
-# `status.code_work`: where a chat's code changes go.
 CODE_WORK = (
     "Code changes go in a worktree: run viki-agent worktree new --project <project> --name <name>, "
     "then work in the folder it prints. viki-agent project list names the projects."
@@ -596,7 +592,6 @@ _NO_ACTION = {
 }
 # The most worktrees counted for the project list; the cap per folder is far below it.
 _COUNTED = 1 << 12
-# `done`'s cleanup verdict -> the outcome a chat is told.
 _DONE_OUTCOME = {"remove": "removed", "archive": "archived"}
 # The origins whose new or restored tree gets the include copy and the setup check: a chat's own
 # and the window's. A Bot's copy and an adopted tree get neither.
@@ -939,7 +934,6 @@ def agent_routes(
     settles the code copies it held, as `bots_api.bot_routes` takes them; without `revoke_bot`,
     deleting a Bot answers 503 `unavailable`."""
     capacity = anyio.CapacityLimiter(MAX_IN_FLIGHT)
-    # Reads the active vault's Kanban to check a new worktree's card.
     vault = VaultService(workspaces)
     # Held from the check to the write of every change to a routine, a Bot or a profile that
     # another chat's change could slip under; taken before `admission_lock`, never after.
@@ -1503,7 +1497,7 @@ def agent_routes(
                         runner.request_stop([attempt.attempt_id])
                         raise _refused("routine_paused")
                     start_allowed.set_result(True)
-                    scheduler.wake()  # as the window's run route does
+                    scheduler.wake()
             finally:
                 # A failed read or a cancelled request also releases the registered attempt.
                 if not start_allowed.done():
@@ -2339,7 +2333,7 @@ def agent_routes(
         reason = "restored" if restored else "chat_made"
         try:
             pending = hold_setup(grant, service, view, check_id, check, reason)
-        except AgentChangeError as refused:  # the hold's caps
+        except AgentChangeError as refused:
             return _setup("not_started", check, refused.code)
         except Exception as error:
             logger.warning("worktree setup: hold failed (%s)", type(error).__name__)

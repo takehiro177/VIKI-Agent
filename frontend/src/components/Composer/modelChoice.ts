@@ -122,7 +122,7 @@ export function useModelChoice({
   function pickModel(value: string): void {
     const pending = pickRef.current;
     if (pending?.kind === "model") {
-      if (value === pending.value) return; // already the pending pick
+      if (value === pending.value) return;
     } else if (value === model && !allowCurrentModel) {
       return; // already running it, nothing pending to undo
     }
@@ -152,7 +152,7 @@ export function useModelChoice({
   function pickEffort(value: string): void {
     const pending = pickRef.current;
     if (pending?.kind === "effort") {
-      if (value === pending.value) return; // already the pending pick
+      if (value === pending.value) return;
     } else if (value === effort) {
       return; // already running it, nothing pending to undo
     }

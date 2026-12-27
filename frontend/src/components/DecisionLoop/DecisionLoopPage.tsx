@@ -75,7 +75,6 @@ function isRowId(value: string): value is RowId {
   return (ROW_IDS as readonly string[]).includes(value);
 }
 
-/** Every row closed. */
 function defaultOpen(): Record<RowId, boolean> {
   return {
     watch: false,

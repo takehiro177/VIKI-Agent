@@ -77,7 +77,6 @@ export function ThoughtRow({ block, running = true }: ThoughtRowProps): ReactEle
 
 const VISIBLE_WHEN_RUNNING = 3;
 
-/** A row's tail; an edit's "+a −r" counts are coloured. */
 function Tail({ text }: { text: string }): ReactElement {
   const diff = /^(\+\d+)(?: (−\d+))?$/.exec(text);
   return (

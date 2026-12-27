@@ -336,8 +336,6 @@ test("a failed or stopped row adds no state word, just the counts", () => {
   ).toBe("Find daily note template — 1 tool use");
 });
 
-/* --- a block-level jump's own row -------------------------------------------------------------- */
-
 test("a routing row's target outlines the row, keeps it out of tab order, and expands its own tool rows fully", () => {
   const block = routingBlock({
     status: "completed",

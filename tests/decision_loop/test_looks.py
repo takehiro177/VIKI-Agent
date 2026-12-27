@@ -66,9 +66,6 @@ def send(command: str, session: str, age: timedelta) -> UncertainSend:
     return UncertainSend(command, session, NOW - age)
 
 
-# ---- vault items -----------------------------------------------------------------------------
-
-
 def test_vault_recovery_reports_blocked_stopped_expiring_and_full() -> None:
     stopped = vault(saves=(save("s1", 2 * MINUTE), save("s2", MINUTE)))
     blocked = vault(saves=(save("s1", 2 * MINUTE), save("op", MINUTE, blocked=True)))
@@ -186,9 +183,6 @@ def test_memory_and_recovery_items_key_by_their_sets() -> None:
     assert keys(full, NOW + timedelta(days=1)) != keys(full)
 
 
-# ---- decision notes --------------------------------------------------------------------------
-
-
 def noted(
     name: str,
     status: str | None = "proposed",
@@ -226,7 +220,7 @@ def test_an_accepted_decision_is_due_from_its_revisit_day() -> None:
 def test_only_proposed_and_due_accepted_decisions_list() -> None:
     past = NOW.date() - timedelta(days=1)
     assert decisions() == []
-    assert decisions(noted("a", "accepted")) == []  # no date set
+    assert decisions(noted("a", "accepted")) == []
     for status in ("superseded", "rejected", "Proposed", None):
         assert decisions(noted("a", status, revisit=past)) == [], status
     # A proposed note is judged by its age alone, whatever its revisit date.
@@ -295,7 +289,7 @@ def test_decision_refs_list_the_longest_waiting_first_then_the_due_up_to_the_cap
     (item,) = decisions(*due, *waiting)
     assert contracts.MAX_DECISIONS_SHOWN == 3
     assert item.facts["refs"] == tuple(f"decisions/{name}.md" for name in ("w5", "w2", "d7"))
-    assert (item.facts["waiting"], item.facts["due"]) == (2, 4)  # the counts are not capped
+    assert (item.facts["waiting"], item.facts["due"]) == (2, 4)
 
 
 def test_no_decision_title_reaches_the_model() -> None:
@@ -311,9 +305,6 @@ def test_no_decision_title_reaches_the_model() -> None:
     candidate_part = sent["candidate"]
     assert isinstance(candidate_part, dict)
     assert (candidate_part["facts"], candidate_part["evidence"]) == ({}, [])
-
-
-# ---- app items -------------------------------------------------------------------------------
 
 
 def test_chats_waiting_oldest_first_past_five_minutes() -> None:
@@ -425,9 +416,6 @@ def test_an_unread_app_part_lists_nothing() -> None:
     assert app_candidates(unread, SCOPE, NOW) == []
 
 
-# ---- code items ------------------------------------------------------------------------------
-
-
 def folder(workspace_id: str, age: timedelta, name: str = "api") -> CodeFolder:
     return CodeFolder(workspace_id, name, NOW - age)
 
@@ -495,8 +483,6 @@ def test_a_code_look_sends_only_its_kind_to_the_model() -> None:
     assert candidate_part["type"] == candidate_part["title"] == words.type_words("code_look")
     assert candidate_part["facts"] == {}
 
-
-# ---- every item: shape, privacy, no work -----------------------------------------------------
 
 # Digit-free private values: `build_state` drops a `words` value with a digit, so a value with one
 # would hide a leak from the test.

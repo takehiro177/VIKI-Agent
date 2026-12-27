@@ -31,7 +31,6 @@ import { type Server, startServer } from "../../server";
 import { newWorktree, openProjectsPage } from "../../sidebar-navigation";
 import { addProject } from "./addProject";
 
-/** The scratch folder of the server this test starts, set right after the start. */
 let SCRATCH = "";
 let CODE = "";
 /** A replay for the chat that opens in the new worktree: the CLI must stay up. */
@@ -41,7 +40,6 @@ const STATE = "no uncommitted changes";
 
 let browser: Browser | undefined;
 let server: Server | undefined;
-/** The running server; a test that reads it before the start fails here. */
 function running(): Server {
   if (!server) throw new Error("the e2e server is not running");
   return server;
@@ -99,7 +97,6 @@ async function openApp(width: number): Promise<Page> {
   return page;
 }
 
-/** A worktree named `checks` on the Projects view, with its page's Checks tab open. */
 async function openChecks(page: Page): Promise<Locator> {
   await newWorktree(page, "checks");
   const worktree = await openProjectsPage(page, "checks");
@@ -112,7 +109,6 @@ const rowFor = (page: Page, name: string) =>
     has: page.locator(".check-name", { hasText: new RegExp(`^${name}$`) }),
   });
 
-/** Fills the add form and waits for the new row. */
 async function addCheck(page: Page, name: string, command: string): Promise<void> {
   const form = page.locator(".checks-form");
   await form.getByLabel("Name", { exact: true }).fill(name);
@@ -147,7 +143,6 @@ test.runIf(["win32", "darwin", "linux"].includes(process.platform))(
     await page.getByRole("button", { name: "Back to the list" }).click();
     await waitForText(page, ".check", failLine);
 
-    // A passing check.
     await addCheck(page, "ok", "echo ok");
     await rowFor(page, "ok").getByRole("button", { name: "Run", exact: true }).click();
     await page.getByRole("heading", { name: "Output of ok" }).waitFor();
@@ -155,7 +150,6 @@ test.runIf(["win32", "darwin", "linux"].includes(process.platform))(
     await waitForText(page, "pre.check-output", "ok");
     await page.getByRole("button", { name: "Back to the list" }).click();
 
-    // The Changes tab's Checks section, at the head the runs were made at.
     await worktree.getByRole("tab", { name: "Changes", exact: true }).click();
     await page
       .locator("section.review-checks li", { hasText: "ok — Passed · matches this commit" })

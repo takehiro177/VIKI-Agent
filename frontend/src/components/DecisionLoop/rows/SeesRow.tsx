@@ -52,7 +52,6 @@ function duration(since: string, nowMs: number): string {
   return days === 1 ? "1 day" : `${days} days`;
 }
 
-/** The catalog's plural form for a number: "one" for 1, else "other". */
 const form = (n: number | null): "one" | "other" => (n === 1 ? "one" : "other");
 
 /** The flag line's words for one line, with its duration or percent when it has one. */
@@ -135,7 +134,6 @@ function lineTitle(line: PictureLineView, chatTitle?: (id: string) => string): s
   return line.title;
 }
 
-/** "4 chats · 2 worktrees · …", zero kinds left out, "1 chat" singular. */
 function countsLine(counts: Record<PictureCount, number>): string {
   return PICTURE_COUNTS.filter((kind) => counts[kind] > 0)
     .map((kind) =>

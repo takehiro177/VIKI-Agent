@@ -167,7 +167,7 @@ def test_a_window_lists_starts_types_into_and_closes_a_shell(
         _until(
             ws, lambda frame: frame["type"] == "terminal.list" and terminal_id not in _listed(frame)
         )
-        assert winproc.process_start_time(pid) is None  # the close ended the shell
+        assert winproc.process_start_time(pid) is None
 
         # The second window never asked, so nothing above reached it.
         asked = _request(quiet, "terminal.list")

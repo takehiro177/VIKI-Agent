@@ -267,7 +267,6 @@ function splitFileName(name: string): { stem: string; ext: string } {
   return dot <= 0 ? { stem: name, ext: "" } : { stem: name.slice(0, dot), ext: name.slice(dot) };
 }
 
-/** The tab's "Tab actions" menu. */
 function TabMenu({
   title,
   selected,

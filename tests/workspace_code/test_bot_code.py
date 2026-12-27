@@ -239,9 +239,6 @@ def _link(kind: str, target: Path, link: Path) -> None:
         pytest.skip("this account cannot create symbolic links")
 
 
-# --- the fixed texts --------------------------------------------------------------------------
-
-
 def test_refusal_texts_are_the_fixed_sentences() -> None:
     assert MSG_UNTRUSTED == (
         "This chat's project is no longer trusted or was removed from VIKI Agent, so it "
@@ -261,16 +258,12 @@ def test_refusal_texts_are_the_fixed_sentences() -> None:
     )
 
 
-# --- resolving a bound copy -------------------------------------------------------------------
-
-
 async def test_main_and_task_sessions_each_resolve_their_own_copy(rig: Rig) -> None:
     task = rig.session(rig.bot)
     main_copy, task_copy = rig.copy(session=rig.main), rig.copy(session=task)
     assert await rig.resolve(rig.main) == rig.expected(main_copy)
     assert await rig.resolve(task) == rig.expected(task_copy)
     assert rig.expected(main_copy).path != rig.expected(task_copy).path
-    # Resume rechecks the same facts and keeps the same copy.
     assert await rig.resolve(rig.main) == rig.expected(main_copy)
 
 
@@ -292,7 +285,6 @@ async def test_sessions_without_a_bound_copy_keep_their_native_launch(rig: Rig, 
     before = rig.store.profile_launch_origin(session_id)
     assert await rig.resolve(session_id) is None
     assert await rig.resolve(session_id, "") is None
-    # A read only: nothing promotes or rewrites the stored provenance.
     assert rig.store.profile_launch_origin(session_id) == before
 
 
@@ -468,9 +460,6 @@ async def test_a_session_whose_copy_was_released_never_runs_without_it(rig: Rig)
     assert await rig.resolve(rig.main) == rig.expected(fresh)
 
 
-# --- Bot-thread copies and a card's other sessions ---------------------------------------------
-
-
 async def test_a_bot_threads_copy_is_not_reached_and_its_turns_run_without_one(rig: Rig) -> None:
     checker, writer = rig.other_bot("Checker"), rig.other_bot("Writer")
     rig.grant(checker, rig.folder)
@@ -551,9 +540,6 @@ async def test_refusals_log_fixed_codes_only(rig: Rig, caplog: pytest.LogCapture
     for record in records:
         assert not any(secret in record.getMessage() for secret in secrets)
         assert record.exc_info is None
-
-
-# --- making a copy over a real repository ------------------------------------------------------
 
 
 @pytest.fixture
@@ -709,9 +695,6 @@ async def test_a_baseline_another_spawn_saves_during_the_first_check_is_compared
     assert rig.store.worktrees_in_states(STATES) == []
     saved = rig.store.bot_code_baseline(folder)
     assert saved is not None and saved["git_fingerprint"] == "0" * 64
-
-
-# --- describing copies for the worktree lists ------------------------------------------------
 
 
 async def test_describe_names_each_copy_by_stored_names_in_one_batch(rig: Rig) -> None:

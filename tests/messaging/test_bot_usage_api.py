@@ -154,11 +154,6 @@ def _insert_call(store: SessionStore, **row: Any) -> None:
         )
 
 
-# ---------------------------------------------------------------------------
-# Routes: refusal order, success, capacity, cancellation.
-# ---------------------------------------------------------------------------
-
-
 async def test_refusal_order_success_and_shielded_capacity() -> None:
     views = FakeViews()
     workers: set[asyncio.Task[Any]] = set()
@@ -261,11 +256,6 @@ def test_error_codes_map_and_only_unmapped_ones_are_logged(
         assert not caplog.records
     else:
         assert "RuntimeError" in caplog.text
-
-
-# ---------------------------------------------------------------------------
-# UsageViews: the capture-repeat loop, unlogged, trace, capture_ids, names fallback.
-# ---------------------------------------------------------------------------
 
 
 def test_summary_stops_after_two_calls_when_a_capture_makes_no_progress(tmp_path: Path) -> None:
@@ -421,11 +411,6 @@ def test_failing_names_gives_empty_names_to_the_report(tmp_path: Path) -> None:
     )
     result = views.summary(7)
     assert result["bots"][0]["name"] is None
-
-
-# ---------------------------------------------------------------------------
-# turn_end_capture: coalescing, the 64 cap, and swallowed exceptions.
-# ---------------------------------------------------------------------------
 
 
 async def test_three_schedules_for_one_id_run_one_capture() -> None:

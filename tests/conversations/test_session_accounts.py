@@ -350,6 +350,6 @@ async def test_choices_for_chats_never_opened_are_held_up_to_their_cap(tmp_path:
     ids = [ident() for _ in range(MAX_CHOSEN_ACCOUNTS + 1)]
     for session_id in ids:
         stack.manager.choose_account(session_id, WORK)
-    assert await stack.manager.create(ids[0]).start()  # the oldest choice was dropped
+    assert await stack.manager.create(ids[0]).start()
     assert await stack.manager.create(ids[-1]).start()
     assert [launch.claude_config_dir for launch in stack.spawned] == [None, str(stack.work)]

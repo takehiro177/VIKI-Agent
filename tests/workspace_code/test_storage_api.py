@@ -191,9 +191,6 @@ def _answer(response: Any) -> Any:
     return response.json()
 
 
-# --- the routes and their answers ---------------------------------------------------------------
-
-
 def test_the_routes_are_the_read_and_exactly_the_owner_gates() -> None:
     app = _app(Stub())
     routes = {
@@ -296,9 +293,6 @@ def test_the_read_answers_the_real_reports_shape_without_a_path() -> None:
         assert path not in response.text
 
 
-# --- the read's gate ----------------------------------------------------------------------------
-
-
 def test_the_read_needs_the_window_bearer_and_no_foreign_origin_or_query() -> None:
     stub = Stub()
     with TestClient(_app(stub)) as client:
@@ -328,9 +322,6 @@ def test_a_read_failure_is_503_with_one_warning_naming_the_type(
     assert [(r.levelno, r.getMessage()) for r in records] == [
         (logging.WARNING, "storage route failed (OSError)")
     ]
-
-
-# --- the owner gates: Bearer, a chat's grant, Origin, query, method -----------------------------
 
 
 @pytest.mark.parametrize("route", POSTS)
@@ -392,8 +383,6 @@ def test_another_method_is_405() -> None:
         assert client.delete(STORAGE, headers=JSON).status_code == 405
     assert stub.calls == []
 
-
-# --- the exact bodies ---------------------------------------------------------------------------
 
 BAD_TOKENS: list[Any] = [
     "T" * 42,
@@ -470,8 +459,6 @@ def test_a_body_over_the_limit_is_413_too_large(route: str) -> None:
     assert [name for name, _args in stub.calls] == [route]
 
 
-# --- what the reclaimer raises ------------------------------------------------------------------
-
 WORDS = {
     "reclaim_busy": "Storage is already being checked or reclaimed.",
     "reclaim_expired": "This preview has expired. Preview again.",
@@ -514,9 +501,6 @@ def test_busy_and_expired_are_409_with_the_plans_words(
     assert [(r.levelno, r.getMessage()) for r in records] == [
         (logging.WARNING, "storage route failed (OSError)")
     ]
-
-
-# --- capacity and cancellation ------------------------------------------------------------------
 
 
 async def test_a_third_request_is_429_overloaded_and_the_permits_come_back() -> None:

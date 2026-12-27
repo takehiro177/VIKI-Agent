@@ -104,9 +104,6 @@ async def test_the_first_failure_is_the_answer(
         assert stops.order == ["engine", "missions", "seats", "checks"]
 
 
-# ---- the cards that start by themselves ---------------------------------------------------------
-
-
 class _Cards:
     """A `CardStops` that notes its stop in the order of the other stops, answers `stopped` and
     raises `error` instead when one is set."""
@@ -188,9 +185,6 @@ async def test_stop_all_without_a_card_port_stops_what_it_always_did(
         assert stops.order == ["engine", "missions", "seats", "checks"]
 
 
-# ---- the launcher's `started` ------------------------------------------------------------------
-
-
 def ids(count: int) -> list[str]:
     return [str(uuid.uuid4()) for _ in range(count)]
 
@@ -223,8 +217,6 @@ async def test_the_launcher_keeps_each_sources_share_of_started(
     assert len(started) <= wire.MAX_STARTED
     assert started == [*chats[: kept[0]], *runs[: kept[1]]]
 
-
-# ---- the user's mission start under the vault's live policy -----------------------------------
 
 POLICIES = {
     # policy, kind: the works the user may start

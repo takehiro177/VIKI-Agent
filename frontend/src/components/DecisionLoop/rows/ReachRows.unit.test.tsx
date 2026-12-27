@@ -49,8 +49,6 @@ function openRow(name: string): void {
   fireEvent.click(screen.getByRole("button", { name }));
 }
 
-// --- WatchRow ---
-
 describe("WatchRow", () => {
   test("the status chip counts how many of the twelve are on, visible before opening", () => {
     const h = harness({ values: { "decision.watch.inbox": false } });
@@ -314,8 +312,6 @@ describe("WatchRow", () => {
     },
   );
 });
-
-// --- ReachRow ---
 
 describe("ReachRow", () => {
   test.each([

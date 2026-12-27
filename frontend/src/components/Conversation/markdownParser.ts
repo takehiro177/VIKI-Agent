@@ -217,7 +217,6 @@ export function createWorkerParser(deps: {
     request(owner, text, deadlineMs, onResult) {
       const hit = cached(text);
       if (hit) {
-        // The owner has moved on from whatever it had queued.
         dropQueued(owner);
         onResult(hit);
         return;

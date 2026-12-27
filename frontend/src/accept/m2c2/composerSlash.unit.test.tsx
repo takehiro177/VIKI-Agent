@@ -49,7 +49,7 @@ function mount(props: Partial<Parameters<typeof Composer>[0]> = {}) {
 test("a bullet the menu can't match still sends on Enter (M2-c2-R1-01, PD1)", async () => {
   const { container, box, onSend } = mount();
   fireEvent.change(box, { target: { value: "・牛乳" } });
-  expect(container.querySelector(".menu-note")).not.toBeNull(); // menu open, zero rows
+  expect(container.querySelector(".menu-note")).not.toBeNull();
   fireEvent.keyDown(box, { key: "Enter" });
   expect(onSend).toHaveBeenCalledWith("・牛乳");
   await act(async () => {});
@@ -82,7 +82,7 @@ test("picking still rewrites to '/<name> ' and closes the menu", () => {
   expect(container.querySelectorAll(".mi").length).toBe(1);
   fireEvent.keyDown(box, { key: "Enter" });
   expect(box.value).toBe("/retro ");
-  expect(container.querySelector(".menu")).toBeNull(); // the trailing space closed it
+  expect(container.querySelector(".menu")).toBeNull();
 });
 
 test("Escape closes the menu for that exact text only", () => {
@@ -90,6 +90,6 @@ test("Escape closes the menu for that exact text only", () => {
   fireEvent.change(box, { target: { value: "/re" } });
   fireEvent.keyDown(box, { key: "Escape" });
   expect(container.querySelector(".menu")).toBeNull();
-  fireEvent.change(box, { target: { value: "/rec" } }); // new text re-evaluates from scratch
+  fireEvent.change(box, { target: { value: "/rec" } });
   expect(container.querySelector(".menu")).not.toBeNull();
 });

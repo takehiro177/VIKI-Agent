@@ -224,7 +224,7 @@ ANSWERS_CHARS = 2048  # the bound of stored answers, in the store and the agenda
 LOUD = ("nudge", "alert")
 
 _LISTED = ("list", "badge")
-_RUNNING = ("starting", "running")  # a mission still going
+_RUNNING = ("starting", "running")
 _HOUR = timedelta(hours=1)
 _RESHOWN_WITHIN = timedelta(days=1)
 _RANK = {level: rank for rank, level in enumerate(LEVELS)}

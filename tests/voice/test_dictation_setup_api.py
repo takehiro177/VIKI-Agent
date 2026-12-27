@@ -95,9 +95,6 @@ def build(
     return Starlette(routes=routes)
 
 
-# --- GET /api/v2/voice/setup ----------------------------------------------------------------------
-
-
 def test_setup_status_has_its_shape_and_is_not_cached() -> None:
     setup = FakeSetup()
     with TestClient(build(setup=setup)) as client:
@@ -121,9 +118,6 @@ def test_setup_routes_not_registered_without_setup() -> None:
         assert client.post(CANCEL_PATH, json={}, headers=POST_HEADERS).status_code == 404
 
 
-# --- the Bearer and Origin checks every route shares -----------------------------------------
-
-
 def test_setup_routes_need_the_bearer() -> None:
     with TestClient(build(setup=FakeSetup())) as client:
         for headers in ({}, {"authorization": "Bearer other"}):
@@ -145,9 +139,6 @@ def test_post_needs_origin() -> None:
             foreign = {**BEARER, "origin": "https://evil.example"}
             assert client.post(path, json=body, headers=foreign).status_code == 403
             assert client.post(path, json=body, headers=POST_HEADERS).status_code == 200
-
-
-# --- POST /api/v2/voice/setup/install ----------------------------------------------------------
 
 
 @pytest.mark.parametrize("model", IN_APP_MODELS)
@@ -231,9 +222,6 @@ def test_install_busy_maps_to_fixed_status_and_message() -> None:
     )
 
 
-# --- POST /api/v2/voice/setup/cancel -----------------------------------------------------------
-
-
 def test_cancel_calls_the_facade() -> None:
     setup = FakeSetup()
     with TestClient(build(setup=setup)) as client:
@@ -249,9 +237,6 @@ def test_cancel_needs_empty_body() -> None:
     assert response.status_code == 400
     assert response.json()["error"]["code"] == "invalid_body"
     assert setup.cancelled == 0
-
-
-# --- server wiring: the real app, the default facade, close() at shutdown ----------------------
 
 
 class FakeWiredSetup:

@@ -800,7 +800,6 @@ describe("KanbanView", () => {
       await vi.advanceTimersByTimeAsync(KANBAN_RETRY_MS);
     });
     expect(screen.getByText(t("kanban.error"))).toBeTruthy();
-    // The backoff doubles; that retry succeeds and clears it.
     await act(async () => {
       await vi.advanceTimersByTimeAsync(KANBAN_RETRY_MS * 2);
     });

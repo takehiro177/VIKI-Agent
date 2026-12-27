@@ -32,10 +32,8 @@ import { packagedPaths } from "./packaged-paths.mjs";
 const DESKTOP = dirname(dirname(fileURLToPath(import.meta.url)));
 const REPO = dirname(DESKTOP);
 const SERVER_PORT = Number(new URL(APP_ORIGIN).port);
-const TOKEN_IN_ARGV = /token=[A-Za-z0-9_-]{20,}/; // a launch token on a command line
+const TOKEN_IN_ARGV = /token=[A-Za-z0-9_-]{20,}/;
 const GUARD_MS = 15 * 60_000;
-// Packaged mode: VIKI_PACKAGED_APP names the installed exe to drive instead of
-// running this checkout under Electron. PACKAGED is null in source mode.
 const PACKAGED_APP = process.env.VIKI_PACKAGED_APP;
 const PACKAGED = PACKAGED_APP ? packagedPaths(PACKAGED_APP, process.platform) : null;
 // Runs in the page; it returns the status and whether the socket opened, never the token.
@@ -72,7 +70,6 @@ delete env.ELECTRON_RUN_AS_NODE;
 // Importing "electron" launches nothing by itself, but a packaged run has no use for it (its
 // own exe already is the app) and must not need it on the module search path.
 const electron = PACKAGED_APP ? null : (await import("electron")).default;
-/** The app itself: the packaged exe directly, or Electron running this checkout. */
 const appCommand = PACKAGED_APP ?? electron;
 /** @type {Set<import("node:child_process").ChildProcess>} what to kill when the run fails */
 const children = new Set();

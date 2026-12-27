@@ -124,16 +124,13 @@ def _scene(rig: Rig, worktree: Worktree) -> tuple[object, ...]:
     )
 
 
-# ---- restore ---------------------------------------------------------------------------
-
-
 @needs_git
 async def test_a_swept_dirty_tree_comes_back_at_its_path_on_its_branch(tmp_path: Path) -> None:
     rig = _rig(tmp_path)
     worktree, status = await _swept(rig, chat=True)
     tree = Path(worktree.path)
     archive = _archive(rig, worktree.worktree_id)
-    assert BRANCH in _branches(rig)  # an archive keeps its branch
+    assert BRANCH in _branches(rig)
     _git(rig.repo, "branch", "-q", "-D", BRANCH)  # gone by hand: the restore makes it again
     assert await _start_refusal(rig) == MSG_WORKTREE_UNAVAILABLE
     assert "restore it from its project's Worktrees tab in Projects" in MSG_WORKTREE_UNAVAILABLE
@@ -153,7 +150,7 @@ async def test_a_swept_dirty_tree_comes_back_at_its_path_on_its_branch(tmp_path:
     _git(rig.repo, "config", "--unset", "core.hooksPath")
     assert replace(restored, updated_at=worktree.updated_at) == worktree
     assert rig.state(worktree.worktree_id) == "ready"
-    assert _status(tree) == status  # on its branch at the archived HEAD, every change back
+    assert _status(tree) == status
     assert _git(tree, "show", ":a.txt") == "staged\n"
     assert (tree / "a.txt").read_bytes() == b"unstaged\n"
     assert (tree / "c.txt").read_bytes() == b"added\n"
@@ -164,7 +161,7 @@ async def test_a_swept_dirty_tree_comes_back_at_its_path_on_its_branch(tmp_path:
     assert head == worktree.base_oid
     assert _archive(rig, worktree.worktree_id) == ""
     assert rig.service.archives(rig.workspace_id) == []
-    assert await rig.roots.resolve(SESSION) == tree  # its chat starts again
+    assert await rig.roots.resolve(SESSION) == tree
 
 
 @needs_git
@@ -191,7 +188,7 @@ async def test_an_area_replaced_by_a_link_refuses_before_any_write(tmp_path: Pat
     worktree, _ = await _swept(rig)
     outside = tmp_path / "outside"
     outside.mkdir()
-    rig.area.rmdir()  # emptied by the sweep
+    rig.area.rmdir()
     if sys.platform == "win32":
         make_junction(rig.area, outside)
     else:
@@ -339,7 +336,7 @@ async def test_past_the_worktree_limit_the_row_stays_removed(tmp_path: Path) -> 
     assert await _refusal(rig, worktree.worktree_id) == "worktree_limit"
 
     assert _scene(rig, worktree) == before
-    assert rig.store.get_worktree(worktree.worktree_id) == row  # not even its stamp moved
+    assert rig.store.get_worktree(worktree.worktree_id) == row
 
 
 @needs_git
@@ -513,7 +510,7 @@ async def test_a_row_outside_the_current_area_refuses_before_any_write(tmp_path:
 
     assert refused.value.code == "unavailable"
     assert _scene(rig, worktree) == before
-    assert rig.store.get_worktree(worktree.worktree_id) == row  # not even its stamp moved
+    assert rig.store.get_worktree(worktree.worktree_id) == row
     assert not os.path.lexists(moved)
 
 
@@ -616,9 +613,9 @@ async def test_an_archive_verdict_cut_short_at_any_step_leaves_the_work_findable
     wid = worktree.worktree_id
     tree = Path(worktree.path)
 
-    await rig.service.recover()  # the next launch
+    await rig.service.recover()
     assert rig.state(wid) == settled
-    await rig.service.sweep()  # the next round's purge and retention
+    await rig.service.sweep()
 
     assert rig.state(wid) == settled
     assert not os.path.lexists(tree.parent / f".trash-{wid}") or settled == "kept"
@@ -664,9 +661,6 @@ async def test_a_crash_during_worktree_remove_that_git_still_refuses_keeps_the_r
 
     assert (removal.outcome, rig.state(wid)) == ("removed", "removed")
     assert await _restored_work(rig, worktree) == WORK
-
-
-# ---- archives --------------------------------------------------------------------------
 
 
 @needs_git

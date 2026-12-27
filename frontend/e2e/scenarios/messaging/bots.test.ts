@@ -366,7 +366,6 @@ test("reopens the same unstarted prepared conversation after page reload", async
     expect(
       await preparedRow.locator(".bot-face").evaluate((n) => n.getBoundingClientRect().width),
     ).toBe(24);
-    // The Bot whose chat is in front is unfolded, and its main chat is the row in front.
     await expect
       .poll(() =>
         railBots

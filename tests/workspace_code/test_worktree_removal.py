@@ -213,9 +213,6 @@ def _short_data_rig(tmp_path: Path) -> Rig:
     return _rig(tmp_path, data=short / "data")
 
 
-# --- remove -----------------------------------------------------------------------------------
-
-
 @needs_git
 async def test_a_clean_worktree_is_removed_and_its_branch_stays(tmp_path: Path) -> None:
     rig = _rig(tmp_path)
@@ -689,9 +686,6 @@ async def test_remove_refuses_off_windows_before_any_lookup(
     assert root_key(worktree.path) in rig.listed()
 
 
-# --- work `git status` does not show ------------------------------------------------------------
-
-
 def _commit_here(tree: Path, name: str, text: str) -> str:
     """Commit `name` with `text` in `tree`; answers the new commit."""
     (tree / name).write_text(text, encoding="utf-8")
@@ -723,7 +717,7 @@ async def test_a_local_edit_the_index_hides_keeps_the_worktree_as_hidden_changes
     tree = Path(worktree.path)
     (tree / "a.txt").write_text("my local settings\n", encoding="utf-8")
     _git(tree, "update-index", flag, "a.txt")
-    assert _git(tree, "status", "--porcelain=v2", "-z") == ""  # status hides the edit
+    assert _git(tree, "status", "--porcelain=v2", "-z") == ""
 
     removal = await rig.remove(worktree.worktree_id)
 
@@ -926,9 +920,6 @@ async def test_a_kept_removal_leaves_the_rows_last_change_as_it_was(tmp_path: Pa
     assert removal.worktree.updated_at == before["updated_at"]
 
 
-# --- recover ----------------------------------------------------------------------------------
-
-
 @needs_git
 async def test_recover_reconciles_each_crashed_row_and_deletes_nothing(tmp_path: Path) -> None:
     rig = _rig(tmp_path)
@@ -960,7 +951,7 @@ async def test_recover_reconciles_each_crashed_row_and_deletes_nothing(tmp_path:
     assert rig.state(ready.worktree_id) == "ready"
     assert sorted(rig.area.iterdir()) == before
     assert creating_folder in before and removing_folder in before
-    assert BRANCH not in _git(rig.repo, "branch")  # nothing made
+    assert BRANCH not in _git(rig.repo, "branch")
     for name in ("c-listed", "c-locked", "r-listed", "r-gone", "ready"):
         assert name in _git(rig.repo, "branch", "--list", name)
 
@@ -1090,9 +1081,6 @@ async def test_recover_never_raises_when_the_store_fails(
     caplog.set_level(logging.WARNING)
     await rig.service.recover()
     assert "StateError" in caplog.text
-
-
-# --- parse_worktree_list ----------------------------------------------------------------------
 
 
 def test_parse_worktree_list_reads_the_spike_shapes() -> None:

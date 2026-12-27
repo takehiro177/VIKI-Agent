@@ -186,5 +186,5 @@ def _day(value: str) -> date | None:
         return None
     try:
         return date.fromisoformat(found[1])
-    except ValueError:  # such as month 13
+    except ValueError:
         return None

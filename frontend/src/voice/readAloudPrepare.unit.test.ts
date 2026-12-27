@@ -61,8 +61,6 @@ test("with no worker it parses on the spot", async () => {
   expect(result.kind).toBe("tree");
 });
 
-// ---- prepareReadAloud's voicebox branch ----
-
 function voice(name: string, lang: string): SpeechSynthesisVoice {
   return { name, voiceURI: name, lang, localService: true, default: false };
 }
@@ -168,8 +166,6 @@ test("keeps the system-voice path when voicebox is not requested", async () => {
     speech: { lang: "ja", chunks: speechChunks(text, "ja"), voice: HARUKA, installed: 1 },
   });
 });
-
-// ---- playVoicebox ----
 
 async function flush(): Promise<void> {
   for (let turn = 0; turn < 10; turn += 1) await Promise.resolve();

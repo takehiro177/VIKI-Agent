@@ -105,9 +105,6 @@ def _refusal(call: Callable[[], object]) -> str:
     return refused.value.code
 
 
-# --- changes --------------------------------------------------------------------------------
-
-
 @needs_git
 def test_repo_sets_local_git_defaults(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     template = tmp_path / "template"
@@ -321,9 +318,6 @@ def test_a_status_failure_is_git_unavailable_and_logs_no_path(
     assert root.name not in caplog.text
 
 
-# --- untrusted runs nothing -------------------------------------------------------------------
-
-
 @needs_git
 def test_an_untrusted_or_unknown_folder_runs_no_git(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -339,11 +333,7 @@ def test_an_untrusted_or_unknown_folder_runs_no_git(
     vault = git._workspaces.register_existing(COMMAND, str(tmp_path / "notes"))[0]
     assert _refusal(lambda: git.changes(vault.workspace_id)) == "unknown_workspace"
     assert calls == []
-    # The reader still answers.
     assert [entry.name for entry in git._files.tree(workspace_id).entries] == ["a.txt"]
-
-
-# --- repository config runs nothing -----------------------------------------------------------
 
 
 @needs_git
@@ -398,9 +388,6 @@ def test_git_passes_keep_cr_on_only_when_asked(
         ((*HARDENING, "diff"), {"timeout": GIT_TIMEOUT_S, "index": index, "keep_cr": True}),
         ((*HARDENING, "diff"), {"timeout": GIT_TIMEOUT_S}),
     ]
-
-
-# --- parse_status_v2 --------------------------------------------------------------------------
 
 
 def test_parse_reads_headers_and_every_record_shape() -> None:

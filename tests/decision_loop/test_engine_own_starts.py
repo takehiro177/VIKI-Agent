@@ -242,9 +242,6 @@ def close_before_start(rig: Rig, monkeypatch: pytest.MonkeyPatch, key: str, how:
     monkeypatch.setattr(rig.engine, "_waits", waits)
 
 
-# ---- missions --------------------------------------------------------------------------------
-
-
 @pytest.mark.parametrize("how", ["wrong", "later"])
 async def test_an_item_closed_mid_cycle_gets_no_chat_from_that_cycle(rig: Rig, how: str) -> None:
     """Task a is committed and listed while the cycle still asks the model about Task b; the user
@@ -329,9 +326,6 @@ async def test_a_saved_plan_refused_at_the_daily_limit_starts_the_next_day(
     assert mission.item_key == row["item_key"]
 
 
-# ---- saved checks ----------------------------------------------------------------------------
-
-
 @pytest.mark.parametrize("how", ["wrong", "later"])
 async def test_a_check_item_closed_before_its_start_runs_no_check(
     rig: Rig, monkeypatch: pytest.MonkeyPatch, how: str
@@ -347,9 +341,6 @@ async def test_a_check_item_closed_before_its_start_runs_no_check(
     found = rig.agenda.item(SCOPE, CHECKS)
     assert found is not None and found.state == ("open" if how == "later" else "dismissed")
     assert [call for call in host.calls if call[0] == "start"] == []
-
-
-# ---- inbox suggestions -----------------------------------------------------------------------
 
 
 @pytest.mark.parametrize("how", ["wrong", "later"])
@@ -370,9 +361,6 @@ async def test_an_inbox_item_closed_before_its_start_runs_nothing(
     found = rig.agenda.item(SCOPE, TRIAGE)
     assert found is not None and found.state == ("open" if how == "later" else "dismissed")
     assert [call for call in host.calls if call[0] == "start"] == []
-
-
-# ---- the settings read stays the last read before a start --------------------------------------
 
 
 @pytest.mark.parametrize("paused", [False, True], ids=["control", "paused"])
@@ -416,9 +404,6 @@ async def test_a_pause_saved_during_the_item_read_holds_the_start(
         assert host is not None
         started = len([call for call in host.calls if call[0] == "start"])
     assert started == (0 if paused else 1)
-
-
-# ---- a capture dated at the calendar's edge --------------------------------------------------
 
 
 @pytest.mark.parametrize(

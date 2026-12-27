@@ -131,7 +131,6 @@ function readySettings(effective: Record<string, unknown> = {}): SettingsView {
 function mount(
   options: { voice?: DictationApi; shell?: FakeShellApi; sessions?: SessionRow[] } = {},
 ) {
-  // What the window's system voice was asked to say.
   const spoken: string[] = [];
   const controller = createReadAloud({
     synth: {
@@ -189,7 +188,6 @@ function openPanel(): HTMLElement {
   if (!dialog) throw new Error("the panel is closed");
   return dialog;
 }
-/** VIKI's own Hands-free button, in the open panel. */
 const panelToggle = () => panel()?.querySelector<HTMLButtonElement>(".hands-free-toggle") ?? null;
 /** The main message box's Hands-free button, outside the panel. */
 const mainToggle = () =>

@@ -155,7 +155,6 @@ function storedLayout(): PaneLayout | null {
   );
 }
 
-/** Alpha alone in the left pane, Beta in the right one, which has the focus. */
 function twoPanes(): PaneLayout {
   return moveTab(openTab(singlePane(), A), B, { group: "g1", zone: "right" });
 }
@@ -272,7 +271,6 @@ test("All's close item closes chats' tabs, and keeps the one in front and one wi
 test("All's close item keeps the tab of a chat whose fork has unsent text", async () => {
   const { socket } = mount({ rest: listing([...IDS, D]) });
   await openTabs([...IDS, D]);
-  // Fork is offered for a chat the app runs.
   act(() => socket.receive(vaultSessions(1, [B])));
   const menu = document.querySelector(`[data-session-id="${B}"] .sess-menu`) as HTMLElement;
   fireEvent.click(menu);

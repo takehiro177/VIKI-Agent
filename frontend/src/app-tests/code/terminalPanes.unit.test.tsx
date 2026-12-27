@@ -196,7 +196,6 @@ function onePane(): PaneLayout {
   return openTab(must(openTerminal(openTab(singlePane(), A), X)), A);
 }
 
-/** Pane 1 holds Alpha and shows X's terminal; pane 2 holds Beta and has the focus. */
 function twoPanes(): PaneLayout {
   const split = moveTab(openTab(singlePane(), A), B, { group: "g1", zone: "right" });
   return focusGroup(must(openTerminal(focusGroup(split, "g1"), X)), "g2");

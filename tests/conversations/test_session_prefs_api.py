@@ -77,14 +77,14 @@ def test_get_reads_defaults_for_an_unknown_chat_and_stored_prefs_for_a_known_one
     state.remember(known, model="sonnet", effort="medium")
     with TestClient(_app(state)) as client:
         before = client.get(URL, headers=BEARER)
-        state.set_defaults(Prefs(effort="max", model="opus"))  # a Settings commit
+        state.set_defaults(Prefs(effort="max", model="opus"))
         after = client.get(URL, headers=BEARER)
         stored = client.get(_path(known), headers=WRITE)
     assert [answer.status_code for answer in (before, after, stored)] == [200] * 3
     assert before.json() == {"model": None, "effort": "low"}
     assert after.json() == {"model": "opus", "effort": "max"}
     assert stored.json() == {"model": "sonnet", "effort": "medium"}
-    assert not state.ours(SESSION)  # a read writes no row
+    assert not state.ours(SESSION)
 
 
 def test_patch_writes_a_new_chat_and_answers_what_its_first_spawn_will_use(

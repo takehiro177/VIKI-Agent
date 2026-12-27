@@ -465,11 +465,8 @@ def test_a_failed_removal_does_not_hide_the_interrupt(
     calls = fake_run(monkeypatch, run=KeyboardInterrupt(), rm=FileNotFoundError(2, "No such file"))
     with pytest.raises(KeyboardInterrupt):
         linux_check.run_suite("head", "check", TREE, IMAGE, tmp_path / STAMP)
-    assert [cmd[1] for cmd, _ in calls] == ["run", "rm", "rm"]  # tried, then retried once
+    assert [cmd[1] for cmd, _ in calls] == ["run", "rm", "rm"]
     assert NAME in capsys.readouterr().out
-
-
-# --- _remove_container is immune to a second Ctrl+C, retries once, reports if it still fails
 
 
 def test_remove_container_runs_in_its_own_process_group(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -496,8 +493,8 @@ def test_remove_container_ignores_sigint_while_running_and_restores_it(
     monkeypatch.setattr(linux_check.subprocess, "run", run)
     before = signal.getsignal(signal.SIGINT)
     linux_check._remove_container("some-name")
-    assert seen == [signal.SIG_IGN]  # ignored for the whole duration of the call
-    assert signal.getsignal(signal.SIGINT) == before  # and restored afterwards
+    assert seen == [signal.SIG_IGN]
+    assert signal.getsignal(signal.SIGINT) == before
 
 
 def test_remove_container_retries_once_then_reports_the_container_name(
@@ -505,9 +502,9 @@ def test_remove_container_retries_once_then_reports_the_container_name(
 ) -> None:
     calls = fake_run(monkeypatch, rm=1)  # every attempt exits 1
     linux_check._remove_container("stuck-name")
-    assert len(calls) == 2  # tried, then retried once, then gave up
+    assert len(calls) == 2
     out = capsys.readouterr().out
-    assert out.count("\n") == 1  # one line
+    assert out.count("\n") == 1
     assert "stuck-name" in out
 
 
@@ -522,9 +519,6 @@ def test_remove_container_succeeds_on_the_retry_and_prints_nothing(
     monkeypatch.setattr(linux_check.subprocess, "run", run)
     linux_check._remove_container("some-name")
     assert capsys.readouterr().out == ""
-
-
-# --- the CLI, --head/--base/--fresh, the base cache, compare and the summary ---------------
 
 
 def test_default_suites_are_check_e2e_desktop_and_oldgit() -> None:
@@ -676,8 +670,8 @@ def test_a_green_head_never_touches_the_base(
     exit_code = linux_check.main(["--suite", "check"])
     assert exit_code == 0
     assert recorded["run_suite"] == [("head", "check", f"viki-agent-linux:main-{FP}")]
-    assert recorded["snapshot_commit"] == []  # the base is never snapshotted
-    assert not (tmp_path / ".linux-check" / "base").exists()  # nor cached
+    assert recorded["snapshot_commit"] == []
+    assert not (tmp_path / ".linux-check" / "base").exists()
     out = capsys.readouterr().out
     assert "head check: passed (1s)" in out
     assert "base check" not in out
@@ -758,11 +752,11 @@ def test_a_timeout_on_both_sides_still_counts_as_new_and_skips_the_base(
     exit_code = linux_check.main(["--suite", "check"])
 
     assert exit_code == 1
-    assert recorded["snapshot_commit"] == []  # the base is never snapshotted
+    assert recorded["snapshot_commit"] == []
     out = capsys.readouterr().out
     assert "new failures: check: timed out after 90 min" in out
     assert "also failing on main, not counted" not in out
-    assert "base check" not in out  # skipped entirely, not merely cached
+    assert "base check" not in out
 
 
 def test_a_timeout_mixed_with_a_real_failure_still_runs_the_base(
@@ -818,8 +812,8 @@ def test_a_failed_setup_on_both_sides_counts_as_new_and_skips_the_base(
     exit_code = linux_check.main(["--suite", suite])
 
     assert exit_code == 1
-    assert recorded["snapshot_commit"] == []  # the base is never snapshotted
-    assert not (tmp_path / ".linux-check" / "base").exists()  # nor cached
+    assert recorded["snapshot_commit"] == []
+    assert not (tmp_path / ".linux-check" / "base").exists()
     out = capsys.readouterr().out
     assert f"new failures: {suite} setup" in out
     assert "also failing on main, not counted" not in out
@@ -867,8 +861,8 @@ def test_a_base_whose_setup_failed_exits_two_and_is_not_cached(
     exit_code = linux_check.main(["--suite", "package"])
 
     assert exit_code == 2
-    assert recorded["snapshot_commit"] == [BASE_SHA]  # the base did run
-    assert not (tmp_path / ".linux-check" / "base").exists()  # and left no cache file
+    assert recorded["snapshot_commit"] == [BASE_SHA]
+    assert not (tmp_path / ".linux-check" / "base").exists()
     out = capsys.readouterr().out.splitlines()
     log = tmp_path / ".linux-check" / "runs" / STAMP / "base-package.log"
     assert out[-1] == (
@@ -960,8 +954,8 @@ def test_a_step_that_named_no_test_on_both_sides_counts_as_new_and_skips_the_bas
     exit_code = linux_check.main(["--suite", "check"])
 
     assert exit_code == 1
-    assert recorded["snapshot_commit"] == []  # the base is never snapshotted
-    assert not (tmp_path / ".linux-check" / "base").exists()  # nor cached
+    assert recorded["snapshot_commit"] == []
+    assert not (tmp_path / ".linux-check" / "base").exists()
     out = capsys.readouterr().out
     assert f"new failures: {marker}" in out
     assert "also failing on main, not counted" not in out
@@ -993,8 +987,8 @@ def test_a_base_step_that_named_no_test_exits_two_and_is_not_cached(
     exit_code = linux_check.main(["--suite", "check"])
 
     assert exit_code == 2
-    assert recorded["snapshot_commit"] == [BASE_SHA]  # the base did run
-    assert not (tmp_path / ".linux-check" / "base").exists()  # and left no cache file
+    assert recorded["snapshot_commit"] == [BASE_SHA]
+    assert not (tmp_path / ".linux-check" / "base").exists()
     out = capsys.readouterr().out.splitlines()
     log = tmp_path / ".linux-check" / "runs" / STAMP / "base-check.log"
     assert out[-1] == (
@@ -1040,7 +1034,7 @@ def test_a_cached_base_result_skips_running_it(
 
     assert exit_code == 0  # "check nodeX" is known: the cached base already had it
     assert recorded["run_suite"] == [("head", "check", f"viki-agent-linux:main-{FP}")]
-    assert recorded["snapshot_commit"] == []  # a cache hit never snapshots the base either
+    assert recorded["snapshot_commit"] == []
     assert "base check: 1 failed (cached)" in capsys.readouterr().out
 
 
@@ -1210,7 +1204,7 @@ def test_image_build_is_timed_and_happens_once_per_target(
     exit_code = linux_check.main(["--suite", "check", "--suite", "e2e"])
 
     assert exit_code == 0
-    assert recorded["ensure_image"] == ["main"]  # built once, reused for e2e
+    assert recorded["ensure_image"] == ["main"]
     out = capsys.readouterr().out
     assert out.count("image main") == 1
     assert "image main: built in 1s" in out
@@ -1410,7 +1404,7 @@ def test_the_exact_summary_lists_new_known_and_flaky_ids(
     assert capsys.readouterr().out.splitlines() == expected
     summary = tmp_path / ".linux-check" / "runs" / STAMP / "summary.txt"
     assert summary.read_text(encoding="utf-8") == "\n".join(expected) + "\n"
-    assert recorded["ensure_image"] == ["main"]  # one target, built or reused once
+    assert recorded["ensure_image"] == ["main"]
 
 
 def test_an_evidence_line_names_each_non_empty_folder_right_before_logs(

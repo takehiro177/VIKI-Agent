@@ -19,8 +19,6 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-// ---- fixtures ----------------------------------------------------------------------------
-
 function identity(name: string): ProfileIdentityV1 {
   return { name, purpose: "", avatar_asset_id: null, accent: "slate", shape: "rounded" };
 }
@@ -148,8 +146,6 @@ async function renderThread(
   await act(async () => {});
   return { store, props, ...view };
 }
-
-// ---- the composer ------------------------------------------------------------------------
 
 test("the recipient is named To, defaults to the first enabled Bot, sends with it and attached files, and caps the box at 8000", async () => {
   const files = [attachment()];
@@ -408,8 +404,6 @@ test("a thread switch mounts a fresh message box, so nothing in flight carries o
   expect(screen.getByRole("textbox", { name: "Message the thread" })).not.toBe(before);
 });
 
-// ---- progress notes and the running status line (P2) ------------------------------------------
-
 test("a finished Bot message posts the trimmed reply and keeps earlier text as a progress note", async () => {
   const doneTurn = turn("t1", {
     blocks: [
@@ -625,8 +619,6 @@ test("a failed Bot turn with an error notice still renders through renderTurn", 
   const lastCall = props.renderTurn.mock.calls.at(-1);
   expect(lastCall?.[0].blocks).toEqual([noticeBlock]);
 });
-
-// ---- the thread as a pane body (BotThreadPane) ---------------------------------------------
 
 function userMessage(id: string, text: string): ThreadMessage {
   return {
@@ -936,8 +928,6 @@ test("the pane steers and stops its own thread while it runs", async () => {
   expect(store.stop).toHaveBeenCalledTimes(1);
 });
 
-// ---- the log follows the newest message (R1) -----------------------------------------------
-
 /** jsdom lays nothing out, so the log's box is a plain object a test changes by hand; `scrollTop`
  * is a real writable value, as in a browser. */
 function stubBox(list: HTMLElement, box: { scrollHeight: number; clientHeight: number }): void {
@@ -1168,8 +1158,6 @@ test("a list drawn anew starts at its latest message, not at the top with Jump t
     Reflect.deleteProperty(proto, "scrollTop");
   }
 });
-
-// ---- a thread with no message (R7)----------------------------------------------------------
 
 test("a front thread with no message says how to start, as plain text and not as a status", async () => {
   await renderPane({ threads: [baseThread({ id: "mine", title: "Mine" })] });

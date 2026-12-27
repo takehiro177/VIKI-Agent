@@ -84,7 +84,6 @@ function renderField(
   return { onChange, ...view };
 }
 
-/** What the last change saves, built on `current` (the list the page holds). */
 function written(
   onChange: ReturnType<typeof vi.fn>,
   current: unknown = JSON.stringify(SAVED),

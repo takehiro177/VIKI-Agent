@@ -747,7 +747,6 @@ test("drops a stale starter-plan answer from a previous active id", async () => 
   );
   await waitFor(() => expect(starterPlan).toHaveBeenCalledWith(FAKE_WORKSPACE_ID));
 
-  // Switch the active vault before the first answer arrives.
   rerender(
     <VaultCard
       api={api}

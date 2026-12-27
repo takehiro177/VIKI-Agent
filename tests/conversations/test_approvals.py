@@ -545,7 +545,7 @@ def test_the_reclaim_warning_is_one_line_per_launch_and_a_count(
     caplog.set_level(logging.WARNING, logger="viki_agent.conversations.approvals")
     for index in (1, 2, 3):
         service.record(later(index), ITEM)
-    assert rows(service, "owner").count(NEXT_OWNER) == 0  # all three reclaimed
+    assert rows(service, "owner").count(NEXT_OWNER) == 0
     # From the moment a scope is full every answered card reclaims, and a warning per turn is
     # what the rotating log must not grow by. The pattern is the hard rule 8 assertion too: a
     # count and nothing else, so no choice_id, scope, session_id, owner or body can be in it.

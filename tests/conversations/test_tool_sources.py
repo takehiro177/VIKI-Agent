@@ -52,9 +52,6 @@ def _catalog(
     return Catalog(tmp_path, vault)
 
 
-# --- direct lookup() behaviour ------------------------------------------------------------
-
-
 def test_a_session_with_no_transcript_is_missing(tmp_path: Path) -> None:
     catalog = Catalog(tmp_path, Path("C:/SyntheticVault"))
     service = ToolSources(catalog, lambda sid: (sid, None))
@@ -192,9 +189,6 @@ def test_a_long_pattern_is_cut_with_an_ellipsis(tmp_path: Path) -> None:
     service = ToolSources(catalog, lambda sid: (sid, None))
     item = service.lookup(SID, ["g1"])["items"][0]
     assert item["pattern"] == "n" * 159 + "…"
-
-
-# --- the /tool-sources route --------------------------------------------------------------
 
 
 def _app(catalog: Catalog) -> Starlette:

@@ -409,7 +409,6 @@ describe("useRunNotifications", () => {
     expect(shown).toHaveLength(1);
     expect(shown[0]).toMatchObject({ body: "researcher needs your approval" });
 
-    // useRunRequests' own read lands: tu1 is r2's own request now.
     update({
       groups: groups({
         needs: [runRow({ key: "s1:r2", block: block({ id: "r2" }), requests: [permission()] })],

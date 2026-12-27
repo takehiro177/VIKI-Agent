@@ -805,8 +805,6 @@ class DecisionLoopService:
             here.add(current.note_ref)
         return here
 
-    # ---- worker-thread reads and writes --------------------------------------------------------
-
     def _local(self) -> datetime:
         return self._now().astimezone()
 

@@ -304,7 +304,7 @@ async def test_a_body_not_read_in_time_is_invalid_input(
     assert start["status"] == 400
     body = b"".join(m.get("body", b"") for m in sent if m["type"] == "http.response.body")
     assert json.loads(body)["error"]["code"] == "invalid_input"
-    assert sessions.asked == []  # the timeout never reached the actor lookup
+    assert sessions.asked == []
     assert not caplog.records
 
 

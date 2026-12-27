@@ -232,9 +232,6 @@ def _answer(response: Any, status: int = 200) -> Any:
     return response.json()
 
 
-# --- the seven answers --------------------------------------------------------------------------
-
-
 def test_checks_list_answers_the_contract() -> None:
     stub = Stub()
     with TestClient(_app(stub)) as client:
@@ -350,9 +347,6 @@ def test_output_reads_from_the_offset_asked(query: str, after: int) -> None:
     assert stub.calls == [("output", (RUN, after))]
 
 
-# --- the gate: Bearer, Origin, the platform, path ids -------------------------------------------
-
-
 @pytest.mark.parametrize("route", ROUTES)
 def test_every_route_needs_bearer(route: str) -> None:
     stub = Stub()
@@ -445,8 +439,6 @@ def test_another_method_is_405() -> None:
     assert stub.calls == []
 
 
-# --- the query ----------------------------------------------------------------------------------
-
 BAD_QUERIES = {
     "list": [
         f"worktree={WT}&worktree={WT}",
@@ -499,8 +491,6 @@ def test_any_query_on_a_post_is_400_invalid_query(route: str, query: str) -> Non
         _refused(post(client, url + query, fields), 400, "invalid_query")
     assert stub.calls == []
 
-
-# --- the body -----------------------------------------------------------------------------------
 
 DROP = object()
 BAD_VALUES: dict[str, list[Any]] = {
@@ -594,8 +584,6 @@ def test_a_body_over_65536_bytes_is_413_too_large_and_exactly_65536_passes(route
     assert len(stub.calls) == 1
 
 
-# --- every code a service can raise -------------------------------------------------------------
-
 STATUS = {
     code: status
     for status, codes in {
@@ -661,9 +649,6 @@ def test_anything_else_is_503_unavailable_with_one_warning_naming_the_type(
     assert [(r.levelno, r.getMessage()) for r in records] == [
         (logging.WARNING, "checks route failed (OSError)")
     ]
-
-
-# --- capacity and cancellation ------------------------------------------------------------------
 
 
 async def test_a_ninth_request_is_429_overloaded_and_the_permits_come_back() -> None:

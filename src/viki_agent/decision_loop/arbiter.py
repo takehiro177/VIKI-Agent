@@ -79,7 +79,7 @@ GATES = (
     "quiet_hours",
 )
 
-_SHOWN = ("list", "badge", "nudge", "alert")  # every level but silent
+_SHOWN = ("list", "badge", "nudge", "alert")
 _SCORED = ("silent", "list", "badge", "nudge")  # what the score picks from; alert is promoted
 _LOUD = ("nudge", "alert")
 _RANK: Mapping[str, int] = {level: rank for rank, level in enumerate(LEVELS)}

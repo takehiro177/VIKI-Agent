@@ -854,7 +854,7 @@ test.each(["before", "after", "snapshot", "background"])(
 
 test("a duplicate seq for a known session is a no-op", () => {
   const view = run(userTurn);
-  const [dup] = envelopes(userTurn.slice(1), view.seq); // seq <= view.seq
+  const [dup] = envelopes(userTurn.slice(1), view.seq);
   expect(applyEnvelope(view, dup as Envelope)).toBe(view);
 });
 

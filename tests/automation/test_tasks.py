@@ -94,9 +94,6 @@ def observe(*events: Event) -> Observation:
     return seen
 
 
-# --- the outcome table, one test per row ------------------------------------------------------
-
-
 def test_row1_expired_waiting_for_user() -> None:
     seen = observe(PermissionRequested(tool_use_id="t1", kind="tool", tool="Bash", summary="run"))
     assert outcome(seen, deadline=True) == ("expired", "waiting_for_user")
@@ -219,9 +216,6 @@ def test_row12_unknown_needs_closing() -> None:
 def test_row13_nothing_ended_is_none() -> None:
     seen = observe()
     assert outcome(seen, deadline=False) is None
-
-
-# --- precedence cases beyond the table ---------------------------------------------------------
 
 
 def test_a_rejected_rate_limit_is_quota_only_once_the_run_ended() -> None:
@@ -349,8 +343,6 @@ def test_finish_records_status_and_ends_the_wait_only_for_not_dispatched() -> No
     assert not_dispatched.finished == "not_dispatched"
     assert not_dispatched.ended.is_set()
 
-
-# --- TaskStore ---
 
 NOW = datetime(2026, 9, 27, 9, 0, tzinfo=UTC)
 T0 = stamp(NOW)
@@ -853,8 +845,6 @@ def test_every_written_row_meets_the_schema(tasks: TaskStore, service: RoutineSe
     assert _rows(tasks, "PRAGMA integrity_check") == [{"integrity_check": "ok"}]
 
 
-# --- decision claims ---
-
 DAY = (T0, stamp(NOW + timedelta(days=1)))
 CARDS = "d" * 64
 
@@ -990,7 +980,6 @@ def test_a_routine_skips_a_card_held_by_a_live_check(
     holder = _live_check(tasks.store, WORKSPACE_ID, held)
     other = _live_check(tasks.store, _ident(), free)
     with tasks.store._connection(write=True) as connection:
-        # Even a matching key in a different workspace holds nothing here.
         connection.execute(
             "UPDATE card_runs SET card_key=? WHERE run_id=?", (card_key(WORKSPACE_ID, free), other)
         )
@@ -1260,8 +1249,6 @@ def test_a_claim_left_by_a_crash_counts_for_nothing(
     with tasks.store._connection() as connection:
         assert tasks.newest(connection, routine_id) == again.attempt_id
 
-
-# --- reconcile and the run history ---
 
 DEAD = "55555555-5555-4555-8555-5555555555ab"
 NEW = "66666666-6666-4666-8666-6666666666ab"
@@ -1605,9 +1592,6 @@ def test_prune_keeps_the_newest_due_slots_from_one_missed_pass(
     assert _at(0) not in kept_times and _at(MAX_OCCURRENCES) in kept_times
     assert tasks.runs(routine_id, 1, None)[0]["scheduled_for"] == _at(MAX_OCCURRENCES)
     assert tasks.summaries()[routine_id]["last_run"]["scheduled_for"] == _at(MAX_OCCURRENCES)
-
-
-# --- the runner, over the profile launch rig served in this loop ---
 
 
 async def _nothing() -> None:
@@ -2464,8 +2448,6 @@ async def test_failures_after_acceptance_log_fixed_warnings_only(
     assert stack.manager.get(attempt.session_id) is None
 
 
-# --- the deadline, deny-only answers and shutdown ---
-
 CARD = PermissionRequested(tool_use_id="t1", kind="tool", tool="Bash", summary="run")
 DENY = PermissionAnswer(allow=False)
 DONE = TurnDone(status="success", usage=Usage())
@@ -3101,8 +3083,6 @@ async def test_unattended_question_card_is_denied_once_at_deadline_without_retry
     assert runner.routines.get(routine_id)["tested_revision"] is None
 
 
-# --- a routine that stops at a draft ---
-
 STOP = PermissionAnswer(allow=False, stop_at_draft=True)
 
 
@@ -3236,11 +3216,7 @@ async def test_a_reply_naming_routine_actions_changes_no_routine_state(stack: St
     before = runner.routines.get(routine_id)
     stack.script = (REPLY, DONE)
     assert (await _scheduled(runner, routine_id, 0))["outcome"] == "succeeded"
-    # Its state, state_revision and current_revision included.
     assert runner.routines.get(routine_id) == before
-
-
-# --- runs Decision starts ---
 
 
 def _decision(tasks: TaskStore, routine_id: str, minute: int) -> Attempt:
@@ -3438,7 +3414,6 @@ async def test_run_decision_claims_under_the_admission_lock_and_starts_the_run(
     row = await _ended(runner, attempt)
     assert (row["outcome"], row["reason"]) == ("succeeded", "")
     assert runner._attempts == {}
-    # The claim's own refusals pass through unchanged.
     with pytest.raises(RoutineError, match="^conflict$"):
         await _run_decision(runner, routine_id)
     assert len(stack.texts) == 1

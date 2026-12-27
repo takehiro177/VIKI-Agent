@@ -59,7 +59,7 @@ describe("the Start with VIKI description", () => {
     render(<StarterChoice store={makeStore()} template="viki" onChange={vi.fn()} />);
     screen.getByText(
       "A vault ready for what your organization knows and decides: folders, note templates, empty memory, Kanban, five agents and fourteen skills, with a persona in AGENTS.md you can change at any time. No hooks. Your team's Bots come with it: Chief, Ops, Research, Writer, Engineer, Desk and Checker.",
-    ); // throws if absent
+    );
   });
 });
 
@@ -106,7 +106,7 @@ describe("the viki preview", () => {
     render(<StarterChoice store={store} template="viki" onChange={vi.fn()} />);
     screen.getByText(
       "AGENTS.md and CLAUDE.md: the persona and the vault's rules. The assistant is called Ada, and addresses you as Sam Lee and replies in English.",
-    ); // throws if absent
+    );
   });
 
   it("collapses whitespace the same way starter_fill does", () => {
@@ -120,7 +120,7 @@ describe("the viki preview", () => {
     render(<StarterChoice store={store} template="viki" onChange={vi.fn()} />);
     screen.getByText(
       "AGENTS.md and CLAUDE.md: the persona and the vault's rules. The assistant is called Ada Lovelace, and addresses you as Sam Lee and replies in English.",
-    ); // throws if absent
+    );
   });
 
   it("falls back to VIKI when the stored name is outside 1-32 characters", () => {
@@ -131,7 +131,7 @@ describe("the viki preview", () => {
     render(<StarterChoice store={store} template="viki" onChange={vi.fn()} />);
     screen.getByText(
       "AGENTS.md and CLAUDE.md: the persona and the vault's rules. The assistant is called VIKI and replies in English.",
-    ); // throws if absent
+    );
   });
 
   it("falls back to you when the stored address is outside 1-64 characters", () => {
@@ -152,7 +152,7 @@ describe("the viki preview", () => {
 
   it("lists the rest of what the starter set writes, and where the names come from", () => {
     render(<StarterChoice store={makeStore()} template="viki" onChange={vi.fn()} />);
-    screen.getByText("What Start with VIKI writes"); // throws if absent
+    screen.getByText("What Start with VIKI writes");
     screen.getByText(
       "Home.md, 50-maps/, empty decisions/ and kanban/ folders, and 00-inbox to 90-archive",
     );
@@ -164,6 +164,6 @@ describe("the viki preview", () => {
     screen.getByText(
       ".viki/vault.json: the vault's id, the starter version and a fingerprint of each file",
     );
-    screen.getByText("Names come from Settings → General."); // throws if absent
+    screen.getByText("Names come from Settings → General.");
   });
 });

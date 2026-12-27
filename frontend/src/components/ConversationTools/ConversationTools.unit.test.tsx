@@ -69,7 +69,6 @@ const importable: ReadOnlyConversationArchive = {
 const importableJson = exportConversationArchive(importable);
 const dummyAssets: AssetsApi = { upload: vi.fn(), read: vi.fn() };
 
-/** A fake ChatArchivesApi whose `list` answers "ok" or "fail" in the given call order. */
 function fakeArchivesApi(listBehavior: readonly ("ok" | "fail")[]) {
   const saves: string[] = [];
   const gets: string[] = [];

@@ -179,9 +179,6 @@ def _age(tree: Path, moment: datetime) -> None:
         os.utime(git_path, (stamp, stamp))
 
 
-# ---- the gates ahead of any disk probe (no idle simulation needed) ----------------------
-
-
 @needs_git
 async def test_outside_the_area_keeps_unknown(tmp_path: Path) -> None:
     rig = _rig(tmp_path)
@@ -206,7 +203,7 @@ async def test_an_untrusted_folder_keeps_untrusted_without_running_git(
     decisions = await rig.service.plan()
 
     assert decisions == [Decision(worktree_id, "keep", "untrusted", None, None, None)]
-    assert calls == []  # an unadmitted folder is never asked anything
+    assert calls == []
 
 
 @needs_git
@@ -242,7 +239,7 @@ async def test_a_gone_folder_removes_missing(tmp_path: Path) -> None:
 
     assert _verdicts(decisions) == {worktree.worktree_id: ("remove", "missing")}
     assert decisions[0].idle_since is not None and decisions[0].eligible_at is not None
-    assert rig.state(worktree.worktree_id) == "ready"  # a dry run: nothing acted on it
+    assert rig.state(worktree.worktree_id) == "ready"
     assert root_key(worktree.path) in rig.listed()
 
 
@@ -264,9 +261,6 @@ async def test_a_folder_moved_by_hand_keeps_its_registration_inside_the_idle_win
     assert root_key(worktree.path) in rig.listed()
     _git(moved, "worktree", "repair")  # reconnects only while Git still has the record
     assert root_key(str(moved)) in rig.listed()
-
-
-# ---- recency, then every reason `inspect` can surface, each isolated -------------------
 
 
 @needs_git
@@ -456,9 +450,6 @@ async def test_an_unreadable_listing_keeps_every_row_in_the_folder_unknown(
     assert decisions == [Decision(worktree.worktree_id, "keep", "unknown", None, None, None)]
 
 
-# ---- scoping, and the no-op guarantee ----------------------------------------------------
-
-
 @needs_git
 async def test_plan_of_an_untrusted_workspace_refuses_trust_required(tmp_path: Path) -> None:
     rig = _rig(tmp_path, trust=False)
@@ -571,9 +562,6 @@ async def test_the_plan_deadline_keeps_a_row_not_yet_reached_unknown_without_ins
     )
 
 
-# ---- the acting sweep ------------------------------------------------------------------
-
-
 def _branches(rig: Rig) -> set[str]:
     return set(_git(rig.repo, "for-each-ref", "--format=%(refname:short)", "refs/heads/").split())
 
@@ -620,15 +608,12 @@ async def test_a_sweep_removes_an_idle_merged_tree_and_archives_an_idle_dirty_on
         assert root_key(worktree.path) not in rig.listed()
         assert rig.state(worktree.worktree_id) == "removed"
         assert not rig.roots.blocked(worktree.worktree_id)
-    assert list(rig.area.iterdir()) == []  # the renamed-aside folders are deleted too
+    assert list(rig.area.iterdir()) == []
     archive = _archive(rig, dirty.worktree_id)
     assert _git(rig.repo, "show", f"{archive}:a.txt") == "edited\n"
     assert _git(rig.repo, "show", f"{archive}:new.txt") == "new\n"
     assert _archive(rig, merged.worktree_id) == ""
     assert _branches(rig) == {"main", dirty.branch}  # an archive keeps its branch (AC-11)
-
-
-# ---- the merge proof (AC-7 to AC-11) ---------------------------------------------------
 
 
 class Prs:
@@ -854,7 +839,7 @@ async def test_only_a_merged_pr_with_the_same_head_proves_a_tree_git_cannot(
     assert rig.state(worktree.worktree_id) == "removed"
     assert (BRANCH in _branches(rig)) is not proven
     assert (_archive(rig, worktree.worktree_id) == "") is proven
-    assert _remote_ref(rig, BRANCH).strip() == head  # never a remote-tracking ref written
+    assert _remote_ref(rig, BRANCH).strip() == head
 
 
 @needs_git
@@ -978,7 +963,7 @@ async def test_a_swept_gone_home_tree_keeps_its_scratch_folder(tmp_path: Path) -
     assert home.rig.state(worktree.worktree_id) == "removed"
     assert root_key(worktree.path) not in home.rig.listed()
     assert note.is_file()
-    assert home.names() == [".scratch"]  # no trash beside it either
+    assert home.names() == [".scratch"]
 
 
 @needs_git
@@ -1144,7 +1129,7 @@ async def test_a_gone_folder_on_another_head_keeps_branch_changed_and_its_regist
     (tree / "work.txt").write_text("work\n", encoding="utf-8")
     _commit(tree, "work")
     commit = _git(tree, "rev-parse", "HEAD").strip()
-    shutil.rmtree(tree)  # deleted by hand
+    shutil.rmtree(tree)
     kept = [Decision(worktree.worktree_id, "keep", "branch_changed", None, None, None)]
 
     assert await rig.service.plan() == kept
@@ -1710,8 +1695,6 @@ async def test_a_reclaim_leftover_beside_a_kept_tree_in_place_is_freed(
     assert rig.state(wid) == "removed"
 
 
-# ---- a protected vault moved inside a tree ---------------------------------------------------
-
 VAULT_FILES = {"secret.md": b"mine\n", "journal.log": b"ignored by the repository\n"}
 
 
@@ -2233,8 +2216,6 @@ async def test_run_sweeps_logs_a_failed_round_by_type_and_goes_on(
     assert "worktree: sweep failed (RuntimeError)" in caplog.text
     assert str(tmp_path) not in caplog.text
 
-
-# ---- Bot copies, the Git-settings guard and retention by state ----------------------------
 
 BOT = "00000000-0000-4000-8000-0000000000b0"
 

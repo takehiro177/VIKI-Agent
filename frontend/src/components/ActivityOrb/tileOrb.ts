@@ -71,8 +71,6 @@ const at = (array: Float32Array | Uint8Array | Uint16Array, index: number) => ar
 const quantize = (value: number, goal: number, step: number) =>
   goal - Math.round((goal - value) / step) * step;
 
-// ---- the globe: slots on latitude rings, like the banner's sphere --------------------------------
-
 type Slot = { lat: number; lon: number; ring: number };
 const RINGS = 21;
 const RING_TILES = 40;
@@ -182,7 +180,6 @@ const ORDER = new Uint16Array(N);
 const REST: Tile = { x: 0, y: 0, w: 0, h: 0, alpha: 0, glow: 0, z: 0 };
 const tileAt = (i: number): Tile => FRAME[i] ?? REST;
 
-/** The resting globe tile for slot `s`, with depth shading. */
 const restTile = (out: Tile, s: number, time: number) => {
   globePoint(s, yawAt(time), nodAt(time));
   const near = (oz + 1) / 2;
@@ -327,7 +324,6 @@ export const paintTileOrb = (
   look: OrbLook = "active",
 ): void => {
   simulate(seconds);
-  // Offline thins the globe and dims it; error knocks a few tiles out of line.
   if (look === "offline") {
     for (let i = 0; i < N; i++) {
       const tile = tileAt(i);

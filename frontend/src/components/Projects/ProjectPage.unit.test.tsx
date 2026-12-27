@@ -211,7 +211,6 @@ describe("ProjectPage issues", () => {
     const issues = last(seen.issues);
     expect(issues.folder).toBe(p.folder);
     expect(issues.api).toBe(p.issuesApi);
-    // Issues names the issue it read; the page starts nothing itself.
     const code = await issues.onStartSession(
       { workspace_id: W, worktree_id: null },
       "the draft",

@@ -60,7 +60,6 @@ function rootsApi(): RootsApi {
   } as unknown as RootsApi;
 }
 
-/** The Changes tab: one changed file, two commits ahead of the base and four paths. */
 function reviewApi(): ReviewApi {
   const path = (p: string, change: "added" | "modified", added: number, deleted: number) => ({
     path: p,
@@ -148,7 +147,6 @@ function syncApi(): SyncApi {
   } as unknown as SyncApi;
 }
 
-/** An open pull request with a passing lint check, a failing e2e check and a running unit check. */
 function pull(): PullJson {
   const run = (name: string, conclusion: string | null) => ({
     name,

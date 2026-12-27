@@ -59,7 +59,6 @@
   text-align: center;
 }
 
-/* Let the wordmark use the surrounding conversation's width. */
 .empty-interactive > .empty-brand {
   width: max(100%, calc(100cqi - 80px));
   max-width: none;

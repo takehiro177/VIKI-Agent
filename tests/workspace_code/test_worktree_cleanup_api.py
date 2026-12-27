@@ -77,9 +77,6 @@ class CleanupSpy(Spy):
         return self._worktree(WS, "b", "ready")
 
 
-# --- the gate: Bearer, Origin, ids, query, over the spy ------------------------------------------
-
-
 @pytest.mark.parametrize("url", NEW_GETS)
 def test_a_get_needs_bearer(url: str) -> None:
     spy = CleanupSpy()
@@ -172,9 +169,6 @@ def test_a_non_canonical_path_id_is_404_before_the_query_or_the_body(
     assert spy.calls == []
 
 
-# --- refusals over the real services -------------------------------------------------------------
-
-
 def test_cleanup_archives_and_restore_in_an_untrusted_folder_are_409_trust_required(
     tmp_path: Path,
 ) -> None:
@@ -212,9 +206,6 @@ def test_each_new_refusal_has_its_status_and_fixed_message(code: str) -> None:
     assert len(spy.calls) == 1
 
 
-# --- the three shapes, over the real git-backed service ------------------------------------------
-
-
 @needs_git
 def test_get_cleanup_answers_the_decision_shape_for_a_fresh_worktree(tmp_path: Path) -> None:
     rig = _rig(tmp_path, _committed(tmp_path), git=True)
@@ -239,7 +230,7 @@ def test_get_cleanup_answers_the_decision_shape_for_a_fresh_worktree(tmp_path: P
         "recent",
     )
     rows, _more = rig.store.list_worktrees(100)
-    assert rows[0]["state"] == "ready"  # the dry run changed nothing
+    assert rows[0]["state"] == "ready"
 
 
 @needs_git

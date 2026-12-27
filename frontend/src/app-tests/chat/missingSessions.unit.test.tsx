@@ -540,7 +540,6 @@ test("missing records are inspected one at a time, at most 8, and only a never-s
 
 const NOTICE = "Session settings could not be loaded or saved.";
 
-/** Renders App with the label store and the profile client, then opens its socket. */
 async function renderRail(
   metadata: SessionMetadataApi,
   launch: ProfileLaunchApi,
@@ -562,7 +561,6 @@ async function renderRail(
   return fake;
 }
 
-/** The rail row that shows `label`. */
 function missingRow(label: string) {
   return within(screen.getByText(label).closest("li") as HTMLElement);
 }
@@ -584,7 +582,7 @@ test("an archive-only label whose transcript is gone is deleted quietly and neve
     // Still waiting for its answer, the archive-only record never shows.
     expect(screen.queryByText("Untitled session (archived)")).toBeNull();
     await act(async () => {
-      launch.settle(); // 404 not_found
+      launch.settle();
     });
     await flush();
   }
@@ -704,7 +702,6 @@ test("a failed clear stays quiet and is not retried; a lost race drops the row",
       sessionStorage.clear();
     }
 
-    // Another window deleted the label first: the DELETE answers 404, and the row just drops.
     const metadata = instantMetadataApi(
       [metadataRow({ session_id: "archived-2", archived: true })],
       [],

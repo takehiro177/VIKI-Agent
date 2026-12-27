@@ -50,9 +50,6 @@ def view(
     return wire.saved_actions_view(rows, now=now, muted=muted, paused=paused, shadow=shadow or {})
 
 
-# ---- the owner's acts in a preference body ------------------------------------------------------
-
-
 @pytest.mark.parametrize("name", ACTS, ids=ACTS)
 def test_each_act_takes_a_saved_name(name: str) -> None:
     assert wire.parse_preference({"name": name, "candidate": NAME}) == (name, NAME)
@@ -98,9 +95,6 @@ def test_try_again_still_refuses_a_built_in_action_and_unmute_a_stranger() -> No
         "unmute",
         "act_chat_failed",
     )
-
-
-# ---- the page's saved actions -------------------------------------------------------------------
 
 
 def test_a_row_is_shown_field_by_field() -> None:

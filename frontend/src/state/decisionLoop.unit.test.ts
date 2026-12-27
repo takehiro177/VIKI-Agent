@@ -558,12 +558,12 @@ test('observe de-dupes "shown" per item until the view changes; other events are
   expect(observeFn).toHaveBeenLastCalledWith("shown", ["a", "b"]);
 
   act(() => {
-    result.current.observe("shown", ["a", "b"]); // fully repeated: dropped
+    result.current.observe("shown", ["a", "b"]);
   });
   expect(observeFn).toHaveBeenCalledTimes(1);
 
   act(() => {
-    result.current.observe("shown", ["a", "c"]); // "a" repeats, "c" is new
+    result.current.observe("shown", ["a", "c"]);
   });
   expect(observeFn).toHaveBeenCalledTimes(2);
   expect(observeFn).toHaveBeenLastCalledWith("shown", ["c"]);
@@ -574,7 +574,6 @@ test('observe de-dupes "shown" per item until the view changes; other events are
   expect(observeFn).toHaveBeenCalledTimes(3);
   expect(observeFn).toHaveBeenLastCalledWith("opened", ["a"]);
 
-  // A fresh view resets the "shown" epoch.
   await advance(POLL_MS);
   launcherQ.next().resolve(launcherView({ items: [item("a")] }));
   await settle();

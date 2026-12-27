@@ -414,9 +414,7 @@ const treeFile = (name: string) =>
 const projectFile = (name: string) =>
   within(screen.getByRole("region", { name: "Code sidebar" })).getByRole("button", { name });
 
-/** The chat alone in one pane. */
 const chatAlone = () => openTab(singlePane(), CHAT);
-/** The chat, and beside it a file pane holding `ref` of the code folder (the file pane focused). */
 function chatAndFile(file = { workspaceId: W, ref: "src/a.ts" }): PaneLayout {
   return withFile(chatAlone(), file.ref, file.workspaceId);
 }
@@ -429,7 +427,6 @@ function withFile(layout: PaneLayout, ref: string, workspaceId = W): PaneLayout 
 /** The layout this window mirrors to its session storage, as text. */
 const storedLayout = () => window.sessionStorage.getItem(PANES_STORAGE_KEY);
 
-/** The Projects view on Alpha's page with its Files tab shown, the chat alone in the layout. */
 async function openProjectFiles() {
   const mounted = await mount({ stored: chatAlone(), projects: true });
   await click(
@@ -887,7 +884,6 @@ test("only this window's own file tabs move: any other tab id dropped on a pane 
     await dropTab(pane(0), id, 990, 400);
   expect(storedLayout()).toBe(before);
 
-  // The strip's own drop hands App whatever id the drag carried.
   for (const id of ["constructor", "__proto__", "f9"]) {
     await act(async () => {
       fireEvent.drop(within(pane(1)).getByRole("tablist", { name: "Pane 2 tabs" }), {

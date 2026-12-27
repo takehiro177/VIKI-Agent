@@ -74,7 +74,7 @@ class Harness:
     spaces: WorkspaceService
     bootstrap: VaultBootstrap
     database: Path
-    vaults: Path  # the parent of every vault a test creates
+    vaults: Path
 
     def journal_rows(self) -> int:
         uri = f"{self.database.as_uri()}?mode=ro"

@@ -740,7 +740,6 @@ test("a settings refresh racing a save still reaches the saved settings afterwar
   await act(async () =>
     savePending.resolve({ ...reading("disabled"), mattermost: status("disabled") }),
   );
-  // The in-flight read settles with the pre-save snapshot it actually fetched.
   await act(async () => refreshRead.resolve(initial));
   await settled();
   expect(card().getByText("Saved settings")).toBeTruthy();
@@ -773,7 +772,6 @@ test("the first save from none refills the fields with the saved values once the
   fireEvent.change(card().getByLabelText("Bot token"), { target: { value: "mm-token" } });
   // The save lands and bumps resetSignal while the reload it triggered is still pending.
   await act(async () => void fireEvent.click(card().getByRole("button", { name: "Save changes" })));
-  // The reload answers later, with the real saved values.
   await act(async () =>
     configReload.resolve({
       mattermost: providerConfig("saved", { url: "https://mm.example.com", owner_id: "abc123" }),

@@ -23,8 +23,6 @@ function renderRow(open: boolean, onToggle = vi.fn()) {
   return onToggle;
 }
 
-// --- DecisionRow ---
-
 test("DecisionRow is a section named by its disclosure button, with the status and control beside it", () => {
   renderRow(false);
   const section = within(screen.getByRole("region", { name: "Proactive VIKI" }));
@@ -57,8 +55,6 @@ test("DecisionRow calls onToggle when its disclosure is clicked", () => {
   fireEvent.click(screen.getByRole("button", { name: "Proactive VIKI" }));
   expect(onToggle).toHaveBeenCalledTimes(1);
 });
-
-// --- Switch ---
 
 function SwitchHarness({ initial, disabled = false }: { initial: boolean; disabled?: boolean }) {
   const [checked, setChecked] = useState(initial);
@@ -116,8 +112,6 @@ test("Switch hands its button to a ref", () => {
   render(<Switch ref={ref} checked={false} labelledBy="x" onChange={vi.fn()} />);
   expect(ref.current).toBe(screen.getByRole("switch"));
 });
-
-// --- Choice ---
 
 test("Choice sets aria-describedby on its fieldset only when given describedBy", () => {
   const { rerender } = render(
@@ -200,8 +194,6 @@ test("Choice carries no disabled attribute on the fieldset or its radios when no
     expect(radio.disabled).toBe(false);
   }
 });
-
-// --- useRowOpen ---
 
 function RowOpenHarness({ open, onToggle }: { open?: boolean; onToggle?: () => void }) {
   const [resolvedOpen, toggle] = useRowOpen(false, open, onToggle);

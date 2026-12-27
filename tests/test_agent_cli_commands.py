@@ -47,9 +47,6 @@ def _settings_view(keys: dict[str, dict[str, Any]], revision: int = 7) -> dict[s
     }
 
 
-# --- settings set: typed values ------------------------------------------------------------
-
-
 def test_settings_set_types_a_bool_value() -> None:
     sent: dict[str, Any] = {}
 
@@ -197,9 +194,6 @@ def test_settings_get_unknown_key_exits_1() -> None:
     assert code == 1
 
 
-# --- routines add: document shapes ----------------------------------------------------------
-
-
 def _created_routine() -> tuple[int, dict[str, Any]]:
     return 201, {
         "routine": {"routine_id": "r1", "revision": 1, "state": "draft", "state_revision": 1}
@@ -306,7 +300,7 @@ def test_routines_add_daily_document() -> None:
     assert code == 0
     schedule = sent["document"]["schedule"]
     assert schedule["kind"] == "daily"
-    assert schedule["times"] == ["09:00", "18:00"]  # sorted, deduped
+    assert schedule["times"] == ["09:00", "18:00"]
     assert schedule["days"] == []
     assert schedule["timezone"] == "Asia/Tokyo"
 
@@ -344,7 +338,7 @@ def test_routines_add_weekly_document() -> None:
     assert code == 0
     schedule = sent["document"]["schedule"]
     assert schedule["kind"] == "weekly"
-    assert schedule["days"] == [1, 3, 5]  # sorted, deduped
+    assert schedule["days"] == [1, 3, 5]
     assert schedule["times"] == ["08:00", "09:00"]  # from --at, sorted, deduped
 
 
@@ -472,9 +466,6 @@ def test_routines_add_without_workspace_uses_the_active_one() -> None:
     )
     assert code == 0
     assert sent["document"]["workspace_id"] == "w1"
-
-
-# --- routines test/enable: the revisions read, and enable's fix -----------------------------
 
 
 def _routines_list(current_revision: int = 3, state_revision: int = 9) -> dict[str, Any]:
@@ -686,9 +677,6 @@ def test_routines_enable_run_active_from_the_server_is_not_specially_mapped() ->
     assert "fix: Try again, or use the VIKI Agent window.\n" in err
 
 
-# --- bots create: the bot id shape -----------------------------------------------------------
-
-
 def test_bots_create_sends_a_fresh_uuid4_bot_id_and_profile_revision() -> None:
     sent: dict[str, Any] = {}
 
@@ -785,9 +773,6 @@ def test_other_commands_conflict_fix_is_unchanged() -> None:
     code, _out, err = _run(["routines", "test", "r1"], send)
     assert code == 1
     assert "fix: Run the command again.\n" in err
-
-
-# --- bots usage / trace: the op path and default days -----------------------------------------
 
 
 def test_bots_usage_defaults_to_30_days() -> None:
@@ -896,9 +881,6 @@ def test_bots_files_for_an_unknown_bot_exits_1() -> None:
     assert "fix: Try again, or use the VIKI Agent window.\n" in err
 
 
-# --- dictation: status/install/cancel op names and bodies, and install's own fixes -----------
-
-
 def test_dictation_status_sends_a_bodyless_get() -> None:
     sent: dict[str, Any] = {}
 
@@ -963,8 +945,6 @@ def test_dictation_install_invalid_input_exits_1_with_its_fix() -> None:
     assert code == 1
     assert "fix: Use small-q8_0, or large-v3-turbo-q8_0 for Japanese.\n" in err
 
-
-# --- issues: list/view op paths, the project they need, and their fixes -----------------
 
 FOLDER = "22222222-2222-4222-8222-222222222222"
 
@@ -1036,9 +1016,6 @@ def test_issues_refusals_carry_their_own_fixes() -> None:
         assert f"fix: {fix}\n" in err
 
 
-# --- pull: the status and comments op paths, and the project they need -----------------
-
-
 def test_pull_names_the_folder_and_prints_the_reply() -> None:
     calls: list[Any] = []
     reply = {"pull": None, "others": [], "head_matches": False}
@@ -1080,8 +1057,6 @@ def test_pull_refusals_carry_the_gh_fixes() -> None:
     assert "fix: Ask the owner to run gh auth login in a terminal.\n" in err
     assert _run(["pull", "7", "--workspace", FOLDER])[0] == agent_cli.EXIT_USAGE
 
-
-# --- project and worktree: op paths, bodies, exit codes and fixes -------------------------------
 
 TREE = "33333333-3333-4333-8333-333333333333"
 TREE_PATH = f"/api/agent/{SAMPLE_GRANT}/worktrees"
@@ -1289,8 +1264,6 @@ def test_unknown_project_and_worktree_name_the_listing_commands() -> None:
         assert f"fix: {fix}\n" in err
 
 
-# --- outside worktrees: list, adopt, move, outside-remove ---------------------------------------
-
 OUTSIDE_PENDING = {"pending": {"change_id": "c1", "expires_in_s": 600}}
 
 
@@ -1379,8 +1352,6 @@ def test_outside_refusals_carry_their_own_fixes() -> None:
         assert code == agent_cli.EXIT_REFUSED
         assert f"fix: {fix}\n" in err, code_name
 
-
-# --- Git sync: health, fetch, update, abort -------------------------------------------------------
 
 HEAD = "a" * 40
 

@@ -76,7 +76,6 @@ interface Setup {
   claudeSpent?: boolean;
   bot?: boolean;
   status?: "error" | "success";
-  /** A Codex chat beside it in the list. */
   codexChat?: boolean;
   /** Another Claude Code chat in a pane beside it, which has the focus when the limit comes. */
   beside?: boolean;

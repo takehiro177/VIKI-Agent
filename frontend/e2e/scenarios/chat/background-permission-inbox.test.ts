@@ -230,7 +230,6 @@ test("Deny in the inbox denies a background session's card, once, and it stays c
   await page.keyboard.press("Escape");
   await page.getByRole("dialog", { name: "Sessions and agents" }).waitFor({ state: "detached" });
   await page.setViewportSize({ width: 1440, height: 900 });
-  // Docked rails own navigation and actions at desktop width.
   await page.locator(".topbar").waitFor({ state: "detached" });
   await page.locator('[data-region="app-menu"]').waitFor();
   await page.locator('[data-region="right-rail"]').waitFor();
@@ -251,7 +250,6 @@ test("Deny in the inbox denies a background session's card, once, and it stays c
   const { body: receipt } = await accepted();
   await waitForCount(page, ".decision-inbox-row", 2);
 
-  // The foreground session's own card is untouched: the denial reached a background one.
   await page.keyboard.press("Escape");
   await page.getByRole("button", { name: "Back", exact: true }).click();
   await waitForCount(page, ".card-column .card", 1);

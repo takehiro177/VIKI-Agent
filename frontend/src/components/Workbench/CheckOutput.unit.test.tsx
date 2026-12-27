@@ -58,7 +58,6 @@ const answer = (over: Partial<CheckOutputJson> = {}): CheckOutputJson => ({
   ...over,
 });
 
-/** A stub whose `output` gives the queued answers in order. */
 function stub(...answers: (CheckOutputJson | Error)[]) {
   const output = vi.fn();
   for (const next of answers) {
@@ -346,7 +345,6 @@ test("an escape split between chunks is removed whole", async () => {
   expect(pre()?.textContent).toBe("okred!");
 });
 
-/** What the pane shows for these answers, the last one finishing the run. */
 async function showSplit(...texts: string[]) {
   const answers = texts.map((text, at) =>
     answer({ next: at + 1, text, done: at === texts.length - 1 }),

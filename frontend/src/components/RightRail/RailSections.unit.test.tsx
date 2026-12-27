@@ -1,7 +1,3 @@
-/**
- * UpNextSection: the Up next rail group. This test only checks that whatever is passed in
- * lands in the right place.
- */
 import { cleanup, render } from "@testing-library/react";
 import { afterEach, expect, test } from "vitest";
 import { UpNextSection } from "./RailSections";

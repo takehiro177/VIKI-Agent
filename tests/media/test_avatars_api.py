@@ -370,7 +370,6 @@ async def test_the_deadline_cancels_the_transform_once_and_logs_only_the_code(
     assert delay == avatars_api.TRANSFORM_TIMEOUT_S
     assert response.status_code == 503 and code(response) == "worker_timeout"
     assert response.headers["cache-control"] == "no-store"
-    # The cancelled transform released its permit and left no stage behind.
     assert not workers and list((service.root / "incoming").iterdir()) == []
     warnings = [record for record in caplog.records if record.levelno >= logging.WARNING]
     assert [record.getMessage() for record in warnings] == ["avatar refused: worker_timeout"]

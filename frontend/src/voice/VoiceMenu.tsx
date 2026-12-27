@@ -56,7 +56,6 @@ function statusLine(outcome: Outcome, url: string): string | null {
   return null;
 }
 
-/** Whether "Check Voicebox" should offer another try. */
 function canRecheck(outcome: Outcome): boolean {
   if (outcome === "error") return true;
   if (outcome === null || outcome === "pending") return false;

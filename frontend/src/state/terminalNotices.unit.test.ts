@@ -194,7 +194,7 @@ describe("useTerminalNotices", () => {
     mounted.update({ snapshot: snapshotOf(row({ activity: "working" })) });
     mounted.update({ snapshot: snapshotOf(row({ activity: "waiting" })) });
     expect(mounted.unread()).toEqual(new Set(["t1"]));
-    mounted.update({ snapshot: snapshotOf() }); // the terminal closed and is gone
+    mounted.update({ snapshot: snapshotOf() });
     expect(mounted.unread()).toEqual(new Set(["t1"]));
   });
 
@@ -252,7 +252,6 @@ describe("useTerminalNotices", () => {
         expect(mounted.shown).toEqual([]);
         expect(mounted.unread()).toEqual(new Set(["t1"]));
 
-        // the hold ends; a genuinely new transition now notifies too
         mounted.update({ ...(release ?? { notifier: mounted.notifier }) });
         mounted.update({
           snapshot: snapshotOf(row({ terminal_id: "t2", activity: "working" })),

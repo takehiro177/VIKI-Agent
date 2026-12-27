@@ -122,8 +122,6 @@ async function openOnboardingCreate(): Promise<void> {
   });
 }
 
-// --- navigation and the dispatcher -------------------------------------------------------
-
 test("navigation and the dispatcher: one destination per id, and the data ids are four", async () => {
   const { container } = mount({ workspaces: listingFixture([workspaceFixture()]) });
   await settled();
@@ -159,7 +157,6 @@ test("navigation and the dispatcher: one destination per id, and the data ids ar
 test("Ctrl+, opens settings, Escape returns to the chat and focuses the app menu", async () => {
   const { container } = mount();
   await settled();
-  // Escape is page Back, and Back hands focus to the page's opener: the app menu here.
   menuButton().focus();
 
   await act(async () => {
@@ -237,8 +234,6 @@ test("the view survives a reload; a stored recovery or onboarding reads as the c
   await settled();
   expect(second.container.querySelector('[data-region="conversation"]')).not.toBeNull();
 });
-
-// --- the chat view's own shell additions ----------------------------------------------------
 
 test("the banners stack in order: reconnect, vault, chat-only, readiness", async () => {
   const { container, socket } = mount({
@@ -366,8 +361,6 @@ test("the sidebar Chat destination knows where the user is", async () => {
   expect(away.getAttribute("aria-current")).toBeNull();
   expect(away.tabIndex).toBe(0);
 });
-
-// --- onboarding, recovery, and what never reaches the page -------------------------------
 
 test("onboarding shows once, and Set up later does not bring it back", async () => {
   const { container, shell } = mount({ settings: { "onboarding.completed": false } });

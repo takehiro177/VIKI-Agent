@@ -54,7 +54,7 @@ async def test_a_no_tools_session_respawns_with_no_tools(tmp_path: Path) -> None
     assert await actor.send("one")
     first, _, _, emit = drivers.made[0]
     first.alive = False
-    emit(Error(code="crashed", message="", recoverable=True))  # the process is gone
+    emit(Error(code="crashed", message="", recoverable=True))
     assert not actor.live
 
     assert await actor.send("two")

@@ -568,7 +568,7 @@ def test_a_file_at_the_destination_answers_409_not_500(tmp_path: Path) -> None:
         "message": answer.json()["error"]["message"],
         "hint": "open_existing",
     }
-    assert "Taken" not in answer.text  # no path, no traceback
+    assert "Taken" not in answer.text
 
 
 def test_select_reports_the_selection_the_store_holds(
@@ -725,7 +725,6 @@ def test_a_field_of_the_wrong_type_is_a_malformed_body_not_a_domain_refusal(
         answer = client.request(method, path, headers=MUTATION, json=payload)
         assert answer.status_code == 400, (path, payload, answer.text)
         assert answer.json()["error"]["code"] == "invalid_body", (path, payload)
-    # A well-formed request the service refuses keeps its domain code.
     stale = client.patch(
         policy, headers=MUTATION, json={**good_policy, "expected_policy_revision": 7}
     )
@@ -770,8 +769,6 @@ def test_starter_identity_reads_settings_and_falls_back_when_unreadable() -> Non
     unreadable = cast(SettingsService, SimpleNamespace(read=_refused))
     assert launcher._starter_identity(unreadable) == ("VIKI", "")
 
-
-# --- the folder picker and removing a code folder ---------------------------------------------
 
 PICK = "/api/v2/folders/pick"
 PICK_BODY = {"multiple": True, "title": "Choose folders"}
@@ -1016,7 +1013,7 @@ def test_remove_drops_only_a_free_code_folder_s_registration(
     selected = opened("/api/v2/workspaces/code", "selected")
     service.set_policy(str(uuid.uuid4()), selected, 1, "ordinary", [])
     store.select_workspace(selected)  # a code selection an earlier version stored
-    assert remove(selected).status_code == 200  # the selection goes with its row
+    assert remove(selected).status_code == 200
     assert not any(row["active"] for row in store.list_workspaces())
     selected = opened("/api/v2/workspaces/code", "selected-again")
 

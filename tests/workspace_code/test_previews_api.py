@@ -177,9 +177,6 @@ def _answer(response: Any, status: int = 200) -> Any:
     return response.json()
 
 
-# --- the six answers ----------------------------------------------------------------------------
-
-
 def test_previews_list_answers_the_contract() -> None:
     stub = Stub()
     with TestClient(_app(stub)) as client:
@@ -286,9 +283,6 @@ def test_output_reads_from_the_offset_asked(query: str, after: int) -> None:
     assert stub.calls == [("output", (PREVIEW, after))]
 
 
-# --- the gate: Bearer, Origin, the platform, path ids -------------------------------------------
-
-
 @pytest.mark.parametrize("route", ROUTES)
 def test_every_route_needs_bearer(route: str) -> None:
     stub = Stub()
@@ -382,8 +376,6 @@ def test_another_method_is_405() -> None:
     assert stub.calls == []
 
 
-# --- the query ----------------------------------------------------------------------------------
-
 BAD_QUERIES = {
     "list": ["x=1", f"worktree={WT}", "after=1", "a", "="],
     "output": [
@@ -425,8 +417,6 @@ def test_any_query_on_a_post_is_400_invalid_query(route: str, query: str) -> Non
         _refused(post(client, url + query, fields), 400, "invalid_query")
     assert stub.calls == []
 
-
-# --- the body -----------------------------------------------------------------------------------
 
 DROP = object()
 BAD_VALUES: dict[str, list[Any]] = {
@@ -514,8 +504,6 @@ def test_a_body_over_65536_bytes_is_413_too_large_and_exactly_65536_passes(route
         )
     assert len(stub.calls) == 1
 
-
-# --- every code the service can raise -----------------------------------------------------------
 
 STATUS = {
     code: status
@@ -615,15 +603,11 @@ def test_no_refusal_holds_the_command_a_port_or_an_id(
             _refused(call(client, route), status, code)
         if route in POSTS:
             url, fields = POSTS[route]
-            # A refused body that echoes the command, the port and an id.
             _refused(post(client, url, {**fields, "port": text}), 400, "invalid_body")
             _refused(post(client, url, {**fields, text: PORT}), 400, "invalid_body")
     for record in caplog.records:
         for secret in SECRETS:
             assert secret not in record.getMessage()
-
-
-# --- capacity and cancellation ------------------------------------------------------------------
 
 
 async def test_a_ninth_request_is_429_overloaded_across_the_group_and_the_permits_come_back() -> (

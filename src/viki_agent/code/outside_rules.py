@@ -20,7 +20,7 @@ from viki_agent.workspaces import _under
 if TYPE_CHECKING:
     from viki_agent.code.worktrees import WorktreeEntry
 
-MAX_REASON = 200  # the most characters of a lock reason kept
+MAX_REASON = 200
 _DEFAULT_BASES = ("main", "master")
 _CLAUDE_DIR = (".claude", "worktrees")
 

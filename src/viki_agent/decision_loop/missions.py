@@ -239,10 +239,10 @@ MISSION_ERROR_CODES = (
     "tried",
 )
 OPEN_STATES = ("starting", "running")
-BRIEF_EVIDENCE = 10  # the evidence labels a brief lists
+BRIEF_EVIDENCE = 10
 BRIEF_CHARS = 300  # the characters a brief keeps of the item's title, "what" and each label
 MISSION_BODY_BYTES = 65_536  # the sealed body bound of `decision_missions`
-MAX_LOOK_ROWS = 400  # the second-look rows `second_look_rows` reads
+MAX_LOOK_ROWS = 400
 CLOSE_S = 15.0  # bounds one chat's close, as `session.CLOSE_TIMEOUT_S` bounds each at app close
 
 _CONTEXT = b"VIKI decision mission v1\x00"

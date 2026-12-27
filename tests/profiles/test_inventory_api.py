@@ -63,7 +63,7 @@ def test_a_clean_document_passes_whole_and_is_never_mutated() -> None:
     result: dict[str, Any] = sanitize(document)
     expected = _document()
     expected["mcp_servers"][0]["tools_omitted"] = False
-    assert result == expected  # the unknown keys are gone, at the top and inside each object
+    assert result == expected
     assert document == before
 
 
@@ -250,7 +250,7 @@ def test_each_answer_is_gated_in_order_and_never_stored(caplog: pytest.LogCaptur
         for headers in (AUTH, {**AUTH, "Origin": ORIGIN}):
             answer = client.get(_path(running), headers=headers)
             assert answer.status_code == 200 and answer.headers["cache-control"] == "no-store"
-            assert answer.json() == expected  # sanitized: the planted key is gone
+            assert answer.json() == expected
     # Every refusal before the lookup reached no session.
     assert sessions.asked == [unknown, stopped, running, running]
     assert TOKEN not in caplog.text and API_KEY not in caplog.text

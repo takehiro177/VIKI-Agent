@@ -386,8 +386,6 @@ test("actual capability workspace identity aborts an unknown-context read before
   expect(screen.getByText("Skills returned: 1")).toBeTruthy();
 });
 
-// --- Needs you, the Approvals count and the background proposals read -----------------------
-
 const VAULT = FAKE_WORKSPACE_ID;
 const OTHER_VAULT = "44444444-4444-4444-8444-444444444444";
 const SESSION = "55555555-5555-4555-8555-555555555555";
@@ -818,7 +816,6 @@ test("Overview groups vault counts and uncommitted changes, and Connectors disti
     within(connectors).getByText("Server information is unavailable in this window."),
   ).toBeTruthy();
   expect(within(connectors).getByText("Skills returned: 1")).toBeTruthy();
-  // This chat waits for a chat that reports its context.
   expect(screen.queryByText("This chat")).toBeNull();
 });
 

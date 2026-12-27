@@ -198,7 +198,6 @@ test("recovery on a launch whose store cannot be opened", async () => {
   }
 }, 300_000);
 
-/** Settings is opened through its menu row, including at the narrow viewport. */
 async function openMatrixSettings(page: Page): Promise<void> {
   await page.locator('[data-region="app-menu"]').click();
   await page.getByRole("menuitem", { name: /^Settings/ }).click();

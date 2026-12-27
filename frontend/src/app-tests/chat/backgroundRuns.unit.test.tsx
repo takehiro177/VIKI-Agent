@@ -58,7 +58,6 @@ function userMessage(sessionId: string, seq: number): Envelope {
   });
 }
 
-/** A "researcher" run on `blockId`, starting in the session's current turn. */
 function subagentStarted(
   sessionId: string,
   seq: number,
@@ -125,7 +124,6 @@ function requestCancelled(
   return frame(sessionId, seq, "request.cancelled", { tool_use_id: toolUseId }, nativeRequest);
 }
 
-/** Opens Peek on the waiting run, from its row on the Agents list. */
 async function peek(sessionId: string): Promise<void> {
   const open = await waitFor(() => {
     const found = document.querySelector<HTMLElement>(`[data-run-key="${sessionId}:a1"] .run-open`);
@@ -355,8 +353,6 @@ test("a tool request raised a minute and a little ago shows waiting 1m 5s on its
   const row = () => container.querySelector(`[data-run-key="${sessionId}:a1"]`) as HTMLElement;
   await waitFor(() => expect(row().textContent).toContain("waiting 1m 5s"));
 });
-
-// --- one stop state for a run wherever it lists -----------------------------------------------
 
 test("a stop sent on a waiting run, then the request cancelled before the run ends: the row still shows Stopping…, and after 30 s the unconfirmed line with Try again", async () => {
   vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] });

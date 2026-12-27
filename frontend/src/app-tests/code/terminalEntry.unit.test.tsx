@@ -210,7 +210,6 @@ function shellWith(folders: WorkspaceJson[], active = codeLab()) {
 
 const codeLab = () => workspaceFixture({ workspace_id: CODE, kind: "code", name: "Code lab" });
 
-/** Alpha runs in Code lab's ready worktree "synthetic". */
 function roots(): RootsApi {
   const refused = async () => {
     throw new RootsApiError("unavailable");

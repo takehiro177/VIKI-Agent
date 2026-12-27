@@ -174,9 +174,6 @@ def _seed_preferences(store: SessionStore, scope: str, values: dict[str, str]) -
         )
 
 
-# ---- data summary and decision detail ---------------------------------------------------------
-
-
 def test_data_summary_empty_scope(stats: DecisionLoopStats) -> None:
     assert stats.data_summary(SCOPE, NOW) == {
         "decisions": {
@@ -503,9 +500,6 @@ def test_decision_record_uses_current_item_and_scoped_open_kept(
     assert stats.decision_record(SCOPE, str(uuid.uuid4()), agenda=agenda) is None
 
 
-# ---- page_parts: empty scope ---------------------------------------------------------------
-
-
 def test_page_parts_on_an_empty_scope_is_all_zero(stats: DecisionLoopStats) -> None:
     assert stats.page_parts(SCOPE, NOW) == {
         "counts": {**_ZERO_FEEDBACK, "shown": 0},
@@ -520,9 +514,6 @@ def test_page_parts_on_an_empty_scope_is_all_zero(stats: DecisionLoopStats) -> N
         },
         "today": {"decisions": 0},
     }
-
-
-# ---- counts ----------------------------------------------------------------------------------
 
 
 def test_counts_use_current_feedback_once(stats: DecisionLoopStats, store: SessionStore) -> None:
@@ -585,9 +576,6 @@ def test_counts_only_cover_the_last_30_days(stats: DecisionLoopStats, store: Ses
     assert stats.page_parts(SCOPE, NOW)["counts"]["shown"] == 1
 
 
-# ---- recent list -------------------------------------------------------------------------------
-
-
 def test_recent_list_excludes_reports_and_caps_at_20(
     stats: DecisionLoopStats, store: SessionStore
 ) -> None:
@@ -613,9 +601,6 @@ def test_recent_list_excludes_reports_and_caps_at_20(
     assert [item["episode_id"] for item in recent] == [
         row["episode_id"] for row in decisions[:MAX_RECENT]
     ]
-
-
-# ---- data and today -----------------------------------------------------------------------
 
 
 def test_data_counts_every_row_kind_and_reports_the_oldest(
@@ -660,9 +645,6 @@ def test_today_uses_nows_own_date_not_its_utc_date(
     assert stats.page_parts(SCOPE, now)["today"] == {"decisions": 2}
 
 
-# ---- muted ----------------------------------------------------------------------------------
-
-
 def test_muted_lists_candidates_whose_preference_is_1(
     stats: DecisionLoopStats, store: SessionStore
 ) -> None:
@@ -677,9 +659,6 @@ def test_muted_lists_candidates_whose_preference_is_1(
         },
     )
     assert stats.page_parts(SCOPE, NOW)["muted"] == frozenset({"inbox"})
-
-
-# ---- recent why, via the agenda --------------------------------------------------------------
 
 
 def test_recent_why_is_empty_without_an_agenda_or_item_key(
@@ -725,9 +704,6 @@ def test_recent_why_comes_from_the_items_current_body_via_the_agenda(
     assert recent[0]["why"] == "A deploy needs your sign-off."
 
 
-# ---- page_parts: scope isolation ---------------------------------------------------------------
-
-
 def test_page_parts_is_scoped_to_one_workspace(
     stats: DecisionLoopStats, store: SessionStore
 ) -> None:
@@ -738,9 +714,6 @@ def test_page_parts_is_scoped_to_one_workspace(
     result = stats.page_parts(SCOPE, NOW)
     assert result["data"]["episodes"] == 1
     assert [item["episode_id"] for item in result["held_back"]] == [mine["episode_id"]]
-
-
-# ---- label_of -----------------------------------------------------------------------------
 
 
 @pytest.mark.parametrize(
@@ -767,9 +740,6 @@ def test_label_of_each_case(
     expected: int | None,
 ) -> None:
     assert label_of(feedback, opened_at, acted_at) == expected
-
-
-# ---- learning_rows --------------------------------------------------------------------------
 
 
 def test_learning_rows_keeps_shown_or_labelled_decisions_only(
@@ -903,8 +873,6 @@ def test_learning_rows_is_scoped_to_one_workspace(
     found = stats.learning_rows(SCOPE, since=None)
     assert [row.episode_id for row in found] == [mine["episode_id"]]
 
-
-# ---- shadow_rows -------------------------------------------------------------------------------
 
 LOUDER = ShadowSummary(agree=False, kind_agree=True, level="nudge", p=0.8, setting="latest")
 
@@ -1101,8 +1069,8 @@ def test_draft_rows_skip_unshown_items_and_read_the_window(
         )
     capped = stats.draft_rows(SCOPE, NOW)
     assert len(capped) == MAX_DRAFT_ROWS
-    assert capped[0].started == NOW + timedelta(seconds=MAX_DRAFT_ROWS)  # newest first
-    assert capped[-1].started == NOW + timedelta(seconds=1)  # the oldest one is the one left out
+    assert capped[0].started == NOW + timedelta(seconds=MAX_DRAFT_ROWS)
+    assert capped[-1].started == NOW + timedelta(seconds=1)
 
 
 def test_drafts_today_counts_every_scope_and_names_the_stored_keys(
@@ -1291,7 +1259,7 @@ def test_shadow_rows_keep_every_decision_with_a_summary_silent_ones_included(
         feedback_revision=1,
     )
     no_summary = _shadowed(answers=encode_answers({"goal_link": NoulAnswer(0.4)}))
-    by_the_rules = _row(level="silent")  # no answers at all
+    by_the_rules = _row(level="silent")
     theirs = _shadowed(scope=OTHER)
     _seed(store, [silent, shown, labelled, no_summary, by_the_rules, theirs])
     found = {row.episode_id: row for row in stats.shadow_rows(SCOPE, since=None)}
@@ -1329,8 +1297,6 @@ def test_shadow_rows_order_newest_first_and_cap_at_max_learn_rows(
     assert [row.episode_id for row in stats.shadow_rows(SCOPE, since=None, limit=3)] == newest[:3]
 
 
-# ---- trial_rows --------------------------------------------------------------------------------
-
 TRIED = TrialSummary(live=0.8, trial=0.3)
 
 
@@ -1351,7 +1317,7 @@ def test_trial_rows_keep_every_decision_with_a_summary_silent_ones_included(
     silent = _tried()
     shown = _tried(level="badge")
     no_summary = _tried(answers=encode_answers({"goal_link": NoulAnswer(0.4)}))
-    by_the_rules = _row(level="silent")  # no answers at all
+    by_the_rules = _row(level="silent")
     theirs = _tried(scope=OTHER)
     _seed(store, [silent, shown, no_summary, by_the_rules, theirs])
     found = {row.episode_id: row for row in stats.trial_rows(SCOPE, since=None)}
@@ -1411,9 +1377,6 @@ def test_item_history_counts_only_this_items_decisions(
     )
     assert stats.item_history(OTHER, key) == History(counts={"shown": 1})
     assert stats.item_history(SCOPE, _sha256("missing")) == History()
-
-
-# ---- owner_rows ---------------------------------------------------------------------------
 
 
 def test_owner_rows_seen_excludes_silent_and_filters_by_since(
@@ -1621,9 +1584,6 @@ def test_owner_rows_is_scoped_to_one_workspace(
     assert [item_key for item_key, _level, _feedback in rows.feedback] == [mine_marked["item_key"]]
 
 
-# ---- week_start --------------------------------------------------------------------------------
-
-
 def test_week_start_pins_to_the_owners_local_monday_midnight(stats: DecisionLoopStats) -> None:
     """Pin the exact instant, not just the weekday, so a change that moves the edge off
     *now*'s own zone (e.g. converting to UTC first) cannot pass by accident."""
@@ -1650,9 +1610,6 @@ def test_week_start_with_a_system_matching_fixed_offset_follows_the_machines_own
     now = datetime(2026, 10, 9, 9, 30, tzinfo=timezone(timedelta(hours=3)))
     naive_monday_midnight = datetime(2026, 10, 5, 0, 0)
     assert week_start(now) == naive_monday_midnight.astimezone()
-
-
-# ---- audit ------------------------------------------------------------------------------------
 
 
 def test_audit_keeps_silent_now_decisions_from_the_week_before_only(
@@ -1900,9 +1857,6 @@ def test_audit_is_scoped_to_one_workspace(stats: DecisionLoopStats, store: Sessi
     assert {row["episode_id"] for row in stats.audit(OTHER, NOW)} == {theirs["episode_id"]}
 
 
-# ---- review -----------------------------------------------------------------------------------
-
-
 def test_review_is_due_until_labelled_or_skipped(
     stats: DecisionLoopStats, store: SessionStore
 ) -> None:
@@ -1953,9 +1907,6 @@ def test_review_is_scoped_to_one_workspace(stats: DecisionLoopStats, store: Sess
     assert stats.review(SCOPE, NOW) == (True, 1)
     assert stats.review(OTHER, NOW) == (True, 1)
     assert stats.review("00000000-0000-4000-8000-0000000000ff", NOW) == (False, 0)
-
-
-# ---- protection -------------------------------------------------------------------------------
 
 
 def test_learning_methods_require_a_private_store(

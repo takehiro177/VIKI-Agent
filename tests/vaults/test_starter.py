@@ -73,18 +73,12 @@ def _resource_files() -> dict[str, str]:
     }
 
 
-# --- the resource tree is exactly the starter set ----------------------------------------------
-
-
 def test_the_resource_tree_is_exactly_the_starter_set() -> None:
     assert len(starter.FILES) == len(set(starter.FILES)) == 41
     found = set(_resource_files())
     assert found == {starter.source_of(target) for target in starter.FILES}
     assert all(".claude" not in Path(name).parts for name in found)
     assert all(Path(name).name.lower() not in {"agents.md", "claude.md"} for name in found)
-
-
-# --- fill() and render() -------------------------------------------------------------------
 
 
 def test_fill_substitutes_every_known_token(rendered: dict[str, str]) -> None:
@@ -115,9 +109,6 @@ def test_render_keeps_non_filled_targets_byte_identical(rendered: dict[str, str]
     for target in starter.FILES:
         if target not in starter.FILLED:
             assert rendered[target] == sources[starter.source_of(target)]
-
-
-# --- starter_fill normalisation ------------------------------------------------------------
 
 
 @pytest.mark.parametrize(
@@ -169,8 +160,6 @@ def test_starter_fill_passes_vault_id_and_date_through() -> None:
 def test_values_matches_the_viki_token_names() -> None:
     assert set(SAMPLE.values()) == {"assistant_name", "address", "language", "vault_id", "date"}
 
-
-# --- no personal string ships --------------------------------------------------------------
 
 # CJK/kana ideograph blocks, plus the fullwidth-forms block (also catches halfwidth kana). Built
 # from code points, not literal characters, so the source file itself stays plain ASCII.
@@ -325,8 +314,6 @@ def test_rendered_files_name_the_current_starter_version(
     assert re.findall(r"VIKI starter v(\d+)", rendered[name]) == [str(starter.STARTER_VERSION)]
 
 
-# --- the exact deny list --------------------------------------------------------------------
-
 # Claude Code checks every file-editing tool against Edit rules, so an Edit rule also refuses a
 # new file, and it accepts a Write rule without ever matching one. Hence no Write rules, and no
 # rule on _raw/: its originals stay create-only through AGENTS.md hard rule 1, so /learn and the
@@ -363,9 +350,6 @@ def test_no_deny_rule_refuses_a_new_original_in_raw(rendered: dict[str, str]) ->
     """/learn and the researcher create originals in _raw/; a rule there would refuse them too."""
     deny = json.loads(rendered[".claude/settings.json"])["permissions"]["deny"]
     assert [rule for rule in deny if "_raw" in rule or rule.startswith("Write(")] == []
-
-
-# --- the team Kanban's contract --------------------------------------------------------------
 
 
 def test_the_card_template_holds_the_kanban_contract(rendered: dict[str, str]) -> None:
@@ -535,8 +519,6 @@ def test_a_cancelled_card_is_not_waiting_stale_or_moved_work(
 def test_the_checker_starts_its_verdict(rendered: dict[str, str]) -> None:
     assert "Start with one line: `Verdict: PASS`" in rendered[".claude/agents/checker.md"]
 
-
-# --- decisions: made once, followed after ----------------------------------------------------
 
 DECISION_HEADINGS = (
     "## Summary",
@@ -742,9 +724,6 @@ def test_a_section_the_templates_ask_for_has_a_rule_that_reads_it(
     assert "`revisit:`" in skill["weekly"] and "`revisit:`" in skill["daily"]
 
 
-# --- writing for the owner -------------------------------------------------------------------
-
-
 def test_agents_md_has_the_writing_for_the_owner_section(rendered: dict[str, str]) -> None:
     text = rendered["AGENTS.md"]
     assert text.count("## Writing for the owner") == 1
@@ -754,8 +733,6 @@ def test_agents_md_has_the_writing_for_the_owner_section(rendered: dict[str, str
         < text.index("## Team")
     )
 
-
-# --- the persona section's shared grammar --------------------------------------------------
 
 PERSONA_MARKERS = re.compile(r"<!-- viki:persona -->.*?<!-- /viki:persona -->", re.DOTALL)
 
@@ -812,9 +789,6 @@ def test_the_persona_fence_has_the_page_grammar() -> None:
     assert starter.fill(PERSONA_BLOCK, fill.values()) == FILLED_PERSONA_BLOCK
 
 
-# --- folders() and source_of() -------------------------------------------------------------
-
-
 def test_folders_lists_parents_before_children() -> None:
     found = starter.folders()
     assert len(found) == len(set(found))
@@ -841,9 +815,6 @@ def test_fingerprints_hashes_the_rendered_bytes(rendered: dict[str, str]) -> Non
     assert prints.keys() == rendered.keys()
     for target, text in rendered.items():
         assert prints[target] == hashlib.sha256(text.encode("utf-8")).hexdigest()
-
-
-# --- new vaults say they are an AI ---------------------------------------------------------
 
 
 def test_the_starter_says_it_is_an_ai(rendered: dict[str, str]) -> None:

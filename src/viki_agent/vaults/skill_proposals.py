@@ -42,7 +42,6 @@ TRIGGERS = ("button", "long_session", "repeated_request", "correction")
 ACTIONS = ("approve", "edit", "reject", "withdraw")
 
 SkillState = Literal["open", "handed", "applied", "rejected", "stale", "source_missing", "unknown"]
-# The states that still ask the user for something.
 ATTENTION_STATES = frozenset({"open", "stale", "source_missing"})
 
 _CONTEXT = b"VIKI skill proposal v1\0"

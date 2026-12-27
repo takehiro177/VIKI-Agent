@@ -78,7 +78,7 @@ def test_bot_tasks_share_memory_after_rename_and_service_restart(rig: Any) -> No
         "autoMemoryEnabled": False,
         "claudeMdExcludes": instruction_excludes(vault),
     }
-    assert not (vault / "bot-memory").exists()  # the app writes only the settings file
+    assert not (vault / "bot-memory").exists()
     renamed = document()
     renamed["identity"]["name"] = "New label"
     service.profiles.revise(pid, ident(), 1, renamed)
@@ -132,7 +132,6 @@ def test_bot_bound_session_gets_its_pinned_instructions_as_system_prompt(rig: An
     assert service.bot_system_prompt(sid) == bot_system_prompt(document()["instructions"])
     assert service.prepare(pid, cid, sid, 1, wid, owner) == preview
     service.validate_launch(sid, state.prefs(sid))
-    # A later profile revision changes new chats only.
     service.profiles.revise(pid, ident(), 1, {**document(), "instructions": "Later text."})
     assert service.bot_system_prompt(sid) == bot_system_prompt(document()["instructions"])
 

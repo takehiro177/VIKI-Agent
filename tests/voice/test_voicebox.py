@@ -130,9 +130,6 @@ def _box(fake: FakeRequest, settings: Mapping[str, object] = SETTINGS) -> Voiceb
     return Voicebox(lambda: settings, request=fake)
 
 
-# --- speech ---------------------------------------------------------------------------------
-
-
 async def test_speech_sends_engine_null() -> None:
     fake = FakeRequest({"/generate/stream": (200, WAV)})
 
@@ -236,9 +233,6 @@ async def test_speech_maps_each_answer_to_its_code(answer: Answer, code: str) ->
         await _box(fake).speech("Hi.", "en")
 
     assert excinfo.value.code == code
-
-
-# --- the gate -------------------------------------------------------------------------------
 
 
 @pytest.mark.parametrize("phase", ["connect", "getresponse"])
@@ -347,9 +341,6 @@ async def test_an_expired_speech_frees_the_gate_while_its_thread_still_reads(
         assert fake.log == [("enter", "First."), ("enter", "Second."), ("exit", "Second.")]
     finally:
         hold.set()
-
-
-# --- pack -------------------------------------------------------------------------------------
 
 
 async def test_pack_speech_goes_to_the_pack_address_with_the_language_profile() -> None:
@@ -543,9 +534,6 @@ async def test_a_superseded_pack_waiter_gets_busy() -> None:
     assert isinstance(results[1], VoiceboxError) and results[1].code == "voicebox_busy"
 
 
-# --- warm -------------------------------------------------------------------------------------
-
-
 async def test_warm_sends_ready_in_english() -> None:
     fake = FakeRequest({"/generate/stream": (200, WAV)})
     pack = FakePack(address=("localhost", 9100), profile="pack-narrator")
@@ -656,9 +644,6 @@ async def test_warm_does_not_supersede_a_waiting_real_request() -> None:
         ("enter", "Real."),
         ("exit", "Real."),
     ]
-
-
-# --- status ---------------------------------------------------------------------------------
 
 
 NOT_YET_VOICEBOX = [

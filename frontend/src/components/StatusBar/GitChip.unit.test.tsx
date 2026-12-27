@@ -26,8 +26,6 @@ function dlEntries(dialog: HTMLElement): Record<string, string> {
   return result;
 }
 
-// --- vault only ---
-
 test("renders nothing without a vault status", () => {
   const { container } = render(<GitChip />);
   expect(container.firstChild).toBeNull();
@@ -56,8 +54,6 @@ test("a code prop alone renders nothing", () => {
   expect(container.firstChild).toBeNull();
 });
 
-// --- vault label ---
-
 test.each<[GitStatus, string]>([
   [{ branch: "main", dirty: false, sha: "abc1234" }, "main · clean · abc1234"],
   [{ branch: "main", dirty: true, sha: "abc1234" }, "main · dirty · abc1234"],
@@ -68,8 +64,6 @@ test.each<[GitStatus, string]>([
   render(<GitChip vault={vault} />);
   screen.getByRole("button", { name: label });
 });
-
-// --- the hidden description and the title ---
 
 test("a last commit names a hidden description, pointed at by aria-describedby, folded into the title", () => {
   render(
@@ -100,8 +94,6 @@ test("without a vaultName the vault defaults to 'vault' in the title", () => {
   expect(screen.getByRole("button", { name: /main/ }).getAttribute("title")).toBe("Git: vault");
 });
 
-// --- popover rows ---
-
 test("the popover reports the vault's repository, branch, state, HEAD and last commit", () => {
   render(
     <GitChip
@@ -131,8 +123,6 @@ test("the popover omits HEAD and Last commit rows when there is nothing to show"
     State: "clean",
   });
 });
-
-// --- Escape, outside click ---
 
 test("Escape closes the popover and refocuses the chip", () => {
   render(<GitChip vault={{ branch: "main", dirty: false, sha: "abc1234" }} />);

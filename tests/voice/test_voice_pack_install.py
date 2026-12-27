@@ -164,9 +164,6 @@ def make(
     return PackInstaller(data_dir, spawn=spawn, **kwargs), spawn
 
 
-# --- install, progress, cancel --------------------------------------------------------------
-
-
 async def test_install_spawns_the_setup_child_and_reports_progress(tmp_path: Path) -> None:
     log = tmp_path / "log.jsonl"
     recorder = Recorder(
@@ -365,9 +362,6 @@ async def test_close_reaps_a_pending_spawn_before_returning(
         await owner.close()
 
 
-# --- the reader's protocol ------------------------------------------------------------------
-
-
 async def test_done_confirms_install_and_clears_any_error(tmp_path: Path) -> None:
     recorder = Recorder(_lines_env([json.dumps({"type": "done"})]))
     installer, _ = make(tmp_path, spawn=recorder, is_installed=FakeInstalled(True))
@@ -506,9 +500,6 @@ async def test_a_line_over_64kib_is_a_protocol_violation(tmp_path: Path) -> None
     assert winproc.process_start_time(pid) is None
 
 
-# --- refusals --------------------------------------------------------------------------------
-
-
 async def test_install_refuses_on_an_unsupported_platform_and_check_skips_the_probe(
     tmp_path: Path,
 ) -> None:
@@ -596,9 +587,6 @@ async def test_repair_is_refused_until_installed_or_failed_then_runs_with_the_fl
     await installer.close()
 
 
-# --- the GPU probe, cached on the instance ----------------------------------------------------
-
-
 async def test_check_probes_once_and_caches_until_again(tmp_path: Path) -> None:
     gpu = Gpu("Fake GPU", 8192, (560, 10))  # below MIN_DRIVER: unsupported("driver_old")
     probe = FakeProbe(gpu)
@@ -621,7 +609,7 @@ async def test_check_probes_once_and_caches_until_again(tmp_path: Path) -> None:
     assert probe.calls == 1
 
     await installer.check()
-    assert probe.calls == 1  # cached: no re-probe
+    assert probe.calls == 1
     await installer.check(again=True)
     assert probe.calls == 2
 
@@ -634,9 +622,6 @@ async def test_check_skips_the_probe_once_installed(tmp_path: Path) -> None:
 
     assert probe.calls == 0
     assert (await installer.status())["state"] == "installed"
-
-
-# --- gpu=False: a GPU-free setup with its own action --------------------------------------------
 
 
 @pytest.mark.parametrize(
@@ -698,9 +683,6 @@ async def test_a_gpu_free_installer_never_probes_and_spawns_its_action(
         await installer.close()
 
 
-# --- remove ------------------------------------------------------------------------------------
-
-
 async def test_remove_deletes_the_pack_dir(tmp_path: Path) -> None:
     pack = voice_pack.pack_dir(tmp_path)
     pack.mkdir(parents=True)
@@ -752,9 +734,6 @@ def test_remove_tree_refuses_a_non_directory(tmp_path: Path) -> None:
 
 def test_remove_tree_is_fine_with_a_missing_path(tmp_path: Path) -> None:
     _remove_tree(tmp_path / "missing")  # no error
-
-
-# --- probe_gpu, against a stubbed winproc ------------------------------------------------------
 
 
 def test_probe_gpu_reports_no_nvidia_when_the_exe_is_missing(

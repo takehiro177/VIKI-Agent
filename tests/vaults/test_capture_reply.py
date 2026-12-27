@@ -70,9 +70,6 @@ def _reply(payload: object, *, fence: str = "```") -> str:
     return _wrap(json.dumps(payload), fence=fence)
 
 
-# --- published constants and fence_for -----------------------------------------------------
-
-
 def test_published_constants() -> None:
     assert DESTINATIONS == ("knowledge", "source", "task", "area", "person", "daily", "discard")
     assert (MAX_BLOCK_CHARS, MAX_WHY_CHARS, MAX_PROMPT_CHARS) == (65_536, 200, 200_000)
@@ -86,9 +83,6 @@ def test_fence_for_grows_past_the_longest_backtick_run() -> None:
 def test_fence_for_floor_is_three_backticks() -> None:
     assert fence_for("") == "```"
     assert fence_for("no backticks here") == "```"
-
-
-# --- build_prompt ----------------------------------------------------------------------------
 
 
 def test_every_ref_is_present() -> None:
@@ -159,10 +153,7 @@ def test_captures_past_the_prompt_budget_get_the_no_preview_line() -> None:
     many = tuple(_capture(f"00-inbox/{i:03d}.md", preview="x" * 600) for i in range(400))
     prompt = build_prompt(_listing(many))
     assert prompt.count("(no preview: read the file)") > 0
-    assert "x" * 600 in prompt  # an early capture still got its full preview
-
-
-# --- parse_reply: the valid shape -------------------------------------------------------------
+    assert "x" * 600 in prompt
 
 
 def test_valid_items_are_kept_with_revision_and_at_from_the_listing() -> None:
@@ -190,9 +181,6 @@ def test_valid_items_are_kept_with_revision_and_at_from_the_listing() -> None:
             ref=REF_B, revision="rev-b", modified=STAMP, to="discard", project=None, why=None, at=AT
         ),
     )
-
-
-# --- parse_reply: the hostile table ------------------------------------------------------------
 
 
 @pytest.mark.parametrize(
@@ -308,9 +296,6 @@ def test_deeply_nested_json_fails_closed_without_crashing() -> None:
     nested = "[" * 3_000 + "]" * 3_000
     assert len(nested) <= MAX_BLOCK_CHARS
     assert parse_reply(_wrap(nested), LISTING, AT) is None
-
-
-# --- adversarial timing ------------------------------------------------------------------------
 
 
 def test_parse_reply_stays_fast_on_an_adversarial_input() -> None:

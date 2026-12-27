@@ -100,9 +100,6 @@ def _decide(
     )
 
 
-# ---- constants, REASONS, tier ----------------------------------------------------------
-
-
 def test_constants_match_the_plan() -> None:
     assert SWEEP_INTERVAL_S == 21600
     assert ARCHIVE_DAYS == 30
@@ -160,7 +157,7 @@ def test_reasons_covers_every_decide_outcome_plus_the_act_only_five() -> None:
         "protected_inside",
     }
     assert set(REASONS) == expected
-    assert len(REASONS) == len(expected) == 26  # no duplicates
+    assert len(REASONS) == len(expected) == 26
     assert REASONS[:2] == ("unknown", "pinned")  # the client mirrors this order
     assert REASONS[14:17] == ("merged", "pr_open", "not_merged")
 
@@ -174,10 +171,7 @@ def test_proof_reasons_are_the_first_pass_outcomes_a_proof_can_change() -> None:
         _facts(changes=1),
         replace(_facts(), filtered=True),
     ):
-        assert _decide(facts=facts).reason in PROOF_REASONS  # no proof asked yet
-
-
-# ---- the gates ahead of any disk probe --------------------------------------------------
+        assert _decide(facts=facts).reason in PROOF_REASONS
 
 
 def test_outside_the_area_keeps_unknown() -> None:
@@ -284,9 +278,6 @@ def test_an_incomplete_walk_keeps_unknown_on_an_otherwise_archivable_row() -> No
     assert (d.action, d.reason) == ("keep", "unknown")
 
 
-# ---- recency, both tiers, at their exact boundary ----------------------------------------
-
-
 def test_an_auto_branch_idle_23h59m_stays_recent() -> None:
     activity = NOW - timedelta(hours=23, minutes=59)
     d = _decide(row_branch=AUTO_NAME, facts=_facts(branch=AUTO_NAME, activity=activity))
@@ -322,9 +313,6 @@ def test_idle_since_and_eligible_at_are_stamped_like_now_iso() -> None:
     assert d.eligible_at == "2026-11-04T03:04:05.006Z"  # +72h named tier
 
 
-# ---- the remaining keep reasons, each isolated from the others --------------------------
-
-
 def test_a_submodule_signal_keeps_submodule() -> None:
     d = _decide(facts=_facts(submodule=True))
     assert (d.action, d.reason) == ("keep", "submodule")
@@ -358,9 +346,6 @@ def test_a_switched_branch_keeps_branch_changed() -> None:
 def test_a_detached_head_keeps_branch_changed() -> None:
     d = _decide(row_branch="main", facts=_facts(branch=None))
     assert (d.action, d.reason) == ("keep", "branch_changed")
-
-
-# ---- merged, large_untracked (exact caps) and the final archive split -------------------
 
 
 def test_no_changes_and_nothing_unpushed_removes_merged_only_with_a_proof() -> None:
@@ -429,9 +414,6 @@ def test_a_tree_an_archive_could_not_hold_without_its_filter_is_kept(
 ) -> None:
     d = _decide(facts=replace(facts, filtered=True), proof=proof)
     assert (d.action, d.reason) == verdict
-
-
-# ---- the proof: merged (11), pr_open (12), filtered/large_untracked (13), archive (14) ------
 
 
 @pytest.mark.parametrize(
@@ -548,9 +530,6 @@ def test_a_gone_folder_removes_missing_whatever_the_proof() -> None:
     for proof in (None, NOT_PROVEN, PROVEN, OPEN_PR):
         d = _decide(present=False, facts=None, proof=proof)
         assert (d.action, d.reason) == ("remove", "missing")
-
-
-# ---- Bot copies: bound kept, released without the idle window ---------------------------
 
 
 @pytest.mark.parametrize(

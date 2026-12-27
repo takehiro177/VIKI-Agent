@@ -74,7 +74,7 @@ def test_upgrade_from_43_keeps_rows_behind_a_verified_backup(tmp_path: Path) -> 
     assert store.get_session_root(_id(1)) == _root(1, additional_roots=[_extra()])
     (backup,) = tmp_path.glob("app.sqlite3.v43-backup-*.sqlite3")
     with contextlib.closing(sqlite3.connect(f"{backup.as_uri()}?mode=ro", uri=True)) as saved:
-        store._validate(saved, (43,))  # the store's own check, at the version it names
+        store._validate(saved, (43,))
         assert saved.execute("PRAGMA quick_check").fetchall() == [("ok",)]
         assert _every_row(saved) == before
 

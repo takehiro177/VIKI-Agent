@@ -77,7 +77,6 @@
   outline-offset: 1px;
 }
 
-/* The tab row: the views on the left, New note on the right, one hairline under both. */
 .vault-toolbar {
   display: flex;
   flex-wrap: wrap;
@@ -639,7 +638,6 @@
     grid-column: 2;
   }
 
-  /* With no note open, the Front page has the whole width to itself. */
   .vault-browser:not([data-open]) .vault-list.vault-overview-host {
     grid-column: 1 / -1;
   }

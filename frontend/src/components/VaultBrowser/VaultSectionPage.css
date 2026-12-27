@@ -6,7 +6,6 @@
   color: var(--t1);
 }
 
-/* The list's own header: the section, its count and folder, and the sort on one row. */
 .vsp-head {
   display: flex;
   flex-wrap: wrap;
@@ -141,7 +140,6 @@
   margin-top: 8px;
 }
 
-/* The reader side of a section while no note is open. */
 .vsp-insight {
   display: flex;
   flex-direction: column;

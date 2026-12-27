@@ -304,7 +304,7 @@ async def test_an_unreadable_image_steer_writes_nothing_and_leaves_the_turn_and_
         stop = driver._stop_task
         assert stop is not None
         with pytest.raises(AttachmentUnavailable):
-            await driver.steer(TurnInput("look", (IMAGE,)), STEER)  # no resolver configured
+            await driver.steer(TurnInput("look", (IMAGE,)), STEER)
         assert driver.busy and driver._stop_wanted and driver._stop_task is stop
         assert not stop.done()
         assert len(user_frames(spawner)) == 1
@@ -357,9 +357,6 @@ async def test_a_lifecycle_frame_handled_mid_write_ends_the_steer_once() -> None
         assert len(user_frames(spawner)) == 2
     finally:
         await driver.close()
-
-
-# --- settle_steers: what a close waits for ---------------------------------------------------
 
 
 async def test_settle_stops_the_turn_a_waiting_steer_starts_after_the_close_stop() -> None:
@@ -428,7 +425,7 @@ async def test_settle_stops_the_turn_a_steer_starts_while_the_driver_is_idle() -
         assert not driver.busy  # so a close sends no interrupt of its own
         settling = asyncio.create_task(driver.settle_steers(HANG_GUARD_S))
         await settle(spawner, events)
-        assert not settling.done()  # a steer is pending
+        assert not settling.done()
         feed(spawner, lifecycle(STEER, "started"))
         await events.until(TurnStarted)
         await settle(spawner, events)

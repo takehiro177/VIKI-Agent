@@ -269,9 +269,6 @@ def _refuses(code: str, call: Any, *args: Any, **kwargs: Any) -> None:
     assert caught.value.code == code
 
 
-# --- the reader: what runs ---------------------------------------------------------------------
-
-
 def test_a_status_read_runs_one_pr_list_read_only_in_the_folder(tmp_path: Path) -> None:
     setup = Setup(tmp_path)
     setup.answer(_out([_pr(7, headRefOid=setup.head)]))
@@ -356,7 +353,6 @@ def test_the_merge_fields_are_one_of_a_fixed_set_else_null(
     pull = setup.pull().pull
     key = {"mergeStateStatus": "merge_state", "baseRefName": "base_ref_name"}.get(field, field)
     assert getattr(pull, key) == expected
-    # One field that is not usable never drops the pull request.
     assert pull.number == 7
 
 
@@ -457,9 +453,6 @@ def test_no_pull_request_is_null_and_reads_no_comments(tmp_path: Path) -> None:
     }
 
 
-# --- the reader: which pull request ------------------------------------------------------------
-
-
 def test_the_one_on_the_head_commit_wins_over_a_newer_open_one(tmp_path: Path) -> None:
     setup = Setup(tmp_path)
     setup.answer(
@@ -528,9 +521,6 @@ def test_a_pull_request_on_another_head_branch_is_dropped(tmp_path: Path) -> Non
     setup = Setup(tmp_path)
     setup.answer(_out([_pr(7, headRefName="main-2", headRefOid=setup.head)]))
     assert setup.pull().pull is None
-
-
-# --- the reader: what comes back ---------------------------------------------------------------
 
 
 def test_checks_keep_fixed_fields_and_github_links_only(tmp_path: Path) -> None:
@@ -674,7 +664,7 @@ def test_past_the_cap_failed_then_unfinished_checks_are_kept_first(tmp_path: Pat
     kept = setup.pull().pull.checks
     assert len(kept) == MAX_CHECKS
     assert [check.name for check in kept[:3]] == ["red-a", "red-b", "late"]
-    assert [check.name for check in kept[3:5]] == ["ok-0", "ok-1"]  # the rest keep their order
+    assert [check.name for check in kept[3:5]] == ["ok-0", "ok-1"]
 
 
 def test_a_hundred_failed_checks_cut_to_a_hundred_failed(tmp_path: Path) -> None:
@@ -853,7 +843,6 @@ def test_at_most_two_hundred_comments_in_all(tmp_path: Path) -> None:
     )
     found = setup.pull(comments=True)
     comments = found.comments
-    # Reviews first, then line comments, then the conversation.
     assert (len(comments.reviews), len(comments.line_comments), len(comments.comments)) == (
         150,
         50,
@@ -873,9 +862,6 @@ def test_comment_text_is_bounded_in_all(tmp_path: Path) -> None:
     comments = setup.pull(comments=True).comments
     assert len(comments.reviews) == count and comments.cut
     assert [comment.body for comment in comments.comments] == []
-
-
-# --- the reader: refusals ----------------------------------------------------------------------
 
 
 @pytest.mark.parametrize(
@@ -1061,9 +1047,6 @@ def test_a_read_holds_its_one_slot_through_all_its_runs(tmp_path: Path) -> None:
     assert seen == ["overloaded"] * 3
     with setup.cli.slot(), setup.cli.slot():
         pass
-
-
-# --- the route ---------------------------------------------------------------------------------
 
 
 def _app(reader: PullReader) -> Starlette:
@@ -1259,9 +1242,6 @@ async def test_a_third_read_in_flight_gets_429(tmp_path: Path) -> None:
     assert len(setup.run.calls) == MAX_GH_RUNS
 
 
-# --- the shared GhCli and status_of ------------------------------------------------------------
-
-
 def test_gh_cli_hands_out_its_store_and_git(tmp_path: Path) -> None:
     setup = Setup(tmp_path)
     assert setup.cli.store is setup.rig.store
@@ -1288,9 +1268,6 @@ def test_status_of_a_target_can_read_the_comments_too(tmp_path: Path) -> None:
     target = setup.cli.target(setup.rig.workspace_id, None)
     found: Any = setup.reader.status_of(target, comments=True)
     assert [review.body for review in found.comments.reviews] == ["Looks close."]
-
-
-# --- the project read --------------------------------------------------------------------------
 
 
 def _listing(*items: Any) -> Done:
@@ -1606,9 +1583,6 @@ def test_without_gh_a_project_read_with_github_rows_is_gh_missing(tmp_path: Path
     setup.add_worktree("feat/a")
     _refuses("gh_missing", setup.project)
     assert setup.run.calls == []
-
-
-# --- the project route -------------------------------------------------------------------------
 
 
 def _wire_pull(number: int, oid: str, **fields: Any) -> dict[str, Any]:

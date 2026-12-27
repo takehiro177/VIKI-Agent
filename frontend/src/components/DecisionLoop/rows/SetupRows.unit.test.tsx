@@ -55,8 +55,6 @@ function baseProps(overrides: Partial<SetupRowsProps> = {}): SetupRowsProps {
   };
 }
 
-// --- ModelRow ---
-
 test("ModelRow's Get a key opens TypeSafe's site through onOpenUrl", () => {
   const onOpenUrl = vi.fn();
   render(<ModelRow {...baseProps({ onOpenUrl })} />);
@@ -361,8 +359,6 @@ test("ModelRow's Version options say what each one does", () => {
   expect(version.getByText("Follows TypeSafe's preview version.")).toBeTruthy();
 });
 
-// --- Compare with another model version (Advanced) ---
-
 function compareGroup() {
   return within(screen.getByRole("group", { name: "Compare with another model version" }));
 }
@@ -456,8 +452,6 @@ test("a failed comparison save shows the error line and re-enables the choice", 
     (compareGroup().getByRole("radio", { name: "Latest stable" }) as HTMLInputElement).disabled,
   ).toBe(false);
 });
-
-// --- PrivacyRow ---
 
 test("PrivacyRow starts with what goes to the Decision model", () => {
   render(<PrivacyRow {...baseProps()} />);

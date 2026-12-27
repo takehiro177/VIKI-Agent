@@ -106,9 +106,6 @@ def _off(*settings: str) -> tuple[str, ...]:
     return tuple(part for setting in settings for part in ("-c", setting))
 
 
-# ---- a filter driver ---------------------------------------------------------------------------
-
-
 @pytest.mark.parametrize("bot", [True, False])
 @pytest.mark.parametrize("step", ["inspect", "review", "view", "snapshot", "commit"])
 async def test_a_filter_program_edited_in_a_worktree_runs_only_outside_a_bot_copy(
@@ -261,7 +258,6 @@ async def test_restoring_an_archive_runs_no_filter_program_of_a_bot_copy(
         _age(tree, PAST)
     decisions = await (rig.service.release_copies() if bot else rig.service.sweep())
     assert _verdicts(decisions) == {worktree.worktree_id: ("archive", "dirty")}
-    # The user gives the driver a smudge command and confirms the folder's settings.
     reviewed = rig.git.settings_fingerprint(rig.repo)
     _git(rig.repo, "config", "filter.tidy.smudge", "sh tools/tidy.sh")
     assert rig.store.replace_bot_code_baseline(
@@ -277,9 +273,6 @@ async def test_restoring_an_archive_runs_no_filter_program_of_a_bot_copy(
     assert restored.state == "ready"
     assert (tree / "zz.txt").read_text(encoding="utf-8") == "under the driver\n"
     assert marker.exists() is not bot
-
-
-# ---- a diff program, an fsmonitor hook, a signing program ---------------------------------------
 
 
 def _differ(key: str) -> Settings:
@@ -396,9 +389,6 @@ def test_no_signature_program_runs_for_a_log_the_app_reads(tmp_path: Path) -> No
     assert marker.exists()
 
 
-# ---- a promisor remote ------------------------------------------------------------------------
-
-
 def _partial(folder: Path) -> None:
     """As a partial clone leaves a folder: an old blob absent, and a promisor remote to fetch it
     from whose upload program is a path inside the work tree."""
@@ -469,9 +459,6 @@ def test_a_remote_check_from_a_bot_copy_still_reaches_its_remote(tmp_path: Path)
     answer = rig.git.git(tree, "ls-remote", "origin", "refs/heads/main")
 
     assert answer.split() == [_head(rig.folder), "refs/heads/main"]
-
-
-# ---- what the options are made from -------------------------------------------------------------
 
 
 def test_a_bot_copys_options_switch_off_what_its_settings_would_start() -> None:

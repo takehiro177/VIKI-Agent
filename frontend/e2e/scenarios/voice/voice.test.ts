@@ -162,7 +162,6 @@ test("dictation fills the draft and waits for Send", async () => {
     const box = page.getByLabel("Message");
     await box.fill("meeting notes");
 
-    // A quick click is toggle mode: it starts, and the next click finishes.
     await page.locator(".voice-mic").click();
     await waitForText(page, ".voice-provisional", "partial-");
     await page.locator(".voice-mic").click();
@@ -214,7 +213,6 @@ test("Esc cancels dictation, keeps the typed text and idles the mic", async () =
     expect(await box.inputValue()).toBe("keep this");
     expect(await count(page, ".voice-strip")).toBe(0);
     expect(await count(page, ".user-turn")).toBe(0);
-    // Send is back for the typed text.
     await page.locator(".composer-submit:not([disabled])").waitFor();
   } finally {
     await page.close();

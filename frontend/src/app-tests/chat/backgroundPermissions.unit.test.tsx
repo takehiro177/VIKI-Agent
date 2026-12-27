@@ -213,7 +213,6 @@ async function mount(refuse?: string, hold = false) {
   return { ...utils, socket, posts, durable, viki };
 }
 
-/** Leaves the Decision page that Approvals was opened from. */
 async function backToChatView(): Promise<void> {
   await act(async () => {
     fireEvent.click(screen.getByRole("button", { name: "Back" }));
@@ -565,7 +564,6 @@ test("a native decision whose request ends inside the undo window sends nothing"
     await vi.advanceTimersByTimeAsync(5_000);
   });
   expect(posts).toEqual([]);
-  // A card that has gone is the one case that says nothing.
   expect(within(dialog).queryByRole("alert")).toBeNull();
 });
 
@@ -675,8 +673,6 @@ test("closing Approvals sends a pending native decision at once", async () => {
     }),
   ]);
 });
-
-// --- the Proposals section and its inspectors --------------------------------------------------
 
 const WORKSPACE = "66666666-6666-4666-8666-666666666666";
 const PROPOSAL_ID = "p-1";
@@ -841,7 +837,6 @@ async function mountInbox(
   return { ...utils, socket, durable, shell };
 }
 
-/** Opens Approvals and waits for the section's first read. */
 async function openSection(): Promise<HTMLElement> {
   await openApprovals();
   return await screen.findByRole("region", { name: "Proposals" });
@@ -1231,8 +1226,6 @@ test("a vault Reject sent at close with no room for its draft is named after the
   expect(screen.getAllByText(LATE_REJECT)).toHaveLength(1);
 });
 
-/** The excerpt lane App owns: the Vault view hands a part up, the composer shows its chip, and
- * the send carries it on the draft the command names. */
 const NOTE_REF = "30-knowledge/note.md";
 const NOTE_TEXT = "one\ntwo\nthree\n";
 const EXCERPT_SHA = "e".repeat(64);

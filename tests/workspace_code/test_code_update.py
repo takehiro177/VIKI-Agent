@@ -212,9 +212,6 @@ def _no_banned_git(spy: Spy) -> None:
         assert not any(arg.startswith(("--force", "+")) for arg in args), args
 
 
-# --- fetch --------------------------------------------------------------------------------------
-
-
 @needs_git
 async def test_fetch_brings_the_one_base_ref_under_the_lease(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -232,7 +229,7 @@ async def test_fetch_brings_the_one_base_ref_under_the_lease(
     argv = (*HARDENING, *NO_GC, "fetch", "--no-tags", "--recurse-submodules=no", "origin")
     assert fetches == [(rig.folder, (*argv, "refs/heads/main"), 30.0, True)]
     assert spy.leases == 1
-    assert _head(rig.folder) != new  # only the remote-tracking copy moved
+    assert _head(rig.folder) != new
     _no_banned_git(spy)
 
 
@@ -402,9 +399,6 @@ async def test_an_untrusted_folder_is_refused_before_any_git(
     spy = _spy(rig, monkeypatch)
     assert await _refused(_fetch(rig)) == "trust_required"
     assert spy.calls == [] and spy.leases == 0
-
-
-# --- update from the base -----------------------------------------------------------------------
 
 
 @needs_git
@@ -624,9 +618,6 @@ async def test_a_merge_stopped_with_no_conflict_is_update_stopped(
     assert operation(rig.git, path) is None
 
 
-# --- pull from the branch's own remote copy -----------------------------------------------------
-
-
 @needs_git
 async def test_pull_merges_the_branchs_own_remote_copy(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -668,9 +659,6 @@ async def test_pull_without_a_remote_or_with_an_unsupported_one(tmp_path: Path) 
     assert await _refused(_update(rig, worktree_id, path, source="remote")) == (
         "remote_unsupported"
     )
-
-
-# --- update refusals ----------------------------------------------------------------------------
 
 
 @needs_git
@@ -1009,9 +997,6 @@ async def test_an_update_beside_a_protected_vault_in_the_worktree_still_merges(
     assert (await _update(rig, worktree_id, path)).outcome == "merged"
     assert (path / "docs" / "Private" / "n.md").is_file()
     assert _tree(vault) == before
-
-
-# --- abort --------------------------------------------------------------------------------------
 
 
 @needs_git

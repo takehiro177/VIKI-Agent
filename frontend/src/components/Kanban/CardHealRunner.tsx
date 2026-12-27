@@ -176,7 +176,6 @@ export function CardHealRunner({
   const busyRetry = useRef<{ atMs: number; listing: KanbanListing } | null>(null);
   // The one wake timer, with the time (epoch ms) it was armed for.
   const wake = useRef<{ timer: ReturnType<typeof setTimeout>; atMs: number } | null>(null);
-  // The key of the view last sent to `onHeal`.
   const lastSent = useRef<string | null>(null);
   const [asked, setAsked] = useState<Asked>({ texts: new Set(), sessionFor: [] });
 

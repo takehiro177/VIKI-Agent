@@ -51,7 +51,6 @@ export function codeLetters(changes: CodeChanges): Map<string, GitLetter> {
   const out = new Map<string, GitLetter>();
   for (const e of changes.entries) {
     const path = slashes(e.path);
-    // A folder entry is not a file the Explorer can open.
     if (path === "" || path.endsWith("/")) continue;
     const { index: i, worktree: w } = e;
     let letter: GitLetter | null = null;

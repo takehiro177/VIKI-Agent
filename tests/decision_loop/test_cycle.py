@@ -312,9 +312,6 @@ def measured(requests: Sequence[ModelRequest]) -> list[int]:
     ]
 
 
-# ---- the reversed kind question --------------------------------------------------------
-
-
 async def test_first_nudge_needs_the_reversed_question(rig: Rig) -> None:
     item = candidate()
     first = await rig.cycle(item)
@@ -390,9 +387,6 @@ async def test_an_unanswered_reversed_question_holds_the_item(
     asked = [request.questions for request in rig.model.requests[before:]]
     assert asked == ([REVERSED] if asked_next else [])
     assert rig.item(item).level == ("nudge" if asked_next else "badge")
-
-
-# ---- reuse -----------------------------------------------------------------------------
 
 
 async def test_same_hash_reuses_answers(rig: Rig) -> None:
@@ -510,9 +504,6 @@ async def test_quiet_hours_are_read_on_the_owners_clock(rig: Rig) -> None:
     assert (result.loud, result.new_list) == (0, 0)  # held, so nothing shows yet
 
 
-# ---- stale -----------------------------------------------------------------------------
-
-
 async def test_vanished_candidates_go_stale(rig: Rig) -> None:
     plan, budget = candidate("plan"), candidate("budget")
     first = await rig.cycle(plan, budget, model_ok=False)
@@ -528,7 +519,7 @@ async def test_vanished_candidates_go_stale(rig: Rig) -> None:
 
     third = await rig.cycle(plan, budget, model_ok=False, now=later(2))
     assert rig.item(budget).state == "open"
-    assert third.new_list == 0  # back in the list, unchanged
+    assert third.new_list == 0
 
     await rig.cycle(model_ok=False, now=later(3))
     assert (rig.item(plan).state, rig.item(budget).state) == ("stale", "stale")
@@ -568,9 +559,6 @@ async def test_a_repeated_nudge_adds_no_showing_when_it_returns_unchanged(rig: R
     assert rig.episodes.showings_since(SCOPE, NOW) == 1
 
 
-# ---- nothing sent ------------------------------------------------------------------------------
-
-
 @pytest.mark.parametrize(
     ("change", "blocked"),
     [
@@ -606,9 +594,6 @@ async def test_a_muted_topic_is_left_to_the_rules_unasked(rig: Rig) -> None:
     assert rig.model.requests == []
     assert rig.item(item).level == "silent"
     assert result.committed[0].outcome.reason == "rules:muted_by_owner"
-
-
-# ---- failures ----------------------------------------------------------------------------------
 
 
 async def test_failed_ask_falls_back_to_rules(rig: Rig) -> None:
@@ -692,9 +677,6 @@ async def test_a_reply_missing_answers_is_an_invalid_reply_that_still_costs(rig:
     )
 
 
-# ---- the cap, the records and the spend --------------------------------------------------------
-
-
 async def test_a_shown_nudge_keeps_its_level_while_new_nudges_stay_capped(rig: Rig) -> None:
     one = DecisionSettings(enabled=True, nudges_per_hour=1)
     plan, budget = candidate("plan"), candidate("budget")
@@ -737,7 +719,7 @@ async def test_a_nudge_back_after_a_drop_counts_again(rig: Rig) -> None:
     assert rig.item(plan).level == "badge"
     again = await rig.cycle(plan, settings=one, now=later(120))
     assert (rig.item(plan).level, again.loud) == ("nudge", 1)
-    assert len(rig.rows("decision_episodes")) == 2  # the same day's nudge episode, reused
+    assert len(rig.rows("decision_episodes")) == 2
     result = await rig.cycle(plan, budget, settings=one, now=later(125))
     assert rig.item(plan).level == "nudge"
     capped = result.committed[1]
@@ -832,7 +814,7 @@ async def test_each_request_is_recorded_with_its_measured_spend(rig: Rig) -> Non
 
     (see_why,) = [action for action in record.body.actions if action.type == "open_context"]
     main = by_questions[playbook.questions_text(playbook.questions())]
-    assert see_why.call_id == main.call_id  # the call the answers came from
+    assert see_why.call_id == main.call_id
 
     (episode,) = rig.rows("decision_episodes")
     assert (episode["policy"], episode["policy_version"]) == ("model", f"playbook-{PLAYBOOK}")
@@ -890,9 +872,6 @@ async def test_a_bad_trigger_or_candidate_is_refused_before_any_request(rig: Rig
 
     twice = await rig.cycle(item, replace(item, title="The same key"), model_ok=False)
     assert [done.candidate.title for done in twice.committed] == ["Review the plan"]
-
-
-# ---- a mission report's kind -------------------------------------------------------------------
 
 
 def report(reason: str) -> Candidate:
@@ -981,8 +960,6 @@ async def test_other_candidates_keep_the_arbiters_kind(
     assert record.level == ("nudge" if model_ok else "list")
 
 
-# ---- self-improvement items -------------------------------------------------------
-
 LINK = "00-inbox/2026-10-20 paper.md"
 CHATS = (CHAT, "00000000-0000-4000-8000-0000000000c2", "00000000-0000-4000-8000-0000000000c3")
 TITLES = ("Plan the trip", "Trip budget", "Trip packing")
@@ -1048,7 +1025,7 @@ async def test_own_questions_ride_one_request(rig: Rig, kind: str, own: str) -> 
     assert [request.questions for request in shadow_model.requests] == [main.questions]
     assert stored(rig.item(item))[0] == {**STRONG, own: NoulAnswer(0.9)}
     shadow = decode_shadow(rig.episode(item)["answers"])
-    assert shadow is not None and shadow.agree  # the own answer reached the shadow's decision
+    assert shadow is not None and shadow.agree
     assert trial_model.requests == []
 
     rig.model.answers = {**STRONG, own: NoulAnswer(0.5)}
@@ -1142,9 +1119,6 @@ async def test_a_vault_change_the_arbiter_shows_commits_at_list(
     assert rig.episodes.showings_since(SCOPE, hour, exclude_item=other.item_key) == 0
 
 
-# ---- Kanban cards -------------------------------------------------------------------
-
-
 def card(status: str = "blocked", *, age: timedelta = timedelta(hours=1)) -> Candidate:
     """The one candidate `detect` makes of a Kanban card with `status`, last changed `age` ago."""
     kanban = KanbanRead((Card("kanban/a.md", "Card a", status, (), NOW - age),), (), complete=True)
@@ -1235,8 +1209,6 @@ async def test_kept_card_items_stay_open_unchanged_and_do_not_nudge_again(rig: R
     assert rig.item(item).state == "stale"
 
 
-# ---- seats -------------------------------------------------------------------------
-
 ROUTINE = "00000000-0000-4000-8000-0000000000d1"
 
 
@@ -1273,9 +1245,6 @@ async def test_seat_items_take_their_kinds_and_list_levels(rig: Rig, model_ok: b
     assert [rig.episode(item)["level"] for item in items] == [level for _, level in shown]
     assert [done.outcome.work for done in result.committed] == ["none"] * len(items)
     assert result.loud == int(model_ok)
-
-
-# ---- Look items ------------------------------------------------------------------------
 
 
 def look_items() -> list[Candidate]:
@@ -1324,8 +1293,6 @@ async def test_look_items_take_their_kinds_and_stay_listed(rig: Rig, model_ok: b
     asked = {done.candidate.type for done in result.committed if done.policy == "model"}
     assert asked == ((set(LOOKS) - set(RULES_ONLY)) if model_ok else set())
 
-
-# ---- code looks -------------------------------------------------------------------
 
 FOLDER = "00000000-0000-4000-8000-0000000000c9"
 
@@ -1442,8 +1409,6 @@ async def test_a_look_items_work_stays_within_its_grant(
     assert {("silent", "none"), ("list", "none"), ("list", "prepare")} <= set(shown)
 
 
-# ---- second looks -----------------------------------------------------------------
-
 LOOKED_AT = "00000000-0000-4000-8000-0000000000d1"
 TURN = "00000000-0000-4000-8000-0000000000d2"
 LOOK_CHAT = "00000000-0000-4000-8000-0000000000d3"
@@ -1558,8 +1523,6 @@ async def test_a_second_looks_work_stays_within_its_grant(
     )
     assert {level for finding, level, _ in shown if finding} >= {"silent", "list", "badge"}
 
-
-# ---- project plans ---------------------------------------------------
 
 PLAN_CHAT = "00000000-0000-4000-8000-0000000000d4"
 GOAL = Goal("10-projects/garden/garden.md", "Garden", (), touched=NOW - timedelta(days=15))
@@ -1681,8 +1644,6 @@ async def test_the_arbiter_never_sees_a_project_plans_work(
     assert {level for name, level, _ in shown if name == "found"} >= {"silent", "list", "badge"}
 
 
-# ---- message drafts --------------------------------------------------------------
-
 DRAFT_CHAT = "00000000-0000-4000-8000-0000000000d5"
 DRAFTS = message_drafts.offers(
     PageFacts(
@@ -1742,8 +1703,6 @@ async def test_a_message_draft_takes_suggest_the_arbiters_level_and_no_work(
         shown.add(out.level)
     assert {"silent", "list", "badge", "nudge"} <= shown
 
-
-# ---- saved checks ----------------------------------------------------------------
 
 CHECK_FOLDER = "00000000-0000-4000-8000-0000000000e1"
 (CHECKS,) = saved_checks.candidates(
@@ -1819,8 +1778,6 @@ async def test_a_check_item_takes_its_phase_kind_and_at_most_list(
     for phase in CHECK_PHASES[1:]:
         assert {(phase, "silent", "none"), (phase, "list", "none")} <= shown
 
-
-# ---- inbox suggestions -----------------------------------------------------------------
 
 (TRIAGE,) = inbox_triage.candidates(
     InboxLook(None, {}, {}),
@@ -1900,9 +1857,6 @@ async def test_an_inbox_item_takes_its_phase_kind_and_at_most_list(
         assert {(phase, "silent", "none"), (phase, "list", "none")} <= shown
 
 
-# ---- learned numbers and attention ------------------------------------------------
-
-
 async def test_the_context_numbers_reach_the_terms(rig: Rig) -> None:
     """Learned T, C and weights, a topic's offset too, decide in place of the start values and
     show in the episode's terms; an item titled in another script meets the same confidence
@@ -1961,9 +1915,6 @@ async def test_attention_sums_alpha_of_new_showings(rig: Rig) -> None:
     assert held.attention == pytest.approx(0.1)
 
 
-# ---- the day's usage -------------------------------------------------------------------
-
-
 async def test_usage_counts_every_request_and_each_one_never_send_held_back_from(
     rig: Rig,
 ) -> None:
@@ -2012,8 +1963,6 @@ async def test_usage_counts_every_request_and_each_one_never_send_held_back_from
     assert rig.episodes.usage_on("2026-10-21") == Usage(0, 0, 0, 0)  # the user's day, not UTC's
 
 
-# ---- the shadow ------------------------------------------------------------------------
-
 SHADOW_ON = DecisionSettings(enabled=True, shadow="latest")
 LEARNED = {**START_WEIGHTS, "topic.approvals": 0.75}  # learned weights: the topic's offset moves p
 
@@ -2049,14 +1998,14 @@ async def test_a_fresh_answer_is_asked_once_in_the_shadow(rig: Rig) -> None:
     assert decode_shadow(episode["answers"]) == ShadowSummary(True, True, "nudge", p, "latest")
     assert decode_answers(episode["answers"]) == (dict(STRONG), True)
     assert record.answers_json is not None and decode_shadow(record.answers_json) is None
-    assert len(rig.agenda.calls(SCOPE)) == 2  # the live requests only
+    assert len(rig.agenda.calls(SCOPE)) == 2
     tokens = measured([*rig.model.requests, asked])
     live = tokens[:2]
     assert (episode["input_tokens"], episode["cost_micro_usd"]) == (
         sum(live),
         sum(map(cost_micro_usd, live)),
     )
-    assert rig.episodes.usage_on(DAY) == Usage(3, 1, sum(tokens), 3)  # each request held back
+    assert rig.episodes.usage_on(DAY) == Usage(3, 1, sum(tokens), 3)
     spend = sum(map(cost_micro_usd, tokens))
     assert result.spent_micro_usd == rig.episodes.spent_on(DAY) == spend
 
@@ -2186,7 +2135,7 @@ async def test_a_failed_shadow_neither_sticks_nor_stores(rig: Rig, failure: str)
     episode = rig.episode(item)
     assert decode_answers(episode["answers"]) == (dict(STRONG), True)
     assert decode_shadow(episode["answers"]) is None
-    assert len(rig.agenda.calls(SCOPE)) == 2  # the live requests only
+    assert len(rig.agenda.calls(SCOPE)) == 2
     made = failure != "skipped"
     shadow_tokens = 3000 if failure == "misfit" else 0
     live = sum(measured(rig.model.requests))
@@ -2211,9 +2160,6 @@ async def test_a_shadow_summary_that_would_not_fit_is_left_out(rig: Rig) -> None
     await rig.cycle(item, settings=SHADOW_ON, shadow_ask=Gate(shadow_model))
     assert (rig.item(item).level, len(shadow_model.requests)) == ("nudge", 1)
     assert rig.episode(item)["answers"] == text  # kept, without the summary
-
-
-# ---- the wording in use and a proposed wording's trial --------------------------
 
 
 def worded(question: str) -> dict[str, object]:
@@ -2271,7 +2217,6 @@ async def test_wording_and_version_reach_state_and_calls(rig: Rig) -> None:
         [version, version],
     )
 
-    # The same wording and version again: the state is the same, its answers are reused.
     await rig.cycle(item, wording=IN_USE, playbook_version=version, now=later(10))
     assert (len(rig.model.requests), rig.item(item).state_hash) == (4, record.state_hash)
 
@@ -2305,14 +2250,14 @@ async def test_trial_asks_the_proposed_question_once(rig: Rig) -> None:
     assert decode_answers(episode["answers"]) == (dict(STRONG), True)
     assert decode_shadow(episode["answers"]) is None
     assert record.answers_json is not None and decode_trial(record.answers_json) is None
-    assert len(rig.agenda.calls(SCOPE)) == 2  # the live requests only
+    assert len(rig.agenda.calls(SCOPE)) == 2
     tokens = measured([*rig.model.requests, asked])
     live = tokens[:2]
     assert (episode["input_tokens"], episode["cost_micro_usd"]) == (
         sum(live),
         sum(map(cost_micro_usd, live)),
     )
-    assert rig.episodes.usage_on(DAY) == Usage(3, 1, sum(tokens), 3)  # each request held back
+    assert rig.episodes.usage_on(DAY) == Usage(3, 1, sum(tokens), 3)
     spend = sum(map(cost_micro_usd, tokens))
     assert result.spent_micro_usd == rig.episodes.spent_on(DAY) == spend
 
@@ -2417,7 +2362,7 @@ async def test_trial_failure_neither_sticks_nor_stores(rig: Rig, failure: str) -
     episode = rig.episode(item)
     assert decode_answers(episode["answers"]) == (dict(STRONG), True)
     assert decode_trial(episode["answers"]) is None
-    assert len(rig.agenda.calls(SCOPE)) == 2  # the live requests only
+    assert len(rig.agenda.calls(SCOPE)) == 2
     made = failure != "skipped"
     trial_tokens = 3000 if failure in ("misfit", "unsided") else 0
     live = sum(measured(rig.model.requests))
@@ -2453,9 +2398,6 @@ async def test_trial_rides_the_answers_only_while_they_fit(rig: Rig, kept: str) 
     )
     assert (len(shadow_model.requests), len(trial_model.requests)) == (1, 1)
     assert (rig.item(item).level, rig.episode(item)["answers"]) == ("nudge", text)
-
-
-# ---- answers at rest ---------------------------------------------------------------------------
 
 
 def numbers_only(value: object) -> bool:
@@ -2503,7 +2445,7 @@ def test_a_stored_choice_reads_back_as_its_likeliest_option() -> None:
 
 def test_a_shadow_summary_round_trips_and_answers_ignore_it() -> None:
     text = encode_answers(STRONG, shadow=SHADOW_SUMMARY)
-    assert decode_answers(text) == (dict(STRONG), None)  # the summary plays no part in answers
+    assert decode_answers(text) == (dict(STRONG), None)
     assert decode_shadow(text) == replace(SHADOW_SUMMARY, p=round(SHADOW_SUMMARY.p, 4))
     assert numbers_only(json.loads(text))
 
@@ -2522,7 +2464,7 @@ def test_decode_answers_ignores_a_malformed_shadow_member() -> None:
 def test_a_trial_round_trips_and_answers_ignore_it() -> None:
     tried = TrialSummary(live=0.912345, trial=0.123456)
     text = encode_answers(STRONG, trial=tried)
-    assert decode_answers(text) == (dict(STRONG), None)  # the trial plays no part in answers
+    assert decode_answers(text) == (dict(STRONG), None)
     assert decode_trial(text) == TrialSummary(live=0.9123, trial=0.1235)  # 4 places
     assert decode_shadow(text) is None
     assert numbers_only(json.loads(text))

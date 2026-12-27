@@ -228,8 +228,6 @@ class CheckRunner:
             return None, None
         return found.head_oid, int(status != "")
 
-    # --- supervising (threads) ---------------------------------------------------------------
-
     def _supervise(
         self,
         run_id: str,

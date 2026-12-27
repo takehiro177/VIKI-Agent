@@ -68,7 +68,7 @@ def _merged_on_github(tmp_path: Path, home: Home, worktree: Worktree) -> str:
     _git(clone, "merge", "-q", "--squash", f"origin/{worktree.branch}")
     _git(clone, "commit", "-q", "-m", f"work (#{NUMBER})")
     _git(clone, "push", "-q", "origin", "main")
-    assert _head(bare, "main") != _head(home.rig.repo, "refs/remotes/origin/main")  # not fetched
+    assert _head(bare, "main") != _head(home.rig.repo, "refs/remotes/origin/main")
     return _head(tree)
 
 

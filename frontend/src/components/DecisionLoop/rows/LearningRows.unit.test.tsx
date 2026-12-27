@@ -74,8 +74,6 @@ test("LearningRow starts closed, kept mounted, and opens when its own disclosure
   ).toBe(true);
 });
 
-// --- status ------------------------------------------------------------------------------------
-
 test("status reads Off while learning is disabled", () => {
   const page = basePage();
   page.learning = { ...page.learning, enabled: false };
@@ -142,8 +140,6 @@ test("learning is Off while its requirements remain available as help", () => {
   expect(screen.getByText(/need at least 20 model decisions with feedback/)).toBeTruthy();
 });
 
-// --- body copy and the since date ---------------------------------------------------------------
-
 test("explains what it tunes and what stays a user limit, and names the start date", () => {
   mountLearningRow();
   expect(screen.getByText(/Mark a reminder Useful/)).toBeTruthy();
@@ -159,8 +155,6 @@ test("omits the since line once learning has never started", () => {
   mountLearningRow({ page });
   expect(screen.queryByText(/^Learning since/)).toBeNull();
 });
-
-// --- the switch ----------------------------------------------------------------------------------
 
 test("the switch defaults on and saves decision.learning off", async () => {
   const { patch } = mountLearningRow();
@@ -202,8 +196,6 @@ test.each([true, false])(
   },
 );
 
-// --- What changed, the numbers table, calibration and questions -------------------------------
-
 test("renders What changed from the learning snapshot", () => {
   mountLearningRow();
   expect(screen.getByText("About Tasks due — higher (0.00 → 0.46)")).toBeTruthy();
@@ -236,8 +228,6 @@ test("shows how well it matches you and each question's own rates", () => {
     ),
   ).toBeTruthy();
 });
-
-// --- Second looks --------------------------------------------------------------------------------
 
 function pausedLooks(page: PageView): void {
   const looks = page.learning.second_looks;
@@ -380,8 +370,6 @@ test("Try again and Show these again are disabled when not writable", () => {
   }
 });
 
-// --- Project plans -------------------------------------------------------------------------------
-
 function pausedPlans(page: PageView, both = false): void {
   page.learning = {
     ...page.learning,
@@ -461,8 +449,6 @@ test("project plan Try again is disabled when not writable", () => {
   }
 });
 
-// --- Message drafts ------------------------------------------------------------------------------
-
 function pausedDrafts(page: PageView, both = false): void {
   page.learning = {
     ...page.learning,
@@ -532,8 +518,6 @@ test("message draft Try again is disabled when not writable", () => {
   }
 });
 
-// --- Saved checks --------------------------------------------------------------------------------
-
 const COMMIT_LINE = "On a new commit: 3 offered, 1 used, 1 turned down";
 
 function pausedChecks(page: PageView): void {
@@ -591,8 +575,6 @@ test("saved-check Try again is disabled when not writable", () => {
   ).toBe(true);
 });
 
-// --- Inbox suggestions ---------------------------------------------------------------------------
-
 const TRIAGE_LINE = "Before you triage: 4 offered, 1 used, 1 turned down, 1 found nothing";
 
 test("Inbox suggestions follows Message drafts with its copy, counts, reasons and no pause", () => {
@@ -628,15 +610,11 @@ test("a paused inbox-suggestion type says so and Try again posts inbox_triage th
   ]);
 });
 
-// --- no model version comparison in this row ----------------------------------------------------
-
 test("has no Compare with another model version group", () => {
   mountLearningRow();
   expect(screen.queryByRole("group", { name: "Compare with another model version" })).toBeNull();
   expect(screen.queryByText("Compare model versions (advanced)")).toBeNull();
 });
-
-// --- Reset what VIKI learned -------------------------------------------------------------------
 
 test("Reset asks to confirm, then forgets what VIKI learned and refreshes", async () => {
   const { api, onRefresh } = mountLearningRow();
@@ -671,8 +649,6 @@ test("a failed Reset shows Couldn't save that change.", async () => {
   );
 });
 
-// --- not writable ----------------------------------------------------------------------------
-
 test("disables the switch and Reset trigger when not writable", () => {
   mountLearningRow({ writable: false });
   expect(screen.getByRole("switch", { name: "Learning" }).getAttribute("aria-disabled")).toBe(
@@ -682,8 +658,6 @@ test("disables the switch and Reset trigger when not writable", () => {
     (screen.getByRole("button", { name: "Reset what VIKI learned" }) as HTMLButtonElement).disabled,
   ).toBe(true);
 });
-
-// --- a fresh, unfitted snapshot ----------------------------------------------------------------
 
 test("renders cleanly with a fresh, unfitted snapshot", () => {
   const page = basePage();

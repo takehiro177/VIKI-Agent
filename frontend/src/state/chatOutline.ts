@@ -24,7 +24,6 @@ export interface ChatOutline {
 
 const ASK_TOOLS = new Set(["AskUserQuestion", "ExitPlanMode"]);
 
-/** The first non-blank line of the prompt (with its slash command), cut to one line. */
 function firstLine(user: NonNullable<Turn["user"]>): string {
   const line = rejoinPrompt(user)
     .split(/\r?\n/)

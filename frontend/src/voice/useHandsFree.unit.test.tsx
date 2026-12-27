@@ -379,7 +379,6 @@ test("unmount invalidates pending entry before it can request a local voice", as
   expect(load).not.toHaveBeenCalled();
 });
 
-/** The loop speaking t2's reply. */
 async function speaking(over: Partial<UseHandsFreeOptions> = {}) {
   const t = setup(over);
   await t.think();
@@ -948,7 +947,6 @@ function withVoicebox({
       box.requests[index]?.fail(new VoiceboxError(code));
       await settled();
     },
-    /** Ends the chunk now sounding. */
     async end() {
       box.ends.at(-1)?.();
       await settled();

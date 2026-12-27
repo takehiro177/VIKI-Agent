@@ -42,7 +42,6 @@ LEVEL_CAP = "badge"
 MAX_SHADOW = 16
 
 _KEYS = frozenset(("kind", "flag", "steps", "draft"))
-# A shape's step words and the record step each one becomes.
 _STEP_TYPES = {"open": "open_line", "draft": "draft_chat", "plan": "start_prepare"}
 _STEP_WORDS = {step_type: word for word, step_type in _STEP_TYPES.items()}
 # The idea card's button labels (`templates.ACTION_LABELS`; this module cannot import `templates`,

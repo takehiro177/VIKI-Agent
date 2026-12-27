@@ -56,15 +56,9 @@ def _row(**overrides: Any) -> LearningRow:
     return LearningRow(**{**defaults, **overrides})
 
 
-# ---- brier -------------------------------------------------------------------------------------
-
-
 def test_brier_is_the_mean_squared_error_and_none_when_empty() -> None:
     assert brier([]) is None
     assert brier([(0.9, 1), (0.2, 0), (0.5, 1)]) == pytest.approx(0.1)
-
-
-# ---- calibration ---------------------------------------------------------------------------------
 
 
 def test_calibration_on_no_rows_is_all_empty() -> None:
@@ -112,9 +106,6 @@ def test_brier_and_bins() -> None:
     assert result.bins[4].rate == pytest.approx(1.0)
 
 
-# ---- questions ---------------------------------------------------------------------------------
-
-
 def test_questions_lists_the_seven_noul_names_in_playbook_order() -> None:
     assert QUESTIONS == (
         "goal_link",
@@ -153,9 +144,6 @@ def test_questions_skips_rows_whose_answers_do_not_decode() -> None:
     goal_link = rates["goal_link"]
     assert (goal_link.yes_n, goal_link.yes_rate) == (1, pytest.approx(1.0))
     assert (goal_link.no_n, goal_link.no_rate) == (0, None)
-
-
-# ---- shadow ------------------------------------------------------------------------------------
 
 
 def test_shadow_filters_by_setting_and_scores_against_the_label() -> None:
@@ -216,9 +204,6 @@ def test_shadow_off_never_matches_any_row() -> None:
     )
 
 
-# ---- trial -------------------------------------------------------------------------------------
-
-
 def test_trial_compares_one_question() -> None:
     agreeing_useful = _row(
         label=1, answers_json=encode_answers({}, trial=TrialSummary(live=0.8, trial=0.9))
@@ -246,7 +231,6 @@ def test_trial_boundary_when_live_is_exactly_half() -> None:
     boundary_useful = _row(
         label=1, answers_json=encode_answers({}, trial=TrialSummary(live=0.5, trial=0.6))
     )
-    # Another row for comparison, above the boundary
     above_useful = _row(
         label=1, answers_json=encode_answers({}, trial=TrialSummary(live=0.7, trial=0.8))
     )

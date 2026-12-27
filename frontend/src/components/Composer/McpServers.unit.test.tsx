@@ -116,8 +116,6 @@ test("setup keyboard navigation skips collapsed examples and reaches expanded co
   );
 });
 
-// Opening and closing ---------------------------------------------------------------------------
-
 test("without either API nothing renders", () => {
   const { container } = render(<McpServersButton sessionId="s1" running={false} />);
   expect(container.firstChild).toBeNull();
@@ -181,8 +179,6 @@ test("the close button closes the dialog", async () => {
   expect(screen.queryByRole("dialog")).toBeNull();
 });
 
-// Turning a server on or off --------------------------------------------------------------------
-
 test("turning a connected server off sends enabled:false, and the re-read shows Disabled", async () => {
   const get = vi.fn(() =>
     Promise.resolve(inventory({ mcp_servers: [server({ name: "alpha", status: "connected" })] })),
@@ -230,8 +226,6 @@ test("turning a disabled server on sends enabled:true", async () => {
   expect(setEnabled).toHaveBeenCalledExactlyOnceWith("s1", "alpha", true);
 });
 
-// Without a running session ---------------------------------------------------------------------
-
 test("no session id shows the not-running sentence and makes no request", async () => {
   const get = vi.fn();
   render(
@@ -268,8 +262,6 @@ test("a 409 not_running from GET shows the same sentence", async () => {
     ),
   ).toBeTruthy();
 });
-
-// Retry, needs-auth and app servers -------------------------------------------------------------
 
 test.each([
   [404, "not_found"],
@@ -397,8 +389,6 @@ test("switches are disabled while running", async () => {
   expect(toggle.disabled).toBe(true);
 });
 
-// Filter and empty lists ------------------------------------------------------------------------
-
 test("the filter matches case-insensitively and hides groups it empties", async () => {
   const get = vi.fn(() =>
     Promise.resolve(
@@ -476,8 +466,6 @@ test("a null server list shows its reason", async () => {
   openDialog();
   expect(await screen.findByText("The request timed out.")).toBeTruthy();
 });
-
-// Request races (sonnet-high rung) ---------------------------------------------------------------
 
 test("closing the dialog aborts its in-flight GET", async () => {
   let capturedSignal: AbortSignal | undefined;
@@ -645,8 +633,6 @@ test("a toggle that outlives a switch to another session leaves that session's o
   expect(toggle.disabled).toBe(false);
 });
 
-// Outside clicks --------------------------------------------------------------------------------
-
 test("a mousedown outside the dialog closes it and returns focus to the MCP button", async () => {
   const get = vi.fn(() => Promise.resolve(inventory()));
   render(
@@ -686,8 +672,6 @@ test("a mousedown inside the dialog leaves it open", async () => {
   expect(screen.queryByRole("dialog")).toBeTruthy();
 });
 
-// Wording --------------------------------------------------------------------------------------
-
 test.each([
   ["connected", "Connected"],
   ["failed", "Won't start"],
@@ -708,8 +692,6 @@ test.each([
   const chip = await screen.findByText(text);
   expect(chip.getAttribute("data-status")).toBe(status);
 });
-
-// Where to put .mcp.json ------------------------------------------------------------------------
 
 function openSetup(start: { path: string | null; chatOnly: boolean } | undefined): void {
   render(

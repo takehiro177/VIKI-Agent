@@ -117,7 +117,7 @@ function excludedRanges(text: string): Range[] {
         ranges.push({ start: offset + span.start, end: offset + span.end });
       }
     }
-    offset = lineEnd + 1; // skip the '\n'
+    offset = lineEnd + 1;
   }
   return ranges;
 }

@@ -339,7 +339,7 @@ def test_pytest_writes_junit_and_adds_no_basetemp(monkeypatch: pytest.MonkeyPatc
     cmd, label = check._python_commands()[-1]
     assert cmd == PYTEST_COMMAND
     assert label.startswith("pytest ")  # scripts/linux_results.py reads a pytest label by prefix
-    assert check.PY_CHECKS[-1] == PYTEST_COMMAND[:-1]  # building the command leaves the list alone
+    assert check.PY_CHECKS[-1] == PYTEST_COMMAND[:-1]
     monkeypatch.setenv("PYTEST_ADDOPTS", "-rfEsp --basetemp=C:/work/pt")  # theirs, not ours
     assert check._python_commands()[-1][0] == PYTEST_COMMAND
 
@@ -543,7 +543,7 @@ def test_main_empties_the_log_folder_of_files_and_numbers_stage_logs_in_launch_o
     logs = sorted(check.CHECK_DIR.glob("*.log"))
     assert [log.name[:2] for log in logs] == ["01", "02", "03", "04", "05", "06"]
     texts = [log.read_text(encoding="utf-8").strip() for log in logs]
-    assert texts[:2] == ["stage 0", "stage 1"]  # the serial stages
+    assert texts[:2] == ["stage 0", "stage 1"]
     assert sorted(texts[2:]) == ["stage 2", "stage 3", "stage 4", "stage 5"]
     assert (check.CHECK_DIR / "kept" / "inner.txt").read_text(encoding="utf-8") == "keep"
     assert capsys.readouterr().out.endswith("\nAll checks passed.\n")
@@ -1958,8 +1958,6 @@ def test_an_environment_a_stage_is_given_reaches_its_process_unchanged(
         assert popen.call_args.kwargs.get("env") == given
 
 
-# --- what this computer could not run, and the many-flaky rule ------------------------------
-
 SKIP_MESSAGES = [  # each is the message of a real skip in tests/
     ("this account may not make symbolic links", "this account may not create symbolic links"),
     (
@@ -2077,7 +2075,7 @@ def test_a_missing_private_word_list_prints_the_scan_line(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys
 ) -> None:
     monkeypatch.setattr(check, "_private_words_file", lambda: tmp_path / "absent.json")
-    assert _run_py(monkeypatch, None) == 0  # it never changes the exit code
+    assert _run_py(monkeypatch, None) == 0
     assert capsys.readouterr().out.splitlines() == [
         "[NOT RUN] the private-word scan is off: no .private-words.json",
         "",

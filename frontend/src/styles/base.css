@@ -85,7 +85,6 @@ body {
   }
 }
 
-/* Utility classes carried over from the design. */
 .lbl {
   font-family: var(--font-mono);
   font-size: 12px;
@@ -306,7 +305,6 @@ html[data-motion="reduce"] summary::before {
   gap: 8px;
 }
 
-/* A page's tabs: plain text on one hairline, the selected one over a line of its own. */
 .page-tabs {
   display: flex;
   flex-wrap: wrap;
@@ -460,7 +458,6 @@ html[data-motion="reduce"] summary::before {
   stroke-linejoin: round;
 }
 
-/* A pressed star (a bookmark that is on) fills; the outline star is the off state. */
 [aria-pressed="true"] > .ico[data-icon="star"] {
   fill: currentColor;
 }

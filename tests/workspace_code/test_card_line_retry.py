@@ -114,7 +114,7 @@ async def test_retry_claims_a_stopped_working_card_once_per_key(
     assert (started["worktree_id"] is None) == (kind == "plain")
     assert len(line.links()) == (0 if kind == "plain" else 1)
     assert line.line.auto_cards() == frozenset({(copies.wid, line.key)})
-    assert line.notified[-1] == copies.wid  # the watch took the claimed run
+    assert line.notified[-1] == copies.wid
     line.end_runs()
     aged(line)
     before = line.state()

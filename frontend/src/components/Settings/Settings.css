@@ -41,8 +41,6 @@
   outline-offset: 4px;
 }
 
-/* Search ---------------------------------------------------------------- */
-
 .settings-search {
   width: 100%;
 }
@@ -95,8 +93,6 @@
   font-size: 13px;
   color: var(--t2);
 }
-
-/* Nav and panel --------------------------------------------------------- */
 
 .settings-grid {
   display: grid;
@@ -174,8 +170,6 @@
   font-size: 13px;
   color: var(--t3);
 }
-
-/* Pages and rows -------------------------------------------------------- */
 
 .settings-page {
   display: flex;
@@ -556,7 +550,6 @@ button.settings-pill {
   overflow-wrap: anywhere;
 }
 
-/* One setup command (ProvidersPage): a method label, its `<code>`, and a Copy button in a row. */
 .providers-command {
   display: flex;
   flex-wrap: wrap;
@@ -599,8 +592,6 @@ button.settings-pill {
   cursor: default;
 }
 
-/* Read-only notice ------------------------------------------------------ */
-
 .settings-readonly {
   margin-bottom: 16px;
   padding: 12px;
@@ -620,8 +611,6 @@ button.settings-pill {
   font-size: 12px;
   color: var(--t3);
 }
-
-/* Review panel ---------------------------------------------------------- */
 
 .settings-review {
   position: fixed;

@@ -316,7 +316,6 @@ async def test_turn_closing_while_the_next_one_starts() -> None:
     ]
     assert delay == 5.0
 
-    # The next turn keeps its own status reply.
     assert (await rig.step(20.0))[0] == [("typing", THREAD), ("create", "line 1", THREAD)]
 
 

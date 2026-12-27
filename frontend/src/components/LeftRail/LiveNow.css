@@ -83,7 +83,6 @@
   background: var(--fill-pill);
 }
 
-/* The row on screen looks like the list's selected row: raised, outlined, with the accent bar. */
 .live-now-row[data-selected="true"] {
   background: var(--g3);
   border-color: var(--line);
@@ -214,7 +213,6 @@
   color: var(--t0);
 }
 
-/* A chat's menu says "ID copied" beside its button, over the title. */
 .live-now-actions:has(> .sess-copy-status) {
   border-radius: 6px;
   background: var(--fill-pill);

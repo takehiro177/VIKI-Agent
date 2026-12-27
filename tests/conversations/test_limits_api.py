@@ -113,7 +113,7 @@ def test_a_kept_reading_is_a_copy() -> None:
 
     reading["status"] = "rejected"
     reading["windows"]["five_hour"]["utilization"] = 999
-    assert limits.latest() == expected  # untouched by mutating the dict passed to observe()
+    assert limits.latest() == expected
 
     got = limits.latest()
     assert got is not None
@@ -121,7 +121,7 @@ def test_a_kept_reading_is_a_copy() -> None:
     windows = got["windows"]
     assert isinstance(windows, dict)
     windows["five_hour"] = None
-    assert limits.latest() == expected  # untouched by mutating a dict latest() already returned
+    assert limits.latest() == expected
 
 
 def _app(limits: PlanLimits) -> Starlette:
@@ -169,7 +169,6 @@ def test_the_route_gates_and_never_caches() -> None:
         assert first.json() == {"observation": sanitize_reading(_reading())}
         assert first.headers["cache-control"] == "no-store"
 
-        # A second, different reading replaces the first: never a stale or cached answer.
         limits.observe(_reading(status="rejected"))
         second = client.get(PATH, headers=AUTH)
         assert second.json() == {"observation": sanitize_reading(_reading(status="rejected"))}

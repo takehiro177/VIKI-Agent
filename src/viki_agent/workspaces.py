@@ -53,7 +53,7 @@ from viki_agent.storage import SessionStore, StateError, WorkspaceRow
 
 logger = logging.getLogger(__name__)
 
-RowKind = Literal["vault", "code"]  # the kinds a registration row can hold
+RowKind = Literal["vault", "code"]
 
 GIT_TIMEOUT_S = 5.0
 MAX_INSTRUCTION_BYTES = 1 << 20
@@ -682,7 +682,7 @@ def denied_roots(
         if path.is_absolute():
             entries += entry(path, "claude_home")
     if sys.platform != "win32":
-        entries += entry("/", "drive_root", prefix=False)  # the one POSIX drive root
+        entries += entry("/", "drive_root", prefix=False)
         if env.get("TMPDIR"):
             entries += entry(env["TMPDIR"], "temp")
         for relative, category in _HOME_DENY:
@@ -2456,8 +2456,6 @@ class WorkspaceService:
             if root is not None:
                 workspace = self._refresh_identity(workspace, root)
         return workspace
-
-    # --- selection and the active workspace -----------------------------------------------
 
     def select(
         self,

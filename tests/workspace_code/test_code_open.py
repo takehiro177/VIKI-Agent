@@ -237,9 +237,6 @@ def test_the_rails_read_for_a_vault_takes_exactly_two_arguments(
     assert calls[0][1] == {}
 
 
-# --- a worktree's folder (`worktree_id`, with an empty path) ---------------------------------
-
-
 def _open_tree(app: App, ws: Any, worktree_id: str, **fields: Any) -> None:
     ws.send_json(
         {

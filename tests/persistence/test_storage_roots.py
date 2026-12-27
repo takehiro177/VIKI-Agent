@@ -88,9 +88,6 @@ def _race(*calls: Callable[[], object]) -> list[str]:
     return sorted(outcomes)
 
 
-# Session roots.
-
-
 def test_put_session_root_inserts_once_then_answers_false_for_an_equal_row(tmp_path: Path) -> None:
     store = _store(tmp_path)
     assert store.get_session_root(_id(1)) is None
@@ -165,9 +162,6 @@ def test_session_roots_in_folder_skips_worktree_rows(tmp_path: Path) -> None:
     store.put_session_root(_root(2, worktree_id=_id(7)))
     store.put_session_root(_root(4, workspace_id=_id(102)))
     assert store.session_roots_in_folder(_WORKSPACE) == [_id(1), _id(3)]
-
-
-# Worktrees.
 
 
 def test_insert_worktree_round_trips(tmp_path: Path) -> None:

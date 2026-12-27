@@ -328,7 +328,7 @@ test("ageText reports today/yesterday/days/weeks from captured, falling back to 
   expect(ageText(localIso(2026, 10, 13, 12), null, NOW)).toBe("7 days ago");
   expect(ageText(localIso(2026, 10, 6, 12), null, NOW)).toBe("2 weeks ago");
   expect(ageText(null, localIso(2026, 10, 19, 9), NOW)).toBe("yesterday"); // captured absent
-  expect(ageText("not-a-date", localIso(2026, 10, 19, 9), NOW)).toBe("yesterday"); // unparseable
-  expect(ageText(null, null, NOW)).toBe(""); // neither parses
-  expect(ageText(localIso(2026, 10, 25, 9), null, NOW)).toBe("today"); // future date clamps
+  expect(ageText("not-a-date", localIso(2026, 10, 19, 9), NOW)).toBe("yesterday");
+  expect(ageText(null, null, NOW)).toBe("");
+  expect(ageText(localIso(2026, 10, 25, 9), null, NOW)).toBe("today");
 });

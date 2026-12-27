@@ -112,7 +112,7 @@ async def test_acceptance_then_start_then_intent_then_exact_native_text(tmp_path
     )
     assert driver.calls == ["accepted", "open", "opened", "intent committed", f"send {text}"]
     assert result == CommandDispatchResult("unknown", "native_unconfirmed")
-    assert actor.busy is False  # Fake send returning does not manufacture an observed turn.
+    assert actor.busy is False
     await actor.close()
 
 
@@ -601,7 +601,6 @@ async def test_unavailable_attachment_is_not_dispatched_and_keeps_the_runtime(
     assert result == CommandDispatchResult("not_dispatched", "attachment_unavailable")
     driver = drivers.made[0][0]
     assert actor.live and driver.alive and "close" not in driver.calls
-    # The turn the view opened is closed by exactly one terminal pair.
     assert seen.types[-4:] == ["user.message", "turn.started", "turn.done", "error"]
     assert seen[-2]["data"]["status"] == "error"
     assert seen[-1]["data"] == {

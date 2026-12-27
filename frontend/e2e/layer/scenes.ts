@@ -170,7 +170,6 @@ export const SCENES: Record<SceneId, SceneMeta> = {
       "section.worktree-page .worktree-head h2",
       // A row of the tree: the tree holds a project and its worktree, not only its frame.
       "nav.projects-tree li.projects-row",
-      // A changed-file row on the page's Changes tab, from the fake review client.
       "section.worktree-page .review-entries .review-entry",
     ],
   },
@@ -205,7 +204,6 @@ export const SCENES: Record<SceneId, SceneMeta> = {
     steps: ['.needs-you button:has-text("Decide")'],
     expects: [".dqueue-pane .card", ".dqueue-list li:nth-child(4)"],
   },
-  // 50 things that wait, the four chats among them.
   "decision-many": {
     id: "decision-many",
     viewport: { width: 1000, height: 800 },

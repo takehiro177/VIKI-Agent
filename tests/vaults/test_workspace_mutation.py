@@ -397,9 +397,6 @@ def test_a_registration_change_beside_a_reprobe_stamp_is_refused(
         )
 
 
-# --- code folders -----------------------------------------------------------------------------
-
-
 def _resolver_over(service: WorkspaceService) -> WorkspaceMutationResolver:
     return WorkspaceMutationResolver(service, git_available=lambda: False)
 
@@ -515,9 +512,6 @@ def test_a_stale_code_revision_is_refused(tmp_path: Path) -> None:
         _resolver_over(service)(
             code.workspace_id, code.policy_revision - 1, code.root.physical_id, kind=None
         )
-
-
-# --- protected workspaces where their folders are now ------------------------------------------
 
 
 class _MovedProtected(_Workspaces):

@@ -136,9 +136,6 @@ def test_a_valid_record_has_no_optional_fields_to_find() -> None:
     assert parsed.claim == "The owner prefers tea."
 
 
-# --- what is not a record ----------------------------------------------------------------------
-
-
 @pytest.mark.parametrize(
     "text",
     [
@@ -154,9 +151,6 @@ def test_a_valid_record_has_no_optional_fields_to_find() -> None:
 )
 def test_a_file_without_the_marker_in_its_frontmatter_is_an_ordinary_note(text: str) -> None:
     _refused(text, NOT_A_RECORD)
-
-
-# --- refusals ----------------------------------------------------------------------------------
 
 
 def test_a_repeated_key_is_refused() -> None:
@@ -272,9 +266,6 @@ def test_retired_by_belongs_to_a_retired_record_only() -> None:
     assert _record(_text(*retired)).fields.retired_by == OTHER_ID
 
 
-# --- sources -----------------------------------------------------------------------------------
-
-
 def _sources(value: str) -> str:
     return _text(*BASE, f"sources: {value}")
 
@@ -343,9 +334,6 @@ def test_an_empty_array_and_both_source_shapes_are_admitted() -> None:
     )
 
 
-# --- the claim and the whole-record bounds -----------------------------------------------------
-
-
 @pytest.mark.parametrize("claim", ["", "   ", "\n\n", "\t"])
 def test_a_blank_claim_is_refused(claim: str) -> None:
     _refused(_text(claim=claim), "bad_claim")
@@ -378,9 +366,6 @@ def test_the_record_is_bounded_to_199_lines() -> None:
     assert _record(_text(claim=body)[:-1]).claim == body  # without a final newline
     _refused(_text(claim=body + "\nx"), "too_large")
     _refused(_text(claim=body + "\nx")[:-1], "too_large")
-
-
-# --- encodings and line ends -------------------------------------------------------------------
 
 
 def test_crlf_line_ends_are_accepted_on_read() -> None:
@@ -424,9 +409,6 @@ def test_unicode_line_separators_do_not_split_lines(separator: str) -> None:
 def test_text_that_is_not_utf_8_encodable_is_refused() -> None:
     # Invalid bytes are refused upstream; a lone surrogate is what is left of them in a str.
     _refused(_text(claim="a\udc80b"), "encoding")
-
-
-# --- effective state ---------------------------------------------------------------------------
 
 
 def _state(status: str, kind: str = "assistant", *, approved: str | None = "same") -> str:

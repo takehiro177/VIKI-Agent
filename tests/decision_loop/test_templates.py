@@ -33,8 +33,6 @@ from viki_agent.decision_loop.templates import (
 
 _REPO_ROOT = Path(__file__).parents[2]
 
-# ---- builders: every field named explicitly once, varied with `replace` -------------------------
-
 _BASE_CANDIDATE = Candidate(
     item_key="item-key-1",
     type="approvals",
@@ -333,8 +331,6 @@ def _filled_candidate(candidate_type: str) -> Candidate:
     raise AssertionError(f"unhandled type in test fixture: {candidate_type!r}")
 
 
-# ---- shared assertions ---------------------------------------------------------------------------
-
 _BANNED_SUBSTRINGS = ("jev", "decision engine")
 
 
@@ -366,9 +362,6 @@ def _assert_valid_body(body: ItemBody) -> None:
     if body.actions:
         assert body.actions[0].primary
         assert all(not later.primary for later in body.actions[1:])
-
-
-# ---- the full sweep: every candidate type, on both paths ----------------------------------------
 
 
 @pytest.mark.parametrize("candidate_type", contracts.CANDIDATES)
@@ -432,9 +425,6 @@ def test_running_mission_is_also_covered_by_the_full_field_check() -> None:
     assert "start_run" not in types
 
 
-# ---- title: passthrough and sanitizing -----------------------------------------------------------
-
-
 def test_title_is_the_candidates_own_text_verbatim() -> None:
     candidate = _candidate("approvals", title="Review budget v2 for 2026")
     body = render(candidate, _outcome(), {}, mission=None, grants={"prepare": "off", "run": "off"})
@@ -473,9 +463,6 @@ def test_overlong_field_is_cut_with_ellipsis() -> None:
     assert body.title[:299] == "x" * 299
 
 
-# ---- why: rules path --------------------------------------------------------------------------
-
-
 @pytest.mark.parametrize("reason_code", rules.REASONS)
 def test_why_on_rules_path_quotes_the_matching_reason_text(reason_code: str) -> None:
     candidate = _candidate("approvals")
@@ -496,11 +483,8 @@ def test_why_on_rules_path_falls_back_for_an_unknown_reason_code() -> None:
     candidate = _candidate("approvals")
     outcome = _outcome(reason="rules:some_future_reason_not_yet_in_the_table")
     body = render(candidate, outcome, {}, mission=None, grants={"prepare": "off", "run": "off"})
-    assert body.why  # never empty
+    assert body.why
     _assert_field_text(body.why, limit=300, allow_digits=False)
-
-
-# ---- why: model path --------------------------------------------------------------------------
 
 
 def test_why_on_model_path_joins_up_to_three_reasons_in_priority_order() -> None:
@@ -572,9 +556,6 @@ def test_deadline_reason_needs_both_the_field_and_its_word() -> None:
     assert "due" not in body_deadline_only.why
 
 
-# ---- actions: grants gate start_prepare / start_run ----------------------------------------------
-
-
 @pytest.mark.parametrize(
     ("grant", "expect_start"),
     [("ask", True), ("allowed", False), ("off", False)],
@@ -624,9 +605,6 @@ def test_coordinate_work_never_adds_an_action() -> None:
     assert all(action.type not in ("start_prepare", "start_run") for action in body.actions)
 
 
-# ---- actions: a running mission always wins; an ended one does not ------------------------------
-
-
 def test_running_mission_replaces_start_run_with_open_chat_and_stop() -> None:
     candidate = _candidate("tasks_due", related_ref="10-projects/demo/tasks.md")
     outcome = _outcome(work="run", reason="model:scored")
@@ -659,9 +637,6 @@ def test_ended_mission_does_not_replace_the_start_action(state: str) -> None:
     types = [action.type for action in body.actions]
     assert "start_run" in types
     assert "stop_mission" not in types
-
-
-# ---- actions: open_context, mission_report's chat, and uncommitted's bare item -------------------
 
 
 def test_call_id_adds_an_open_context_action_that_is_never_primary() -> None:
@@ -716,9 +691,6 @@ def test_uncommitted_has_no_base_action() -> None:
         candidate, _outcome(work="none"), {}, mission=None, grants={"prepare": "off", "run": "off"}
     )
     assert body.actions == ()
-
-
-# ---- what: a mission_report's wording depends on its state and reason ---------------------------
 
 
 def _mission_report_candidate(*, state: str | None = None, reason: str | None = None) -> Candidate:
@@ -779,17 +751,14 @@ def test_ready_mission_reports_primary_action_is_still_open_chat() -> None:
     assert body.actions[0].primary is True
 
 
-# ---- evidence: capped at three, labelled by outside, excerpt never leaks -------------------------
-
-
 def test_evidence_caps_at_three_and_labels_by_outside() -> None:
     four = (_VAULT_EVIDENCE, _OUTSIDE_EVIDENCE, _VAULT_EVIDENCE, _OUTSIDE_EVIDENCE)
     candidate = _candidate("approvals", evidence=four, facts={"workspace_id": "ws-1"})
     body = render(candidate, _outcome(), {}, mission=None, grants={"prepare": "off", "run": "off"})
     assert len(body.evidence) == 3
-    assert body.evidence[0].label == body.evidence[2].label  # both vault entries, same label
+    assert body.evidence[0].label == body.evidence[2].label
     assert body.evidence[0].workspace_id == "ws-1"
-    assert body.evidence[1].workspace_id is None  # outside: no vault workspace
+    assert body.evidence[1].workspace_id is None
     assert body.evidence[0].ref == "30-knowledge/some-note.md"
     # Outside evidence keeps its ref off the label too: workspace_id and ref are a pair or
     # neither, never one alone (the client's note chip needs both; see test_wire.py).
@@ -898,9 +867,6 @@ def test_evidence_excerpt_text_never_appears_in_the_rendered_body() -> None:
         assert "THE-SECRET-EXCERPT-42" not in haystack
 
 
-# ---- vocabulary completeness: no drift against rules.py / contracts.py --------------------------
-
-
 def test_rule_reason_words_cover_every_rules_reason() -> None:
     assert set(RULE_REASON_WORDS) == set(rules.REASONS)
 
@@ -913,9 +879,6 @@ def test_unknown_candidate_type_raises() -> None:
     candidate = _candidate("not_a_real_type")
     with pytest.raises(ValueError, match="not_a_real_type"):
         render(candidate, _outcome(), {}, mission=None, grants={"prepare": "off", "run": "off"})
-
-
-# ---- self-improvement: the draft action and its text ---------------------------------------------
 
 
 @pytest.mark.parametrize("candidate_type", _DRAFT_IMPROVE)
@@ -1166,7 +1129,6 @@ def test_skill_suggest_without_a_name_renders_no_chip_and_no_action() -> None:
     assert body.actions == ()
 
 
-# ---- vault-change items: `_what`/`_base_action` -----------------------------------
 # The never-send block itself is state.py's job (`build_state`, proved in test_state.py); here
 # only the fixed wording and the Approvals action, same as every other candidate type.
 
@@ -1201,8 +1163,6 @@ def test_change_items_open_approvals(candidate_type: str) -> None:
     assert action.label == ACTION_LABELS["open_approvals"]
     assert action.text is None
 
-
-# ---- Kanban cards -----------------------------------------------------------------------------
 
 _GRANTS = {"prepare": "off", "run": "off"}
 
@@ -1304,9 +1264,6 @@ def test_card_items_open_the_card_and_label_it_by_title(candidate_type: str) -> 
     )
     untitled = replace(_card(candidate_type, "blocked"), title="")
     assert _card_body(untitled, "card_needs_decision").evidence[0].label == "find-sources"
-
-
-# ---- routine seats ------------------------------------------------------------------------------
 
 
 def _seat_body(candidate: Candidate, reason: str = "seat_report") -> ItemBody:
@@ -1425,9 +1382,6 @@ def test_seat_items_keep_a_digit_seat_and_read_an_unknown_report_as_rule_words()
     )
     blank = _seat_body(_seat("seat_report", " ", reason="failed"))
     assert blank.what == "A Bot stopped with an error."
-
-
-# ---- Look items ---------------------------------------------------------------------------------
 
 
 def _look_body(candidate: Candidate, *, model: bool = False) -> ItemBody:
@@ -1645,8 +1599,6 @@ def test_decision_notes_chip_each_ref_and_draft_one_message(model: bool) -> None
     assert many.label == "Go through them"
 
 
-# ---- the code look ------------------------------------------------------------------------------
-
 _CODE_LOOK_WHY = "VIKI can look them over in plan mode and tell you what is half-done or risky."
 
 
@@ -1703,8 +1655,6 @@ def test_a_code_look_offers_take_a_look_on_ask_first() -> None:
     due = _candidate("tasks_due", related_ref="tasks.md", facts={"workspace_id": "ws-1"})
     assert ("start_prepare", "Prepare a plan", False) in labels(due, "ask")
 
-
-# ---- the saved checks ---------------------------------------------------------------------------
 
 _CHECK_WHY_WAITING = (
     "VIKI can run the saved checks you have run there before and report how they went."
@@ -1796,8 +1746,6 @@ def test_a_saved_check_item_offers_run_checks_only_for_a_waiting_folder_on_ask_f
     assert [a.type for a in prepared.actions] == ["open_code"]
 
 
-# ---- the inbox triage ---------------------------------------------------------------------------
-
 _TRIAGE_WHAT = {
     "waiting": "Your inbox has captures with no suggested destination.",
     "running": "VIKI is suggesting destinations for your inbox captures.",
@@ -1865,8 +1813,6 @@ def test_an_inbox_triage_item_words_each_phase_and_its_actions() -> None:
     assert actions("waiting", work="none", prepare="ask") == [triage]
     assert actions("waiting", work="run", prepare="ask") == [triage]
 
-
-# ---- the second looks ---------------------------------------------------------------------------
 
 _SECOND_LOOK_WHY = (
     "VIKI can take a second look in plan mode and tell you if it finds a flaw, a better approach "
@@ -1990,8 +1936,6 @@ def test_a_running_second_look_offers_one_chat_to_open(found: str | None) -> Non
     ]
 
 
-# ---- the project plans --------------------------------------------------------------------------
-
 _PLAN_REF = "10-projects/garden/garden.md"
 _PLAN_WHY = {
     "stalled_project": (
@@ -2087,8 +2031,6 @@ def test_a_project_plan_offers_its_start_on_ask_first() -> None:
         assert labels(candidate_type, "allowed") == [("open_note", "Open note", True)]
         assert labels(candidate_type, "off") == [("open_note", "Open note", True)]
 
-
-# ---- the message drafts -------------------------------------------------------------------------
 
 _HANDOFF_TEXT = (
     "This chat's context is nearly full. Write a handoff I can take to a fresh chat: the "

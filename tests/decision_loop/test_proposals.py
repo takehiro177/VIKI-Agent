@@ -117,9 +117,6 @@ def states(proposals: QuestionProposals, scope: str = SCOPE) -> dict[str, str]:
     return {record.proposal_id: record.state for record in proposals.list(scope)}
 
 
-# ---- create ----------------------------------------------------------------------------
-
-
 def test_create_seals_an_open_proposal(proposals: QuestionProposals, store: SessionStore) -> None:
     created = proposals.create(SCOPE, "goal_link", X, NOW)
 
@@ -209,7 +206,7 @@ def test_create_refuses_a_second_open_proposal(
     refused("not_applicable", proposals.create, SCOPE, "goal_link", Y, later(1))
     assert [row["proposal_id"] for row in rows(store)] == [first.proposal_id]
 
-    other = proposals.create(OTHER, "goal_link", X, later(1))  # another scope tries its own
+    other = proposals.create(OTHER, "goal_link", X, later(1))
     proposals.act(SCOPE, first.proposal_id, "reject", first.revision, None, later(2))
     second = approved(proposals, "goal_link", Y, later(3))  # after a rejection
     third = proposals.create(SCOPE, "news", N, later(4))  # after an approval
@@ -236,9 +233,6 @@ def test_create_refuses_the_wording_in_use(
     back = proposals.create(SCOPE, "goal_link", own, later(3))  # the playbook's is now a change
     assert proposals.wording(SCOPE)[2] == ("goal_link", own)
     assert back.state == "open"
-
-
-# ---- the wording in use and its trial --------------------------------------------------
 
 
 def test_wording_is_the_playbooks_own_without_proposals(proposals: QuestionProposals) -> None:
@@ -308,9 +302,6 @@ def test_states_are_derived_per_question(proposals: QuestionProposals) -> None:
     live = {"goal_link": Y, "news": N}
     assert proposals.wording(SCOPE) == (live, playbook.version(live), ("owner_only", X))
     assert all(record.question is None for record in proposals.list(SCOPE))
-
-
-# ---- acts at a revision ----------------------------------------------------------------
 
 
 def test_act_refuses_a_moved_revision(proposals: QuestionProposals, store: SessionStore) -> None:
@@ -491,8 +482,6 @@ def test_a_racing_act_cannot_slip_between_the_check_and_the_write(
     assert (row["approved_at"], row["rejected_at"]) == (None, stamp(later(2)))
 
 
-# ---- the inbox item --------------------------------------------------------------------
-
 CLIENT_KEYS = {
     "kind",
     "id",
@@ -582,9 +571,6 @@ def test_inbox_items_take_the_shape_the_clients_validate(proposals: QuestionProp
     assert [item["origin"] for item in proposals.inbox_items(OTHER)] == [
         {"workspace_id": OTHER, "session_id": None}
     ]
-
-
-# ---- failing closed ----------------------------------------------------------------------------
 
 
 def _unsealed(store: SessionStore, scope: str, proposal_id: str, plain: bytes) -> None:
@@ -694,9 +680,6 @@ def test_rows_that_do_not_read_back_are_left_out(
     assert [row for row in rows(store) if row["proposal_id"] != created.proposal_id] == before
 
 
-# ---- pruning -----------------------------------------------------------------------------------
-
-
 def test_a_scope_keeps_its_newest_rows_pruning_rejected_or_replaced(
     proposals: QuestionProposals, store: SessionStore
 ) -> None:
@@ -729,8 +712,6 @@ def test_a_scope_keeps_its_newest_rows_pruning_rejected_or_replaced(
     live = {"goal_link": Y, "news": N}
     assert proposals.wording(SCOPE) == (live, playbook.version(live), ("fits_now", Y))
 
-
-# ---- faults ------------------------------------------------------------------------------------
 
 OPERATIONS: dict[str, Callable[[QuestionProposals, ProposalRecord], object]] = {
     "create": lambda proposals, _record: proposals.create(OTHER, "news", N, later(5)),

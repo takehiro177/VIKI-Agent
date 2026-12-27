@@ -159,7 +159,7 @@ test("a slow first-started refresh does not overwrite a fresher, later-started o
       omitted: 9,
     }),
   );
-  rest.railsQ[0]?.resolve(emptyRails()); // the stale chip: clean tree
+  rest.railsQ[0]?.resolve(emptyRails());
   await Promise.resolve();
   await Promise.resolve();
 
@@ -184,9 +184,9 @@ test("start -> stop -> start leaves exactly one live interval, not two", () => {
   vi.useFakeTimers();
   const rest = new ImmediateRest();
   const store = createRestStore(rest, new AppStore(), { intervalMs: 1000 });
-  store.start(); // one kickoff
+  store.start();
   store.stop(); // must clear that interval before it ever fires
-  store.start(); // a second kickoff, and a fresh interval
+  store.start();
   expect(rest.sessionCalls).toBe(2);
   expect(rest.railCalls).toBe(2);
   vi.advanceTimersByTime(1000);
@@ -266,7 +266,7 @@ test("a failed sessions read keeps the rows and marks them stale without touchin
   // The rows already on screen are the newest anyone has; emptying the rail would claim the
   // vault has no sessions, which this answer cannot know.
   pending = store.refreshSessions();
-  expect(store.getSnapshot().sessionsStatus).toBe("loading"); // a refresh over retained rows
+  expect(store.getSnapshot().sessionsStatus).toBe("loading");
   rest.sessionsQ[1]?.resolve({
     sessions: [],
     state: "error",

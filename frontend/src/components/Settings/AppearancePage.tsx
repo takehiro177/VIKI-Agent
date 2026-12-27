@@ -39,7 +39,6 @@ export interface AppearancePageProps {
 type AppearanceKey = keyof AppearanceValues;
 const KEYS: readonly AppearanceKey[] = ["theme", "density", "font_scale", "reduce_motion"];
 
-/** `AppearanceValues`' fields to the settings document's own dotted keys. */
 const DOCUMENT_KEY: Readonly<Record<AppearanceKey, string>> = {
   theme: "appearance.theme",
   density: "appearance.density",

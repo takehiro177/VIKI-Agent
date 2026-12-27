@@ -430,7 +430,7 @@ def test_without_the_worker_service_a_worker_reopen_is_refused_and_chats_keep_ke
             return (await seen.until("error"))["data"]
 
         refused = client.portal.call(reopen)  # type: ignore[union-attr]
-        assert built.spawns == []  # nothing was built for the worker
+        assert built.spawns == []
         _turn(client, built, str(uuid.uuid4()), create=True)
         grants = built.manager._agent_grants  # pyright: ignore[reportPrivateUsage]
         assert grants is not None

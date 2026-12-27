@@ -122,7 +122,7 @@ async def test_a_crash_revokes_the_key_and_the_resumed_process_gets_a_new_one(
     await actor.send("hello")
     await seen.until("error")
     first = _key(spawns.envs[0])
-    assert grants.find(*first) is None  # the crash's EXIT revoked it
+    assert grants.find(*first) is None
     await actor.send("again")  # the crash rebuilt the launch as a resume
     await seen.until("error", count=2)
     assert f"--resume={SID}" in spawns.argvs[1]
@@ -148,7 +148,7 @@ async def test_a_close_cancelled_while_it_waits_still_revokes_the_key_at_exit(
     closing.cancel()
     with pytest.raises(asyncio.CancelledError):
         await closing
-    assert grants.find(grant_id, key) is not None  # the process still runs
+    assert grants.find(grant_id, key) is not None
     spawns.fake.children[0].process.exit(0)
     await eventually(lambda: not driver.alive)
     assert grants.find(grant_id, key) is None

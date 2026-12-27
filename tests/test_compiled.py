@@ -32,9 +32,6 @@ def test_worker_modules_cover_every_compiled_worker_name() -> None:
     assert frozenset(_WORKER_MODULES) == compiled.WORKERS
 
 
-# --- compiled.install_dir -----------------------------------------------------------------
-
-
 def test_install_dir_from_a_checkout_file(tmp_path: Path) -> None:
     module_file = tmp_path / "src" / "viki_agent" / "compiled.py"
     module_file.parent.mkdir(parents=True)
@@ -47,9 +44,6 @@ def test_install_dir_from_a_compiled_file(tmp_path: Path) -> None:
     module_file.parent.mkdir(parents=True)
     module_file.touch()
     assert compiled.install_dir(module_file, True) == tmp_path
-
-
-# --- compiled.worker_argv ------------------------------------------------------------------
 
 
 def test_source_argv_is_isolated_python_with_the_script(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -78,9 +72,6 @@ def test_worker_argv_refuses_an_unknown_name(
     monkeypatch.setattr(compiled, "INSTALL_DIR", tmp_path)
     with pytest.raises(ValueError):
         compiled.worker_argv("nope", [], python=sys.executable, script=tmp_path / "x.py")
-
-
-# --- viki_agent_main.main dispatch ----------------------------------------------------------
 
 
 @pytest.mark.parametrize("name", sorted(_WORKER_MODULES))
@@ -145,9 +136,6 @@ def test_non_worker_argv_reaches_the_app_unchanged(
     monkeypatch.setattr("viki_agent.__main__.main", fake_app)
     assert viki_agent_main.main(argv) == 0
     assert calls == [list(argv)]
-
-
-# --- import hygiene -------------------------------------------------------------------------
 
 
 def test_importing_viki_agent_main_loads_no_worker_module(tmp_path: Path) -> None:

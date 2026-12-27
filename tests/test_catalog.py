@@ -113,9 +113,6 @@ def _write(folder: Path, session_id: str, lines: list[dict[str, Any]]) -> Path:
     return path
 
 
-# --- the chain: broken graphs ------------------------------------------------------------------
-
-
 def test_a_parentuuid_cycle_does_not_hang_and_is_ignored() -> None:
     z = {"type": "progress", "uuid": "z", "parentUuid": "p", "isSidechain": False}
     p = {"type": "progress", "uuid": "p", "parentUuid": "q", "isSidechain": False}
@@ -181,9 +178,6 @@ def test_a_compact_boundary_with_a_missing_logical_parent_stops_the_walk() -> No
     chain = _build_chain([u1, a1, c1, sum1, u2, a2])
 
     assert [e["uuid"] for e in chain] == ["c1", "sum1", "u2", "a2"]
-
-
-# --- real-world file quirks -------------------------------------------------------------------
 
 
 def test_crlf_line_endings_are_read(tmp_path: Path) -> None:
@@ -286,7 +280,7 @@ def test_search_allows_a_single_cjk_character_but_not_a_single_ascii_one(tmp_pat
     catalog = Catalog(home, VAULT)
 
     assert [h.role for h in catalog.search("図")] == ["title", "user"]
-    assert catalog.search("x") == []  # a single ASCII letter returns nothing
+    assert catalog.search("x") == []
 
 
 def test_a_lone_surrogate_in_text_or_query_does_not_break_search(tmp_path: Path) -> None:
@@ -351,9 +345,6 @@ def test_non_uuid_session_id_is_treated_as_missing(tmp_path: Path) -> None:
     assert page.next_before_uuid is None
 
 
-# --- caching -----------------------------------------------------------------------------------
-
-
 def test_chain_cache_is_reused_then_invalidated_on_change(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -374,13 +365,13 @@ def test_chain_cache_is_reused_then_invalidated_on_change(
 
     catalog.history(SID)
     catalog.history(SID)
-    assert len(calls) == 1  # the second call reused the cached chain, no re-read
+    assert len(calls) == 1
 
     u2, a2 = _user("u2", "a1", "two", 3), _assistant("a2", "u2", "ans2", 4)
     _write(folder, SID, [u1, a1, u2, a2])  # grows the file: size and mtime both change
 
     catalog.history(SID)
-    assert len(calls) == 2  # invalidated: read again
+    assert len(calls) == 2
 
 
 def test_a_sessions_row_is_rebuilt_when_its_file_changes(tmp_path: Path) -> None:
@@ -443,7 +434,7 @@ def test_an_appended_turn_parses_only_the_new_lines(
         assert [json.loads(line) for line in parsed] == added
         assert (before.title, after.title) == ("one", title)
         assert after.first_prompt == "one"  # fixed by the first entry, not by the newest one
-        assert after == Catalog(home, VAULT).sessions()[0]  # identical to a full rescan
+        assert after == Catalog(home, VAULT).sessions()[0]
 
 
 def test_a_torn_last_line_after_a_resumed_scan_is_read_once_it_is_whole(tmp_path: Path) -> None:
@@ -571,7 +562,7 @@ def test_growth_past_the_read_budget_stops_folding(
 
     assert (inside.title, inside.first_prompt) == ("one", "one")
     assert (over, larger) == (over_cold, larger_cold)
-    assert (over.title, over.first_prompt) == ("Renamed", "")  # the window holds no first prompt
+    assert (over.title, over.first_prompt) == ("Renamed", "")
 
 
 def test_a_stale_chain_is_dropped_before_the_file_is_read_again(
@@ -600,7 +591,7 @@ def test_a_stale_chain_is_dropped_before_the_file_is_read_again(
     _write(folder, SID, [u1, a1, _user("u2", "a1", "two", 3)])  # grows: the cache is now stale
     reader.history(SID)
 
-    assert still_cached == [False, False]  # nothing held across either parse
+    assert still_cached == [False, False]
 
 
 def test_the_chain_cache_is_bounded_by_bytes_and_never_drops_the_newest(
@@ -644,9 +635,6 @@ def test_chain_cache_evicts_the_least_recently_used(tmp_path: Path) -> None:
     assert len(catalog._chain_cache) == CHAIN_CACHE  # noqa: SLF001 - own cache, own test
     assert session_ids[0] not in catalog._chain_cache  # noqa: SLF001
     assert session_ids[-1] in catalog._chain_cache  # noqa: SLF001
-
-
-# --- the conversation chain served to search, anchor and detail ---------------------------------
 
 
 def _mixed_chain(folder: Path) -> Path:
@@ -775,7 +763,7 @@ def test_a_second_reader_waits_on_the_parse_permit_and_reuses_the_chain(
     leader.start()
     assert parsing.wait(HANG_GUARD_S)
     follower.start()
-    assert waiting.wait(HANG_GUARD_S)  # the follower took the waiting path, not "busy"
+    assert waiting.wait(HANG_GUARD_S)
     finish.set()
     leader.join(HANG_GUARD_S)
     follower.join(HANG_GUARD_S)
@@ -784,10 +772,7 @@ def test_a_second_reader_waits_on_the_parse_permit_and_reuses_the_chain(
     assert [r.status for r in results] == ["complete", "complete"]
     first, second = (r.entries for r in results)
     assert len(first) == len(second) == 5
-    assert all(a is b for a, b in zip(first, second, strict=True))  # the cache's own dicts
-
-
-# --- what a skipped entry says in the log ------------------------------------------------------
+    assert all(a is b for a, b in zip(first, second, strict=True))
 
 
 def test_a_skipped_entry_is_logged_with_enough_to_find_it(
@@ -881,9 +866,6 @@ def test_a_transcripts_own_fields_cannot_forge_a_line_in_the_log(
     for text in messages:
         assert "\n" not in text
         assert "session=? uuid=?" in text
-
-
-# --- a page is bounded by entries as well as turns ---------------------------------------------
 
 
 def _turn_with_tools(lines: list[dict[str, Any]], index: int, tools: int) -> None:
@@ -1043,9 +1025,6 @@ def test_a_background_agents_close_survives_a_page_boundary(tmp_path: Path) -> N
     assert [e.block_id for e in closes] == [tool_id]  # type: ignore[attr-defined]
 
 
-# --- memory: row-building does not retain a full parsed-entries list ---------------------------
-
-
 def test_sessions_row_build_stays_close_to_the_files_own_size(tmp_path: Path) -> None:
     """Row-building streams the file in one pass and keeps no entries list (see the module
     docstring's memory note): peak allocation while building rows must stay close to the file's
@@ -1104,9 +1083,6 @@ def test_search_scan_stays_close_to_the_files_own_size(tmp_path: Path) -> None:
     assert peak < file_size * 1.5
 
 
-# --- corrupt lines are never an error state -------------------------------------------
-
-
 def test_malformed_lines_never_become_an_error_state(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1135,7 +1111,7 @@ def test_malformed_lines_never_become_an_error_state(
     whole = Catalog(home, VAULT)
     listing = whole.list_sessions()
     assert (listing.state, listing.reason, listing.omitted) == ("ready", "", 0)
-    assert [row.session_id for row in listing.sessions] == [SID]  # the junk file is no session
+    assert [row.session_id for row in listing.sessions] == [SID]
     page = whole.history(SID)
     assert (page.status, page.reason) == ("complete", "")
     assert _prompts(page.events) == ["one", "two"]
@@ -1220,9 +1196,6 @@ def test_a_line_nested_deeper_than_json_can_parse_costs_one_entry(tmp_path: Path
     assert [hit.snippet for hit in reader.run_search("two").hits] == ["two"]
 
 
-# --- this app's entrypoint counts as "ours" ------------------------------------------------------
-
-
 def test_main_entrypoints_read_this_app_as_ours(tmp_path: Path) -> None:
     """Sessions this app starts carry "viki-agent" and read as "ours", never as "other". An
     entrypoint that was never this app (the SDK driver) still reads as "other", so the list
@@ -1239,9 +1212,6 @@ def test_main_entrypoints_read_this_app_as_ours(tmp_path: Path) -> None:
 
     assert rows["viki-agent"] is False
     assert rows["sdk-py"] is True
-
-
-# --- opt-in: timing against the real vault (-m vault) -------------------------------------------
 
 
 @pytest.mark.vault
@@ -1421,7 +1391,7 @@ def test_a_search_gives_up_on_a_file_that_changes_during_every_attempt(
         mode = args[0] if args else kwargs.get("mode", "r")
         if self == path and mode == "rb":
             with opener(self, "ab") as fh:
-                fh.write(b"\n")  # every attempt finds the file one byte longer than it was
+                fh.write(b"\n")
             return ObservedRead(opener(self, *args, **kwargs))
         return opener(self, *args, **kwargs)
 
@@ -1518,7 +1488,7 @@ def test_a_search_retry_is_charged_to_the_byte_budget(
 
     result = reader.run_search("needle")
 
-    assert len(reads) == 1  # the retry was refused before it was read
+    assert len(reads) == 1
     assert result.hits == [] and result.scanned == 0
     assert (result.state, result.reason) == ("partial", "read_failed")
 

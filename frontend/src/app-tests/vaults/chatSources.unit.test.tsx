@@ -84,7 +84,6 @@ async function openChat(shell?: ReturnType<typeof fakeShellApi>) {
 
 const filesSection = (root: ParentNode) => root.querySelector("section.chat-sources");
 
-/** The rail draws neither the old This chat group nor its context meter. */
 function expectNoThisChat(root: ParentNode): void {
   expect(root.querySelector(".rail-context")).toBeNull();
   expect(screen.queryByText("This chat", { selector: ".lbl" })).toBeNull();

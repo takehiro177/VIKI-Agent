@@ -164,7 +164,6 @@ test("Running work waits for the chat to sync before offering Stop or Close", as
 
   act(() => {
     socket.synchronize(id);
-    // The fake's idle snapshot clears the first live report.
     socket.receive(vaultSessions(2, [id]));
   });
   expect(button("Close").disabled).toBe(false);
@@ -293,8 +292,6 @@ test("Open selects the running session in the chat", async () => {
   if (!item) throw new Error("no row");
   fireEvent.click(within(item).getByText("Open"));
 
-  // The Agents view is gone (Open navigated to Chat) and the session's own title now names the
-  // conversation header.
   await waitFor(() => expect(screen.queryByRole("tablist", { name: "Agents" })).toBeNull());
   expect(document.querySelector(".conversation-title")?.textContent).toBe("Other chat");
 

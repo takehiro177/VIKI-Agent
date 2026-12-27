@@ -37,7 +37,6 @@ function frame(message: Omit<Envelope, "v" | "seq" | "generation" | "request_id"
   } as Envelope;
 }
 
-/** A real process reporting itself. */
 function started(store: AppStore, id: string): void {
   store.dispatch(frame({ type: "session.started", session_id: id, data: INFO }));
 }

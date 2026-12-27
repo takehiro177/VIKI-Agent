@@ -88,9 +88,6 @@ def render(found: Candidate, *, call_id: str | None = None) -> contracts.ItemBod
     )
 
 
-# ---- the verdict ------------------------------------------------------------------------------
-
-
 def test_an_action_notifies_with_its_own_name_as_the_reason() -> None:
     verdict = rules.decide(FIRST, {}, NOW, rules.Prefs())
     assert (verdict.candidate, verdict.attention, verdict.reason) == (FIRST, "notify", FIRST)
@@ -121,9 +118,6 @@ def test_a_retired_action_still_decides(monkeypatch: pytest.MonkeyPatch) -> None
     swap(monkeypatch, throwaway("act_retired_check", status="retired"))
     verdict = rules.decide("act_retired_check", {}, NOW, rules.Prefs())
     assert (verdict.attention, verdict.reason) == ("notify", "act_retired_check")
-
-
-# ---- the words --------------------------------------------------------------------------------
 
 
 @pytest.mark.parametrize(
@@ -190,9 +184,6 @@ def test_a_grant_or_a_hold_changes_nothing_about_an_action() -> None:
     assert held == render(found)
 
 
-# ---- the cycle --------------------------------------------------------------------------------
-
-
 async def test_an_unregistered_name_is_an_invalid_request(rig: Rig) -> None:
     bad = replace(raised(), type="act_nope")
     with pytest.raises(DecisionLoopError, match="invalid_request"):
@@ -228,9 +219,6 @@ async def test_a_record_caps_the_level_the_model_could_reach(
     assert rig.item(loud).level == "nudge"  # what the answers reach with no cap
     assert rig.item(capped).level == "badge"  # the built-in record's cap
     assert (rig.item(capped).kind, rig.item(loud).kind) == ("ready", "ready")
-
-
-# ---- detect -----------------------------------------------------------------------------------
 
 
 def test_detect_raises_the_action_last_from_the_picture() -> None:

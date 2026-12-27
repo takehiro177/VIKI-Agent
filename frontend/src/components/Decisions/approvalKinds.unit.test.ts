@@ -132,7 +132,6 @@ test("NOTE_MAX is 200", () => {
   expect(NOTE_MAX).toBe(200);
 });
 
-// Row 1.
 test("a native, inline tool permission offers Allow once and Deny", () => {
   const actions = approvalActions(nativeDecision({ inline: true }), NONE);
   expect(actions).toEqual([
@@ -147,7 +146,6 @@ test("a native, inline tool permission offers Allow once and Deny", () => {
   ]);
 });
 
-// Row 2.
 test("a plan permission or a question offers nothing", () => {
   const plan = nativeDecision({
     kind: "permission",
@@ -180,7 +178,6 @@ test("a plan permission or a question offers nothing", () => {
   expect(approvalActions(question, NONE)).toEqual([]);
 });
 
-// Row 5.
 test("an active, open vault proposal offers approve, edit and reject, all enabled, in order", () => {
   const active = { activeWorkspaceId: "ws-1" };
   const actions = approvalActions(vaultItem({ state: "open" }), active);
@@ -266,7 +263,6 @@ test("no active workspace disables a vault proposal's actions with the other-vau
   ).toBe(true);
 });
 
-// Row 6.
 test("an active, open skill proposal offers approve, edit and reject, all enabled, no later, in order", () => {
   const active = { activeWorkspaceId: "ws-1" };
   const actions = approvalActions(skillItem({ state: "open" }), active);
@@ -361,7 +357,6 @@ test("a skill proposal never offers later, in any of its states", () => {
   }
 });
 
-// Row 7.
 test("an active, open question proposal offers approve and reject, both enabled, in order", () => {
   const active = { activeWorkspaceId: "ws-1" };
   const actions = approvalActions(questionItem({ state: "open" }), active);
@@ -447,7 +442,6 @@ test("a question proposal offers approve and reject only", () => {
   }
 });
 
-// Row 8.
 test("an active, open change proposal offers approve and reject, both enabled, in order", () => {
   const active = { activeWorkspaceId: "ws-1" };
   const actions = approvalActions(changeItem({ state: "open" }), active);

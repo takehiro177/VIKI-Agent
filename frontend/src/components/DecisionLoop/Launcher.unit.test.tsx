@@ -75,8 +75,6 @@ function advance(ms: number): void {
   });
 }
 
-// --- each state's look class and accessible name ---
-
 test("idle: the bare mark, named 'nothing needs you right now'", () => {
   mount({ view: baseView({ state: "on", level: "idle", working: 0 }) });
   const button = screen.getByRole("button", { name: "VIKI, nothing needs you right now" });
@@ -218,8 +216,6 @@ test("paused: dimmed, named, and a click still opens the panel", () => {
   expect(props.onToggle).toHaveBeenCalledTimes(1);
 });
 
-// --- aria wiring, drag/click interplay, position ---
-
 test("aria-expanded follows open; aria-haspopup is dialog; a visible focus ring exists", () => {
   const { rerender, props } = mount({ open: false });
   expect(screen.getByRole("button").getAttribute("aria-expanded")).toBe("false");
@@ -272,8 +268,6 @@ test("every position.bind handler is wired straight onto the button", () => {
   fireEvent.keyDown(button, { key: "ArrowLeft", altKey: true });
   expect(position.bind.onKeyDown).toHaveBeenCalledTimes(1);
 });
-
-// --- the nudge pulse: once per increase, held while typing, never on mount ---
 
 test("a nudge increase plays one pulse immediately when not typing, then settles to badge", () => {
   const { rerender, props } = mount({
@@ -353,8 +347,6 @@ test("typing again before the pulse plays pushes it out instead of firing early"
   expect(screen.getByRole("button").className).toContain("dloop-launcher-look-nudge");
 });
 
-// --- the glow brighten: once per increase, never on mount ---
-
 test("a glow increase brightens the list ring for 6 s, not on mount", () => {
   const { rerender, props } = mount({ view: baseView({ state: "on", level: "list", glow: 1 }) });
   expect(screen.getByRole("button").className).not.toContain("dloop-launcher-cue-brighten");
@@ -367,8 +359,6 @@ test("a glow increase brightens the list ring for 6 s, not on mount", () => {
   advance(1);
   expect(screen.getByRole("button").className).not.toContain("dloop-launcher-cue-brighten");
 });
-
-// --- reduced motion: the shared fade in place of a real animation; no spin at all ---
 
 test("reduced motion turns a nudge pulse into the shared fade, never the real pulse", () => {
   const { rerender, props } = mount({
@@ -405,8 +395,6 @@ test("reduced motion shows the working arc as a still ring: no spin, no fade eit
   expect(button.className).not.toContain("dloop-launcher-cue-spin");
   expect(button.className).not.toContain("dloop-launcher-cue-fade");
 });
-
-// --- the optional shortcut prop: aria-keyshortcuts and the tooltip ---
 
 test("a shortcut hint sets aria-keyshortcuts and the tooltip", () => {
   mount({ shortcut: { aria: "Alt+V", label: "Alt+V" } });

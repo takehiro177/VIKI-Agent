@@ -160,9 +160,6 @@ def looping(since_ago: float, last_ago: float, **changes: Any) -> ChatFacts:
     return replace(base, **changes)
 
 
-# ---- chat flags -------------------------------------------------------------------------------
-
-
 @pytest.mark.parametrize(
     ("flag", "below", "at"),
     [
@@ -325,9 +322,6 @@ def test_a_closed_chat_is_not_context_full() -> None:
     assert pic((chat(context_percent=99, closed=True),)).lines == ()
 
 
-# ---- opened -----------------------------------------------------------------------------------
-
-
 def test_a_failed_chat_is_flagged_until_the_owner_opens_it() -> None:
     facts = failed(ended_ago=100)
     ended = MONO - 100
@@ -357,9 +351,6 @@ def test_a_done_chat_without_a_turn_end_is_not_unopened() -> None:
     assert pic((chat(state="done", turn_ended=None),)).lines == ()
 
 
-# ---- who is left out --------------------------------------------------------------------------
-
-
 def test_read_only_chats_and_own_chats_are_left_out_of_lines_and_count() -> None:
     chats = (
         waiting(700),
@@ -377,9 +368,6 @@ def test_watch_chats_off_gives_no_chat_lines_and_a_zero_count() -> None:
     assert result.counts["chats"] == 0
     assert [line.kind for line in result.lines] == ["card", "card"]
     assert pic((waiting(700),)).chats is True
-
-
-# ---- line content -----------------------------------------------------------------------------
 
 
 def test_a_chat_line_carries_its_time_action_and_worktree() -> None:
@@ -417,9 +405,6 @@ def test_chat_lines_are_oldest_first_and_unknown_times_last() -> None:
         replace(waiting(800), session_id="middle"),
     )
     assert [line.key for line in pic(chats).lines] == ["older", "middle", "newer", "a-fresh"]
-
-
-# ---- entity flags -----------------------------------------------------------------------------
 
 
 def _cards() -> KanbanRead:
@@ -561,9 +546,6 @@ def test_the_picture_names_its_scope_and_moment() -> None:
     assert tuple(result.counts) == COUNTS
 
 
-# ---- caps -------------------------------------------------------------------------------------
-
-
 def test_lines_are_capped_per_kind_oldest_first() -> None:
     chats = tuple(replace(waiting(700 + n), session_id=f"c{n}") for n in range(8))
     cards = KanbanRead(
@@ -621,9 +603,6 @@ def test_the_default_caps() -> None:
     assert picture.CONTEXT_FULL_PERCENT > contracts.CONTEXT_NEARLY_FULL
 
 
-# ---- worktree links ---------------------------------------------------------------------------
-
-
 def view(worktree_id: str, name: str, owner: str | None = None) -> WorktreeView:
     return WorktreeView(
         worktree_id=worktree_id,
@@ -677,9 +656,6 @@ def test_links_carry_each_worktree_row_and_each_sessions_worktree_id() -> None:
     )
     assert dict(links.tree_of) == {"s-owner": "w1", "s-root": "w2"}
     assert (WorktreeLinks(0, {}).trees, dict(WorktreeLinks(0, {}).tree_of)) == ((), {})
-
-
-# ---- terminal and limit flags -----------------------------------------------------------------
 
 
 def terminal(
@@ -798,9 +774,6 @@ def test_a_plan_reading_without_windows_makes_no_limit_line(
     assert pic(plan=plan).lines == ()
 
 
-# ---- card flags -------------------------------------------------------------------------------
-
-
 def body(**changes: Any) -> CardFacts:
     return replace(CardFacts(False, "", None, None, None), **changes)
 
@@ -868,9 +841,6 @@ def test_card_bodies_do_not_change_the_card_count_or_the_kanban_switch() -> None
         ("kanban/a.md", "question"),
     ]
     assert pic(obs=obs, readings=asks, watch_kanban=False).lines == ()
-
-
-# ---- the new vocabulary -----------------------------------------------------------------------
 
 
 def test_the_vocabulary_names_every_kind_with_its_flags_and_sources() -> None:

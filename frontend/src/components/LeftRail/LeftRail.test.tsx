@@ -189,7 +189,6 @@ test("the live slot sits between Search and the session list and does not scroll
   );
   const live = container.querySelector(".rail-live") as HTMLElement;
   expect(live.querySelector('[data-testid="live"]')).not.toBeNull();
-  // The two lists share one box, right under Search.
   const lists = live.parentElement as HTMLElement;
   expect(lists.classList.contains("rail-lists")).toBe(true);
   expect(lists.previousElementSibling?.classList.contains("rail-search")).toBe(true);
@@ -434,7 +433,6 @@ test("the fold heading is a plain dim text button with a visible focus ring, als
   expect(
     ruleIn(narrowBlock(css, "@media (forced-colors: active)"), ".rail-fold:focus-visible"),
   ).toMatch(/outline:\s*2px solid Highlight/);
-  // The class `lbl` belongs to the day labels alone.
   const selectors = [...css.replace(/\/\*[\s\S]*?\*\//g, "").matchAll(/([^{}]+)\{/g)].map(
     (match) => match[1] ?? "",
   );

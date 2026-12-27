@@ -392,7 +392,6 @@ describe("Clean up and Remove from list", () => {
   const dialog = () => screen.getByRole("alertdialog");
   const inDialog = (name: string) =>
     fireEvent.click(within(dialog()).getByRole("button", { name }));
-  /** Clean up asks first; this presses it and answers Clean up. */
   const cleanUp = () => {
     click("Clean up");
     inDialog("Clean up");

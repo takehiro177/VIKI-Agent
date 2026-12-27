@@ -928,14 +928,12 @@ test("asking a protected vault's Bot to change memory appends its absolute folde
 const TASK_LIST = "- one\n- two\n- three";
 const messageBox = () => screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Message" });
 
-/** Opens the Bot's main chat from its row in the left rail, one click. */
 async function openStripBotChat() {
   await settled();
   await act(async () => fireEvent.click(railBots().getByRole("button", { name: "Open Planner" })));
   await settled();
 }
 
-/** The Bot's main chat with room for 5 task threads and `text` typed in its box. */
 async function openSplitDraft(text: string, over: Partial<AppProps> = {}) {
   const durable = fakeDurable();
   const app = setup({

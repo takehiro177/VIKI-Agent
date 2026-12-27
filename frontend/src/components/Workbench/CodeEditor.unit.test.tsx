@@ -38,7 +38,6 @@ function ed(index = 0): FakeEditor {
   return found;
 }
 
-/** The body of the nth save request. */
 const sentBody = (save: ReturnType<typeof vi.fn>, n: number): unknown => save.mock.calls[n]?.[2];
 
 function fakeEditor(options: EditorOptions): FakeEditor {

@@ -170,8 +170,6 @@ function routineItem(overrides: Partial<RoutineItem> = {}): RoutineItem {
   };
 }
 
-// ---- pageFacts: readiness gate ------------------------------------------------------------
-
 test("pageFacts returns null while rails are loading", () => {
   expect(pageFacts(basePage({ railsStatus: "loading" }))).toBeNull();
 });
@@ -201,8 +199,6 @@ test("force computes a page while unsettled, with git and routine coming through
   expect(page?.git).toEqual({ state: "unknown", dirty: null });
   expect(page?.routine).toBeNull();
 });
-
-// ---- pageFacts: fields ----------------------------------------------------------------------
 
 test("native_waiting counts open native decision cards", () => {
   const sessions = { s1: view("s1", { generation: "g1", cards: [toolCard("req1")] }) };
@@ -284,8 +280,6 @@ test("routine is null when no item qualifies", () => {
   expect(page?.routine).toBeNull();
 });
 
-// ---- pageFacts: skill hint --------------------------------------------------------------------
-
 test("a finished chat's hint rides in page facts", () => {
   const turns = Array.from({ length: LONG_TURNS }, (_, i) => liveUserTurn(`u${i}`));
   const sessionView = view("s1", { turns });
@@ -330,7 +324,6 @@ test("a title is sanitized (control characters dropped) and clipped to 120 code 
 test("titles line up with sessions by id when the hint names multiple sessions with rows in different order", () => {
   // Create a view for s1 with a few turns to avoid triggering long_session
   const sessionView = view("s1", { turns: [liveUserTurn("u1"), liveUserTurn("u2")] });
-  // Rows provided in reverse order, with distinct titles
   const rows = [
     sessionRow("s3", "Third session"),
     sessionRow("s2", "Second session"),
@@ -346,7 +339,6 @@ test("titles line up with sessions by id when the hint names multiple sessions w
   const page = pageFacts(
     basePage({ skill: { view: sessionView, rows: rowsWithPrompt, off: false } }),
   );
-  // Verify that titles match the session ids by id, not by row order
   if (page?.skill) {
     expect(page.skill.sessions).toBeDefined();
     for (const [index, sessionId] of (page.skill.sessions ?? []).entries()) {
@@ -363,8 +355,6 @@ test('a row whose title is just its own first-prompt fallback reports "" in skil
   const page = pageFacts(basePage({ skill: { view: sessionView, rows: [row], off: false } }));
   expect(page?.skill).toEqual({ trigger: "long_session", sessions: ["s1"], titles: [""] });
 });
-
-// ---- pageFacts: suggest ----------------------------------------------------------------------
 
 test("suggest reports the chat's title and used skill names once its last turn is live and succeeded", () => {
   const turns: Turn[] = [liveUserTurn("u0", { user: { text: "", command: "/connect", at: "" } })];
@@ -486,8 +476,6 @@ test("used caps at 32, keeping the first 32 in first-seen order", () => {
   expect(page?.suggest?.used).toEqual(Array.from({ length: 32 }, (_, i) => `skill-${i}`));
 });
 
-// ---- pageFacts: second look -------------------------------------------------------------------
-
 const LOOK_SESSION = "11111111-1111-4111-8111-111111111111";
 
 function editRow(rest: string, overrides: Partial<ToolRowView> = {}): ToolRowView {
@@ -500,7 +488,6 @@ function editRow(rest: string, overrides: Partial<ToolRowView> = {}): ToolRowVie
   };
 }
 
-/** A corrected chat whose last turn edited `refs`. */
 function lookView(refs: string[], sessionId = LOOK_SESSION): SessionView {
   return view(sessionId, {
     turns: [
@@ -563,8 +550,6 @@ test("the largest second_look encodes within 1,700 bytes", () => {
     1_700,
   );
 });
-
-// ---- pageFacts: context and sources -----------------------------------------------------------
 
 function webRow(rest: string, overrides: Partial<ToolRowView> = {}): ToolRowView {
   return {
@@ -660,8 +645,6 @@ test("sources reports a steered reply under the server's turn id, not its client
   steered.turns = steered.turns.map((turn) => ({ ...turn, id: "t1:steer" }));
   expect(lookPage(steered, [])?.sources?.turn).toBe("t1");
 });
-
-// ---- firstRun --------------------------------------------------------------------------------------
 
 test("firstRun returns the first review row", () => {
   const sessions = {

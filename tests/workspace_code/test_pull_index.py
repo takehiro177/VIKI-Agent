@@ -298,7 +298,6 @@ def test_an_odd_item_is_dropped_and_proves_nothing(tmp_path: Path, bad: Any) -> 
     run.fetch(rig.root, "feat/y")
     run.fetch(rig.root, "feat/z")
     assert rig.answer(run) == PrAnswer(None, None)
-    # The good items next to it still answer.
     assert rig.answer(run, "feat/y", "d" * 40) == PrAnswer(5, None)
     assert rig.answer(run, "feat/z", "e" * 40) == PrAnswer(None, 6)
 

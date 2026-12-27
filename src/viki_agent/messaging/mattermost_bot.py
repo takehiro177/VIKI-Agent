@@ -94,7 +94,6 @@ _GONE = (
 _NOT_WAITING = (
     "That request is no longer waiting, so this answer was not recorded. Check VIKI Agent desktop."
 )
-# Codes meaning another place answered the request first.
 _ANSWERED_ELSEWHERE = frozenset({"already_decided", "stale_request"})
 _BUSY = "Conversation is busy. Send your message again after the turn ends."
 _SHOWING = (

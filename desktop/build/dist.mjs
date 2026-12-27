@@ -60,7 +60,6 @@ const MAC_VARS = [
   "VIKI_APPLE_API_KEY_ID",
   "VIKI_APPLE_API_ISSUER",
 ];
-/** The six `VIKI_*` names `signing` ever reads. */
 const VIKI_SIGNING_VAR_NAMES = ["VIKI_WIN_CERT_SHA1", ...MAC_VARS];
 
 /** Case-insensitive env var name prefixes stripped from electron-builder's child env (`childEnv`):
@@ -169,7 +168,6 @@ export function nativeBuildArgs(args, platform, arch) {
 
 /** @param {string | undefined} value */
 function isSet(value) {
-  // An empty string counts as absent, the same as an unset variable.
   return typeof value === "string" && value.length > 0;
 }
 
@@ -394,7 +392,6 @@ export async function writeReleaseArtifacts({
   writeFileSync(join(distDesktop, `THIRD-PARTY-NOTICES-${label}.txt`), noticesText);
 }
 
-/** Runs electron-builder; never called when this module is only imported (see the guard below). */
 async function main() {
   let args = process.argv.slice(2);
 

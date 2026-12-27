@@ -130,7 +130,6 @@ test("a draft action observes only acted, not opened", async () => {
   if (!item || !draft?.text) throw new Error("the example launcher lacks a retro_due draft item");
   await click(within(card(item.what)).getByRole("button", { name: draft.label }));
   await settled();
-  // Check that "acted" was observed and "opened" was not
   expect(api.requests).toContainEqual({ method: "observe", args: ["acted", [item.item_key]] });
   expect(api.requests).not.toContainEqual({ method: "observe", args: ["opened", [item.item_key]] });
 });

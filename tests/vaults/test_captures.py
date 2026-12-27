@@ -132,9 +132,6 @@ def harness(tmp_path: Path) -> Harness:
     return Harness(service, vault, spaces, root, spaces.add(root))
 
 
-# --- order, previews and frontmatter -------------------------------------------------------
-
-
 def test_captures_are_ordered_by_ref_and_previews_strip_frontmatter(harness: Harness) -> None:
     harness.note("00-inbox/2026-10-09-b.md", BASE_FRONTMATTER + "second capture\n")
     harness.note("00-inbox/2026-10-09-a.md", BASE_FRONTMATTER + "first capture\n")
@@ -194,9 +191,6 @@ def test_captured_value_accepts_only_one_to_sixty_four_characters() -> None:
     assert _captured_value({}) is None
 
 
-# --- mtimes past the datetime range ---------------------------------------------------------
-
-
 def test_modified_stamp_clamps_past_year_9999_and_before_year_1() -> None:
     """`_EPOCH + timedelta(seconds=mtime)` overflows past year 9999 or before year 1, where
     `datetime.fromtimestamp` would instead raise an untyped `OSError` on Windows. Clamped to the
@@ -227,9 +221,6 @@ def test_an_mtime_past_year_9999_lists_with_a_clamped_stamp_beside_a_normal_one(
     assert far.modified == "9999-12-31T23:59:59.999Z"
     assert far.preview == "from the far future\n" and far.unread is None
     assert isinstance(normal.modified, str) and normal.modified != far.modified
-
-
-# --- folder matching -------------------------------------------------------------------------
 
 
 def test_other_folders_and_near_miss_names_are_ignored(harness: Harness) -> None:
@@ -276,9 +267,6 @@ def test_projects_are_unique_slugs_at_least_three_parts_deep(harness: Harness) -
     listing = harness.service.list(harness.wid)
 
     assert listing.projects == ("alpha", "beta")
-
-
-# --- the hundred-item cap and the two read budgets --------------------------------------------
 
 
 def test_a_hundred_and_one_captures_lists_a_hundred(harness: Harness) -> None:
@@ -357,7 +345,7 @@ def test_a_note_grown_since_the_scan_is_charged_and_shown_by_what_was_really_rea
 
     listing = harness.service.list(harness.wid)
 
-    assert read_sizes == [2_000_000, 2_000_000, 2_000_000]  # not all twenty
+    assert read_sizes == [2_000_000, 2_000_000, 2_000_000]
     assert sum(read_sizes) <= MAX_READ_BYTES + 2_000_000  # the budget plus one note, not twenty
     assert [c.unread for c in listing.captures] == ["too_large"] * 3 + ["budget"] * 17
     assert all(c.preview == "" and c.revision is None for c in listing.captures)
@@ -398,9 +386,6 @@ def test_a_scan_failure_passes_its_code_through(
     assert raised.value.code == "root_unavailable"
 
 
-# --- the three refusals ------------------------------------------------------------------------
-
-
 def test_an_unknown_workspace_is_refused(harness: Harness) -> None:
     with pytest.raises(CaptureError) as raised:
         harness.service.list(str(uuid.uuid4()))
@@ -426,9 +411,6 @@ def test_an_inactive_vault_is_refused(harness: Harness, tmp_path: Path) -> None:
         harness.service.list(other_id)
 
     assert raised.value.code == "not_active_vault"
-
-
-# --- no write, anywhere ------------------------------------------------------------------------
 
 
 def test_the_vault_tree_is_byte_identical_after_every_call(harness: Harness) -> None:

@@ -424,7 +424,6 @@ function onePane(active: string): PaneLayout {
   return openTab(must(openThread(openTab(singlePane(), A), T)), active);
 }
 
-/** Pane 1 holds Alpha and shows the thread; pane 2 holds Beta and has the focus. */
 function twoPanes(): PaneLayout {
   const split = moveTab(openTab(singlePane(), A), B, { group: "g1", zone: "right" });
   return focusGroup(must(openThread(focusGroup(split, "g1"), T)), "g2");
@@ -802,9 +801,6 @@ test("a v4 text with a thread tab survives a reload with the tab still there", a
   expectNoChatSink(second);
 });
 
-// P8: App mounts a thread's pane, draws its rows and strip, and wires its menu and sidebar.
-
-/** Two thread tabs, `T` (b1) and `T2` (b2), side by side; the first pane has the focus. */
 function twoThreadPanes(): PaneLayout {
   const both = must(openThread(must(openThread(singlePane(), T)), T2));
   return focusGroup(moveTab(both, TAB2, { group: "g1", zone: "right" }), "g1");
@@ -816,7 +812,6 @@ const sendButton = (scope: HTMLElement) =>
 const openTabMenu = (id: string) =>
   click(tabRow(id).querySelector('button[aria-label^="Tab actions: "]') as Element);
 
-/** Types `text` in the thread box of `scope` and sends it to the team. */
 async function sendToThread(scope: HTMLElement, text: string): Promise<void> {
   fireEvent.change(threadBoxes(scope)[0] as HTMLElement, { target: { value: text } });
   await click(sendButton(scope));
@@ -1073,7 +1068,6 @@ test("with a thread in front, Home shows its participants and Connectors and Fil
 
   await click(tabButton(A));
   expect(screen.queryByText(/^A shared thread lists no files/)).toBeNull();
-  // The chat's Files tab is its Explorer (it replaced the tab's own empty line).
   expect(screen.getByRole("region", { name: "Explorer" })).not.toBeNull();
   await click(railTab("Connectors"));
   expect(screen.queryByText(/^A shared thread has no connectors of its own/)).toBeNull();
@@ -1191,7 +1185,6 @@ test("the front thread rule: none when no drawn group shows a thread tab", () =>
   expect(frontThreadTabOf(focus("g1"), [], "b1")).toBeNull();
 });
 
-/** Two thread panes and a chat pane to their right, the first thread pane focused. */
 function threadsBesideChat(): PaneLayout {
   const withChat = moveTab(openTab(twoThreadPanes(), B), B, { group: "g2", zone: "right" });
   return focusGroup(withChat, "g1");
@@ -1348,8 +1341,6 @@ test("while the window does not know its vault yet the pane reads loading, not t
   expect(screen.queryByText(t("bots.thread.paneMissing"))).toBeNull();
   expectNoChatSink(sinks);
 });
-
-// F4: the history of the front thread waits for the connection.
 
 test("a restored thread tab in front reads its history only once the connection is open", async () => {
   seed(onePane(TAB));
@@ -1518,8 +1509,6 @@ test("the thread's id dropped on a tab strip when only the store knows it places
   expect(selectedChat()).toBe(A);
   expectNoChatSink(sinks);
 });
-
-// Remove thread… and Rename thread.
 
 test("Remove thread… is off while the thread runs and a line under it gives the reason", async () => {
   seed(onePane(TAB));

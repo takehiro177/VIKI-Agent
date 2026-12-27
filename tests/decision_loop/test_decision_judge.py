@@ -140,9 +140,6 @@ def sent(built: BuiltState) -> dict[str, Any]:
     return json.loads(canonical_json(built.state))
 
 
-# ---- the request -------------------------------------------------------------------------------
-
-
 def test_the_titles_ride_beside_the_goals_in_ref_order_and_the_rest_stays_as_it_was() -> None:
     plain, built = built_with(Owner()), built_with(owner(WATER, SEEDS))
     state = sent(built)
@@ -196,8 +193,6 @@ def test_the_first_eight_are_chosen_before_they_are_put_in_ref_order() -> None:
     chosen = owner_of(built_with(owner(*first)).state)["decisions"]
     assert list(chosen.items()) == list(zip(playbook.DECISION_WORDS, "23456789", strict=True))
 
-
-# ---- Never send --------------------------------------------------------------------------------
 
 FOLDERS = ("decisions/", "Decisions/", "10-projects/", "decisions/old/")
 TAGS = ("private", "Private/pay", "team", "garden")
@@ -360,9 +355,6 @@ async def test_a_cards_project_orders_the_decisions_and_is_never_sent(rig: Rig) 
     assert "Garden" not in canonical_json(state)
 
 
-# ---- asked again when the decisions change -------------------------------------------------------
-
-
 def member(record: ItemRecord) -> int | None:
     return decode_decisions(record.answers_json)
 
@@ -475,9 +467,6 @@ async def test_the_decisions_member_is_passed_over_by_the_other_readers(rig: Rig
         assert decode_decisions(text) is None
 
 
-# ---- what an answer does -------------------------------------------------------------------------
-
-
 @pytest.mark.parametrize(
     ("answers", "listed"),
     [
@@ -503,7 +492,7 @@ async def test_a_silent_item_a_decision_rules_is_listed(
     level = "list" if listed else "silent"
     assert (episode["level"], episode["rules_level"]) == (level, "list")
 
-    await rig.cycle(item, decisions=DecisionNotes(()), now=later(9))  # the decision is gone
+    await rig.cycle(item, decisions=DecisionNotes(()), now=later(9))
     assert rig.item(item).level == "silent"
 
 
@@ -570,7 +559,7 @@ async def test_an_item_that_left_and_came_back_is_decided_anew(rig: Rig) -> None
     rig.model.answers = EARNED
     await rig.cycle(task())
     assert rig.item(task()).level == "list"
-    await rig.cycle(now=later(1))  # no longer seen
+    await rig.cycle(now=later(1))
     assert rig.item(task()).state == "stale"
     rig.model.answers = KEPT
     words = {"due": "soon", "deadline": "soon"}  # another state, so it is asked again
@@ -709,8 +698,6 @@ async def test_decision_answers_change_no_authority(tmp_path: Path) -> None:
             seen["loud"] += judged_loud
     assert min(seen["listed"], seen["held"], seen["loud"]) > 3, seen
 
-
-# ---- the invented items --------------------------------------------------------------------------
 
 FIXTURE = Path(__file__).parents[1] / "fixtures" / "decision_loop" / "decision_judge.json"
 VAULTS = json.loads(FIXTURE.read_text(encoding="utf-8"))

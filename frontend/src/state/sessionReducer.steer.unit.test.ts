@@ -29,8 +29,6 @@ function steerEnded(steerId: string, outcome: "started" | "dropped"): Item {
   return { type: "steer.ended", data: { steer_id: steerId, outcome } };
 }
 
-/* --- S1: folded into the turn Claude Code was already running ---------------------------------- */
-
 test("S1: a steer that folds into the running turn closes it and opens `<id>:steer`, which turn.done then closes", () => {
   const running = view([userMessage("hi"), turnStarted]);
   expect(running.turns[0]).toMatchObject({ id: "t1", status: "running" });
@@ -58,8 +56,6 @@ test("S1: a steer that folds into the running turn closes it and opens `<id>:ste
   ]);
 });
 
-/* --- S2: the previous turn had already ended ----------------------------------------------------- */
-
 test("S2: a steer after the turn already ended opens an ordinary new turn, same as any send", () => {
   const done = view([userMessage("hi"), turnStarted, textDone("done"), turnDone("success")]);
   expect(done.turns[0]?.status).toBe("success");
@@ -82,8 +78,6 @@ test("S2: a steer after the turn already ended opens an ordinary new turn, same 
   ]);
 });
 
-/* --- dropped: never reached Claude Code ------------------------------------------------------------ */
-
 test("a dropped steer clears the waiting row and leaves a not-sent notice in the last turn", () => {
   const running = view([userMessage("hi"), turnStarted]);
   const pending = view([steerPending("s3", "never arrives")], running);
@@ -100,8 +94,6 @@ test("a dropped steer clears the waiting row and leaves a not-sent notice in the
   ]);
 });
 
-/* --- session.closed --------------------------------------------------------------------------------- */
-
 test("session.closed empties the waiting steers along with the cards", () => {
   const running = view([userMessage("hi"), turnStarted]);
   const pending = view([steerPending("s4", "x")], running);
@@ -110,8 +102,6 @@ test("session.closed empties the waiting steers along with the cards", () => {
   expect(closed.steers).toEqual([]);
   expect(closed.closed).toBe(true);
 });
-
-/* --- reconnect equality: applySnapshot of the server's bucketed items == the live fold ----------- */
 
 function envelopes(items: Item[], first = 1): Envelope[] {
   return items.map(

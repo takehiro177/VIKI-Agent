@@ -533,9 +533,6 @@ def test_an_imported_routine_is_flagged_and_never_applied(rig: Rig) -> None:
     assert patch.calls == [] and rig.service.list() == []
 
 
-# --- the rehearsal: preview, resolved task, warnings, stop time ---
-
-
 def _preview(api: TestClient, document: dict[str, Any]) -> Any:
     return _no_store(api.post(PREVIEW, headers=HEADERS, json={"document": document}))
 
@@ -1007,9 +1004,6 @@ def test_last_attempt_is_the_newest_run_with_an_attempt_behind_a_newer_skip(rig:
         assert (item["last_run"], item["last_attempt"]) == (skipped, tried)
 
 
-# --- the routine services wired into the full app ---
-
-
 class FakeWindows:
     """The scheduler checks for an open window and whether shutdown has begun."""
 
@@ -1108,7 +1102,7 @@ async def test_window_set_transitions_wait_for_admission(transition: str) -> Non
             await _window_turn()
             assert not pending.done()
             assert manager.count == (0 if transition == "add" else 1)
-            assert calls.count("spawn") == 1  # spawning never waits for admission
+            assert calls.count("spawn") == 1
         await asyncio.wait_for(pending, HANG_GUARD_S)
         await _window_turn()
         assert manager.count == (1 if transition == "add" else 0)
@@ -1456,7 +1450,7 @@ async def test_a_foreign_host_reads_nothing_and_logs_hold_no_routine_text(
             assert response.status_code == 400
         assert opened == []
         listed = await client.get("/api/v2/routines", headers=AUTH)
-        assert opened  # the spy sees the reads an admitted request makes
+        assert opened
         assert listed.json()["scheduler"] == {"state": "running", "attended": True, "paused": False}
 
         markers = ("name-5d1c9e", "purpose-5d1c9e", "prompt-5d1c9e", "5d1c9e-note.md")

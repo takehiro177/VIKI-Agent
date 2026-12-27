@@ -72,9 +72,6 @@ def pulls(value: PullFacts, worktree_id: str = "w1", on: bool = True) -> Reading
     return Readings(pulls={worktree_id: value}, pulls_on=on)
 
 
-# ---- worktree flags ---------------------------------------------------------------------------
-
-
 @pytest.mark.parametrize(
     ("flag", "below", "at"),
     [
@@ -209,9 +206,6 @@ def test_worktree_lines_are_oldest_first_unknown_times_last() -> None:
     assert [line.key for line in lines_of(readings, links)] == ["w3", "w2", "w1", "w4"]
 
 
-# ---- pull-request flags -----------------------------------------------------------------------
-
-
 @pytest.mark.parametrize(
     ("flag", "below", "at"),
     [
@@ -297,9 +291,6 @@ def test_pull_lines_are_oldest_first_unknown_times_last() -> None:
         pulls_on=True,
     )
     assert [line.key for line in lines_of(readings)] == ["w2", "w1", "w4", "w3"]
-
-
-# ---- order and caps ---------------------------------------------------------------------------
 
 
 def test_lines_come_in_the_kind_order() -> None:

@@ -43,7 +43,6 @@ async function open(): Promise<{ page: Page; offHost: string[] }> {
 test("a typed message opens a session, streams a reply, and takes a second turn", async () => {
   const { page, offHost } = await open();
 
-  // Nothing selected and nothing live: the shell is the empty state.
   await page.locator(".empty").waitFor();
 
   await send(page, "prime directive 1?");

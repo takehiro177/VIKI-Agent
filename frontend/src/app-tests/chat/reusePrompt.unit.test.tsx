@@ -82,7 +82,6 @@ async function openSessionWithViki(
   return { viki, socket };
 }
 
-/** A live, finished turn whose prompt is a slash command with its argument text. */
 async function wholeCommandTurn(): Promise<void> {
   const socket = await openSession();
   act(() =>

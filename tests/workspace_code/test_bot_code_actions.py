@@ -237,9 +237,6 @@ async def _code(awaitable: Any) -> str:
     return refused.value.code
 
 
-# --- hooks off for a Bot copy's Git writes ------------------------------------------------------
-
-
 @needs_git
 @pytest.mark.parametrize("bound", [True, False])
 async def test_commit_in_a_bot_copy_runs_no_hook_and_an_ordinary_one_keeps_them(
@@ -346,7 +343,7 @@ async def test_push_reads_the_mapping_and_the_settings_again_after_the_lease_wai
                     headers=JSON,
                 )
             )
-            await asyncio.wait_for(targeted.wait(), HANG_GUARD_S)  # checked, now waiting
+            await asyncio.wait_for(targeted.wait(), HANG_GUARD_S)
             if change == "bind":
                 bot_copy(rig.store, rig.workspace_id, WORKTREE)
             elif change == "unbind":
@@ -363,9 +360,6 @@ async def test_push_reads_the_mapping_and_the_settings_again_after_the_lease_wai
         assert response.status_code == 200, response.text
         assert _git(rig.short / "b", "rev-parse", BRANCH).strip() == head
     assert _marks(marker) == (["pre-push"] if change == "unbind" else [])
-
-
-# --- live checks --------------------------------------------------------------------------------
 
 
 @needs_git
@@ -408,9 +402,6 @@ async def test_a_bot_thread_member_busy_in_the_copy_blocks_commit_but_not_integr
         WORKTREE, revision, physical_id, "main", head, later
     )
     assert await _code(refused) == "checkout_busy"
-
-
-# --- git_settings_changed survives every catch --------------------------------------------------
 
 
 def _raise_on(monkeypatch: pytest.MonkeyPatch, rig: Rig, method: str, raises: dict[str, Any]):
@@ -503,9 +494,6 @@ async def test_push_keeps_a_settings_change_through_its_error_catches(
     assert _git(rig.short / "b", "for-each-ref").strip() == ""
 
 
-# --- every route family maps the change ---------------------------------------------------------
-
-
 @needs_git
 def test_every_route_family_answers_409_with_the_fixed_message(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
@@ -556,9 +544,6 @@ def test_every_route_family_answers_409_with_the_fixed_message(
     assert _head(rig.folder) == head
     for record in caplog.records:
         assert rig.short.name not in record.getMessage() and BRANCH not in record.getMessage()
-
-
-# --- the Git-settings baseline: read and confirm ------------------------------------------------
 
 
 @needs_git

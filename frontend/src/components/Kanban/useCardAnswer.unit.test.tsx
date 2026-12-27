@@ -392,7 +392,7 @@ it("undo during an earlier window's timer-triggered wake does nothing, since the
     await result.current.undo(); // the window already ended: a click here must do nothing
   });
   expect(saveNote).toHaveBeenCalledTimes(1); // no write-back happened
-  expect(result.current.notice).toEqual({ kind: "saved", title: CARD_TITLE, undo: true }); // unchanged
+  expect(result.current.notice).toEqual({ kind: "saved", title: CARD_TITLE, undo: true });
 
   wakeX.resolve("sent");
   await act(async () => {

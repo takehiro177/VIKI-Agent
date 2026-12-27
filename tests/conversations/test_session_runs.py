@@ -157,7 +157,7 @@ async def test_a_turn_end_keeps_the_binding_of_a_request_the_driver_still_waits_
     emits[0](TurnDone(status="success", usage=Usage()))
     assert actor.request_pending("toolu_A", a)
     assert not actor.request_pending("toolu_B", b)
-    assert snapshot_cards(actor) == ["toolu_A"]  # B's card leaves the snapshot with its binding
+    assert snapshot_cards(actor) == ["toolu_A"]
     assert not actor.respond(
         "toolu_B", PermissionAnswer(allow=True), expected_generation=actor.generation,
         native_request=b,
@@ -188,7 +188,7 @@ async def test_an_answered_request_keeps_its_binding_for_its_answered_event_afte
         native_request=a,
     )  # fmt: skip
     emits[0](TurnDone(status="success", usage=Usage()))
-    assert not actor.request_pending("toolu_A", a)  # answered: no second answer
+    assert not actor.request_pending("toolu_A", a)
     emits[0](RequestAnswered(tool_use_id="toolu_A"))
     assert seen[-1].get("native_request") == a
     await actor.close()
@@ -256,7 +256,7 @@ async def test_a_turn_end_closes_a_withdrawn_run_s_card_with_its_binding(tmp_pat
     assert seen[-2]["type"] == "request.cancelled" and seen[-2]["native_request"] == b
     assert seen[-1]["type"] == "turn.done" and not seen[-1].get("native_request")
     assert snapshot_cards(actor) == []
-    emits[0](RequestCancelled(tool_use_id="toolu_B"))  # the driver's queued cancel now arrives
+    emits[0](RequestCancelled(tool_use_id="toolu_B"))
     assert seen[-1]["type"] == "request.cancelled" and not seen[-1].get("native_request")
     assert snapshot_cards(actor) == []  # unbound: nothing left to reopen or duplicate
     await actor.close()

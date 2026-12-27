@@ -158,9 +158,6 @@ def readme_problems(readme_text: str, agents: Sequence[Agent], folder: Path = LO
     return problems
 
 
-# --- the real repo -----------------------------------------------------------------------
-
-
 def test_roster_icon_set_is_complete() -> None:
     assert icon_set_problems(LOGOS, [a.id for a in AGENTS]) == []
 
@@ -179,9 +176,6 @@ def test_icons_are_small() -> None:
 
 def test_readme_lists_every_agent_once() -> None:
     assert readme_problems(README.read_text(encoding="utf-8"), AGENTS) == []
-
-
-# --- seeded defects ----------------------------------------------------------------------
 
 
 @pytest.fixture

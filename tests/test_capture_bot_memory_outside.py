@@ -311,7 +311,7 @@ async def test_41_observations(mode: str, tmp_path: Path) -> None:
     assert ids[3] == ids[4] and len(set(ids)) == 4  # turn 5 resumes turn 4's session
     assert [launch.resume for launch in cap.launches] == [False] * 4 + [True]
     settings = [launch.bot_memory_settings for launch in cap.launches]
-    assert settings[0] == settings[1] == settings[2] == settings[4] != settings[3]  # A, A, A, B, A
+    assert settings[0] == settings[1] == settings[2] == settings[4] != settings[3]
 
     text = json.dumps(result)
     assert tmp_path.name not in text and "MEMORY.md" not in text

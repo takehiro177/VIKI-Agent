@@ -95,7 +95,6 @@ function mapGroup(node: PaneNode, id: string, fn: (g: PaneGroup) => PaneGroup): 
   return { ...node, children: node.children.map((child) => mapGroup(child, id, fn)) };
 }
 
-/** Replace the node with `id` by `next`, wherever it sits in the tree. */
 function replaceNode(node: PaneNode, id: string, next: PaneNode): PaneNode {
   if (node.id === id) return next;
   if (node.kind === "group") return node;

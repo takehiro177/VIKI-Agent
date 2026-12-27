@@ -45,7 +45,6 @@ afterEach(() => {
   sessionStorage.clear();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
-  // Hand the visibility getters back to the prototype's own.
   Reflect.deleteProperty(document, "visibilityState");
   Reflect.deleteProperty(document, "hidden");
 });
@@ -99,7 +98,6 @@ async function token(socket: Socket, sessionId: string, text: string) {
   await settled();
 }
 
-/** One finished turn in which the chat used `tool` on `path` (a path relative to the chat's folder). */
 async function touch(
   socket: Socket,
   sessionId: string,
@@ -164,7 +162,6 @@ function setVisibility(state: "visible" | "hidden") {
   });
 }
 
-/** A viewport of `width` px that announces a resize the way a window does. */
 function stubViewport(width: number) {
   let current = width;
   const listeners = new Map<string, Set<(event: MediaQueryListEvent) => void>>();
@@ -212,8 +209,6 @@ async function railTab(name: string) {
 const explorer = () => screen.getByRole("region", { name: "Explorer" });
 const viewButton = (name: string) =>
   within(screen.getByRole("group", { name: "Explorer view" })).getByRole("button", { name });
-
-// ---- a code folder's chat ------------------------------------------------------------------
 
 const A = "55555555-5555-4555-8555-555555555555";
 const alpha = workspaceFixture({
@@ -287,7 +282,6 @@ function organization(): SessionMetadataApi {
     remove: async () => true,
   };
 }
-/** The strip's tab names; a preview tab's reads "name (preview)". */
 const tabLabels = () =>
   [...document.querySelectorAll(".session-tab-label")].map((label) => label.textContent);
 
@@ -526,7 +520,6 @@ test("with the panes drawn a click opens a preview tab and a double click a kept
   expect(screen.getByRole("button", { name: "Keep open" })).toBeTruthy();
   expect(code.file.mock.calls.map((call) => call[1])).toEqual(["a.ts"]);
 
-  // The next click replaces the preview in place.
   await click(within(explorer()).getByRole("button", { name: "b.ts" }));
   expect(tabLabels()).toContain("b.ts (preview)");
   expect(tabLabels().some((label) => label?.startsWith("a.ts"))).toBe(false);
@@ -588,8 +581,6 @@ test.each([
     expect(code.changes).not.toHaveBeenCalled();
   },
 );
-
-// ---- a vault with a Bot's chat and a plain chat --------------------------------------------
 
 const BOT = "00000000-0000-4000-8000-000000000001";
 const PROFILE = "00000000-0000-4000-8000-000000000002";
@@ -824,7 +815,6 @@ test("a chat keeps its view and Changed only across a chat switch and back", asy
   await settled();
   await openBotChat();
   await railTab("Files");
-  // A Bot's chat opens on its Bot view, and a plain chat of the vault on the Vault view.
   expect(viewButton("Bot").getAttribute("aria-pressed")).toBe("true");
   await click(viewButton("Vault"));
   await click(screen.getByRole("button", { name: "Changed only" }));

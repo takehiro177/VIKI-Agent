@@ -233,9 +233,9 @@ async def test_closing_a_busy_chat_ends_its_process(agent: Agent, stays: bool) -
         await run.driver.close()
         assert run.child.released and run.child.killed is stays
         assert not run.driver.alive and not run.heard("answer")
-        assert not run.of(TurnDone) and not run.of(Error)  # the app closed it: nothing went wrong
+        assert not run.of(TurnDone) and not run.of(Error)
         told = list(run.events)
-    assert run.events == told  # the second close, by `chatting`, changes nothing
+    assert run.events == told
 
 
 @pytest.mark.parametrize("allow", [True, False])

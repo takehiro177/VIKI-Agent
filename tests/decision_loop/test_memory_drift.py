@@ -251,7 +251,6 @@ def test_reads_are_capped_and_skipped_without_a_newer_note(
     assert run(vault, store) == ((), ())
     assert vault.reads == []
 
-    # A record over 32 KiB is not read, even with a newer note.
     vault.note("notes/new.md", NEWER)
     for ref in list(vault.modified):
         if ref.startswith("memory/"):
@@ -260,7 +259,6 @@ def test_reads_are_capped_and_skipped_without_a_newer_note(
     assert run(vault, store) == ((), ())
     assert vault.reads == [f"memory/{ids[0]}.md"]
 
-    # A record the scan did not list is not read, though its file exists and a newer note is there.
     vault.reads.clear()
     vault.sizes.clear()
     unlisted = put(vault, store)
@@ -286,7 +284,7 @@ def test_the_drift_read_writes_nothing_to_the_store(
 
     assert run(vault, store) == ((memory_id,), ())
 
-    assert vault.reads == [f"memory/{memory_id}.md"]  # the record reads were reached
+    assert vault.reads == [f"memory/{memory_id}.md"]
     assert writes and not any(writes)  # a no-op UPDATE leaves the bytes alone, so watch opens too
     assert store.path.read_bytes() == before
 
@@ -310,7 +308,6 @@ def test_retired_memories_do_not_starve_a_later_active_one(
     assert run(vault, store, seen=seen) == ((live,), ())
     assert vault.reads == [f"memory/{live}.md"]
 
-    # Every record is remembered now: a cycle reads none and still reports the drift.
     vault.reads.clear()
     assert run(vault, store, seen=seen) == ((live,), ())
     assert vault.reads == []
@@ -327,7 +324,6 @@ def test_a_remembered_record_is_read_again_when_its_file_or_approval_changes(
     assert run(vault, store, seen=seen) == ((memory_id,), ())
     assert vault.reads == [ref]
 
-    # A new change time, a new size and a new approval each cost one read.
     vault.note(ref, OLDER + 1)
     run(vault, store, seen=seen)
     assert vault.reads == [ref] * 2

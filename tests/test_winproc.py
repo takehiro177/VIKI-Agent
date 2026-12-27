@@ -608,7 +608,7 @@ async def test_release_reaps_orphans_of_a_finished_child() -> None:
     assert sys.platform == "win32"
     child, grandchild = await _spawn_parent(0)
     await asyncio.wait_for(child.process.wait(), 20)
-    assert winproc.process_start_time(grandchild) is not None  # orphaned, still alive
+    assert winproc.process_start_time(grandchild) is not None
     child.release()
     await _until_dead(grandchild)
 
@@ -747,7 +747,7 @@ def test_git_with_index_leaves_no_post_index_change_marker(tmp_path: Path) -> No
     index_b = tmp_path / "idx_b" / "index"
     index_b.parent.mkdir()
     winproc.git(repo, "read-tree", "HEAD", index=index_b)
-    assert marker.read_text(encoding="utf-8") == "hit\n"  # unchanged: the hardened call ran none
+    assert marker.read_text(encoding="utf-8") == "hit\n"
 
 
 def test_run_env_reaches_a_python_child(tmp_path: Path) -> None:

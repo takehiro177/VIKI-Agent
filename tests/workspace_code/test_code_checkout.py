@@ -146,9 +146,6 @@ def _count_git(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, ...
     return calls
 
 
-# --- checkout -----------------------------------------------------------------------------------
-
-
 @needs_git
 def test_a_folders_checkout(tmp_path: Path) -> None:
     rig = _rig(tmp_path)
@@ -259,9 +256,6 @@ def test_an_unresolvable_git_common_dir_is_refused(
     assert raised
 
 
-# --- in_progress --------------------------------------------------------------------------------
-
-
 @needs_git
 @pytest.mark.parametrize("in_worktree", [False, True])
 def test_in_progress_during_a_conflicted_merge(tmp_path: Path, in_worktree: bool) -> None:
@@ -277,7 +271,7 @@ def test_in_progress_during_a_conflicted_merge(tmp_path: Path, in_worktree: bool
 
     assert winproc.run(["git", "merge", "side"], cwd=cwd).returncode != 0
     assert in_progress(rig.git, cwd)
-    if in_worktree:  # the worktree's state is its own
+    if in_worktree:
         assert not in_progress(rig.git, rig.folder)
 
     _git(cwd, "merge", "--abort")
@@ -293,9 +287,6 @@ def test_in_progress_refuses_an_unexpected_answer(
     with pytest.raises(CodeError) as refused:
         in_progress(rig.git, rig.folder)
     assert refused.value.code == "git_failed"
-
-
-# --- busy_in ------------------------------------------------------------------------------------
 
 
 async def test_busy_in_reads_the_checkouts_own_sessions(tmp_path: Path) -> None:
@@ -320,7 +311,7 @@ async def test_busy_in_reads_the_checkouts_own_sessions(tmp_path: Path) -> None:
 
     async def busy(running: set[str], worktree_id: str | None) -> bool:
         def ask(session_id: str) -> bool:
-            assert threading.current_thread() is threading.main_thread()  # on the loop
+            assert threading.current_thread() is threading.main_thread()
             return session_id in running
 
         return await busy_in(store, ask, folder, worktree_id)
@@ -332,9 +323,6 @@ async def test_busy_in_reads_the_checkouts_own_sessions(tmp_path: Path) -> None:
     assert not await busy({elsewhere}, None)
     assert not await busy(set(), None)
     assert not await busy(set(sessions), OTHER)
-
-
-# --- admit and held -----------------------------------------------------------------------------
 
 
 @needs_git

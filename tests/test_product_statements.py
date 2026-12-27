@@ -111,9 +111,6 @@ def test_runtime_imports_stay_in_their_modules() -> None:
                 )
 
 
-# --- the modules that import a network client are exactly the ALLOWED ones -----------------
-
-
 def _src_network_hits() -> dict[str, set[str]]:
     hits: dict[str, set[str]] = {}
     for path in sorted(SRC.rglob("*.py")):
@@ -158,8 +155,6 @@ importlib.import_module("json")
 def test_network_imports_detects_a_planted_dynamic_import() -> None:
     assert network_imports(_PLANTED_DYNAMIC_SOURCE) == {"httpx2", "aiohttp", "requests"}
 
-
-# --- hosts reached through the shared HTTPS boundary, and reuse outside its package ---------
 
 # Every module that subclasses or constructs `FixedJsonHttp` (mattermost_http.py's fixed-host
 # HTTPS client), with the host it reaches and the `DATA_FLOWS` label that tells the user. A host
@@ -335,8 +330,6 @@ def test_the_boundary_checks_detect_planted_reuse() -> None:
     )
 
 
-# --- the desktop window has no network module or updater -----------------------------------
-
 # Node's network built-ins, banned with or without the `node:` prefix: Node resolves a bare
 # "http" to the same module as "node:http".
 _DESKTOP_BANNED_BUILTINS = ("http", "https", "http2", "net", "tls", "dgram")
@@ -454,8 +447,6 @@ def test_publish_paths_detects_a_planted_nested_publish() -> None:
     ]
     assert publish_paths({"publish": None}, "build") == ["build.publish"]
 
-
-# --- product text never calls VIKI Agent a "companion" -------------------------------------
 
 _TEXT_SUFFIXES = {".md", ".html", ".ts", ".tsx", ".css", ".py", ".mjs", ".json"}
 _COMPANION = re.compile("companion", re.IGNORECASE)

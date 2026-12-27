@@ -1,4 +1,3 @@
-/* The panel's suggestions and conversation each have their own scroll position. */
 .dloop-chat {
   display: flex;
   flex-direction: column;

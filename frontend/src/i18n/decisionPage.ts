@@ -1,5 +1,3 @@
-/** `decision_page.*`: the Decision page's words. */
-
 import { defineCatalog } from "./defineCatalog";
 
 export const catalog = defineCatalog({

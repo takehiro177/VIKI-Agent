@@ -800,7 +800,7 @@ async def test_only_owner_actions_clear_a_stop_reason(harness: Harness) -> None:
     harness.runtime.disarm_all()  # A shutdown sweep keeps the stop reason.
     assert harness.runtime.status()["mattermost"] == stopped_token_rejected
 
-    await harness.runtime.set_enabled("mattermost", False)  # Disable clears it.
+    await harness.runtime.set_enabled("mattermost", False)
     assert harness.runtime.status()["mattermost"] == {
         "configured": True,
         "state": "disabled",
@@ -816,7 +816,7 @@ async def test_only_owner_actions_clear_a_stop_reason(harness: Harness) -> None:
     async def commit() -> None:
         return None
 
-    await harness.runtime.configure("mattermost", replacement, commit)  # Save clears it.
+    await harness.runtime.configure("mattermost", replacement, commit)
     assert harness.runtime.status()["mattermost"] == {
         "configured": True,
         "state": "disabled",
@@ -828,7 +828,7 @@ async def test_only_owner_actions_clear_a_stop_reason(harness: Harness) -> None:
     assert harness.runtime.status()["mattermost"]["reason"] == "account_check_failed"
 
     replacement.bind_error = None
-    enabled = await harness.runtime.set_enabled("mattermost", True)  # Connect clears it.
+    enabled = await harness.runtime.set_enabled("mattermost", True)
     assert enabled == {
         "configured": True,
         "state": "connecting",
@@ -898,9 +898,9 @@ async def test_observe_filters_event_type_and_isolates_a_raising_bridge(
 
     harness.runtime.observe(actor, {"type": "text.delta", "data": {}})
     assert calls == []
-    assert harness.runtime.status()["slack"]["state"] == "connected"  # never reached, not disarmed
+    assert harness.runtime.status()["slack"]["state"] == "connected"
 
     harness.runtime.observe(actor, {"type": "question.asked", "data": {}})
-    assert calls == ["question.asked"]  # the other bridge still saw it
-    assert harness.runtime.status()["slack"]["state"] == "stopped"  # disarmed alone
+    assert calls == ["question.asked"]
+    assert harness.runtime.status()["slack"]["state"] == "stopped"
     assert harness.runtime.status()["discord"]["state"] == "connected"

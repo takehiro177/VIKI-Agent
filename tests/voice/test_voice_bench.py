@@ -115,7 +115,7 @@ def test_summarize_counts_a_miss_in_the_percentile_and_text_on_quiet_items() -> 
     summary = voice_bench.summarize(rows, latency=True)
     ja = summary["languages"]["ja"]
     assert ja["onset_partial_p50_s"] == 1.0
-    assert ja["onset_partial_p95_s"] is None  # a miss
+    assert ja["onset_partial_p95_s"] is None
     assert ja["release_done_misses"] == 1
     assert ja["mean_error_pct"] == 10.0
     assert summary["silence_and_noise"] == {

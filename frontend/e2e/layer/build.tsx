@@ -107,7 +107,6 @@ const TABLE = [
   `| ${COLUMNS.map((_, index) => `cell ${index + 1}`).join(" | ")} |`,
 ].join("\n");
 
-/** One live chat whose reply holds the long token and the wide table. */
 const chat: Builder = (meta) => {
   window.sessionStorage.setItem("viki.selected", CHAT);
   const { viki, socket } = fakeViki();
@@ -144,7 +143,6 @@ const settings: Builder = (meta) => {
 const PANE_A = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const PANE_B = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
 
-/** A finished turn in one chat, its context ring reading `percent`. */
 function oneTurn(feed: ReturnType<typeof feeder>, reply: string, percent: number): void {
   feed.started();
   feed.user("Hello", "2026-12-03T09:50:00.000Z");
@@ -153,7 +151,6 @@ function oneTurn(feed: ReturnType<typeof feeder>, reply: string, percent: number
   feed.turnDone("success", percent);
 }
 
-/** Two chats side by side, laid out through the panes' own storage key. */
 const panesTwo: Builder = (meta) => {
   const layout = moveTab(openTab(singlePane(), PANE_A), PANE_B, { group: "g1", zone: "right" });
   window.sessionStorage.setItem(PANES_STORAGE_KEY, serializeLayout(layout));
@@ -195,7 +192,6 @@ const panesTwo: Builder = (meta) => {
   };
 };
 
-/** One live chat, a context client that answers 42 % and a plan-limit reading in the status bar. */
 const statusbarMid: Builder = (meta) => {
   window.sessionStorage.setItem("viki.selected", CHAT);
   const { viki, socket } = fakeViki();

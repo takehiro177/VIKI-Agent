@@ -165,7 +165,7 @@ def test_magpie_is_stopped_before_the_drain_of_a_held_response_ends(
 
     answers, _ = _drain(monkeypatch, tmp_path, SimpleNamespace(magpie=magpie), magpie, events)
 
-    assert events == ["magpie stop", "response end"]  # the response ends once Magpie is stopped
+    assert events == ["magpie stop", "response end"]
     assert answers[0].endswith(b"ok")
 
 
@@ -179,7 +179,7 @@ def test_a_magpie_that_will_not_stop_does_not_stop_the_shutdown(
 
     assert events == ["magpie stop", "response end"]
     assert answers[0].endswith(b"ok")
-    assert created["windows"]._stop.is_set()  # the hook ran _stop_opening first
+    assert created["windows"]._stop.is_set()
 
 
 def test_an_app_without_magpie_still_shuts_down(

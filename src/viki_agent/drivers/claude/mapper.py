@@ -104,9 +104,6 @@ _HISTORY_EXTENSIONS = {"image/png": "png", "image/jpeg": "jpg", "image/webp": "w
 HistoryMedia = Callable[[str, str, int, str], Attachment | None]
 
 
-# --- pure helpers (also usable outside Mapper) -----------------------------------------------
-
-
 def _cut(text: str, limit: int) -> str:
     return text if len(text) <= limit else text[: limit - 1] + "…"
 
@@ -826,7 +823,7 @@ class Mapper:
         ]
 
     def _result(self, frame: dict[str, Any]) -> list[Event]:
-        self._pending_reasons.clear()  # an unclaimed routing reason dies with the turn
+        self._pending_reasons.clear()
         self._held.clear()
         self._held_chars = 0
         self._at_line_start.clear()
@@ -930,7 +927,7 @@ class Mapper:
         ):
             return []
         at = str(entry.get("timestamp", ""))
-        self._pending_reasons.clear()  # a new turn: an unclaimed routing reason dies with the old
+        self._pending_reasons.clear()
         # Only an entry that opens with the command tags is a command; the same tags further in
         # (a quoted excerpt, a fenced example) are the user's text.
         starts_command = content.lstrip().startswith(_COMMAND_OPENERS)
@@ -1125,8 +1122,6 @@ class Mapper:
             return []
         return self._content_block_event(content[0], f"{msg_id}:{index}", "", 0)
 
-    # --- shared between the two paths -------------------------------------------------------
-
     def _content_block_event(
         self, block: dict[str, Any], block_id: str, parent: str, thinking_ms: int
     ) -> list[Event]:
@@ -1274,8 +1269,6 @@ class Mapper:
             )
         ]
 
-    # --- routing lines ("▸ routing: <agent> → [<model>]（<reason>）") ------------------------
-
     def _route_delta(self, block_id: str, chunk: str) -> str:
         """Applies the routing-line filter to one delta chunk of a main-thread text block,
         holding back an unterminated line that might still turn out to be a routing line. Only
@@ -1316,7 +1309,7 @@ class Mapper:
             if not is_routing:
                 emitted.append(buf[start : nl + 1])
             start = nl + 1
-            at_line_start = True  # right after a real newline is always a line start
+            at_line_start = True
         remainder = buf[start:]
         if at_line_start and len(remainder) <= MAX_ROUTING_LINE and remainder.startswith("▸"):
             if self._held_chars + len(remainder) > MAX_ROUTING_CHARS:

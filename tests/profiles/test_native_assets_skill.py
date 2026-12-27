@@ -23,9 +23,6 @@ from viki_agent.winproc import run
 pytestmark = pytest.mark.skipif(sys.platform != "win32", reason="Windows handle safety")
 
 
-# ---- parse_skill_text --------------------------------------------------------------------
-
-
 def test_parse_skill_text_returns_the_head_with_unsupported_fields() -> None:
     head = parse_skill_text(
         "---\nname: good-skill\ndescription: Does a thing\nlicense: MIT\n---\nbody"
@@ -94,9 +91,6 @@ def test_parse_skill_text_accepts_a_description_at_the_exact_character_bound() -
 def test_parse_skill_text_refuses_an_overlong_description(description: str) -> None:
     with pytest.raises(NativeAssetError, match="long_description"):
         parse_skill_text(f"---\nname: good-skill\ndescription: {description}\n---\nbody")
-
-
-# ---- NativeAssetInspector.read_skill ------------------------------------------------------
 
 
 def test_read_skill_digest_matches_inspect(tmp_path: Path) -> None:

@@ -142,7 +142,6 @@ type ResizeIntent = Parameters<ResizeHandleProps["onCommit"]>[1];
 /** Keeps the whole panel inside the window; the same figure useLauncherPosition.ts keeps for the
  * launcher itself. */
 const PANEL_INSET = 8;
-/** Space between the launcher and the panel. */
 const PANEL_GAP = 8;
 /** Preferred size. Only the 560x480 full-window threshold and the 8px inset above are fixed,
  * not these: picked so the panel visibly sits beside the launcher above that threshold. Also the
@@ -257,7 +256,6 @@ function menuEntries(view: LauncherView | null): MenuEntry[] {
   return entries;
 }
 
-/** "N things"/"1 thing" for the weekly check card. */
 function heldBackCount(count: number): string {
   return count === 1 ? "1 thing" : `${count} things`;
 }

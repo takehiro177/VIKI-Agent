@@ -286,7 +286,6 @@ test("the newer read's success stands even when the earlier, now-aborted read se
   });
   await settle();
 
-  // The newer, live read settles first — the ordinary case.
   pending[1]?.resolve([openRequest("tu-1", { run: "r-new", raisedAt: 2 })]);
   await settle();
   expect(result.current.get("s1")?.get("tu-1")).toEqual({ run: "r-new", raisedAt: 2 });

@@ -88,8 +88,6 @@ function packagedTest(name, fn) {
   });
 }
 
-// -- fuses (ADR-053) -----------------------------------------------------------------------------
-
 packagedTest("fuses match package.json's build.electronFuses", async (paths) => {
   const require = builderRequire();
   const { FuseV1Options, getCurrentFuseWire } = require("@electron/fuses");
@@ -103,8 +101,6 @@ packagedTest("fuses match package.json's build.electronFuses", async (paths) => 
     assert.equal(wire[option], expected, `${name} (fuse index ${option})`);
   }
 });
-
-// -- asar layout ---------------------------------------------------------------------------
 
 packagedTest(
   "the asar contains the desktop modules, fonts, package.json and runtime dependencies",
@@ -163,8 +159,6 @@ packagedTest(
   },
 );
 
-// -- backend binary -------------------------------------------------------------------
-
 packagedTest("the backend exists and, on POSIX, is owner-executable", (paths) => {
   assert.equal(existsSync(paths.backend), true, paths.backend);
   if (process.platform !== "win32") {
@@ -173,16 +167,12 @@ packagedTest("the backend exists and, on POSIX, is owner-executable", (paths) =>
   }
 });
 
-// -- Electron's own licence files -----------------------------------------------------------
-
 packagedTest("Electron's licence files ship beside the exe, or in Resources on darwin", (paths) => {
   const licenceDir = process.platform === "darwin" ? paths.resources : dirname(APP);
   for (const name of ["LICENSE.electron.txt", "LICENSES.chromium.html"]) {
     assert.equal(existsSync(join(licenceDir, name)), true, name);
   }
 });
-
-// -- third-party notices ---------------------------------------------------------------------
 
 packagedTest("the notices ship in resources with every section", (paths) => {
   const noticesPath = join(paths.resources, "THIRD-PARTY-NOTICES.txt");
@@ -192,8 +182,6 @@ packagedTest("the notices ship in resources with every section", (paths) => {
     assert.ok(text.includes(title), title);
   }
 });
-
-// -- macOS Info.plist -----------------------------------------------------------------------
 
 packagedTest(
   "darwin: Info.plist carries the bundle id, extendInfo and asar integrity",

@@ -116,7 +116,7 @@ test("a null model reads the catalog's default label once both the read and the 
   const { result } = renderHook(() =>
     usePrestartChip({ api, models, chatKey: "k1", enabled: true, refreshKey: null }),
   );
-  expect(result.current.chip).toBeNull(); // neither the read nor the list has landed yet
+  expect(result.current.chip).toBeNull();
   await flush();
   expect(result.current.chip).toEqual({ models: MODELS, model: "default", effort: "high" });
   expect(get).toHaveBeenCalledWith("k1", expect.anything());
@@ -200,9 +200,9 @@ test("hold moves the label at once with no request, and reverting to the read va
   expect(result.current.chip?.model).toBe("opus");
   expect(result.current.holds("k1")).toBe(true);
   expect(get).toHaveBeenCalledTimes(1); // holding never re-reads or goes over a socket
-  act(() => result.current.hold("model", "sonnet")); // back to the read's own value: a revert
+  act(() => result.current.hold("model", "sonnet"));
   expect(result.current.chip?.model).toBe("sonnet");
-  expect(result.current.holds("k1")).toBe(false); // nothing left held
+  expect(result.current.holds("k1")).toBe(false);
 });
 
 test("holds reports false before any hold and for a different key", async () => {
@@ -327,7 +327,7 @@ test("a failed save keeps the draft's picks through a refresh and an explicit re
   expect(outcome).toBe(false);
   expect(result.current.holds("k1")).toBe(true);
   await flush();
-  expect(get).toHaveBeenCalledTimes(2); // refresh() re-read
+  expect(get).toHaveBeenCalledTimes(2);
   expect(result.current.chip).toMatchObject({ model: "opus", effort: "max" });
   expect(result.current.account).toBe(ACCOUNT);
   const changes = { model: "opus", effort: "max", claude_account: ACCOUNT };
@@ -483,7 +483,7 @@ test("a key change ignores the old key's late answer", async () => {
     await Promise.resolve();
     await Promise.resolve();
   });
-  expect(result.current.chip?.model).toBe("opus"); // unmoved by the stale answer
+  expect(result.current.chip?.model).toBe("opus");
   expect(get).toHaveBeenCalledTimes(2);
 });
 
@@ -539,7 +539,7 @@ test("a re-read keeps the last good read of the same key until the new one lands
   const second = deferred<ChatPrefs>();
   get.mockImplementationOnce(() => second.promise);
   rerender({ refreshKey: 2 }); // a re-read of the same key starts, and does not land yet
-  expect(result.current.chip).toEqual({ models: MODELS, model: "sonnet", effort: "high" }); // unmoved
+  expect(result.current.chip).toEqual({ models: MODELS, model: "sonnet", effort: "high" });
 
   await act(async () => {
     second.resolve({ model: "opus", effort: "max" });

@@ -44,8 +44,6 @@ function withThreads(n: number): PaneLayout {
   return l;
 }
 
-// -- panes.ts: the side table -----------------------------------------------------------------
-
 test("isThreadTab names b1..b20 only, and isChatTab is every other id", () => {
   for (const tab of ["b1", "b9", "b10", "b19", "b20"]) expect(isThreadTab(tab)).toBe(true);
   for (const tab of ["b0", "b21", "b01", "b", "B1", "t1", "f1", CHAT_A]) {
@@ -120,8 +118,6 @@ test("a thread tab at MAX_TABS evicts an inactive tab, and the evicted thread le
   expect(next.threads).toEqual({ b1: threadId(2) });
   expect(groupOf(next, "b1")?.active).toBe("b1");
 });
-
-// -- paneFormat.ts: wire format v4 ------------------------------------------------------------
 
 test("v4 round-trips", () => {
   let l = withThreads(2);

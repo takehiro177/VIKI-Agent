@@ -30,7 +30,7 @@ from viki_agent.api_json import failure, json_response, unique_object
 from viki_agent.conversations.inventory_api import _canonical_uuid, _text
 from viki_agent.drivers.base import McpControlCode, McpControlError
 
-MAX_BODY = 1024  # 1 KiB
+MAX_BODY = 1024
 INTAKE_TIMEOUT_S = 5
 MAX_REQUESTS = 2  # concurrent toggle/reconnect calls, shared across both routes
 INVALID = "The MCP request is invalid."

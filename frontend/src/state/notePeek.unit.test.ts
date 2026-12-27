@@ -68,7 +68,7 @@ test("summary: cuts at 280 code points with ellipsis", () => {
   const longText = "a".repeat(290);
   const text = `## Summary\n${longText}`;
   const result = peekNote(text, {}, "Title");
-  expect(result.summary?.length).toBeLessThanOrEqual(280 + 1); // 280 + "…" length
+  expect(result.summary?.length).toBeLessThanOrEqual(280 + 1);
   expect(result.summary).toMatch(/…$/);
 });
 
@@ -218,9 +218,7 @@ test("summary: 281 astral characters cut to 280 code points plus ellipsis with n
   const text = `## Summary\n${content}`;
   const result = peekNote(text, {}, "Title");
   expect(result.summary?.endsWith("…")).toBe(true);
-  // Check code point count: 280 emojis + "…" = 281 code points
   expect(Array.from(result.summary ?? "").length).toBe(281); // 280 emojis + "…"
-  // Ensure no lone surrogate (validate it's well-formed)
   expect(() => JSON.stringify(result.summary)).not.toThrow();
 });
 
@@ -231,6 +229,5 @@ test("summary: exactly 280 astral characters are not cut", () => {
   const result = peekNote(text, {}, "Title");
   expect(result.summary).toBe(content);
   expect(result.summary?.includes("…")).toBe(false);
-  // Check code point count matches: 280 emojis
   expect(Array.from(result.summary ?? "").length).toBe(280);
 });

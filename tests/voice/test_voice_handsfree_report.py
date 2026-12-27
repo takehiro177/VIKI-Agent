@@ -65,9 +65,6 @@ def build(voicebox: FakeVoicebox | None = None) -> Starlette:
     return Starlette(routes=routes)
 
 
-# --- POST /api/v2/voice/handsfree/report ------------------------------------------------------
-
-
 @pytest.mark.parametrize(
     ("event", "code"),
     [
@@ -132,9 +129,6 @@ def test_report_needs_a_listed_origin() -> None:
         foreign = {**BEARER, "origin": "https://evil.example"}
         assert client.post(REPORT_PATH, json=body, headers=foreign).status_code == 403
         assert client.post(REPORT_PATH, json=body, headers=POST_HEADERS).status_code == 200
-
-
-# --- POST /api/v2/voice/voicebox/speech: the refusal log line ---------------------------------
 
 
 def test_a_refused_speech_logs_its_code_and_not_its_text(

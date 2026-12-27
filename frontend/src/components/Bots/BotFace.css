@@ -1,4 +1,3 @@
-/* A Bot's avatar with its state: a dot or ring at the lower right, a star at the upper right. */
 .bot-face {
   position: relative;
   display: inline-flex;

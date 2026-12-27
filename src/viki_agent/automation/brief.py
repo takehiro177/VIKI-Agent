@@ -398,7 +398,7 @@ def _task_facts(
             # Never send tag holds every task and ticked line of the file, wherever it sits.
             # Joined with the overview's below, once the best are known.
             own_tags = _with_inline_tags(tags_of(note), note.text)
-            ticked_lines = parse_ticked(note.text)  # same read as above: never a second open
+            ticked_lines = parse_ticked(note.text)
             ticked_tags = own_tags
             ticked.append(
                 TickedFile(

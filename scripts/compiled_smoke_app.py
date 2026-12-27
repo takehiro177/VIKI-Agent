@@ -65,9 +65,6 @@ _SECRET_RE = re.compile(r"[A-Za-z0-9_-]{20,}")
 _ENV_EXACT_DROPPED = frozenset({"VIRTUAL_ENV", "PYTHONHOME"})
 
 
-# --- pure helpers, unit tested -----------------------------------------------------------------
-
-
 def token(argv: Sequence[str]) -> str:
     """The launch token from the stand-in browser's recorded argv (`__main__._windows`'s own
     `argv()`): Windows carries it directly in the `--app=` URL's fragment; POSIX carries a
@@ -222,9 +219,6 @@ def cli_dispatch_result(returncode: int, stdout: str, stderr: str) -> tuple[bool
     return True, ""
 
 
-# --- stand-in preparation (no test invokes Nuitka; this path is exercised live only) ------------
-
-
 def _compile_stand_in(script: Path, out_dir: Path) -> Path:
     argv = stand_in_nuitka_argv(sys.executable, script, out_dir)
     result = subprocess.run(argv, cwd=REPO, check=False)
@@ -266,9 +260,6 @@ def _prepare_stand_ins(root: Path) -> tuple[Path, Path]:
     )
 
 
-# --- the installed binary's own CLI dispatch (AC-10): no port, no app data ---------------------
-
-
 def _check_cli_dispatch(app: Path, data_dir: Path, home: Path) -> tuple[bool, str]:
     """`__main__.main` dispatches a CLI command (any argv but the app's own) before anything else,
     including the VIKI_AGENT_* scrub and the single-instance/port/data start-up below it, so
@@ -290,9 +281,6 @@ def _check_cli_dispatch(app: Path, data_dir: Path, home: Path) -> tuple[bool, st
     if data_dir.exists() and any(data_dir.iterdir()):
         return False, f"the temp data folder was not empty after cli_dispatch: {data_dir}"
     return ok, detail
-
-
-# --- the app's own HTTP/WebSocket surface --------------------------------------------------------
 
 
 def _http(
@@ -422,9 +410,6 @@ async def _check_markers(isolation_root: Path) -> tuple[bool, str]:
     if found:
         return False, f"unexpected isolation markers fired: {found}"
     return True, ""
-
-
-# --- orchestration --------------------------------------------------------------------------
 
 
 async def _check_started(data_dir: Path) -> tuple[bool, str, str | None]:

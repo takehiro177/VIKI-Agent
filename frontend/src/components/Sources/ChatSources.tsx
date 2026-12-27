@@ -33,7 +33,6 @@ const GROUPS: { key: DigestGroup; title: string }[] = [
   { key: "search", title: "Searches" },
 ];
 
-/** Rows a list shows before its "Show all N" reveals the rest. */
 const VISIBLE_LIMIT = 5;
 
 /** What every row below needs, threaded once instead of as four separate props. */

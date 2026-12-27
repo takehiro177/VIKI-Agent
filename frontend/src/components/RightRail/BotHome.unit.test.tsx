@@ -113,7 +113,6 @@ const saved = (): VaultSaveOutcome => ({
   cleanup_pending: false,
 });
 
-/** Cards by ref: status, tags and an optional display title. */
 interface Card {
   status: string;
   tags?: string[];
@@ -743,7 +742,6 @@ describe("BotHome Resume of a code card", () => {
   });
 });
 
-/** The parts S6 joins: a Bot's worktrees, usage, lessons and the closed cards' results. */
 const ordinary = { name: "Vault", policy: "ordinary", active: true } as const;
 const ready = (over: Partial<BotRow> = {}) =>
   botNamed("Engineer", "engineer", { workspace: ordinary, ...over });

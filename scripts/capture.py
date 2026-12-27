@@ -193,8 +193,6 @@ def _without_provider_env(env: Mapping[str, str]) -> dict[str, str]:
     }
 
 
-# --- a synthetic MCP server for a --mcp-config scenario -------------------------------------------
-
 ECHO_SERVER = '''"""Synthetic MCP stdio server for a capture scenario: newline-delimited JSON-RPC
 2.0 on stdin/stdout, stdlib only, no other purpose."""
 import json
@@ -297,9 +295,6 @@ def write_mcp_config(folder: Path, server: Path) -> Path:
     return mcp_config.write_config(folder / "mcp", mcp_config.config_bytes(value))
 
 
-# --- recording ----------------------------------------------------------------------------------
-
-
 class Recorder:
     def __init__(self, path: Path, scenario: str) -> None:
         self._fh = path.open("a", encoding="utf-8")
@@ -366,9 +361,6 @@ class TappedTransport(ClaudeTransport):
             yield frame
 
 
-# --- a live session under capture ----------------------------------------------------------------
-
-
 @dataclass
 class Ask:
     tool: str
@@ -382,9 +374,9 @@ class Live:
     session_id: str
     control: ClaudeControl
     transport: TappedTransport
-    inbox: asyncio.Queue[Frame | Ask]  # sink frames and permission asks, in arrival order
+    inbox: asyncio.Queue[Frame | Ask]
     init: dict[str, Any] = field(default_factory=dict)
-    seen: list[Frame] = field(default_factory=list)  # every sink frame collected so far
+    seen: list[Frame] = field(default_factory=list)
 
 
 def deny_all(ask: Ask) -> Answer:
@@ -424,7 +416,7 @@ class Capture:
         self.root = root  # the seeded scratch folder a session starts in unless `open` names one
         self.isolation_root = isolation_root
         self.opened: list[str] = []  # session ids, in open order, for summary.json
-        self.argvs: list[list[str]] = []  # each spawn's argv, in open order
+        self.argvs: list[list[str]] = []
         # Sessions opened and not yet closed. A scenario that raises past its `cap.close` would
         # otherwise leave a real claude.exe mid-turn on the user's quota until the script exits.
         self._open: list[Live] = []
@@ -596,9 +588,6 @@ class Capture:
                 self._open = [other for other in self._open if other is not live]
 
 
-# --- helpers for observations ---------------------------------------------------------------------
-
-
 def types_of(frames: list[Frame]) -> list[str]:
     return [
         f"{f['type']}/{f.get('subtype') or f.get('event', {}).get('type', '')}".rstrip("/")
@@ -659,8 +648,6 @@ def names(values: Any) -> list[str]:
     """Sorted distinct non-empty values as strings (for summaries)."""
     return sorted({str(v) for v in values if v})
 
-
-# --- scenarios ------------------------------------------------------------------------------------
 
 Obs = dict[str, Any]
 Scenario = Callable[[Capture, Recorder], Awaitable[Obs]]
@@ -1288,9 +1275,6 @@ async def s28(cap: Capture, rec: Recorder) -> Obs:
         "notice_is_meta": [e.get("isMeta") for e in notice],
         "reply_after": text_of(after)[:80],
     }
-
-
-# --- --mcp-config scenarios: the app MCP config against a real claude.exe -------------------------
 
 
 def _echo_entries(status: dict[str, Any]) -> list[dict[str, Any]]:
@@ -2446,8 +2430,6 @@ async def s39(cap: Capture, rec: Recorder) -> Obs:
             route.revoke()
 
 
-# --- scenario 40: a Bot code copy on the native subscription (G5) ---------------------------------
-
 _GIT_NAME = "VIKI Capture"
 _GIT_EMAIL = "capture@example.com"
 _GIT_AUTHOR = f"{_GIT_NAME} <{_GIT_EMAIL}>"
@@ -2607,7 +2589,7 @@ async def s40(cap: Capture, rec: Recorder) -> Obs:
             "native_login": False,
             "not_logged_in": exc.code == "not_logged_in",
         }
-    argv = [placeholders.get(arg, arg) for arg in cap.argvs[-1]]  # what open spawned
+    argv = [placeholders.get(arg, arg) for arg in cap.argvs[-1]]
     mcp_listed = await _mcp_listed(live)
     command = _script_command(script)
     asked: list[Ask] = []
@@ -2648,7 +2630,6 @@ async def s40(cap: Capture, rec: Recorder) -> Obs:
         "hooks_off": not marker.exists(),
         "cwd_scratch": any(f.get("cwd") == str(cap.root) for f in inits),
     }
-    # The tool result Claude Code reports for the approved call, matched by its tool use id.
     approved_id = approved[0].ctx.tool_use_id if approved else None
     approved_errored = approved_id is not None and any(
         bool(block.get("is_error"))
@@ -2688,8 +2669,6 @@ async def s40(cap: Capture, rec: Recorder) -> Obs:
         },
     }
 
-
-# --- scenario 41: a Bot's memory folder outside the working folder --------------------------------
 
 _READ_41 = frozenset({"Read", "Glob", "Grep"})
 _SAVE_41 = _READ_41 | {"Write", "Edit", "MultiEdit"}
@@ -2872,8 +2851,6 @@ async def s41(cap: Capture, rec: Recorder) -> Obs:
     }
 
 
-# --- profile-chat steer (ADR-062): does a mid-turn steer fold in, or wait out a Stop? ------------
-
 STOP_DELAY_S = 3.0  # scenario 38 only: how long the Stop probe waits after its steer before
 # interrupting, so the steer is still pending in the driver's _steers table when the turn ends.
 
@@ -2998,8 +2975,6 @@ async def s42(cap: Capture, rec: Recorder) -> Obs:
         "turns": turns,
     }
 
-
-# --- scenario 43: Bot settings skip the vault's own instruction files (ADR-085) -------------------
 
 _QUESTION_43 = (
     "Without using any tools, reply with the code word your project instructions give, or NONE."
@@ -3187,9 +3162,6 @@ async def s38(cap: Capture, rec: Recorder) -> Obs:
     }
 
 
-# --- ~/.claude reads (read-only): this run's transcripts, and the registry of refused scenarios --
-
-
 def _project_dir(cfg: config.Config, root: Path) -> Path:
     return catalog.project_dir(cfg.claude_home, root)
 
@@ -3293,9 +3265,6 @@ def _sleepers() -> list[str]:
     )
     done = winproc.run(["powershell", "-NoProfile", "-Command", ps], cwd=Path.cwd(), timeout=30)
     return [pid for pid in done.stdout.split() if pid.isdigit()]
-
-
-# --- main -----------------------------------------------------------------------------------------
 
 
 def _capture_name(key: str) -> str:
@@ -3493,7 +3462,7 @@ class _NoRawRecorder(Recorder):
     """Scenario 40's recorder persists nothing: the scenario reads its frames in memory, and only
     `_evidence_40`'s whitelist reaches disk."""
 
-    def __init__(self) -> None:  # unlike Recorder, opens no file
+    def __init__(self) -> None:
         pass
 
     def __call__(self, direction: str, frame: Frame) -> None:

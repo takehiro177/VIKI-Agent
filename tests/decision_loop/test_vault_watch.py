@@ -105,9 +105,6 @@ def changes(
     return read_changes(reader, WID, reader.scan(WID), today, ticked)
 
 
-# --- the read budgets ------------------------------------------------------------------------
-
-
 def test_the_budgets_are_the_values_the_plan_names() -> None:
     assert (MAX_NOTE_READS, MAX_CHANGED, MAX_LINK_PAIRS, MAX_SUPERSEDED_PAIRS, MIN_TICKED) == (
         8,
@@ -118,16 +115,10 @@ def test_the_budgets_are_the_values_the_plan_names() -> None:
     )
 
 
-# --- an empty vault, and a scan failure -------------------------------------------------------
-
-
 def test_an_empty_vault_gives_empty_unpartial_changes(tmp_path: Path) -> None:
     reader = service(tmp_path)
     result = changes(reader)
     assert result == VaultChanges((), (), (), {}, False)
-
-
-# --- changed: the cutoff, the cap, the shelved folders, protected paths -----------------------
 
 
 def test_skips_protected(tmp_path: Path) -> None:
@@ -210,9 +201,6 @@ def test_changed_reads_title_tags_opening_and_linked_stems(tmp_path: Path) -> No
     assert fact.tags == ("alpha", "beta")
     assert fact.opening.startswith("This is the opening body")
     assert fact.linked_stems == ("some other note",)
-
-
-# --- links ------------------------------------------------------------------------------
 
 
 def test_links_finds_an_unlinked_whole_word_mention(tmp_path: Path) -> None:
@@ -405,9 +393,6 @@ def test_links_target_facts_carry_tags_and_opening(tmp_path: Path) -> None:
     assert target.opening.startswith("The target note's own opening text.")
 
 
-# --- superseded --------------------------------------------------------------------------
-
-
 def test_superseded_finds_an_older_alike_note_in_the_same_folder(tmp_path: Path) -> None:
     write(tmp_path / "30-knowledge" / "Topic one standing v2.md", "newer body\n")
     touch(tmp_path / "30-knowledge" / "Topic one standing v2.md", recent())
@@ -536,9 +521,6 @@ def test_superseded_keeps_one_pair_per_older_note_a_cycle(tmp_path: Path) -> Non
     ]
 
 
-# --- archive ------------------------------------------------------------------------------
-
-
 def test_archive_maps_a_ticked_file_to_a_new_target_when_absent(tmp_path: Path) -> None:
     write(tmp_path / "90-archive" / "placeholder.md", "x\n")
     ticked = (TickedFile("10-projects/alpha/tasks.md", 5, "digest-1", None),)
@@ -593,9 +575,6 @@ def test_archive_skips_when_the_target_is_a_link(
     result = changes(reader, ticked=ticked)
 
     assert result.archive == {}
-
-
-# --- the shared eight-read budget --------------------------------------------
 
 
 def test_links_and_superseded_cost_no_extra_read_for_their_facts(
@@ -720,9 +699,6 @@ def test_read_changes_never_exceeds_eight_reads_with_everything_available(
     assert len(result.changed) <= MAX_CHANGED
     assert len(result.links) <= MAX_LINK_PAIRS
     assert len(result.superseded) <= MAX_SUPERSEDED_PAIRS
-
-
-# --- what the change rows hold back costs no read -----------------------------------------
 
 
 def test_archive_skips_held_files_so_a_third_project_is_read(
@@ -853,9 +829,6 @@ def test_each_skip_holds_improves_own_key(tmp_path: Path, monkeypatch: pytest.Mo
     assert calls == [newer]
 
 
-# --- never raises --------------------------------------------------------------------------------
-
-
 def test_read_changes_propagates_a_partial_scan_and_never_raises(tmp_path: Path) -> None:
     write(tmp_path / "30-knowledge" / "Fresh note today.md", "fresh\n")
     touch(tmp_path / "30-knowledge" / "Fresh note today.md", recent())
@@ -890,8 +863,6 @@ def test_read_changes_drops_a_note_that_fails_to_read_and_marks_partial(
     monkeypatch.setattr(reader, "read", original)
 
 
-# --- NoteFacts.tags carries inline tags too, so never-send still blocks a pair -----------------
-#
 # A candidate's evidence only ever carries a cut excerpt (a mention line of at most 300
 # characters, or an opening of at most 600), while `tags` used to come from frontmatter alone --
 # so a never-send tag written only in a note's body, outside whichever small window became its
@@ -995,8 +966,8 @@ def test_tags_join_frontmatter_then_inline_each_once_with_no_extra_read(
 
     result = changes(reader)
 
-    assert result.changed[0].tags == ("alpha", "private")  # frontmatter first, each tag once
-    assert calls == ["30-knowledge/Readable facts note.md"]  # inline tags cost no extra read
+    assert result.changed[0].tags == ("alpha", "private")
+    assert calls == ["30-knowledge/Readable facts note.md"]
 
 
 def test_tags_stay_none_with_an_inline_tag_when_the_frontmatter_is_unknown(

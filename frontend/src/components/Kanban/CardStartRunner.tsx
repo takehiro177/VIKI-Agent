@@ -106,7 +106,6 @@ function memoryFor(botsApi: object): StartMemory {
   return memory;
 }
 
-/** Forgets every kept session of one card, whatever its key. */
 function dropSessions(memory: StartMemory, workspaceId: string, ref: string): void {
   for (const id of [...memory.sessions.keys()]) {
     const [keptWorkspace, keptRef] = JSON.parse(id) as [string, string, string | null];

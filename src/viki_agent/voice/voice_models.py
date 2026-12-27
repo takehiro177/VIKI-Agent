@@ -211,7 +211,6 @@ WORKER_MEMORY_BYTES: dict[str, int] = {
     "metal": 7_247_757_312,  # unmeasured: cuda's value; POSIX validates it only
 }
 
-# The candidate languages in a fixed order: the allowlists' union is listed in this order.
 _LANGUAGE_ORDER = (
     *("en", "zh", "hi", "es", "ar", "fr", "bn", "pt", "id", "ur", "ru", "de", "ja", "mr", "vi"),
     *("te", "sw", "ha", "tr", "tl", "ta", "yue", "fa", "ko", "am", "th", "jw", "it", "gu", "kn"),

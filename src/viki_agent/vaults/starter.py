@@ -105,7 +105,6 @@ OWNER_FILES: frozenset[str] = frozenset(
     }
 )
 
-# Every FILES target an update can manage, in FILES order: FILES minus OWNER_FILES.
 MANAGED: tuple[str, ...] = tuple(target for target in FILES if target not in OWNER_FILES)
 
 # Managed targets an update never replaces outright: the owner edits these by hand.
@@ -367,7 +366,6 @@ def splice(template: str, block: list[str]) -> str | None:
     return "\n".join(before + block + after)
 
 
-# `starter_version: ` followed by 1-4 digits, no leading zero: STARTER_VERSION's own shape.
 _RECORD_VERSION = re.compile(r"starter_version: ([1-9][0-9]{0,3})")
 
 

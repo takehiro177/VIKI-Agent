@@ -1,5 +1,3 @@
-/** `vault.*`: labels and messages for vault sections and the front page. */
-
 import { defineCatalog } from "./defineCatalog";
 
 export const catalog = defineCatalog({
