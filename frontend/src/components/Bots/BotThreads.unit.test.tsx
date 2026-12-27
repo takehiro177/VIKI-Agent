@@ -482,6 +482,34 @@ it("aborts pending memory preparation when memory eligibility disappears", async
   expect(props.onPrepared).not.toHaveBeenCalled();
 });
 
+it.each([
+  ["New task thread", false, 1],
+  ["Ask to review", true, 0],
+])("when the memory API changes, a pending %s is aborted: %s", async (name, aborted, opened) => {
+  const props = setup();
+  const memoryApi = () => ({ entries: vi.fn() }) as never;
+  const ordinaryBot = {
+    ...bot,
+    workspace: { name: "Vault", policy: "ordinary" as const, active: true },
+  } satisfies BotRow;
+  // The memory API reaches a Bot's page after its New task thread button does.
+  const before = aborted ? { memoryApi: memoryApi() } : {};
+  props.view.rerender(<BotThreads {...props} bot={ordinaryBot} {...before} />);
+  let finish!: (value: PreparedProfilePreview) => void;
+  vi.mocked(props.launch.prepare).mockImplementation(
+    () => new Promise((resolve) => (finish = resolve)),
+  );
+  await act(async () => {});
+  fireEvent.click(screen.getByRole("button", { name: new RegExp(name) }));
+  const call = vi.mocked(props.launch.prepare).mock.calls[0];
+  props.view.rerender(<BotThreads {...props} bot={ordinaryBot} memoryApi={memoryApi()} />);
+  await act(async () => finish(preview(call?.[2] ?? "late")));
+  expect(call?.[5]?.aborted).toBe(aborted);
+  expect(props.onPrepared).toHaveBeenCalledTimes(opened);
+  const button = screen.getByRole<HTMLButtonElement>("button", { name: new RegExp(name) });
+  expect(button.disabled).toBe(false);
+});
+
 it("preserves command and session ids across an explicit retry of uncertain preparation", async () => {
   const props = setup();
   vi.mocked(props.launch.prepare).mockRejectedValue(new Error("disconnected"));
