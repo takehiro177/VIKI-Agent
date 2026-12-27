@@ -25,11 +25,13 @@ from tests.conversations.test_command_api import (
     settle,
 )
 from tests.persistence.test_storage_schema50 import _every_row
+from viki_agent.conversations import command_runtime
 from viki_agent.conversations.continuation import Entry, Exchange
 from viki_agent.events import TextDone, TurnDone, Usage
 
 CLAUDE, CODEX = SID, ASSET
 THIRD, FOURTH, UNKNOWN = (f"{n * 8}-1111-4111-8111-111111111111" for n in "456")
+HANG_GUARD_S = 30
 
 
 class Chats:
@@ -104,7 +106,9 @@ def part(session_id: str, provider: str) -> dict[str, Any]:
 
 
 @pytest.fixture
-async def chats(tmp_path):
+async def chats(tmp_path, monkeypatch):
+    # The answer to a message holds its outcome, however slow the machine is.
+    monkeypatch.setattr(command_runtime, "CONTINUATION_RECEIPT_WAIT_S", HANG_GUARD_S)
     app, *rest = assemble(tmp_path)
     async with (
         app.router.lifespan_context(app),

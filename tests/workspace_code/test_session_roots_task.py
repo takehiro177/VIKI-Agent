@@ -22,6 +22,7 @@ from tests.workspace_code.test_session_roots import (
 from tests.workspace_code.test_session_roots_spawn import _manager
 from viki_agent.code.session_roots import (
     MSG_WORKTREE_UNAVAILABLE,
+    NamedFolder,
     RootError,
     SessionRoot,
 )
@@ -230,11 +231,16 @@ async def test_reassigned_additional_worktree_refuses_resume_and_continuation(
     assert env.store.get_session_root(SID) is None
 
 
-async def test_a_chat_handed_work_gets_the_first_folder_alone(env: Env) -> None:
-    _, trees = await _task(env)
-    await env.roots.continue_in(SESSION, SID, primary=True)
+async def test_a_chat_handed_work_gets_every_folder_of_the_task(env: Env) -> None:
+    folders, trees = await _task(env)
+    await env.roots.continue_in(SESSION, SID)
     assert await env.roots.resolve(SID) == trees[0]
-    assert await env.roots.codex_folders(SID) == ()
+    assert await env.roots.codex_folders(SID) == env.roots.beside(SID) == tuple(trees[1:])
+    # Or the one that the asking chat names, by any folder in it.
+    inside = trees[1] / "src"
+    inside.mkdir()
+    named = env.roots.named(SESSION, str(inside))
+    assert named == NamedFolder(folders[1], OTHER_WORKTREE, trees[1])
 
 
 @pytest.mark.parametrize("slot", [0, 1])

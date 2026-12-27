@@ -679,7 +679,7 @@ async def test_an_effort_change_before_any_send_reuses_the_session_id(tmp_path: 
     actor = manager.create(SID)
     seen = watch(actor)
     await actor.start()
-    actor.set_effort("max")
+    await actor.set_effort("max")
     await actor.send("hello")
     await seen.until("turn.done")
     second = spawner.children[1].argv
@@ -695,7 +695,7 @@ async def test_an_effort_change_after_a_turn_resumes(tmp_path: Path) -> None:
     seen = watch(actor)
     await actor.send("hello")
     await seen.until("turn.done")
-    actor.set_effort("medium")
+    await actor.set_effort("medium")
     await actor.send("again")
     await seen.until("turn.done", count=2)
     assert f"--resume={SID}" in spawner.children[1].argv
@@ -834,7 +834,7 @@ async def test_an_effort_picked_during_the_live_elsewhere_check_is_the_one_spawn
         )
     try:
         await asyncio.wait_for(entered.wait(), HANG_GUARD_S)
-        assert actor.set_effort("high")
+        assert await actor.set_effort("high")
     finally:
         release.set()
     result = await attempt
@@ -868,7 +868,7 @@ async def test_a_state_error_on_the_prefs_re_read_refuses_the_spawn(
     with monkeypatch.context() as patch:
         try:
             await asyncio.wait_for(entered.wait(), HANG_GUARD_S)
-            assert actor.set_effort("high")
+            assert await actor.set_effort("high")
             patch.setattr(AppState, "launch_prefs", unavailable_state)
         finally:
             release.set()
@@ -1226,7 +1226,7 @@ async def test_a_permission_mode_viki_cannot_spawn_in_is_never_stored(tmp_path: 
     await seen.until("turn.done")
     stored = AppState(tmp_path / "state.json", Prefs(mode="auto", effort="low")).prefs(SID)
     assert stored.mode == "plan"  # the mode VIKI can spawn in, not the one it cannot
-    actor.set_effort("max")  # the next send respawns: this is where the poisoned mode raised
+    await actor.set_effort("max")  # the next send respawns: this is where the poisoned mode raised
     await actor.send("again")
     assert (await seen.until("turn.done", count=2))["data"]["status"] == "success"
     argv = spawner.children[1].argv
@@ -1368,7 +1368,7 @@ async def test_an_effort_change_during_the_start_is_not_lost(tmp_path: Path) -> 
     await drivers.created.wait()
     first = drivers.made[0][0]
     await first.opening.wait()
-    actor.set_effort("max")
+    await actor.set_effort("max")
     first.release.set()
     assert await start
     assert shown_state(actor)["next_effort"] == "max"
@@ -1384,7 +1384,7 @@ async def test_a_replaced_process_can_no_longer_touch_the_session(tmp_path: Path
     seen = watch(actor)
     await actor.start()
     old_emit = drivers.made[0][3]
-    actor.set_effort("max")
+    await actor.set_effort("max")
     await actor.send("hello")  # respawns: the first process is retired
     old_emit(Error(code="crashed", message="late news", recoverable=True))
     assert actor.live and "late news" not in [e["data"].get("message") for e in seen]
@@ -1991,7 +1991,7 @@ async def test_failed_effort_save_does_not_schedule_a_respawn(
     seen = watch(actor)
     with monkeypatch.context() as patch:
         patch.setattr(AppState, "remember", unavailable_state)
-        actor.set_effort("max")
+        await actor.set_effort("max")
     assert seen.types == ["error"]
     await actor.send("continue")
     assert len(drivers.made) == 1
@@ -2694,7 +2694,7 @@ async def test_a_failed_effort_save_does_not_end_a_process_that_is_still_opening
     await asyncio.wait_for(driver.opening.wait(), HANG_GUARD_S)
     with monkeypatch.context() as patch:
         patch.setattr(AppState, "remember", unavailable_state)
-        assert actor.set_effort("high") is False
+        assert await actor.set_effort("high") is False
     driver.release.set()
     result = await asyncio.wait_for(sending, HANG_GUARD_S)
     assert result == CommandDispatchResult("unknown", "native_unconfirmed")
@@ -2728,7 +2728,7 @@ async def test_a_picked_effort_is_kept_until_a_process_starts_with_it(tmp_path: 
     emit = drivers.made[0][3]
     emit(Status(state="compacting"))
     seen = watch(actor)
-    assert actor.set_effort("max")
+    assert await actor.set_effort("max")
     assert seen.envelopes == []  # the receipt answers the window that picked
     emit(replace(actor.started, model="opus"))  # a model switch announces the same process again
     assert shown_state(actor)["next_effort"] == "max" and shown_state(actor)["compacting"] is True
@@ -2741,8 +2741,9 @@ async def test_a_picked_effort_can_be_taken_back(tmp_path: Path) -> None:
     drivers = Drivers()
     actor = gated(tmp_path, drivers).create(SID)
     assert await actor.start()
-    assert actor.set_effort("max") and shown_state(actor)["next_effort"] == "max"
-    assert actor.set_effort("low") and shown_state(actor)["next_effort"] == ""  # low is what runs
+    assert await actor.set_effort("max") and shown_state(actor)["next_effort"] == "max"
+    assert await actor.set_effort("low")  # low is what runs
+    assert shown_state(actor)["next_effort"] == ""
     assert await actor.send("hello")
     assert len(drivers.made) == 1  # nothing to apply, so a background command goes on
     await actor.close()
@@ -2753,11 +2754,11 @@ async def test_a_failed_effort_save_keeps_the_earlier_pick(
 ) -> None:
     actor = gated(tmp_path, Drivers()).create(SID)
     assert await actor.start()
-    assert actor.set_effort("high")
+    assert await actor.set_effort("high")
     seen = watch(actor)
     with monkeypatch.context() as patch:
         patch.setattr(AppState, "remember", unavailable_state)
-        assert not actor.set_effort("max")
+        assert not await actor.set_effort("max")
     assert seen.types == ["error"] and shown_state(actor)["next_effort"] == "high"
     await actor.close()
 
@@ -2770,7 +2771,7 @@ async def test_an_effort_saved_without_a_process_is_told(tmp_path: Path) -> None
     first.alive = False
     emit(Error(code="crashed", message="synthetic loss", recoverable=True))
     assert not actor.live
-    assert actor.set_effort("max") and shown_state(actor)["next_effort"] == "max"
+    assert await actor.set_effort("max") and shown_state(actor)["next_effort"] == "max"
     assert await actor.send("again")
     assert drivers.made[1][2].effort == "max" and shown_state(actor)["next_effort"] == ""
     await actor.close()

@@ -348,7 +348,7 @@ async def test_context_await_preserves_runtime_and_cancellation_guards(
         with pytest.raises(asyncio.CancelledError):
             await task
     else:
-        assert actor.set_effort("high")
+        assert await actor.set_effort("high")
         release.set()
         if path == "legacy":
             with pytest.raises(CommandDispatchRejected) as refusal:

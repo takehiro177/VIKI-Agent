@@ -556,7 +556,7 @@ async def test_a_pending_effort_change_waits_while_a_steer_joins_the_turn(tmp_pa
     assert await actor.start()
     driver = drivers.driver()
     driver.busy = True
-    assert actor.set_effort("max")
+    assert await actor.set_effort("max")
     assert await send(actor, "steer") == SENT
     # No respawn under the running turn: the process and its turn go on.
     assert len(drivers.made) == 1 and driver.calls[-1] == "steer steer"
