@@ -137,7 +137,9 @@ async def test_the_plan_reading_is_of_the_account_the_chat_or_bot_runs_on(
     integration, accounts = stack
 
     async def utilization(query: str = "") -> object:
-        response = await integration.client.get(f"/api/v2/limits{query}", headers=AUTH)
+        response = await integration.client.get(
+            f"/api/v2/provider/claude/limits{query}", headers=AUTH
+        )
         assert response.status_code == 200, response.text
         reading = response.json()["observation"]
         return None if reading is None else reading["utilization"]

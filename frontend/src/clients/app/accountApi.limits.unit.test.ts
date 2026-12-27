@@ -38,7 +38,7 @@ test("get() returns null for a null observation", async () => {
 
 test("get() parses a full reading and sends the token only in the header", async () => {
   const request = async (url: RequestInfo | URL, init?: RequestInit) => {
-    expect(String(url)).toBe("/api/v2/limits");
+    expect(String(url)).toBe("/api/v2/provider/claude/limits");
     expect(init?.headers).toMatchObject({ authorization: "Bearer secret" });
     return Response.json(validReading);
   };
@@ -431,8 +431,8 @@ test("get() names the chat and the Bot whose account is meant", async () => {
   await api.limits(undefined, { sessionId: null, botId: "b" });
   await api.limits(undefined, { sessionId: null, botId: undefined });
   expect(urls).toEqual([
-    "/api/v2/limits?session_id=s&bot_id=b",
-    "/api/v2/limits?bot_id=b",
-    "/api/v2/limits",
+    "/api/v2/provider/claude/limits?session_id=s&bot_id=b",
+    "/api/v2/provider/claude/limits?bot_id=b",
+    "/api/v2/provider/claude/limits",
   ]);
 });

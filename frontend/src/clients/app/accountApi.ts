@@ -7,11 +7,6 @@ import {
 } from "../../state/chatAgents";
 import { boundedJson } from "../boundedResponse";
 
-const PATHS: Record<ChatAgent, { limits: string; login: string }> = {
-  // The wire format is the server's `POST /api/v2/provider/login`.
-  claude: { limits: "/api/v2/limits", login: "/api/v2/provider/login" },
-  codex: { limits: "/api/v2/provider/codex/limits", login: "/api/v2/provider/codex/login" },
-};
 const STATES = ["missing", "outdated", "signed_out", "ready", "unavailable"] as const;
 
 export type AccountState = (typeof STATES)[number];
@@ -209,7 +204,9 @@ export function createAccountApi(
   token: string,
   fetchImpl: typeof fetch = fetch,
 ): AskedAccountApi {
-  const paths = PATHS[agent];
+  const path = `/api/v2/provider/${agent}`;
+  const limits = `${path}/limits`;
+  const login = `${path}/login`;
   const own = hasOwnAccount(agent);
   const timeoutMs = own ? 30_000 : 15_000;
 
@@ -240,7 +237,7 @@ export function createAccountApi(
       const query = new URLSearchParams();
       if (of.sessionId) query.set("session_id", of.sessionId);
       if (of.botId) query.set("bot_id", of.botId);
-      const response = await fetchImpl(`${paths.limits}${query.size > 0 ? `?${query}` : ""}`, {
+      const response = await fetchImpl(`${limits}${query.size > 0 ? `?${query}` : ""}`, {
         method: "GET",
         signal: controller.signal,
         headers: { authorization: `Bearer ${token}` },
@@ -275,7 +272,7 @@ export function createAccountApi(
         version,
         reason,
         config_path,
-      } = await request(`/api/v2/provider/${agent}`, "GET", signal);
+      } = await request(path, "GET", signal);
       const status = STATES.find((name) => name === state);
       if (
         !status ||
@@ -311,7 +308,7 @@ export function createAccountApi(
       return { ...account, reason, config_path };
     },
     async limits(signal, of) {
-      const raw = own ? await request(paths.limits, "GET", signal) : await readLimits(signal, of);
+      const raw = own ? await request(limits, "GET", signal) : await readLimits(signal, of);
       if (exact(raw, ["observation"]) && raw.observation === null) return null;
       const parsed = parseLimits(raw);
       if (parsed === null && own) throw new Error("codex_invalid_response");
@@ -326,7 +323,7 @@ export function createAccountApi(
       const timer = setTimeout(abort, timeoutMs);
       try {
         const query = account === undefined ? "" : `?account=${encodeURIComponent(account)}`;
-        const response = await fetchImpl(`${paths.login}${query}`, {
+        const response = await fetchImpl(`${login}${query}`, {
           method: "POST",
           signal: controller.signal,
           headers: { authorization: `Bearer ${token}` },
@@ -353,7 +350,7 @@ export function createAccountApi(
       }
     },
     async cancelLogin(signal) {
-      if ((await request(paths.login, "DELETE", signal)).cancelled !== true)
+      if ((await request(login, "DELETE", signal)).cancelled !== true)
         throw new Error("codex_invalid_response");
     },
   };

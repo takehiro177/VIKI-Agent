@@ -27,6 +27,7 @@ from starlette.routing import Route
 
 from viki_agent.api_json import failure, json_response
 from viki_agent.conversations.inventory_api import _text
+from viki_agent.drivers.account import AccountUsage, AccountWindow
 
 _STATUSES = frozenset(get_args(RateLimitStatus))
 _TYPES = frozenset(get_args(RateLimitType))
@@ -56,7 +57,7 @@ def _resets_at(value: object) -> int | None:
     return value if 1 <= value <= _MAX_SAFE_INTEGER else None
 
 
-def _window(value: object) -> dict[str, object] | None:
+def _window(value: object) -> AccountWindow | None:
     """One `windows` entry re-read as `{utilization, resets_at}`; None when `value` is not an
     object or both fields are off-shape."""
     if not isinstance(value, Mapping):
@@ -68,7 +69,7 @@ def _window(value: object) -> dict[str, object] | None:
     return {"utilization": utilization, "resets_at": resets_at}
 
 
-def sanitize_reading(reading: object) -> dict[str, object] | None:
+def sanitize_reading(reading: object) -> AccountUsage | None:
     """A new plan reading re-validated field by field, or None when `reading` is not an object or
     its `status` is off the three known values — the one check that rejects the reading whole."""
     if not isinstance(reading, Mapping):
@@ -97,8 +98,8 @@ class PlanLimits:
     names it: None for the default home."""
 
     def __init__(self) -> None:
-        self._reading: dict[str, object] | None = None
-        self._by_home: dict[str | None, dict[str, object]] = {}
+        self._reading: AccountUsage | None = None
+        self._by_home: dict[str | None, AccountUsage] = {}
         self._first: dict[str | None, asyncio.Event] = {}
 
     def observe(self, reading: object, home: str | None = None) -> None:
@@ -111,11 +112,11 @@ class PlanLimits:
             if (first := self._first.pop(home, None)) is not None:
                 first.set()
 
-    def latest(self) -> dict[str, object] | None:
+    def latest(self) -> AccountUsage | None:
         """A copy of the newest fit reading of any account, or None before any was observed."""
         return copy.deepcopy(self._reading)
 
-    def latest_of(self, home: str | None) -> dict[str, object] | None:
+    def latest_of(self, home: str | None) -> AccountUsage | None:
         """A copy of the newest fit reading of the account on `home`, or None before its first:
         another account's plan says nothing about this one's."""
         return copy.deepcopy(self._by_home.get(home))

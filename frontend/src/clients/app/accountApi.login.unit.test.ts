@@ -18,7 +18,7 @@ test("open posts to the login route with the token, no body", async () => {
   const fetchImpl = reply({ opened: true });
   await createAccountApi("claude", "tok", fetchImpl).startLogin();
   const [url, init] = vi.mocked(fetchImpl).mock.calls[0] as [string, RequestInit];
-  expect(url).toBe("/api/v2/provider/login");
+  expect(url).toBe("/api/v2/provider/claude/login");
   expect(init.method).toBe("POST");
   expect(init.headers).toEqual({ authorization: "Bearer tok" });
   expect(init.body).toBeUndefined();
@@ -29,7 +29,7 @@ test("open names the account it signs in for in the query", async () => {
   const account = "11111111-1111-4111-8111-111111111111";
   await createAccountApi("claude", "tok", fetchImpl).startLogin(undefined, account);
   const [url] = vi.mocked(fetchImpl).mock.calls[0] as [string, RequestInit];
-  expect(url).toBe(`/api/v2/provider/login?account=${account}`);
+  expect(url).toBe(`/api/v2/provider/claude/login?account=${account}`);
 });
 
 test("only exactly {opened: true} is an answer", async () => {

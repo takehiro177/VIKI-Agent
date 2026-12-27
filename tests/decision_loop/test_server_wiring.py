@@ -887,10 +887,10 @@ async def test_message_drafts_wait_in_the_launcher_and_nothing_about_the_chat_is
 async def test_the_plan_reading_reaches_the_brake_and_the_page(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The reading the app's observer keeps (the one `/api/v2/limits` serves) is the one the engine
-    brakes on and the page and the missions view report: a five-hour window at 0.9 resetting in an
-    hour holds the allowed prepare for the vault's due task. After a cycle no chat started and both
-    views carry the hold ending at that reset."""
+    """The reading the app's observer keeps (the one `/api/v2/provider/claude/limits` serves)
+    is the one the engine brakes on and the page and the missions view report: a five-hour
+    window at 0.9 resetting in an hour holds the allowed prepare for the vault's due task.
+    After a cycle no chat started and both views carry the hold ending at that reset."""
     recorded: list[PlanLimits] = []
 
     class Recording(PlanLimits):

@@ -68,7 +68,7 @@ from viki_agent import events, protection, rails, winproc
 from viki_agent.accounts import ClaudeAccounts
 from viki_agent.api_json import unique_object
 from viki_agent.app import folder_dialog
-from viki_agent.app.account_api import asked_account_routes
+from viki_agent.app.account_api import account_routes, asked_account_routes
 from viki_agent.app.agent_api import agent_routes
 from viki_agent.app.agent_changes import AgentChangeError, AgentChanges
 from viki_agent.app.agent_grants import AgentGrants
@@ -87,7 +87,6 @@ from viki_agent.app.handover_tools import (
 from viki_agent.app.imports import ImportService
 from viki_agent.app.message_tools import Chat, ChatState, JoinedTools, MessageTools
 from viki_agent.app.message_tools import chats_of as message_chats
-from viki_agent.app.provider_login import provider_login_routes
 from viki_agent.app.settings import (
     McpOff,
     SettingsError,
@@ -207,7 +206,7 @@ from viki_agent.conversations.drafts import (
 )
 from viki_agent.conversations.handovers_api import handover_routes
 from viki_agent.conversations.inventory_api import SkillQuery, inventory_routes
-from viki_agent.conversations.limits_api import PlanLimits, limits_routes
+from viki_agent.conversations.limits_api import PlanLimits
 from viki_agent.conversations.mcp_api import mcp_routes
 from viki_agent.conversations.runs_api import run_routes
 from viki_agent.conversations.session_metadata import SessionMetadataService
@@ -247,8 +246,9 @@ from viki_agent.decision_loop.stats import DecisionLoopStats
 from viki_agent.decision_loop.store import DecisionLoopStore
 from viki_agent.decision_loop.vault_look import VaultLookReader
 from viki_agent.domain import CanonicalRoot, Capabilities, StorageReadiness, Workspace
-from viki_agent.drivers.account import AskedAccount
+from viki_agent.drivers.account import AccountUsage, AskedAccount
 from viki_agent.drivers.base import ChatProvider, SessionTargetUnavailable, StartError, StartFacts
+from viki_agent.drivers.claude.account import ClaudeAccount
 from viki_agent.drivers.claude.chats import ClaudeChats
 from viki_agent.drivers.claude.control import Launch
 from viki_agent.drivers.codex.chats import CodexChats
@@ -1204,7 +1204,7 @@ def create_app(
             return None
         return "" if home == accounts.default_home else str(home)
 
-    def plan_reading(workspace_id: str | None, bot_id: str | None) -> Mapping[str, object] | None:
+    def plan_reading(workspace_id: str | None, bot_id: str | None) -> AccountUsage | None:
         """`PlanReading`: the newest reading of that account. None holds VIKI's own starts."""
         account = plan_account(workspace_id, bot_id)
         return None if account is None else plan_limits.latest_of(account or None)
@@ -1239,7 +1239,7 @@ def create_app(
             home = accounts.for_new(None, None, workspace_id)
         return None if home == accounts.default_home else str(home)
 
-    def plan_of(session_id: str) -> Mapping[str, object] | None:
+    def plan_of(session_id: str) -> AccountUsage | None:
         """The newest reading of `plan_home`'s account; None while that is gone or unreadable."""
         try:
             return plan_limits.latest_of(plan_home(session_id))
@@ -3422,7 +3422,8 @@ def create_app(
                                 await updates_closing
                         finally:
                             await asyncio.gather(
-                                *(service.close() for service in supplied_accounts.values())
+                                claude_account.close(),
+                                *(service.close() for service in supplied_accounts.values()),
                             )
                     finally:
                         await magpie.close()
@@ -3650,7 +3651,7 @@ def create_app(
         context_routes(manager, authorized=authorized, origins=origins, workers=profile_workers)
     )
 
-    async def chat_limit(session_id: str | None, bot_id: str | None) -> Mapping[str, object] | None:
+    async def chat_limit(session_id: str | None, bot_id: str | None) -> AccountUsage | None:
         """The newest reading of the Claude account that chat runs on, or for a Codex chat of the
         one a Claude chat in its folder would; else of a new chat of that Bot. None while
         that account is gone or cannot be read."""
@@ -3666,9 +3667,13 @@ def create_app(
         except StartError, StateError:
             return None
 
-    routes.extend(
-        limits_routes(plan_limits, authorized=authorized, origins=origins, reading=chat_limit)
+    # The sign-in console starts the CLI, so each click asks the spawn predicate before it does.
+    claude_account = ClaudeAccount(
+        cli=lambda: config.cli if readiness is not None and readiness.may_spawn() else None,
+        reading=chat_limit,
+        accounts=accounts,
     )
+    routes.extend(account_routes("claude", claude_account, authorized=authorized, origins=origins))
     routes.extend(
         session_prefs_routes(
             manager.app_state,
@@ -5018,18 +5023,6 @@ def create_app(
                 authorized=authorized,
                 origins=origins,
                 workers=diagnostics_workers,
-            )
-        )
-    if readiness is not None:
-        ready = readiness  # the narrowed type, for the lambda
-        # The sign-in console starts the CLI, so each click asks the spawn predicate before it does.
-        routes.extend(
-            provider_login_routes(
-                cli=lambda: config.cli if ready.may_spawn() else None,
-                authorized=authorized,
-                origins=origins,
-                workers=diagnostics_workers,
-                accounts=accounts,
             )
         )
     if data is not None:

@@ -24,7 +24,11 @@ def _checked(
     origins: frozenset[str],
     dispatch: Callable[[Request], Awaitable[Response | str]],
     *fields: str,
+    limits: bool = False,
 ) -> Callable[[Request], Awaitable[Response]]:
+    # Claude Code's usage checks have their own messages for the same refusal codes.
+    refusals = {**_REFUSALS, **account.refusals} if limits else {**account.refusals, **_REFUSALS}
+
     async def handler(request: Request) -> Response:
         result: Response | str
         if not authorized(request):
@@ -44,7 +48,7 @@ def _checked(
             else:
                 result = await dispatch(request)
         if isinstance(result, str):
-            status, message = _REFUSALS.get(result) or account.refusals[result]
+            status, message = refusals[result]
             response = failure(result, message, status)
         else:
             response = result
@@ -77,7 +81,7 @@ def account_routes(
     return [
         Route(
             f"{path}/limits",
-            _checked(account, authorized, origins, limits, "session_id", "bot_id"),
+            _checked(account, authorized, origins, limits, "session_id", "bot_id", limits=True),
             methods=["GET"],
         ),
         Route(
