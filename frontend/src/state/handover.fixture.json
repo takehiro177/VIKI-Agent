@@ -24,7 +24,8 @@
         "title": "Check the parser",
         "model": "",
         "follow_up_to": "",
-        "role": ""
+        "role": "",
+        "folder": ""
       }
     }
   },
@@ -61,7 +62,8 @@
         "title": "Write the docs",
         "model": "opus",
         "follow_up_to": "",
-        "role": ""
+        "role": "",
+        "folder": ""
       }
     }
   },
@@ -98,7 +100,8 @@
         "title": "One more",
         "model": "",
         "follow_up_to": "",
-        "role": ""
+        "role": "",
+        "folder": ""
       }
     }
   },
@@ -135,7 +138,8 @@
         "title": "",
         "model": "",
         "follow_up_to": "",
-        "role": ""
+        "role": "",
+        "folder": ""
       }
     }
   },
@@ -172,7 +176,8 @@
         "title": "",
         "model": "",
         "follow_up_to": "",
-        "role": ""
+        "role": "",
+        "folder": ""
       }
     }
   },
@@ -200,7 +205,8 @@
         "title": "",
         "model": "",
         "follow_up_to": "",
-        "role": ""
+        "role": "",
+        "folder": ""
       }
     }
   },

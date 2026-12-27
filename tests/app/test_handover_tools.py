@@ -26,6 +26,7 @@ from viki_agent.app.handover_tools import (
     share,
 )
 from viki_agent.code.handovers import HandoverRefused, Handovers, HandoverView
+from viki_agent.code.worker_chats import Cleared
 from viki_agent.conversations.handovers import REVIEW_GUIDANCE, split
 from viki_agent.drivers.app_tools import AppToolCall, AppToolCard
 from viki_agent.drivers.provider import CHAT_AGENTS, AgentProvider
@@ -35,6 +36,7 @@ from viki_agent.events import CodexModelOption
 CHAT = "00000000-0000-4000-8000-000000000001"
 OTHER = "00000000-0000-4000-8000-000000000002"
 CHILD = "00000000-0000-4000-8000-000000000002"
+TREE = Path("work", "code", "parser")
 
 
 def view(number: int = 1, state: str = "working", **more: Any) -> HandoverView:
@@ -65,6 +67,7 @@ class Service:
         self.asked_before = False
         self.checked: list[str] = []
         self.changed: list[str] | None = []
+        self.folders: dict[str, Path | None] = {}  # those the chat may name, as the app finds them
 
     async def moved(self, caller: str, number: int) -> list[str] | None:
         return self.changed
@@ -75,11 +78,21 @@ class Service:
     def has(self, caller: str) -> bool:
         return self.asked_before and caller in self.loaded
 
-    async def check(self, caller: str, *, agent: str, task: str, role: str) -> bool:
+    async def check(
+        self, caller: str, *, agent: str, task: str, role: str, folder: str | None
+    ) -> Cleared:
         self.checked.append(role)
         if self.refuses:
             raise HandoverRefused(self.refuses)
-        return self.must_ask
+        return Cleared(self.must_ask, None if folder is None else self._found(folder))
+
+    def _found(self, folder: str) -> Path | None:
+        if folder not in self.folders:
+            raise HandoverRefused("unknown_folder")
+        return self.folders[folder]
+
+    async def works_in(self, caller: str, number: int, folder: str) -> bool:
+        return self._found(folder) == TREE
 
     async def view(self, caller: str, number: int) -> HandoverView:
         if number != 1:
@@ -144,7 +157,9 @@ async def test_the_task_the_model_and_the_effort_reach_the_other_agent(chat: Cha
     [(call_id, asked)] = chat.service.did
     assert call_id == "toolu_9"
     assert split(asked.pop("task")) == ("Write it.", "claude", "Docs")
-    assert asked == {"agent": "codex", "model": "gpt-x", "effort": "high", "role": "work"}
+    assert asked == {
+        "agent": "codex", "model": "gpt-x", "effort": "high", "role": "work", "folder": None,
+    }  # fmt: skip
     [card] = chat.cards
     assert (card.question, card.label) == ("May I hand this work to Codex?", "Hand over")
     assert card.text == "Docs\nWrite it.\nModel: gpt-x\nEffort: high"
@@ -211,6 +226,45 @@ async def test_only_a_card_limits_the_length_of_a_task(chat: Chat) -> None:
     chat.service.must_ask = False
     _, ok = await chat.call(task="x" * 16_000)
     assert ok and chat.cards == []
+
+
+async def test_the_card_and_the_start_have_the_folder_as_the_app_found_it(chat: Chat) -> None:
+    named = str(TREE / "src")
+    chat.service.folders[named] = TREE
+    text, ok = await chat.call(folder=named)
+    assert ok, text
+    assert chat.cards[0].text == f"Docs\nWrite it.\nFolder: {TREE}"
+    assert chat.service.did[0][1]["folder"] == str(TREE)
+    await chat.call(folder=named, role="review")
+    assert "reads a copy of that folder" in chat.cards[1].text
+
+
+async def test_the_vault_named_as_the_folder_is_the_chats_own(chat: Chat) -> None:
+    chat.service.folders["vault"] = None
+    assert (await chat.call(folder="vault"))[1]
+    assert chat.cards[0].text == "Docs\nWrite it."
+    assert chat.service.did[0][1]["folder"] is None
+
+
+@pytest.mark.parametrize("folder", ["elsewhere", 7, ["work"]])
+async def test_a_folder_the_chat_cannot_change_is_refused_before_the_card(
+    chat: Chat, folder: Any
+) -> None:
+    text, ok = await chat.call(folder=folder)
+    assert not ok and text.startswith("Not started (unknown_folder): folder is not the full path")
+    assert "Codex then starts in this chat's own folder" in text
+    assert (chat.cards, chat.service.did) == ([], [])
+
+
+async def test_a_follow_up_stays_in_the_folder_of_its_handover(chat: Chat) -> None:
+    chat.service.folders |= {"there": TREE, "vault": None}
+    assert (await chat.call(follow_up_to="h1", folder="there"))[1]
+    assert len(chat.service.did) == 1
+    text, ok = await chat.call(follow_up_to="h1", folder="vault")
+    assert not ok and text.startswith("Not sent (wrong_folder): h1 works in another folder")
+    text, ok = await chat.call(follow_up_to="h1", folder="elsewhere")
+    assert not ok and text.startswith("Not sent (unknown_folder): ")
+    assert len(chat.service.did) == 1
 
 
 async def test_a_follow_up_carries_no_second_title(chat: Chat) -> None:

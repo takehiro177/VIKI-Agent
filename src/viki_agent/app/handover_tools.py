@@ -222,10 +222,15 @@ class ChatTools:
             title = title if isinstance(title, str) else ""
             task = self._task(call, role, title)
             facts = await self._ready(agent)
-            must_ask = await self._app.handovers.check(
-                self._session_id, agent=agent, task=task, role=role
+            must_ask, named = await self._app.handovers.check(
+                self._session_id,
+                agent=agent,
+                task=task,
+                role=role,
+                folder=_folder(call.arguments.get("folder")),
             )
-            if must_ask and len(call.arguments["task"]) + len(title) > MAX_CARD_CHARS:
+            folder = "" if named is None else str(named)
+            if must_ask and len(call.arguments["task"]) + len(title + folder) > MAX_CARD_CHARS:
                 raise _Refused("too_long")
             model = _choice(call.arguments.get("model"), facts.models)
             effort = _choice(call.arguments.get("effort"), facts.efforts)
@@ -237,6 +242,7 @@ class ChatTools:
                     model or "",
                     effort or "",
                     review=role == "review",
+                    folder=folder,
                 )
                 if not await ask(card):
                     raise _Refused("declined")
@@ -248,6 +254,7 @@ class ChatTools:
                 model=model,
                 effort=effort,
                 role=role,
+                folder=folder or None,
             )
         except (HandoverRefused, _Refused) as exc:
             return _refusal(exc, "start", agent=name)
@@ -262,6 +269,11 @@ class ChatTools:
             if before.state in _OPEN:
                 raise _Refused("busy")
             _role(call.arguments.get("role"), before.role)
+            folder = _folder(call.arguments.get("folder"))
+            if folder is not None and not await self._app.handovers.works_in(
+                self._session_id, number, folder
+            ):
+                raise _Refused("wrong_folder")
             task = self._task(call, before.role)
             await self._ready(before.agent)
             view = await self._app.handovers.follow_up(self._session_id, call.call_id, number, task)
@@ -353,6 +365,14 @@ def _role(value: object, usual: Role) -> Role:
     if value is None or value == "" or value == usual:
         return usual
     raise _Refused("wrong_role")
+
+
+def _folder(value: object) -> str | None:
+    """The folder a call names, None for the asking chat's own. What is no path is refused later,
+    as a folder that chat can't change."""
+    if value is None or value == "":
+        return None
+    return value if isinstance(value, str) else str(value)
 
 
 def _known(value: object) -> int:

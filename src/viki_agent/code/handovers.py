@@ -48,7 +48,7 @@ from dataclasses import dataclass, field, replace
 from typing import Any, Literal, cast
 
 from viki_agent.code.handover_returns import Due, HandoverReturns
-from viki_agent.code.worker_chats import CLOSE_S, Role, WorkerChats, WorkerError
+from viki_agent.code.worker_chats import CLOSE_S, Cleared, Role, WorkerChats, WorkerError
 from viki_agent.drivers.provider import AgentProvider
 from viki_agent.drivers.roster import provider
 from viki_agent.session import now_iso
@@ -82,6 +82,7 @@ _REFUSALS = {
     "chat_ended": "ended",
     "chat_missing": "ended",
     "invalid_input": "too_long",
+    "unknown_folder": "unknown_folder",
     # Why there is no copy to read (`review_copy`), as it is.
     **{code: code for code in ("no_history", "submodule", "too_large", "git_failed")},
 }
@@ -201,11 +202,25 @@ class Handovers:
         returns.bind(self._due, self._reading)
 
     async def check(
-        self, caller: str, *, agent: AgentProvider, task: str, role: Role = "work"
-    ) -> bool:
-        """Refuse a start that cannot happen now; else whether the owner must agree to it."""
+        self,
+        caller: str,
+        *,
+        agent: AgentProvider,
+        task: str,
+        role: Role = "work",
+        folder: str | None = None,
+    ) -> Cleared:
+        """Refuse a start that cannot happen now; else what the owner must agree to."""
         try:
-            return await self._workers.check_beside(caller, task, agent, role)
+            return await self._workers.check_beside(caller, task, agent, role, folder)
+        except WorkerError as exc:
+            raise _refused(exc) from None
+
+    async def works_in(self, caller: str, number: int, folder: str) -> bool:
+        """Whether `folder` names the folder that the handover's chat runs in."""
+        child = await self._child(caller, number)
+        try:
+            return await self._workers.works_in(caller, child.session_id, folder)
         except WorkerError as exc:
             raise _refused(exc) from None
 
@@ -223,6 +238,7 @@ class Handovers:
         model: str | None,
         effort: str | None,
         role: Role = "work",
+        folder: str | None = None,
     ) -> HandoverView:
         """Start a chat of `agent` and send it `task` as it is."""
         chat = await self._load(caller)
@@ -237,7 +253,7 @@ class Handovers:
             role=role,
         )
         self._children[child.session_id] = child
-        started = self._spawn(self._start(chat, child, task, model, effort))
+        started = self._spawn(self._start(chat, child, task, model, effort, folder))
         try:
             await asyncio.shield(started)
         except asyncio.CancelledError:
@@ -251,7 +267,13 @@ class Handovers:
         return _Ask(call_id=call_id, asked_at=self._now(), seen=True, stops=stops)
 
     async def _start(
-        self, chat: _Chat, child: _Child, task: str, model: str | None, effort: str | None
+        self,
+        chat: _Chat,
+        child: _Child,
+        task: str,
+        model: str | None,
+        effort: str | None,
+        folder: str | None,
     ) -> None:
         try:
             await self._insert(child)
@@ -263,6 +285,7 @@ class Handovers:
                 model=model,
                 effort=effort,
                 role=child.role,
+                folder=folder,
             )
         except Exception as exc:
             del self._children[child.session_id]

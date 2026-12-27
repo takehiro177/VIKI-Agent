@@ -445,6 +445,8 @@ up to 3 at a time.
   alone. A folder
   made after a chat started reaches it at its next start.
 - **Chats left out:** profile chats, routines, Bots and the suggestion run gain no folder this way.
+- **Handed-over work:** a chat that was handed work has the folders of the chat that asked
+  ([Work handed over in a chat](#work-handed-over-in-a-chat)).
 - **No extra folders in the request:** the server's root request for a chat takes no additional
   folders; only a stored earlier record of one still resumes. A card's worktree works differently
   ([Bot worktrees](#bot-worktrees)).
@@ -1536,9 +1538,9 @@ can start 12 in total.
 
 An ordinary Claude Code or Codex chat can hand a part of its work to the other agent or to a second
 chat of its own ([Hand work to another agent](using-the-app.md#hand-work-to-another-agent)). It runs in
-a chat of its own, in the asking chat's folder. That chat is a worker without a worktree, so the
-rules for [worker chats](#worker-chats) on keys, tools, shell commands, reopening and **Stop all**
-hold for it. This section says what differs.
+a chat of its own, in the asking chat's folders or in one of them. That chat is a worker without a
+worktree of its own, so the rules for [worker chats](#worker-chats) on keys, tools, shell commands,
+reopening and **Stop all** hold for it. This section says what differs.
 
 - **Who can start one:** only the agent of a chat you opened in the window. Bots, routines, profile
   chats, chats on a [model connection](#custom-model-connections), workers and handed-over chats
@@ -1557,6 +1559,14 @@ hold for it. This section says what differs.
   **Approve for me** does. One difference stays: in **Ask for approval** and **Approve for me**,
   Codex can edit files in the folder without a card, also when the asking chat is in **Manual**.
   That is why a chat in a stricter mode always asks you before the start.
+- **Which folders it gets:** those of the asking chat, and no other. They are the folder that chat
+  runs in and, for a chat in your vault, the
+  [projects it shares](#folders-chats-can-also-work-in) with their folders in the work home.
+- **One folder instead:** the asking agent can name a project or worktree for the work. VIKI Agent
+  takes only one that the asking chat can change: one of its folders, a worktree inside them, or one
+  it made with `viki-agent worktree`. The other agent starts there and gets nothing else. Any
+  other path is refused before you are asked, and the card shows the folder as VIKI Agent found it.
+- **When you stop sharing a project:** the other agent loses it at the next message its chat gets.
 - **When the asking chat's mode changes later:** the agent's follow-up is refused when the asking
   chat is now in a stricter mode. When you write in the other agent's chat yourself, it works in the
   mode that chat shows. **Auto** and **Approve for me** are the exception: they are refused unless
@@ -1579,10 +1589,10 @@ hold for it. This section says what differs.
   them off; the setting does. Under **Off**, a chat that handed work over before can still read and
   stop it. A Codex chat keeps the tools it began with, so under **Off** VIKI Agent refuses its new
   handovers in words. Codex still marks this part of its protocol as experimental.
-- **The shared folder:** both agents can write in it at the same time, and nothing separates
-  their changes. Claude Code's file tools are held to that folder, less the protected places when
-  it is a vault. Those checks run in Claude Code. Codex uses its own sandbox, which can write
-  anywhere in the folder.
+- **Both in the same folders:** both agents can write there at the same time, and nothing
+  separates their changes. Claude Code's file tools are held to those folders, less every `.git` in
+  them and the protected places of a vault. Those checks run in Claude Code. Codex uses its own
+  sandbox, which can write anywhere in those folders.
 - **A check that only reads:** a chat asked for a
   [check](using-the-app.md#have-a-change-checked) runs in a copy of the folder, never in the folder
   itself. Settings, hooks, skills, MCP servers and instructions that the change brought in are not

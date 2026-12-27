@@ -16,16 +16,16 @@ from tests.app.test_workspaces import COMMAND, service_at, store_at
 from tests.conversations.test_session import SID, Drivers, gated, setup, watch
 from tests.test_server import _open_v2, authed
 from tests.workspace_code.test_roots_server import _build, _folders, running
-from tests.workspace_code.test_session_roots import REVOKE, SESSION, Env
+from tests.workspace_code.test_session_roots import FORK, REVOKE, SESSION, Env, bot_copy
 from tests.workspace_code.test_workspaces_code import trusted
 from viki_agent import server
 from viki_agent.app.settings import SettingsService
 from viki_agent.code.projects import ProjectService
-from viki_agent.code.session_roots import SessionRoots
+from viki_agent.code.session_roots import NamedFolder, RootError, SessionRoots
 from viki_agent.code.worktrees import worktree_area
 from viki_agent.drivers.base import StartError
 from viki_agent.drivers.claude.control import Launch, build_argv
-from viki_agent.session import SessionManager
+from viki_agent.session import SessionManager, now_iso
 from viki_agent.state import AppState, Prefs
 from viki_agent.workspaces import WorkspaceService
 
@@ -416,3 +416,116 @@ async def test_a_session_root_on_a_removed_folder_refuses_with_the_removal_text(
         "This session's folder is not trusted, or was removed from VIKI Agent, so it can't start. "
         "Trust it on its page in Projects, then send again. If it was removed, start a new chat.",
     )
+
+
+def _tree(env: Env, workspace_id: str, path: Path, *, made_by: str | None = None) -> str:
+    """A ready worktree at `path`, made by that chat or in the window."""
+    path.mkdir(parents=True)
+    worktree_id, stamp = str(uuid.uuid4()), now_iso()
+    env.store.insert_worktree(
+        {
+            "worktree_id": worktree_id,
+            "workspace_id": workspace_id,
+            "path": str(path),
+            "branch": f"viki/{path.name}",
+            "base_oid": "a" * 40,
+            "state": "creating",
+            "created_at": stamp,
+            "updated_at": stamp,
+        },
+        limit=32,
+        detail={
+            "name": path.name,
+            "origin": "cli" if made_by else "ui",
+            "owner_session": made_by,
+            "purpose": "",
+            "pinned": False,
+        },
+    )
+    env.store.update_worktree_state(worktree_id, "creating", "ready", stamp)
+    return worktree_id
+
+
+def _names(roots: SessionRoots, folder: object, session_id: str = SESSION) -> object:
+    try:
+        return roots.named(session_id, str(folder))
+    except RootError as exc:
+        return exc.code
+
+
+async def test_a_chat_can_name_each_folder_it_can_change_and_no_other(env: Env) -> None:
+    """For work it hands over. The chat runs in the vault, with one project shared."""
+    vault = env.tmp_path / "vault"
+    (vault / "notes").mkdir(parents=True)
+    opened, _ = env.service.register_existing(COMMAND, str(vault))
+    env.service.select(str(uuid.uuid4()), opened.workspace_id)
+    env.service = service_at(env.tmp_path, env.store)  # the next launch opens it
+    shared, closed = env.code("shared"), env.code("closed")
+    project, work = Path(env.display(shared)), env.tmp_path / "work"
+    in_work = _tree(env, shared, work / "shared" / "parser")
+    mine = _tree(env, closed, work / "closed" / "mine", made_by=SESSION)
+    _tree(env, closed, work / "closed" / "other", made_by=FORK)
+    roots = _roots(env, [shared], lambda workspace_id: work / "shared")
+    (work / "shared" / "parser" / "src").mkdir()
+    (project / "src").mkdir()
+
+    whole = NamedFolder(shared, None, project)
+    parser = NamedFolder(shared, in_work, work / "shared" / "parser")
+    assert _names(roots, project) == _names(roots, project / "src") == whole
+    assert _names(roots, parser.path) == _names(roots, parser.path / "src") == parser
+    assert _names(roots, parser.path.as_posix()) == parser
+    assert _names(roots, work / "closed" / "mine") == NamedFolder(
+        closed, mine, work / "closed" / "mine"
+    )
+    assert _names(roots, vault) is _names(roots, vault / "notes") is None  # its own folder
+    for other in (
+        env.display(closed),
+        work / "closed" / "other",
+        work / "shared",  # it holds worktrees, and is none
+        env.tmp_path,
+        project / "gone",
+        "src",
+        "",
+        "\0",
+    ):
+        assert _names(roots, other) == "unknown_folder", other
+
+
+async def test_a_chat_in_a_project_can_name_its_worktrees_alone(env: Env) -> None:
+    repo, other = env.code("repo"), env.code("other")
+    inside = _tree(env, repo, Path(env.display(repo)) / ".trees" / "parser")
+    roots = _roots(env, [other])  # a chat with a root gets no shared project
+    await roots.prepare(SESSION, repo, None)
+    project = Path(env.display(repo))
+    assert _names(roots, project) == NamedFolder(repo, None, project)
+    tree = project / ".trees" / "parser"
+    assert _names(roots, tree) == NamedFolder(repo, inside, tree)
+    assert _names(roots, env.display(other)) == "unknown_folder"
+
+
+@pytest.mark.parametrize(
+    ("change", "code"),
+    [
+        ("unshared", "unknown_folder"),
+        ("untrusted", "unknown_folder"),
+        ("removed", "unknown_folder"),
+        ("bot", "bot_copy_root"),
+    ],
+)
+async def test_a_folder_that_went_away_can_no_longer_be_named(
+    env: Env, change: str, code: str
+) -> None:
+    shared = env.code("shared")
+    ticked, work = [shared], env.tmp_path / "work"
+    worktree_id = _tree(env, shared, work / "parser")
+    roots = _roots(env, ticked, lambda workspace_id: work)
+    assert isinstance(_names(roots, work / "parser"), NamedFolder)
+    if change == "unshared":
+        ticked.clear()
+    elif change == "untrusted":
+        env.service.set_policy(REVOKE, shared, 2, "existing_readonly", [])
+    elif change == "removed":
+        env.store.update_worktree_state(worktree_id, "ready", "removing", now_iso())
+    else:
+        bot_copy(env.store, shared, worktree_id)
+    assert _names(roots, work / "parser") == code

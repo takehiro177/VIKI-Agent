@@ -104,8 +104,10 @@ def open_thread(params: Frame) -> Frame:
         assert params["sandbox"] == "workspace-write"
         assert params["approvalPolicy"] == ("untrusted" if bot else "on-request")
         assert reviewer in ("user", "auto_review")
-        shared = "Additional trusted folders" in params["developerInstructions"]
-        roots = [str(ROOT / "code")] if shared else []
+        # The project the chats share and, when it has one, the folder of its worktrees.
+        shared = (ROOT / "code", ROOT / "home" / "viki-work" / "code")
+        named = "Additional trusted folders" in params["developerInstructions"]
+        roots = [str(path) for path in shared if path.is_dir()] if named else []
         assert params["config"]["sandbox_workspace_write"] == {
             "writable_roots": roots,
             "network_access": False,
@@ -262,8 +264,12 @@ def touch(turn_id: str, params: Frame, verb: str, name: str) -> str:
     path = Path(params["cwd"], name)
     if verb == "READ":
         return path.read_text(encoding="utf-8").strip() if path.is_file() else "not there"
-    kind = params["sandboxPolicy"]["type"]
-    if kind == "readOnly" or (kind == "workspaceWrite" and Path(params["cwd"]) not in path.parents):
+    sandbox = params["sandboxPolicy"]
+    may_write = [params["cwd"], *sandbox.get("writableRoots", [])]
+    if sandbox["type"] == "readOnly" or (
+        sandbox["type"] == "workspaceWrite"
+        and not any(Path(root) in path.parents for root in may_write)
+    ):
         req = str(uuid.uuid4())
         ids = {"threadId": THREAD, "turnId": turn_id, "itemId": f"write-{req}"}
         ask = {"command": f"write {name}", "cwd": params["cwd"]}

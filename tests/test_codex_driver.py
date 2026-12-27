@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import importlib.metadata
+import json
 import re
 import sys
 import threading
@@ -1706,7 +1707,6 @@ def _worker(tmp_path: Path, **overrides: object) -> CodexDriver:
     [
         {"mode": "full_access"},
         {"mode": "auto"},
-        {"additional_roots": ("other",)},
         {"bot_prompt": "Review."},
         {"check_roots": None},
         {"model": "viki-llm/connection"},
@@ -1720,12 +1720,22 @@ def test_codex_worker_requires_an_isolated_checked_launch(tmp_path: Path, overri
 
 @pytest.mark.parametrize("resume", [False, True])
 @pytest.mark.parametrize("mode,reviewer", [("ask", "user"), ("auto_review", "auto_review")])
-async def test_codex_worker_uses_only_its_worktree_on_start_resume_and_turn(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, resume: bool, mode: str, reviewer: str
+@pytest.mark.parametrize("beside", [(), ("shared",)])
+async def test_codex_worker_uses_only_its_folders_on_start_resume_and_turn(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    resume: bool,
+    mode: str,
+    reviewer: str,
+    beside: tuple[str, ...],
 ) -> None:
+    roots = [str(tmp_path / name) for name in beside]
+    for root in roots:
+        Path(root).mkdir()
+    sandbox = {**WORKSPACE, "writableRoots": roots}
     steps = _setup(tmp_path)
     result = {
-        **_start_result(tmp_path, WORKSPACE),
+        **_start_result(tmp_path, sandbox),
         "approvalPolicy": "on-request",
         "approvalsReviewer": reviewer,
     }
@@ -1747,7 +1757,11 @@ async def test_codex_worker_uses_only_its_worktree_on_start_resume_and_turn(
     )
     saved: list[str] = []
     driver = _worker(
-        tmp_path, mode=mode, thread_id=THREAD if resume else None, save_thread=saved.append
+        tmp_path,
+        mode=mode,
+        thread_id=THREAD if resume else None,
+        save_thread=saved.append,
+        additional_roots=tuple(roots),
     )
     try:
         assert (await driver.open()).mode == mode
@@ -1759,20 +1773,21 @@ async def test_codex_worker_uses_only_its_worktree_on_start_resume_and_turn(
     launch, inventory, turn = (frame["params"] for frame in seen[index : index + 3])
     assert inventory["threadId"] == THREAD
     assert launch["sandbox"] == "workspace-write"
-    assert turn["sandboxPolicy"] == WORKSPACE
+    assert turn["sandboxPolicy"] == sandbox
     for request in (launch, turn):
         assert request["cwd"] == str(tmp_path)
         assert request["approvalPolicy"] == "on-request"
         assert request["approvalsReviewer"] == reviewer
     guidance = launch["developerInstructions"]
-    assert "AGENTS.md" in guidance and "Work only in this folder" in guidance
+    assert "AGENTS.md" in guidance and "Work only in the folders you can write" in guidance
     assert "push" in guidance and "publish" in guidance
+    assert (f"as JSON paths: {json.dumps(roots)}" in guidance) == bool(roots)
     config = launch["config"]
     assert config["notify"] == []
     assert "project_doc_max_bytes" not in config
     assert config["projects"][str(tmp_path)] == {"trust_level": "untrusted"}
     assert config["sandbox_workspace_write"] == {
-        "writable_roots": [],
+        "writable_roots": roots,
         "network_access": False,
         "exclude_tmpdir_env_var": True,
         "exclude_slash_tmp": True,
@@ -1785,8 +1800,10 @@ async def test_codex_worker_uses_only_its_worktree_on_start_resume_and_turn(
 READ_ONLY: Frame = {"type": "readOnly", "networkAccess": False}
 
 
-@pytest.mark.parametrize("override", [{"worker": False}, {"mode": "auto_review"}])
-def test_a_codex_reader_is_a_worker_in_ask(tmp_path: Path, override: Frame) -> None:
+@pytest.mark.parametrize(
+    "override", [{"worker": False}, {"mode": "auto_review"}, {"additional_roots": ("other",)}]
+)
+def test_a_codex_reader_is_a_worker_in_ask_with_one_folder(tmp_path: Path, override: Frame) -> None:
     with pytest.raises(StartError):
         _worker(tmp_path, reader=True, **override)
 

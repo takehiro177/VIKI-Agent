@@ -154,6 +154,62 @@ async def test_the_resume_after_a_crash_is_a_worker_again(
     assert work.calls.count(("worker", SID)) == 2
 
 
+async def test_a_task_across_folders_reaches_a_worker_as_it_was_written(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An ordinary chat gets the list of its folders under each message, a worker by its launch."""
+    work = Worker(tmp_path, TURN, monkeypatch)
+    asked: list[str] = []
+
+    async def context(session_id: str) -> str:
+        asked.append(session_id)  # it also checks the folders, so it is asked for a worker too
+        return "Selected projects for this conversation:"
+
+    work.manager.bind_roots(work.root, context=context)
+    for session_id in (SID, FORK):
+        actor = work.manager.create(session_id)
+        seen = watch(actor)
+        assert await actor.send("hello")
+        await seen.until("turn.done")
+        await actor.close()
+    sent = [
+        frame["message"]["content"]
+        for child in work.spawns.fake.children
+        for frame in child.process.replayer.seen
+        if frame.get("type") == "user"
+    ]
+    assert sent == ["hello", "hello\nSelected projects for this conversation:"]
+    assert asked == [SID, FORK]
+
+
+@pytest.mark.parametrize("agents", [False, True])
+async def test_a_worker_gets_the_folders_as_they_are_at_each_message(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, agents: bool
+) -> None:
+    """A process keeps those it started with, so new ones take a new process: at the next message,
+    and once no background agent of the last one is at work."""
+    work = Worker(tmp_path, [*TURN, *TURN[:1], *TURN[2:]], monkeypatch)
+    first, second = tmp_path / "first", tmp_path / "second"
+
+    def share(*folders: Path) -> None:
+        roots = replace(work.fence.roots, beside=folders)
+        work.fence = WriteFence.for_worker(roots)
+
+    share(first)
+    actor = work.manager.create(SID)
+    seen = watch(actor)
+    assert await actor.send("hello")
+    await seen.until("turn.done")
+    assert actor.started is not None and actor.started.additional_folders == [str(first)]
+    share(second)
+    monkeypatch.setattr(type(actor), "agents", property(lambda _actor: int(agents)))
+    assert await actor.send("again")
+    await seen.until("turn.done", count=2)
+    given = [[arg for arg in argv if arg.startswith("--add-dir=")] for argv in work.spawns.argvs]
+    assert given == [[f"--add-dir={first}"], [f"--add-dir={second}"]][: 1 if agents else 2]
+    await actor.close()
+
+
 async def test_a_fork_of_a_worker_is_an_ordinary_chat(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -2277,13 +2277,14 @@ def create_app(
         ):
             raise SessionTargetUnavailable
         reader = worker is not None and worker.role == "review"
+        own_tree = None if worker is None else worker.worktree_id
         if profile and (
             profile_launch is None or binding["rooted"] or prefs["mode"] not in CODEX_MODES
         ):
             raise SessionTargetUnavailable
 
         async def folders(session_id: str) -> tuple[Path, ...]:
-            if profile or worker is not None or session_roots is None:
+            if profile or reader or own_tree is not None or session_roots is None:
                 return ()
             return await session_roots.codex_folders(session_id)
 
@@ -2316,15 +2317,11 @@ def create_app(
             ):
                 raise StartError("bad_request", "This Codex chat's roots have changed.")
             if worker is not None:
-                # One handed work runs where the chat that asked runs: in its root, which may be
-                # a worktree, or in the vault when it has none.
-                own_tree = worker.worktree_id
-                if (
-                    worker_chats is None
-                    or (
-                        own_tree is not None and (row is None or row.get("worktree_id") != own_tree)
-                    )
-                    or extra
+                # One handed work gets the folders of the chat that asked, or the one that chat
+                # named for it. One in a worktree of its own gets that alone.
+                if worker_chats is None or (
+                    own_tree is not None
+                    and (row is None or row.get("worktree_id") != own_tree or extra)
                 ):
                     raise StartError("bad_request", MSG_WORKERS_UNAVAILABLE)
                 worker_chats.check_codex(worker, mode)
@@ -2398,9 +2395,8 @@ def create_app(
                 )
 
             if reader:
-                # Its own copy and nothing else: no workspace, no share, no protected place.
-                if row is not None:
-                    raise StartError("bad_request", "This Codex chat's roots have changed.")
+                # Its own copy and nothing else: no workspace, no share, no protected place. A
+                # root only names the folder that is copied.
                 info = cwd.stat()
                 admitted.append(cwd)
                 pins.append((str(cwd), info.st_dev, info.st_ino))
@@ -2429,7 +2425,7 @@ def create_app(
                 # A project shares its registered root and, when admitted by ProjectService,
                 # its work-home folder. Pin ready checkouts inside it without adding any
                 # folder to the launch. A replacement invalidates a pending review.
-                shared = settings is not None and not profile and worker is None
+                shared = settings is not None and not profile and own_tree is None
                 selected = settings.workspace_ids() if shared and settings is not None else ()
                 # The launch leaves out a share that is gone or no longer trusted (`folders`).
                 shares = map(session_roots.share, selected) if session_roots is not None else ()
@@ -4023,6 +4019,10 @@ def create_app(
         await asyncio.to_thread(worker_row_refuses, manager.app_state.store, session_id)
         return None
 
+    async def leave_worktree(worktree_id: str) -> None:
+        if worker_chats is not None:
+            await worker_chats.leave(worktree_id)
+
     # In every launch, with or without the keys, the settings or the CLI binary: a worker row's
     # spawn is always guarded, and until a worker check is bound no chat gets a key.
     manager.bind_workers(resolve_worker)
@@ -4301,6 +4301,7 @@ def create_app(
                     or manager.code_copy_in_use(worktree_id)
                     or terminals.in_worktree(worktree_id)
                 ),
+                leave=leave_worktree,
                 pr_index=pull_index.run,
                 enabled=lambda: (
                     settings is not None and settings.flag("workbench.worktree_cleanup") is True

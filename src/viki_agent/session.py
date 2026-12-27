@@ -1054,6 +1054,13 @@ class SessionActor:
             if type(worker) is not self._runs_worker:
                 self._start_refused(StartError("bad_request", MSG_WORKER_CHANGED))
                 return False
+            if isinstance(worker, WorkerLaunch) and self.started is not None:
+                # A process keeps the folders it started with. A new one would end its agents.
+                beside = [str(path) for path in worker.fence.roots.beside]
+                if beside != self.started.additional_folders and not self.agents:
+                    await self._retire(finish_cleanup=True)
+                    if self._closed or self._interrupt_revision != interrupt_revision:
+                        return False
         if self.live:
             # A running process keeps the launch it was checked with: drift is
             # checked before a spawn, and the live session's own menu stays authoritative.
@@ -1116,10 +1123,11 @@ class SessionActor:
             except StartError as exc:
                 self._start_refused(exc)
                 return False
-        if isinstance(worker, WorkerLaunch) and cwd is None:
-            # Handed work by a chat without a root: it runs in the vault, with no other folder.
-            cwd = worker.fence.roots.cwd
         add_dirs: tuple[str, ...] = ()
+        if isinstance(worker, WorkerLaunch):
+            if cwd is None:  # handed work by a chat without a root: it runs in the vault
+                cwd = worker.fence.roots.cwd
+            add_dirs = tuple(str(path) for path in worker.fence.roots.beside)
         if (
             (cwd is None or self.provider == "codex")
             and self._folder_resolver is not None
@@ -2205,7 +2213,9 @@ class SessionActor:
         context = await self._root_context(self.session_id) if self._root_context else None
         # Native slash commands and skills own their argument bytes, including names the
         # initialize menu did not report. They still pass the per-turn folder check above.
-        if context and not text.startswith("/"):
+        # A worker's launch names its folders, and a task handed to it ends as it was written
+        # (`handovers.split`).
+        if context and not text.startswith("/") and self._runs_worker is None:
             text = joined_text(text, (context,))
         try:
             size = len(text.encode("utf-8"))

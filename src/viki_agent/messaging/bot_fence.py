@@ -186,12 +186,14 @@ class FenceRoots:
     the vault, and the app's own Bot memory area (`<data>/bot-memory`), whose parent is the app's
     data folder. `claude_homes` are Claude Code's own homes (`claude_code_homes`), kept apart
     from the vault's places, so a worktree's own agent folders and instruction files stay
-    writable."""
+    writable. `beside` are the other folders a worker may write: those of the chat that handed it
+    the work."""
 
     cwd: Path
     vault: Path
     app_memory: Path
     claude_homes: tuple[Path, ...] = ()
+    beside: tuple[Path, ...] = ()
 
 
 def claude_code_homes(claude_home: Path, extra: Iterable[Path] = ()) -> tuple[Path, ...]:
@@ -316,8 +318,8 @@ def fence_reason(
     card_run: bool = False,
 ) -> str | None:
     """Why the fence refuses this call, or None to let it go on to its permission card. For a
-    `worker`, a write lands only in `roots.cwd` (its worktree, never on a `.git` file or folder
-    there) or `<data>/session-tmp`, and
+    `worker`, a write lands only in `roots.cwd`, one of `roots.beside` (never on a `.git` file or
+    folder there) or `<data>/session-tmp`, and
     `tainted` is not read. `session_id` is the calling session's id, as the hook was given it:
     an untainted Bot may write its own session's plan file in a Claude home (`_own_plan`).
     `card_run` (the session works a card run the app started) refuses the places a tainted
@@ -382,12 +384,14 @@ def _reason_for(
             return None
         return MSG_CLAUDE_HOME_WRITE
     if worker:
-        if _within(resolved, roots.cwd):
+        for own in (roots.cwd, *roots.beside):
+            if not _within(resolved, own):
+                continue
             # Git config and hooks a worker wrote would run with VIKI's environment, key
             # included, when VIKI runs Git there, so no `.git` below the tree: a linked
             # worktree's pointer file, its own or a nested repository's folder. On the resolved
             # key, so letter case, links and short names land where they point.
-            below = resolved[len(_key(roots.cwd)) :]
+            below = resolved[len(_key(own)) :]
             return MSG_WORKER_GIT if ".git" in re.split(r"[\\/]", below) else None
         if _within(resolved, data / SESSION_TMP):
             return None

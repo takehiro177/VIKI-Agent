@@ -26,12 +26,13 @@ from viki_agent.code import review_copy
 from viki_agent.code.code_git import CodeGit
 from viki_agent.code.review_copy import CHANGES, CopyRefused, ReviewCopy
 from viki_agent.code.review_folders import ReviewFolders
-from viki_agent.code.worker_chats import Role
+from viki_agent.code.session_roots import NamedFolder
+from viki_agent.code.worker_chats import Cleared, Role
 from viki_agent.drivers.base import StartError
 from viki_agent.drivers.provider import CHAT_AGENTS, AgentProvider
 from viki_agent.session import ReaderLaunch
 from viki_agent.state import AppState, Prefs
-from viki_agent.storage import SessionStore, StateError
+from viki_agent.storage import SessionRootRow, SessionStore, StateError
 
 
 class Copier:
@@ -209,6 +210,43 @@ async def test_a_review_starts_on_a_copy_in_the_one_mode_that_only_reads(
     assert reviews.asks() == [("toolu_1", None, copy_time(1), None)]
 
 
+@pytest.mark.parametrize("agent", CHAT_AGENTS)
+async def test_a_review_of_a_named_folder_copies_that_one_each_time(
+    reviews: Reviews, agent: AgentProvider
+) -> None:
+    """The asking chat itself runs in the vault."""
+    tree = reviews.trees.add(1, origin="cli")
+    path = Path(reviews.trees.views[tree].path)
+    reviews.roots.folders["tree"] = NamedFolder(PROJECT, tree, path)
+    placed: dict[str, SessionRootRow] = {}
+
+    async def prepare(session_id: str, workspace_id: str, worktree_id: str | None) -> object:
+        placed[session_id] = {
+            "session_id": session_id, "workspace_id": workspace_id, "worktree_id": worktree_id,
+            "display_root": str(path), "created_at": STAMP,
+        }  # fmt: skip
+        return None
+
+    async def resolve(session_id: str) -> Path | None:
+        return path if session_id in placed else None
+
+    reviews.roots.prepare, reviews.roots.resolve = prepare, resolve
+    reviews.store.get_session_root = placed.get  # type: ignore[method-assign]
+    checked = await reviews.handovers.check(
+        CALLER, agent=agent, task="Look.", role="review", folder="tree"
+    )
+    assert (checked.folder, reviews.copier.looked) == (path, [path])
+
+    child = (await reviews.ask(agent, role="review", folder="tree")).child
+    if agent == "codex":
+        reviews.store.bind_codex_thread(child, "thread")
+    reviews.turn(child, "One fault.")
+    await reviews.settle()
+    await reviews.follow_up()
+    assert list(placed) == [child]
+    assert reviews.copier.made == [(path, "a" * 40)] * 2
+
+
 async def test_ordinary_work_reads_no_copy(reviews: Reviews) -> None:
     started = await reviews.ask()
     assert (started.role, started.copied_at, started.moved) == ("work", None, None)
@@ -224,12 +262,13 @@ async def test_a_chat_in_plan_can_ask_for_a_check(reviews: Reviews, agent: Agent
     """The asking chat's mode limits what the other one may change, and this one changes nothing.
     What the owner agrees to is that the other agent reads the folder."""
     check = reviews.handovers.check
-    assert not await check(CALLER, agent=agent, task="Look", role="review")  # both in Auto
+    asked = await check(CALLER, agent=agent, task="Look", role="review")
+    assert not asked.must_ask  # both in Auto
     reviews.settings.worker_mode = "ask"
-    assert await check(CALLER, agent=agent, task="Look", role="review")
+    assert (await check(CALLER, agent=agent, task="Look", role="review")).must_ask
     reviews.settings.worker_mode = "auto"
     reviews.mode("plan")
-    assert await check(CALLER, agent=agent, task="Look", role="review")
+    assert (await check(CALLER, agent=agent, task="Look", role="review")).must_ask
     await reviews.reviewed(agent)
     assert (await reviews.follow_up()).state == "working"
     reviews.settings.worker_mode = "off"
@@ -326,15 +365,15 @@ async def test_a_reply_that_runs_keeps_the_copy_it_reads(reviews: Reviews) -> No
 async def test_a_check_that_no_copy_can_be_made_for_is_refused_before_the_user_is_asked(
     reviews: Reviews, agent: AgentProvider
 ) -> None:
-    def asks(role: Role) -> Awaitable[bool]:
+    def asks(role: Role) -> Awaitable[Cleared]:
         return reviews.handovers.check(CALLER, agent=agent, task="Look.", role=role)
 
     reviews.settings.worker_mode = "ask"
-    assert await asks("review") is True  # the user is asked next
+    assert (await asks("review")).must_ask  # the user is asked next
     assert reviews.copier.looked == [reviews.vaults.root]
     reviews.copier.refuse = "no_history"
     assert await reviews.refusal(asks("review")) == "no_history"
-    assert await asks("work") is True and len(reviews.copier.looked) == 2
+    assert (await asks("work")).must_ask and len(reviews.copier.looked) == 2
     assert reviews.copier.made == [] and rows(reviews.store) == []
 
 
