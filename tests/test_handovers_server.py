@@ -35,11 +35,14 @@ from viki_agent.app.diagnostics import Readiness
 from viki_agent.app.settings import SettingsService
 from viki_agent.catalog import Catalog, project_dir
 from viki_agent.code import handover_returns
+from viki_agent.code.worker_chats import MSG_WORKER_FOLDER_LOST
 from viki_agent.config import Config
+from viki_agent.conversations.chat_parts import PartChange
 from viki_agent.conversations.handovers import GUIDANCE
 from viki_agent.drivers.base import PermissionAnswer
 from viki_agent.drivers.claude.driver import DriverConfig
 from viki_agent.drivers.provider import CHAT_AGENTS
+from viki_agent.events import ChatPart
 from viki_agent.session import SessionActor, SessionManager, now_iso
 from viki_agent.state import AppState, Prefs
 from viki_agent.storage import StateError
@@ -637,6 +640,64 @@ def test_codex_too_loses_a_project_that_is_no_longer_shared(stage: Stage) -> Non
         app.share_projects()
         app.write(child, f"WRITE {later}", allow=False)
         assert first.is_file() and not later.exists()
+
+
+@pytest.mark.parametrize("place", ["project", "worktree"])
+@pytest.mark.parametrize("agent", CHAT_AGENTS)
+def test_work_for_one_folder_ends_with_the_share_of_its_project(
+    stage: Stage, agent: str, place: str
+) -> None:
+    code_id, _, tree = stage.with_project()
+    folder = tree if place == "worktree" else stage.root / "code"
+    later = folder / "b.txt"
+    work = hand_over(agent=agent, task=f"WRITE {folder / 'a.txt'}", folder=str(folder))
+    more = hand_over(3, agent=agent, task=f"WRITE {later}", follow_up_to="h1")
+    script = [*BEGIN, *work, *read_result(), END, user_in(), out(init_frame()), *more, END]
+    with stage.launch() as app:
+        app.share_projects(code_id)
+        app.ask(script)
+        app.event("permission.requested")
+        app.answer(ASKING, allow=True)
+        assert json.loads(app.tool_answer(2))["handovers"][0]["state"] == "finished"
+        app.event("turn.done")
+        child = app.handovers()[0]["session_id"]
+        app.share_projects()
+
+        async def write() -> str:
+            seen = watch(app.actor(child))
+            assert not await app.actor(child).send(f"WRITE {later}")
+            return (await seen.until("error", 1, HANG_GUARD_S))["data"]["message"]
+
+        assert app.on_loop(write) == MSG_WORKER_FOLDER_LOST and not later.exists()
+        app.share_projects(code_id)
+        app.write(child, f"WRITE {later}")
+        assert later.exists() == (agent == "codex")  # the scripted Claude Code writes nothing
+        app.share_projects()
+        app.write(ASKING, "Go on")
+        assert app.tool_answer(3).startswith("Not sent (folder_lost): this chat can no longer ")
+        assert app.manager.get(child) is None
+
+
+@pytest.mark.parametrize("agent", CHAT_AGENTS)
+def test_work_goes_on_in_a_worktree_of_the_chat_when_the_chat_changes_its_agent(
+    stage: Stage, agent: str
+) -> None:
+    """The chat made that worktree itself, of a project it does not share."""
+    _, _, tree = stage.with_project(made_by=ASKING)
+    work = hand_over(agent=agent, task=f"WRITE {tree / 'a.txt'}", folder=str(tree))
+    with stage.launch() as app:
+        app.ask([*BEGIN, *work, *read_result(), END])
+        app.event("permission.requested")
+        app.answer(ASKING, allow=True)
+        assert json.loads(app.tool_answer(2))["handovers"][0]["state"] == "finished"
+        child = app.handovers()[0]["session_id"]
+        before = ChatPart(session_id=ASKING, provider="claude", model=None)
+        after = ChatPart(session_id=str(uuid.uuid4()), provider="codex", model=None)
+        change = PartChange(scope="scope", before=(before,), target=after, seen=())
+        with app.state.store._connection(write=True) as connection:  # pyright: ignore[reportPrivateUsage]
+            change.record(connection, str(uuid.uuid4()), now_iso())
+        app.write(child, f"WRITE {tree / 'b.txt'}")
+        assert (tree / "b.txt").exists() == (agent == "codex")
 
 
 def test_another_claude_code_runs_on_the_asking_chats_account(stage: Stage) -> None:

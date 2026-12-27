@@ -73,6 +73,8 @@ def open_thread(params: Frame) -> Frame:
     elif cwd.parent == ROOT / "home" / "viki-work" / "code":
         assert cwd.name.startswith("chat-") and (cwd / ".git").is_file()
         PROJECT_CWD.write_text(str(cwd), encoding="utf-8")
+    elif cwd == ROOT / "code":
+        PROJECT_CWD.write_text(str(cwd), encoding="utf-8")
     else:
         assert cwd == ROOT / "workspaces" / "vault"
     assert "CODEX_VIKI_VAULT_TOKEN" not in os.environ

@@ -34,6 +34,7 @@ export const catalog = defineCatalog({
     "handover.refused.wrong_role": "A follow-up keeps the kind of work it started with",
     "handover.refused.unknown_folder": "This chat cannot change the folder it named",
     "handover.refused.wrong_folder": "The earlier work is in another folder",
+    "handover.refused.folder_lost": "This chat can no longer change the folder of that work",
     "handover.refused.no_history": "A check needs Git history, and this folder has none",
     "handover.refused.submodule": "A check cannot copy a folder with a submodule",
     "handover.refused.too_large": "This folder is too large to copy for a check",

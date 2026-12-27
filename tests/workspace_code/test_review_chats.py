@@ -30,7 +30,7 @@ from viki_agent.code.session_roots import NamedFolder
 from viki_agent.code.worker_chats import Cleared, Role
 from viki_agent.drivers.base import StartError
 from viki_agent.drivers.provider import CHAT_AGENTS, AgentProvider
-from viki_agent.session import ReaderLaunch
+from viki_agent.session import FolderLost, ReaderLaunch
 from viki_agent.state import AppState, Prefs
 from viki_agent.storage import SessionRootRow, SessionStore, StateError
 
@@ -217,7 +217,7 @@ async def test_a_review_of_a_named_folder_copies_that_one_each_time(
     """The asking chat itself runs in the vault."""
     tree = reviews.trees.add(1, origin="cli")
     path = Path(reviews.trees.views[tree].path)
-    reviews.roots.folders["tree"] = NamedFolder(PROJECT, tree, path)
+    reviews.roots.folders[str(path)] = NamedFolder(PROJECT, tree, path)
     placed: dict[str, SessionRootRow] = {}
 
     async def prepare(session_id: str, workspace_id: str, worktree_id: str | None) -> object:
@@ -233,11 +233,11 @@ async def test_a_review_of_a_named_folder_copies_that_one_each_time(
     reviews.roots.prepare, reviews.roots.resolve = prepare, resolve
     reviews.store.get_session_root = placed.get  # type: ignore[method-assign]
     checked = await reviews.handovers.check(
-        CALLER, agent=agent, task="Look.", role="review", folder="tree"
+        CALLER, agent=agent, task="Look.", role="review", folder=str(path)
     )
     assert (checked.folder, reviews.copier.looked) == (path, [path])
 
-    child = (await reviews.ask(agent, role="review", folder="tree")).child
+    child = (await reviews.ask(agent, role="review", folder=str(path))).child
     if agent == "codex":
         reviews.store.bind_codex_thread(child, "thread")
     reviews.turn(child, "One fault.")
@@ -245,6 +245,16 @@ async def test_a_review_of_a_named_folder_copies_that_one_each_time(
     await reviews.follow_up()
     assert list(placed) == [child]
     assert reviews.copier.made == [(path, "a" * 40)] * 2
+
+    # The asking chat can no longer change that folder, so nothing of it is read again.
+    reviews.turn(child, "None left.")
+    await reviews.settle()
+    reviews.roots.folders.clear()
+    assert await reviews.refusal(reviews.follow_up()) == "folder_lost"
+    reviews.service._renew.add(child)
+    with pytest.raises(FolderLost):
+        await reviews.service.reading(child)
+    assert len(reviews.copier.made) == 2
 
 
 async def test_ordinary_work_reads_no_copy(reviews: Reviews) -> None:
