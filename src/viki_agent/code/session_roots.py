@@ -17,6 +17,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import os
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -110,6 +111,17 @@ def _ready_path(worktree: WorktreeRow) -> bool:
         )
     except OSError:
         return False
+
+
+def _has_own_git(path: Path, root: str) -> bool:
+    """Whether `path` lies in a Git folder below the one with the key `root`: a worktree the app
+    does not track, or a submodule."""
+    for folder in (path, *path.parents):
+        if root_key(folder) == root:
+            return False
+        if os.path.lexists(folder / ".git"):
+            return True
+    return False
 
 
 def _trusted(workspace: Workspace) -> bool:
@@ -445,12 +457,14 @@ class SessionRoots:
     def named(self, session_id: str, folder: str) -> NamedFolder | None:
         """Blocks. The project or worktree that `folder` lies in, when this chat can change it: one
         of its own folders, a worktree inside those, or one it made. None for the vault it runs in;
-        `RootError` for any other folder."""
+        `RootError` for any other folder, and for a Git folder of its own inside one of them that
+        the app does not track: work meant for it must not start in the folder around it."""
         try:
             # An agent on Windows writes either slash.
-            wanted = self._workspaces.canonicalise(str(Path(folder))).key
+            place = self._workspaces.canonicalise(str(Path(folder)))
         except WorkspaceError:
             raise RootError("unknown_folder") from None
+        wanted = place.key
         beside = [root_key(path) for path in self.beside(session_id)]
         row = self._store.get_session_root(session_id)
         found: dict[str, NamedFolder] = {}
@@ -478,12 +492,19 @@ class SessionRoots:
                 add(tree["workspace_id"], tree["worktree_id"], tree["path"])
         holding = [key for key in found if wanted == key or _under(wanted, key)]
         if holding:
-            named = found[max(holding, key=len)]
+            nearest = max(holding, key=len)
+            if _has_own_git(Path(place.display), nearest):
+                raise RootError("unknown_folder")
+            named = found[nearest]
             self._admitted(named.workspace_id)
             if named.worktree_id is not None:
                 self._root_worktree(named.worktree_id, named.workspace_id)
             return named
-        if row is None and (wanted == own or _under(wanted, own)):
+        if (
+            row is None
+            and (wanted == own or _under(wanted, own))
+            and not _has_own_git(Path(place.display), own)
+        ):
             return None
         raise RootError("unknown_folder")
 

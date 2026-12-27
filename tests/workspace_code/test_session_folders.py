@@ -491,6 +491,27 @@ async def test_a_chat_can_name_each_folder_it_can_change_and_no_other(env: Env) 
         assert _names(roots, other) == "unknown_folder", other
 
 
+@pytest.mark.parametrize("around", ["vault", "project"])
+async def test_a_git_folder_the_app_does_not_track_is_not_taken_for_the_one_around_it(
+    env: Env, around: str
+) -> None:
+    """One that Claude Code made below a project, for example: the work would start elsewhere."""
+    shared = env.code("shared")
+    (env.tmp_path / "vault").mkdir()
+    opened, _ = env.service.register_existing(COMMAND, str(env.tmp_path / "vault"))
+    env.service.select(str(uuid.uuid4()), opened.workspace_id)
+    env.service = service_at(env.tmp_path, env.store)
+    roots = _roots(env, [shared])
+    outer = env.tmp_path / "vault" if around == "vault" else Path(env.display(shared))
+    inner = outer / ".claude" / "worktrees" / "feature"
+    (inner / "src").mkdir(parents=True)
+    before = _names(roots, inner)
+    assert before == _names(roots, outer) != "unknown_folder"
+    (inner / ".git").write_text("gitdir: synthetic", encoding="utf-8")
+    assert _names(roots, inner) == _names(roots, inner / "src") == "unknown_folder"
+    assert _names(roots, inner.parent) == before
+
+
 async def test_a_chat_in_a_project_can_name_its_worktrees_alone(env: Env) -> None:
     repo, other = env.code("repo"), env.code("other")
     inside = _tree(env, repo, Path(env.display(repo)) / ".trees" / "parser")
@@ -508,6 +529,7 @@ async def test_a_chat_in_a_project_can_name_its_worktrees_alone(env: Env) -> Non
     [
         ("unshared", "unknown_folder"),
         ("untrusted", "unknown_folder"),
+        ("untrusted and made here", "trust_required"),
         ("removed", "unknown_folder"),
         ("bot", "bot_copy_root"),
     ],
@@ -517,12 +539,13 @@ async def test_a_folder_that_went_away_can_no_longer_be_named(
 ) -> None:
     shared = env.code("shared")
     ticked, work = [shared], env.tmp_path / "work"
-    worktree_id = _tree(env, shared, work / "parser")
+    made_by = SESSION if "made here" in change else None
+    worktree_id = _tree(env, shared, work / "parser", made_by=made_by)
     roots = _roots(env, ticked, lambda workspace_id: work)
     assert isinstance(_names(roots, work / "parser"), NamedFolder)
     if change == "unshared":
         ticked.clear()
-    elif change == "untrusted":
+    elif "untrusted" in change:
         env.service.set_policy(REVOKE, shared, 2, "existing_readonly", [])
     elif change == "removed":
         env.store.update_worktree_state(worktree_id, "ready", "removing", now_iso())

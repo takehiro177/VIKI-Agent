@@ -25,6 +25,7 @@ from viki_agent.drivers.claude.driver import ClaudeDriver, DriverConfig
 from viki_agent.messaging.bot_fence import FenceRoots, WriteFence
 from viki_agent.session import (
     MSG_WORKER_AUTO_OFF,
+    FolderLost,
     ReaderLaunch,
     SessionManager,
     WorkerLaunch,
@@ -182,12 +183,19 @@ async def test_a_task_across_folders_reaches_a_worker_as_it_was_written(
     assert asked == [SID, FORK]
 
 
-@pytest.mark.parametrize("agents", [False, True])
+@pytest.mark.parametrize(
+    ("agents", "keeps_first", "restarts"),
+    [(False, False, True), (False, True, True), (True, True, False), (True, False, True)],
+)
 async def test_a_worker_gets_the_folders_as_they_are_at_each_message(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, agents: bool
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    agents: bool,
+    keeps_first: bool,
+    restarts: bool,
 ) -> None:
-    """A process keeps those it started with, so new ones take a new process: at the next message,
-    and once no background agent of the last one is at work."""
+    """A process keeps those it started with, so new ones take a new process at the next message.
+    One more folder waits for the background agents of the last process; a lost one does not."""
     work = Worker(tmp_path, [*TURN, *TURN[:1], *TURN[2:]], monkeypatch)
     first, second = tmp_path / "first", tmp_path / "second"
 
@@ -201,12 +209,35 @@ async def test_a_worker_gets_the_folders_as_they_are_at_each_message(
     assert await actor.send("hello")
     await seen.until("turn.done")
     assert actor.started is not None and actor.started.additional_folders == [str(first)]
-    share(second)
+    share(*([first] if keeps_first else []), second)
     monkeypatch.setattr(type(actor), "agents", property(lambda _actor: int(agents)))
     assert await actor.send("again")
     await seen.until("turn.done", count=2)
     given = [[arg for arg in argv if arg.startswith("--add-dir=")] for argv in work.spawns.argvs]
-    assert given == [[f"--add-dir={first}"], [f"--add-dir={second}"]][: 1 if agents else 2]
+    later = [f"--add-dir={path}" for path in (first, second)][0 if keeps_first else 1 :]
+    assert given == [[f"--add-dir={first}"], *([later] if restarts else [])]
+    await actor.close()
+
+
+@pytest.mark.parametrize("lost", [True, False])
+async def test_a_worker_that_lost_its_folder_ends_with_the_refused_message(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, lost: bool
+) -> None:
+    """Its process, and any agent in it, could still change that folder. Another refusal, such as a
+    busy store, leaves them."""
+    work = Worker(tmp_path, [*TURN, *TURN[:1], *TURN[2:]], monkeypatch)
+    actor = work.manager.create(SID)
+    seen = watch(actor)
+    assert await actor.send("hello")
+    await seen.until("turn.done")
+    work.failure = (FolderLost if lost else StartError)("bad_request", "Not now.")
+    assert not await actor.send("again")
+    assert (await seen.until("error"))["data"]["message"] == "Not now."
+    assert actor.live is not lost
+    work.failure = None
+    assert await actor.send("again")
+    await seen.until("turn.done", count=2)
+    assert len(work.spawns.argvs) == (2 if lost else 1)
     await actor.close()
 
 

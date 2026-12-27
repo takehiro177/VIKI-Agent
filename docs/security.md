@@ -1565,8 +1565,11 @@ reopening and **Stop all** hold for it. This section says what differs.
 - **One folder instead:** the asking agent can name a project or worktree for the work. VIKI Agent
   takes only one that the asking chat can change: one of its folders, a worktree inside them, or one
   it made with `viki-agent worktree`. The other agent starts there and gets nothing else. Any
-  other path is refused before you are asked, and the card shows the folder as VIKI Agent found it.
-- **When you stop sharing a project:** the other agent loses it at the next message its chat gets.
+  other path is refused before you are asked, and so is a Git worktree inside a project that VIKI
+  Agent does not track. The card shows the folder as VIKI Agent found it.
+- **When you stop sharing a project:** the other agent loses it at the next message its chat gets,
+  and what that chat still runs in the background ends. A chat that works in that project alone
+  refuses the message.
 - **When the asking chat's mode changes later:** the agent's follow-up is refused when the asking
   chat is now in a stricter mode. When you write in the other agent's chat yourself, it works in the
   mode that chat shows. **Auto** and **Approve for me** are the exception: they are refused unless

@@ -258,7 +258,7 @@ class ChatTools:
             )
         except (HandoverRefused, _Refused) as exc:
             return _refusal(exc, "start", agent=name)
-        return self._started(view)
+        return self._started(view, folder)
 
     async def _follow_up(self, call: AppToolCall, follow: object) -> AppToolAnswer:
         name = ""
@@ -347,13 +347,15 @@ class ChatTools:
             raise _Refused("agent_limit", until=clock_time(facts.resets_at))
         return facts
 
-    def _started(self, view: HandoverView) -> AppToolAnswer:
+    def _started(self, view: HandoverView, folder: str = "") -> AppToolAnswer:
+        """`folder` is the one this work alone is for, as the app found it."""
         return _json(
             {
                 "handover": f"h{view.number}",
                 "agent": view.agent,
                 "chat": view.child,
                 "state": view.state,
+                **({"folder": folder} if folder else {}),
                 "next": words.next_step(provider(view.agent).name),
             }
         )

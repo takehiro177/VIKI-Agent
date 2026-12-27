@@ -82,7 +82,7 @@ _REFUSALS = {
     "chat_ended": "ended",
     "chat_missing": "ended",
     "invalid_input": "too_long",
-    "unknown_folder": "unknown_folder",
+    **{code: code for code in ("unknown_folder", "folder_lost")},
     # Why there is no copy to read (`review_copy`), as it is.
     **{code: code for code in ("no_history", "submodule", "too_large", "git_failed")},
 }

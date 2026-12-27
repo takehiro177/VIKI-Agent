@@ -82,10 +82,11 @@ from viki_agent.drivers.base import StartError
 from viki_agent.drivers.provider import AgentProvider, ModeReach
 from viki_agent.drivers.roster import PROVIDERS, provider
 from viki_agent.messaging.bot_fence import FenceRoots, WriteFence
-from viki_agent.session import ReaderLaunch, WorkerLaunch, now_iso
+from viki_agent.session import FolderLost, ReaderLaunch, WorkerLaunch, now_iso
 from viki_agent.state import Prefs
 from viki_agent.storage import (
     CodexSessionRow,
+    SessionRootRow,
     SessionStore,
     StateError,
     patiently,
@@ -113,6 +114,10 @@ MSG_WORKER_UNREADABLE = (
 MSG_WORKER_ASKER_NOT_AUTO = (
     "The chat that handed over this work is no longer in Auto or Approve for me, so Codex can't "
     "approve its own requests here. Put that chat back, then send again."
+)
+MSG_WORKER_FOLDER_LOST = (
+    "The chat that handed over this work can no longer change this folder, so this chat can't "
+    "either. Share the project with vault chats again, then send again."
 )
 MSG_REVIEW_STOPPED = "This check was stopped before it began, so nothing was sent."
 Role = Literal["work", "review"]
@@ -228,7 +233,6 @@ class WorkerRoots(Protocol):
     async def resolve(self, session_id: str) -> Path | None: ...
     def beside(self, session_id: str) -> tuple[Path, ...]: ...
     def named(self, session_id: str, folder: str) -> NamedFolder | None: ...
-    def sessions_in(self, worktree_id: str) -> list[str]: ...
 
 
 class WorkerTrees(Protocol):
@@ -415,11 +419,14 @@ class WorkerChats:
         folder: str | None = None,
     ) -> WorkerStart:
         """Start `session_id`, a chat of `agent`, and send it `message` as it is. It gets the
-        caller's folders, or only the project or worktree that `folder` names (`_named`), and for
-        a `review` a copy of the first."""
+        caller's folders, or only the project or worktree at `folder`, the path `check_beside`
+        answered, and for a `review` a copy of the first."""
         admitted = self._stop_count()
         codex, choice, mode, vault_id = await self._admit_beside(caller, message, agent, role)
         named = await self._named(caller, folder)
+        if folder is not None and (named is None or str(named.path) != folder):
+            # Gone since the owner agreed to it: what holds that path now is another folder.
+            raise WorkerError("unknown_folder")
         rooted = await self._read(self._store.get_session_root, caller) is not None
         asking, _ = await self._read(self._asking, caller)
         account = self._account_of(caller) if asking == agent else None
@@ -468,12 +475,23 @@ class WorkerChats:
     async def works_in(self, caller: str, session_id: str, folder: str) -> bool:
         """Whether a chat the caller handed work to runs in the folder that `folder` names."""
         named = await self._named(caller, folder)
-        root = await self._read(self._store.get_session_root, session_id)
-        if named is None or root is None:
-            return named is root
-        return (named.workspace_id, named.worktree_id) == (
-            root["workspace_id"], root["worktree_id"],
-        )  # fmt: skip
+        return _is_root(named, await self._read(self._store.get_session_root, session_id))
+
+    def _check_folder(self, row: WorkerChatRow) -> None:
+        """Blocks. Refuse (`FolderLost`) a chat that was handed work for one project or worktree
+        once the chat that asked can't change that one any more, as when its project is no longer
+        shared."""
+        if row.worktree_id is not None:
+            return
+        root = self._store.get_session_root(row.session_id)
+        if root is None:
+            return
+        try:
+            named = self._roots.named(row.parent_session, root["display_root"])
+        except RootError:
+            named = None
+        if not _is_root(named, root):
+            raise FolderLost("bad_request", MSG_WORKER_FOLDER_LOST)
 
     async def check_beside(
         self,
@@ -653,6 +671,10 @@ class WorkerChats:
                     raise WorkerError("worker_mode_changed")
 
         await check_mode(settings)
+        try:
+            await self._read(self._check_folder, row)
+        except StartError:
+            raise WorkerError("folder_lost") from None
         session = self._idle_session(session_id)
         reopened = False
         if session is None or not session.live or row.worktree_id is None:
@@ -864,6 +886,7 @@ class WorkerChats:
             row = root = None
         if row is None:
             raise StartError("bad_request", MSG_WORKER_UNREADABLE)
+        await asyncio.to_thread(self._check_folder, row)
         chat = row.parent_session if root is None else session_id
         return await self._folder_to_copy(chat, row.vault_id)
 
@@ -936,6 +959,7 @@ class WorkerChats:
             folder = self._folder(row, vault)
             # One in a worktree of its own gets no other folder.
             beside = () if row.worktree_id is not None else self._roots.beside(session_id)
+            self._check_folder(row)
             settings = self._settings_or_none()
             auto = (
                 settings is not None
@@ -1164,14 +1188,25 @@ class WorkerChats:
         ]
 
     async def leave(self, worktree_id: str) -> None:
-        """Close the chats that were handed work in this worktree and are done with it, since it is
-        about to go. One at work stays, and keeps the worktree, as all do while the store cannot
-        be read."""
+        """Close the chats that were handed work in this worktree and are done with it, also one
+        the owner stopped, since it is about to go. One at work stays, and keeps the worktree, as
+        all do while the store cannot be read."""
+
+        def workers() -> list[WorkerChatRow]:
+            rows = map(self._row, self._store.sessions_using_worktree(worktree_id))
+            return [row for row in rows if row is not None]
+
         with contextlib.suppress(WorkerError):
-            there = await self._read(self._roots.sessions_in, worktree_id)
+            there = await self._read(workers)
             async with self._lock:
-                done = [chat for chat, live, works in await self._others() if live and not works]
-                await asyncio.gather(*(self._close(x, idle_only=True) for x in done if x in there))
+                done = [
+                    row.session_id
+                    for row in there
+                    if (held := self._manager.get(row.session_id)) is not None
+                    and held.live
+                    and not self._works(row, held)
+                ]
+                await asyncio.gather(*(self._close(x, idle_only=True) for x in done))
 
     async def _full(self, but: str = "") -> bool:
         """Whether 3 others are at work, over every chat; `but` is the one that would be the next.
@@ -1286,6 +1321,8 @@ class WorkerChats:
             or self._vault_id() != worker.vault_id
         ):
             raise StartError("bad_request", MSG_WORKER_UNREADABLE)
+        if current.role != "review":  # whose copy is refused instead (`_copied_folder`)
+            self._check_folder(current)
         settings = self._settings_or_none()
         if settings is None or not _codex_allowed(mode, settings):
             raise StartError("bad_request", "Check Hand work to other agents in Settings › Chat.")
@@ -1367,6 +1404,13 @@ class WorkerChats:
         self._closing.discard(task)
         if not task.cancelled() and task.exception() is not None:
             log.warning("worker chat close failed: %s", type(task.exception()).__name__)
+
+
+def _is_root(named: NamedFolder | None, root: SessionRootRow | None) -> bool:
+    """Whether `named` is where a chat with the row `root` runs; None for both is the vault."""
+    if named is None or root is None:
+        return named is root
+    return (named.workspace_id, named.worktree_id) == (root["workspace_id"], root["worktree_id"])
 
 
 def _codex_allowed(mode: str, settings: EffectiveSettings) -> bool:

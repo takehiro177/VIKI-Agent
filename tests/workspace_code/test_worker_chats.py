@@ -174,7 +174,6 @@ class FakeRoots:
         self.delay = 0.0
         self.others: tuple[Path, ...] = ()  # what every asking chat may change besides the vault
         self.folders: dict[str, NamedFolder | None] = {}  # those a chat may name for its work
-        self.rooted: dict[str, list[str]] = {}  # the chats of each worktree
 
     async def prepare(self, session_id: str, workspace_id: str, worktree_id: str | None) -> object:
         await asyncio.sleep(self.delay)
@@ -194,9 +193,6 @@ class FakeRoots:
         if folder not in self.folders:
             raise RootError("unknown_folder")
         return self.folders[folder]
-
-    def sessions_in(self, worktree_id: str) -> list[str]:
-        return self.rooted.get(worktree_id, [])
 
     async def resolve(self, session_id: str) -> Path | None:
         return None  # every asking chat of these fakes runs in the vault

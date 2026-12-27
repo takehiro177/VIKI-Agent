@@ -35,6 +35,7 @@ from viki_agent.app.diagnostics import Readiness
 from viki_agent.app.settings import SettingsService
 from viki_agent.catalog import Catalog, project_dir
 from viki_agent.code import handover_returns
+from viki_agent.code.worker_chats import MSG_WORKER_FOLDER_LOST
 from viki_agent.config import Config
 from viki_agent.conversations.handovers import GUIDANCE
 from viki_agent.drivers.base import PermissionAnswer
@@ -637,6 +638,41 @@ def test_codex_too_loses_a_project_that_is_no_longer_shared(stage: Stage) -> Non
         app.share_projects()
         app.write(child, f"WRITE {later}", allow=False)
         assert first.is_file() and not later.exists()
+
+
+@pytest.mark.parametrize("place", ["project", "worktree"])
+@pytest.mark.parametrize("agent", CHAT_AGENTS)
+def test_work_for_one_folder_ends_with_the_share_of_its_project(
+    stage: Stage, agent: str, place: str
+) -> None:
+    code_id, _, tree = stage.with_project()
+    folder = tree if place == "worktree" else stage.root / "code"
+    later = folder / "b.txt"
+    work = hand_over(agent=agent, task=f"WRITE {folder / 'a.txt'}", folder=str(folder))
+    more = hand_over(3, agent=agent, task=f"WRITE {later}", follow_up_to="h1")
+    script = [*BEGIN, *work, *read_result(), END, user_in(), out(init_frame()), *more, END]
+    with stage.launch() as app:
+        app.share_projects(code_id)
+        app.ask(script)
+        app.event("permission.requested")
+        app.answer(ASKING, allow=True)
+        assert json.loads(app.tool_answer(2))["handovers"][0]["state"] == "finished"
+        app.event("turn.done")
+        child = app.handovers()[0]["session_id"]
+        app.share_projects()
+
+        async def write() -> str:
+            seen = watch(app.actor(child))
+            assert not await app.actor(child).send(f"WRITE {later}")
+            return (await seen.until("error", 1, HANG_GUARD_S))["data"]["message"]
+
+        assert app.on_loop(write) == MSG_WORKER_FOLDER_LOST
+        app.write(ASKING, "Go on")
+        assert app.tool_answer(3).startswith("Not sent (folder_lost): this chat can no longer ")
+        assert not later.exists()
+        app.share_projects(code_id)
+        app.write(child, f"WRITE {later}")
+        assert later.exists() == (agent == "codex")  # the scripted Claude Code writes nothing
 
 
 def test_another_claude_code_runs_on_the_asking_chats_account(stage: Stage) -> None:

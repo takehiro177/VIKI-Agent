@@ -235,13 +235,15 @@ async def test_the_card_and_the_start_have_the_folder_as_the_app_found_it(chat: 
     assert ok, text
     assert chat.cards[0].text == f"Docs\nWrite it.\nFolder: {TREE}"
     assert chat.service.did[0][1]["folder"] == str(TREE)
+    assert json.loads(text)["folder"] == str(TREE)  # named by a path inside it, for example
     await chat.call(folder=named, role="review")
     assert "reads a copy of that folder" in chat.cards[1].text
 
 
 async def test_the_vault_named_as_the_folder_is_the_chats_own(chat: Chat) -> None:
     chat.service.folders["vault"] = None
-    assert (await chat.call(folder="vault"))[1]
+    text, ok = await chat.call(folder="vault")
+    assert ok and "folder" not in json.loads(text)
     assert chat.cards[0].text == "Docs\nWrite it."
     assert chat.service.did[0][1]["folder"] is None
 

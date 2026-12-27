@@ -258,6 +258,10 @@ class ReaderLaunch:
     mode: str
 
 
+class FolderLost(StartError):
+    """A chat may no longer change the folder it runs in: its process, which still can, ends."""
+
+
 # The worker launch of a session a worker row names, or None for any other session. Asked first
 # at every spawn of an ordinary chat; raises StartError when it can't tell. For a reader it also
 # puts the copy in place, before a spawn and before each message to a running process.
@@ -992,6 +996,8 @@ class SessionActor:
         except StateError as exc:
             self.report_state_error(exc)
         except StartError as exc:
+            if isinstance(exc, FolderLost):
+                await self._retire(finish_cleanup=True)
             self._start_refused(exc)
         except Exception:
             log.warning("could not check worker chat %s", self.session_id, exc_info=True)
@@ -1055,9 +1061,11 @@ class SessionActor:
                 self._start_refused(StartError("bad_request", MSG_WORKER_CHANGED))
                 return False
             if isinstance(worker, WorkerLaunch) and self.started is not None:
-                # A process keeps the folders it started with. A new one would end its agents.
-                beside = [str(path) for path in worker.fence.roots.beside]
-                if beside != self.started.additional_folders and not self.agents:
+                # A process keeps the folders it started with. One that lost a folder since then
+                # ends now, its agents with it; one that only gained a folder waits for them.
+                beside = {str(path) for path in worker.fence.roots.beside}
+                held = set(self.started.additional_folders)
+                if held - beside or (beside != held and not self.agents):
                     await self._retire(finish_cleanup=True)
                     if self._closed or self._interrupt_revision != interrupt_revision:
                         return False

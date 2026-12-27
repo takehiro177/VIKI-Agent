@@ -91,6 +91,7 @@ RefusalCode = Literal[
     "wrong_role",
     "unknown_folder",
     "wrong_folder",
+    "folder_lost",
     "no_history",
     "submodule",
     "too_large",
@@ -162,12 +163,17 @@ REFUSALS: dict[RefusalCode, str] = {
     ),
     "unknown_folder": (
         "folder is not the full path of a project or worktree that this chat can change. Check "
-        "the path, or leave it out: {agent} then starts in this chat's own folder and can change "
+        "the path. For a Git folder inside a project, pass the project and name that folder in the "
+        "task. Or leave folder out: {agent} then starts in this chat's own folder and can change "
         "what you can."
     ),
     "wrong_folder": (
         "{handover} works in another folder, and a follow-up stays where it is. "
         "Leave folder out, or start a new handover."
+    ),
+    "folder_lost": (
+        "this chat can no longer change the folder {handover} works in, so {agent} can't either. "
+        "Tell the user."
     ),
     "no_history": ("a review needs Git history, and this folder has none. " + _CHECK_OTHERWISE),
     "submodule": (
