@@ -128,13 +128,10 @@ def chat(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Asker:
     return Asker(tmp_path)
 
 
-# ---- by itself ---------------------------------------------------------------------------------
-
-
 async def test_work_that_ends_after_the_reply_starts_one_turn(chat: Asker) -> None:
     await chat.ended_late()
     assert [seconds for seconds, _ in chat.joins] == [JOIN_S]
-    assert chat.told == [] and chat.on_button() == []  # it is on its way
+    assert chat.told == [] and chat.on_button() == []
     await chat.joined()
     assert chat.told == [(("h1", "finished"),)]
     assert await chat.wait() == [(1, "finished", "Done.")]
@@ -186,7 +183,7 @@ async def test_a_result_the_agent_does_not_read_starts_no_second_turn(chat: Aske
     chat.end()
     await chat.joined()
     assert len(chat.told) == 1
-    assert chat.on_button() == [1]  # the button has it
+    assert chat.on_button() == [1]
 
 
 async def test_what_was_read_stopped_or_followed_up_does_not_come_back(chat: Asker) -> None:
@@ -218,9 +215,6 @@ async def test_a_call_that_waits_for_the_result_gets_it_alone(chat: Asker) -> No
     assert chat.told == [] and chat.on_button() == []
 
 
-# ---- the gate ----------------------------------------------------------------------------------
-
-
 GATES: dict[str, Callable[[Asker], object]] = {
     "off": lambda c: setattr(c.settings, "worker_mode", "off"),
     "plan pause": lambda c: setattr(c, "plan_held", True),
@@ -242,7 +236,7 @@ async def test_a_refused_gate_leaves_the_result_to_the_button(
     change(chat)
     await chat.joined()
     assert chat.told == [] and chat.on_button() == [1]
-    assert not chat.returns._tasks  # nothing tries again on a timer
+    assert not chat.returns._tasks
     await chat.handovers.give(CALLER)
     assert chat.told == [(("h1", "finished"),)] and chat.on_button() == []
 
@@ -421,9 +415,6 @@ async def test_the_button_counts_as_a_person(chat: Asker) -> None:
     assert chat.told[1:] == [(("h2", "finished"),)]
 
 
-# ---- what falls between two steps --------------------------------------------------------------
-
-
 async def test_the_owner_writes_in_the_join(chat: Asker) -> None:
     await chat.ended_late()
     chat.write()
@@ -519,7 +510,7 @@ async def test_the_apps_end_in_the_join_starts_nothing_and_the_next_launch_holds
     assert not chat.returns._tasks and chat.told == []
 
     chat.restart()
-    assert chat.on_button() == [1]  # from the store alone
+    assert chat.on_button() == [1]
     chat.now(live=False, busy=False)
     chat.write()
     await chat.ask("codex")
@@ -540,9 +531,6 @@ async def test_work_the_apps_end_cut_off_waits_for_the_button(chat: Asker) -> No
     assert chat.told == [(("h1", "interrupted"),)]
 
 
-# ---- the button --------------------------------------------------------------------------------
-
-
 async def test_the_button_refuses_what_it_cannot_do(chat: Asker) -> None:
     async def refusal() -> str:
         return await chat.refusal(chat.handovers.give(CALLER))
@@ -551,7 +539,7 @@ async def test_the_button_refuses_what_it_cannot_do(chat: Asker) -> None:
     await chat.ask("codex")
     assert await refusal() == "nothing_held"
     await chat.finish()
-    assert await refusal() == "busy"  # the reply still runs
+    assert await refusal() == "busy"
     chat.end("cancelled")
     chat.answer = False
     assert await refusal() == "unavailable"

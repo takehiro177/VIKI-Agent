@@ -438,7 +438,7 @@ test("stop() ends the whole process tree behind the direct child, not just it", 
       reapFixture(parent);
     }
   });
-  await waitFor(() => isAlive(parent) && isAlive(leaf)); // both actually running
+  await waitFor(() => isAlive(parent) && isAlive(leaf));
 
   const stoppedAt = Date.now();
   server.stop();

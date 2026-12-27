@@ -20,7 +20,7 @@ CHAT_AGENTS: tuple[AgentProvider, ...] = get_args(AgentProvider)
 @dataclass(frozen=True, kw_only=True)
 class Provider:
     id: AgentProvider
-    name: str  # as a person reads it
+    name: str
     # Its settings folder's name, in the user's home and inside a project. The deny lists read it:
     # what notes, the code editor and artifacts may show, and where exports, restores, worktrees
     # and the data folder may not go. Reading chats or skills from it is separate code.

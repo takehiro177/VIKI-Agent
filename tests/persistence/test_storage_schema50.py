@@ -123,7 +123,7 @@ def test_v49_store_upgrades_with_backup(tmp_path: Path) -> None:
         assert _every_row(connection) == _after_steps_50_to_59(before)
     (backup,) = tmp_path.glob("app.sqlite3.v49-backup-*.sqlite3")
     with contextlib.closing(sqlite3.connect(f"{backup.as_uri()}?mode=ro", uri=True)) as saved:
-        store._validate(saved, (49,))  # the store's own check, at the version it names
+        store._validate(saved, (49,))
         assert saved.execute("PRAGMA quick_check").fetchall() == [("ok",)]
         assert _every_row(saved) == before
 
@@ -176,7 +176,7 @@ def test_an_interrupted_migration_leaves_v49_untouched(
             AppState(tmp_path / "state.json", Prefs())
     assert database.read_bytes() == before
     assert not list(tmp_path.glob(".viki-migration-*"))
-    AppState(tmp_path / "state.json", Prefs())  # the next open migrates cleanly
+    AppState(tmp_path / "state.json", Prefs())
     assert _read(database) == _after_steps_50_to_59(rows)
 
 

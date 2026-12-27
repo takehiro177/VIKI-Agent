@@ -291,7 +291,7 @@ def test_untrusted_and_removed_folders_run_no_git(
     after = reader.read(NOW + CODE_LOOK_EVERY)
 
     assert [folder.workspace_id for folder in after.folders or ()] == [kept_id]
-    assert len(calls) == 6  # only the kept folder, once more
+    assert len(calls) == 6
 
 
 @needs_git
@@ -434,7 +434,7 @@ def test_a_folder_whose_crossing_is_pending_is_read_before_other_due_folders(
 
     reader.read(now)
     reader.read(now)
-    assert read == [late, early, middle]  # then the rest, oldest read first
+    assert read == [late, early, middle]
 
 
 @needs_git

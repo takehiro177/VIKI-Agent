@@ -80,9 +80,6 @@ def text(value: str) -> dict[str, Any]:
     return {"type": "text", "text": value}
 
 
-# --- tool_row: public, direct tests (the driver reuses it for permission-card summaries) -----
-
-
 def test_tool_row_bash_collapses_whitespace() -> None:
     assert tool_row("Bash", {"command": "  rg   -n  foo   bar  "}, VAULT) == ToolRow(
         head="rg", rest="-n foo bar", tail=""
@@ -137,9 +134,6 @@ def test_skill_row_rejects_missing_or_non_string_names_and_keeps_the_row_cap() -
     assert tool_row("Skill", {"skill": long}, VAULT) == ToolRow(
         head="Skill", rest="s" * (ROW_REST_LIMIT - 1) + "…", tail=""
     )
-
-
-# --- tool_row for a permission card: a tool with no grammar here shows every argument --------
 
 
 def _card_rest(tool: str, tool_input: dict[str, Any]) -> str:
@@ -293,9 +287,6 @@ def test_card_for_a_tool_with_its_own_grammar_is_unchanged_by_the_card_limit() -
     )
 
 
-# --- nested subagent calls: Agent/Task/Workflow on a subagent thread are plain tool rows ------
-
-
 def test_nested_agent_call_is_a_tool_row_not_a_subagent() -> None:
     mapper = make_mapper()
     tool_input = {"subagent_type": "nested", "description": "d"}
@@ -384,7 +375,6 @@ def test_a_routing_model_ends_on_a_non_space() -> None:
         _only(mapper.entry(assistant(f"m{n}", text(line))), TextDone)
         for n, line in enumerate(crafted)
     ]
-    # Neither is a routing line: each stays the reply's own text.
     assert [event.text for event in done] == [line[:MAX_TEXT_CHARS] for line in crafted]
     found = _ROUTING_RE.fullmatch("▸ routing: reviewer → [opus[1m]]（a）")
     assert found is not None and found["model"] == "opus[1m]"
@@ -404,9 +394,6 @@ def test_a_subagents_stream_event_never_retags_the_main_threads_blocks() -> None
     thinking = {"type": "content_block_start", "index": 0, "content_block": {"type": "thinking"}}
     assert mapper.frame(_stream(thinking, parent="tu_1")) == []
     assert mapper._thinking_start == {}
-
-
-# --- routing reasons: only attach to the agent they named, and never leak to another ----------
 
 
 def test_routing_reason_does_not_leak_to_a_different_agent() -> None:
@@ -442,9 +429,6 @@ def test_multiple_routing_lines_in_one_text_each_reach_their_own_agent() -> None
     assert (started_a.reason, started_b.reason) == ("first", "second")
 
 
-# --- task_notification fires subagent.done at most once per active episode ------------------
-
-
 def test_task_notification_is_idempotent() -> None:
     mapper = make_mapper()
     mapper.frame(assistant("m1", tool_use("toolu_a", "Agent", {"subagent_type": "Explore"})))
@@ -458,9 +442,6 @@ def test_task_notification_is_idempotent() -> None:
     second = mapper.frame(notification)
     assert first == SubagentDone(block_id="toolu_a", status="completed")
     assert second == []
-
-
-# --- task_notification carries the CLI's usage and summary, only when they are valid ----------
 
 
 def _notification(**fields: Any) -> dict[str, Any]:
@@ -510,9 +491,6 @@ def test_a_notification_without_usage_or_summary_reads_block_id_and_status_only(
         assert done.data() == {"block_id": "toolu_a", "status": "completed"}, extra
 
 
-# --- task_started/task_updated: a killed or stopped task closes the row once -------------
-
-
 def _task_started_frame(task_id: str, tool_id: str) -> dict[str, Any]:
     return {"type": "system", "subtype": "task_started", "task_id": task_id, "tool_use_id": tool_id}
 
@@ -538,7 +516,7 @@ def test_task_updated_killed_closes_a_background_launch_once() -> None:
         "parent_tool_use_id": None,
         "tool_use_result": {"status": "async_launched", "isAsync": True},
     }
-    assert mapper.frame(launched) == []  # still running: a background launch
+    assert mapper.frame(launched) == []
     assert mapper.frame(_task_started_frame("t1", "toolu_a")) == []
     assert mapper.frame(_task_updated_frame("t1", "killed")) == [
         SubagentDone(block_id="toolu_a", status="stopped")
@@ -590,7 +568,6 @@ def test_task_updated_for_an_unknown_task_id_emits_nothing() -> None:
     mapper.frame(assistant("m1", tool_use("toolu_a", "Agent", {"subagent_type": "Explore"})))
     mapper.frame(_task_started_frame("t1", "toolu_a"))
     assert mapper.frame(_task_updated_frame("unknown", "killed")) == []
-    # t1's own row was not touched by the unknown id above, and still closes normally.
     assert mapper.frame(_task_updated_frame("t1", "killed")) == [
         SubagentDone(block_id="toolu_a", status="stopped")
     ]
@@ -618,9 +595,6 @@ def test_a_kill_closes_only_its_own_run_leaving_a_concurrent_sibling_open() -> N
     assert mapper.frame(notification) == [
         SubagentDone(block_id="toolu_a", status="completed", summary="")
     ]
-
-
-# --- resumed agents: lifecycle evidence opens another active episode -------------------------
 
 
 @pytest.mark.parametrize("signal", ["task_started", "task_updated"])
@@ -654,7 +628,7 @@ def test_resumed_task_reopens_once_then_reports_its_new_completion(signal: str) 
     assert mapper.frame(restart) == []
     assert mapper.frame(_task_started_frame("t1", "toolu_a")) == []
     assert mapper.frame(_task_updated_frame("t1", "running")) == []
-    assert mapper.frame(_task_updated_frame("t2", "running")) == []  # sibling stayed active
+    assert mapper.frame(_task_updated_frame("t2", "running")) == []
     completed = _notification(usage={"total_tokens": 7}, summary="Finished resumed work")
     assert mapper.frame(completed) == [
         SubagentDone(
@@ -819,9 +793,6 @@ def test_duplicate_agent_tool_start_is_silent_until_its_active_episode_ends() ->
     assert mapper.frame(_notification()) == [SubagentDone(block_id="toolu_a", status="completed")]
 
 
-# --- history: what the user typed, and compaction (transcript shapes surveyed 2026-09-11) ------
-
-
 def history_user(content: Any, **extra: Any) -> dict[str, Any]:
     entry = {"type": "user", "message": {"role": "user", "content": content}}
     return {**entry, "timestamp": "2026-09-11T08:00:00.000Z", **extra}
@@ -856,8 +827,6 @@ def test_a_compact_boundary_in_history_is_a_compacted_notice() -> None:
     }
     assert make_mapper().entry(boundary) == [Compacted(trigger="auto", pre_tokens=182000)]
 
-
-# --- history command and task-notification tags: str.find gives the old regexes' answers ---------
 
 # The regexes the parsers replaced, kept as the oracle they must agree with on every input: a
 # subagent's prompt and its later messages are model-written, so any arrangement of tags can come.
@@ -1029,9 +998,6 @@ def test_tags_that_never_close_in_a_long_model_written_prompt_map_as_before() ->
     ]
 
 
-# --- further mapper rules, one test per rule -------------------------------------------------
-
-
 def test_async_launched_tool_result_keeps_the_routing_row_open() -> None:
     mapper = make_mapper()
     mapper.frame(assistant("m1", tool_use("toolu_a", "Agent", {"subagent_type": "Explore"})))
@@ -1044,7 +1010,7 @@ def test_async_launched_tool_result_keeps_the_routing_row_open() -> None:
         "parent_tool_use_id": None,
         "tool_use_result": {"status": "async_launched", "isAsync": True},
     }
-    assert mapper.frame(result) == []  # still running: no subagent.done yet
+    assert mapper.frame(result) == []
     notification = {
         "type": "system",
         "subtype": "task_notification",
@@ -1502,9 +1468,6 @@ def test_held_routing_prefix_is_cleared_when_the_block_ends() -> None:
     assert mapper._held == {}
 
 
-# --- crash guards: odd but real shapes that map to nothing instead of raising -----------------
-
-
 def test_result_text_of_an_unrecognized_content_shape_is_empty() -> None:
     from viki_agent.drivers.claude.mapper import _result_text
 
@@ -1540,9 +1503,6 @@ def test_unknown_content_block_kind_is_silent() -> None:
     assert make_mapper().frame(assistant("m1", block)) == []
 
 
-# --- history text is bounded like the live path -----------------------------------------------
-
-
 def test_a_huge_history_user_entry_is_clipped_to_the_live_paths_limit() -> None:
     huge = "x" * 20_000
     message = _only(make_mapper().entry(history_user(huge)), UserMessage)
@@ -1560,9 +1520,6 @@ def test_a_huge_history_text_done_is_clipped_to_the_live_paths_limit() -> None:
     done = _only(make_mapper().entry(entry), TextDone)
     assert done.text == huge[:MAX_TEXT_CHARS]
     assert len(done.text) == MAX_TEXT_CHARS
-
-
-# --- tool_question: the permission card's headline ------------------
 
 
 def test_each_tool_family_asks_its_own_question_not_one_generic_line() -> None:
@@ -1602,8 +1559,6 @@ def test_every_question_is_a_question_the_owner_can_answer_yes_or_no() -> None:
         assert q.endswith("?"), tool
 
 
-# --- nothing client-bound is unbounded: the fields the model and the hooks write --------------
-#
 # The limits comment states the rule; these are the fields that used to break it. Each one is
 # text this app never wrote, and each one travels the same three-hop path: the WebSocket, the
 # session's replay log (kept for the life of the session, so an oversized value is resent on
@@ -1700,9 +1655,6 @@ def test_long_marker_line_streams_as_text_and_resumes_routing(split: int) -> Non
 
 def test_multi_edit_row_shows_the_workspace_relative_path() -> None:
     assert tool_row("MultiEdit", {"file_path": VAULT + "/notes/a.md"}, VAULT).rest == "notes/a.md"
-
-
-# --- a message that quotes the chat, and a reply that failed ----------------------------------
 
 
 def test_a_quote_comes_off_before_a_long_message_is_cut() -> None:

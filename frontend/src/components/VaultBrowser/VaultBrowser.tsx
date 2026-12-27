@@ -2224,8 +2224,6 @@ export function VaultBrowser({
     return new TextEncoder().encode(linked).byteLength > MAX_MARKDOWN_BYTES ? body : linked;
   }, [note?.text, note?.links, readerTitle]);
   const editingThisNote = draft?.mode === "edit" && note !== null && draft.ref === note.ref;
-  // Gates the Attach excerpt action: a route to preview lines, a place to send the result, and at
-  // least one line to excerpt.
   const excerptReady = Boolean(note && onAttachExcerpt && api.excerpt && lineCount(note.text) > 0);
   return (
     <section

@@ -646,9 +646,6 @@ async def test_live_and_history_tell_the_same_about_a_call(
     assert ended.preview == (answer["contentItems"][0]["text"] if answer else "")
 
 
-# --- the scripted app-server process, which whole-server and browser tests stand on ---------------
-
-
 class Scripted:
     """The real driver over `fake_codex.py` in a process of its own."""
 
@@ -752,7 +749,7 @@ async def test_the_scripted_codex_ends_a_turn_while_a_call_waits(
         assert done.is_error and done.handover in (None, HandoverDone())
         *_, saved = rows(await chat.history())
         assert isinstance(saved, ToolDone) and saved.is_error and saved.handover == HandoverDone()
-        await chat.driver.send("hello")  # the chat goes on
+        await chat.driver.send("hello")
         assert (await chat.event(TurnDone, 2)).status == "success"
 
 

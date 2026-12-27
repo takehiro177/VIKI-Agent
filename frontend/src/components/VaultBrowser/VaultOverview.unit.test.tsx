@@ -108,8 +108,6 @@ function mount(overrides: Partial<VaultOverviewProps> = {}) {
   return render(<VaultOverview {...baseProps(overrides)} />);
 }
 
-// --- Root and the partial banner ------------------------------------------------------------
-
 test("the root is a named region; a complete overview shows no partial banner", () => {
   mount({ overview: overview([]) });
   const region = screen.getByRole("region", { name: "Vault overview" });
@@ -130,8 +128,6 @@ test("a partial overview prints the read/omitted counts and reload calls onReloa
   fireEvent.click(screen.getByRole("button", { name: "Reload front page" }));
   expect(onReload).toHaveBeenCalledTimes(1);
 });
-
-// --- Inbox: without a captures API -----------------------------------------------------------
 
 test("without captures: inboxCount drives clear/singular/plural copy; Browse inbox appears once something is waiting", () => {
   const onBrowse = vi.fn();
@@ -160,8 +156,6 @@ test("without captures: Browse inbox shows even when onTriage happens to be pass
   screen.getByRole("button", { name: "Browse inbox" });
   expect(screen.queryByRole("button", { name: "Triage inbox" })).toBeNull();
 });
-
-// --- Inbox: with a captures API --------------------------------------------------------------
 
 test("with captures: loading copy first, then Inbox is clear. once the empty list resolves; the button stays while loading but disappears once clear", async () => {
   mount({ captures: capturesReady({ captures: [] }) });
@@ -287,8 +281,6 @@ test("the inbox fetch runs once per [captures, workspaceId] and is aborted on cl
   expect(calls[1]?.signal.aborted).toBe(true);
 });
 
-// --- What's new --------------------------------------------------------------------------------
-
 test('What\'s new shows "No dated notes yet." when nothing has a created/modified date', () => {
   mount({ overview: overview([note({ ref: "30-knowledge/a.md" })]) });
   screen.getByText("No dated notes yet.");
@@ -374,8 +366,6 @@ test('What\'s new shows 10 dated rows by default; "Show more" reveals 20 more (3
   expect(screen.queryByRole("button", { name: "Show more" })).toBeNull();
 });
 
-// --- Growth --------------------------------------------------------------------------------
-
 test("Growth keeps the knowledge and sources cards (no standalone maps card); legend only non-zero buckets, and the full confidence line", () => {
   const notes = [
     note({ ref: "30-knowledge/a.md", status: "evergreen", confidence: "high" }),
@@ -449,8 +439,6 @@ test("Added per week renders a muted past bar, the accent current bar, zero-trac
   screen.getByText("2 added in the last 4 weeks");
   screen.getByText("From knowledge, sources and maps.");
 });
-
-// --- Topics --------------------------------------------------------------------------------
 
 test('Topics shows "Maps · 0" and "No maps yet." with no map notes', () => {
   mount({ overview: overview([note({ ref: "30-knowledge/a.md" })]) });
@@ -663,8 +651,6 @@ test("fresh answer keeps focused card order until Show latest; workspace switch 
   screen.getByRole("button", { name: "Other" });
 });
 
-// --- VaultOverviewSkeleton ---------------------------------------------------------------------
-
 test("VaultOverviewSkeleton: a busy status region with matching Featured, Latest and six-block layout", () => {
   render(<VaultOverviewSkeleton />);
   const status = screen.getByRole("status");
@@ -688,8 +674,6 @@ test("VaultOverviewSkeleton: a busy status region with matching Featured, Latest
   expect(grid?.querySelector(".vo-growth .vo-skel-chart")).not.toBeNull();
   expect(grid?.querySelectorAll(".vo-topics .vo-skel-chip")).toHaveLength(4);
 });
-
-// --- CSS pins --------------------------------------------------------------------------------
 
 const css = readCss(import.meta.url, "VaultOverview.css");
 
@@ -743,8 +727,6 @@ test("the real overview fades in on its own (.vo, not .vo-skel), none under redu
   expect(ruleIn(reduced, ".vo:not(.vo-skel)")).toMatch(/animation:\s*none/);
   expect(ruleIn(css, 'html[data-motion="reduce"] .vo:not(.vo-skel)')).toMatch(/animation:\s*none/);
 });
-
-// --- Stale bookmarks and inbox refresh ---------------------------------------------------------
 
 test("a bookmark whose note is gone has a Remove button that removes it", () => {
   const onRemoveBookmark = vi.fn();

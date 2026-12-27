@@ -348,7 +348,7 @@ def test_redact_mcp_entry_scrubs_a_dynamic_servers_url_and_args_without_the_viki
 def test_problems_flags_the_widened_bearer_shapes(token: str) -> None:
     found = problems(f"Authorization: Bearer {token}")
     assert found != []
-    assert all(token not in match for match in found)  # the report never holds the whole token
+    assert all(token not in match for match in found)
 
 
 def test_problems_bearer_floor_is_twenty_characters() -> None:

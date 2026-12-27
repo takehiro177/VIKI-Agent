@@ -88,7 +88,7 @@ async def test_a_bot_turn_logs_its_calls_and_the_usage_routes_answer_the_golden(
         await _turn(stack, chat, at)
         await asyncio.wait_for(asyncio.gather(*bot_workers), HANG_GUARD_S)
         assert _calls(stack) == 3
-        await _turn(stack, stack.manager.create(ident()), at)  # an ordinary chat
+        await _turn(stack, stack.manager.create(ident()), at)
         await asyncio.wait_for(asyncio.gather(*bot_workers), HANG_GUARD_S)
         assert _calls(stack) == 3
         summary = await stack.client.get("/api/v2/bot-usage/summary/30", headers=AUTH)

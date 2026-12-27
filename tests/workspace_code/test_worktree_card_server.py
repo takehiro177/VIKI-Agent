@@ -185,8 +185,6 @@ def test_a_refused_card_makes_no_folder_and_no_row(tmp_path: Path) -> None:
     assert _snapshot(folders) == before
 
 
-# --- a card's automatic first start (E1b) --------------------------------------------------------
-
 AUTO_REF = "kanban/Fix login.md"
 SECOND_REF = "kanban/Fix logout.md"
 READING = {"status": "allowed", "windows": {"five_hour": {"utilization": 0.0}}}
@@ -282,8 +280,6 @@ class AutoStack:
         assert response.status_code == 200, response.text
         [row] = [row for row in response.json()["bots"] if row["bot_id"] == bot["bot_id"]]
         return row["card_runs"]
-
-    # --- a checked card's automatic publish (E2) ---
 
     def origin(self) -> Path:
         """A bare `origin` holding the folder's `main`, which the push also tracks."""
@@ -487,7 +483,7 @@ async def test_a_stop_all_before_the_cards_first_turn_interrupts_that_turn(
     )
     stopped = await auto_stack.stack.client.post("/api/v2/decision/missions/stop", headers=WRITE)
     assert stopped.status_code == 200, stopped.text
-    assert actor.interrupts == 0  # no process yet
+    assert actor.interrupts == 0
     present[0] = True
     observe = manager._observer  # pyright: ignore[reportPrivateUsage]
     assert observe is not None
@@ -523,9 +519,6 @@ async def test_the_owners_start_is_unchanged_and_unmarked(auto_stack: AutoStack)
     assert response.status_code == 201, response.text
     [run] = await auto_stack.runs(bot)
     assert (run["ref"], run["state"], "auto" in run) == (AUTO_REF, "live", False)
-
-
-# --- why a Bot can't start (the profile's launch check) ------------------------------------------
 
 
 def pin_unlisted(stack: Stack, bot: dict[str, Any]) -> None:
@@ -595,9 +588,6 @@ async def test_unclaim_gives_back_the_owners_start_of_a_chat_that_never_opened(
     assert await auto_stack.runs(bot) == []
 
 
-# --- a checked card's automatic publish (E2) ------------------------------------------------------
-
-
 class FakePulls:
     """`PullActions`' reads and writes of the pull request, so no `gh` runs: no pull request is
     on the branch, open or not, and the draft is number 12."""
@@ -662,7 +652,7 @@ async def test_a_check_claim_notes_the_head_and_a_turned_ended_check_publishes_b
     card = auto_stack.stack.vault / AUTO_REF
     card.write_bytes(card.read_bytes() + b"\n## Check\nVerdict: PASS\n")
     auto_stack.turn(check)
-    assert (check, "turn.done") in publisher.seen  # the observer reaches the publisher
+    assert (check, "turn.done") in publisher.seen
     await auto_stack.ended(check)
     assert all("auto_published" not in run for run in await auto_stack.runs(bot))
     response = await auto_stack.publish(copy)

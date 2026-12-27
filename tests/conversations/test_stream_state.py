@@ -155,7 +155,7 @@ def test_snapshot_terminal_identity_survives_eviction_and_distinguishes_resumed_
     _append(state, TextDone(block_id="new", text="new"), 50)
     after_eviction = state.snapshot()
     assert after_eviction["truncated"] is True
-    assert after_eviction["events"][2] == original  # its replay index changed, its identity did not
+    assert after_eviction["events"][2] == original
     assert state.snapshot() == after_eviction
 
     _append(state, started, 60)
@@ -267,7 +267,7 @@ def test_the_background_count_is_session_state_kept_by_a_start_and_reset_by_a_cl
     _append(state, BackgroundChanged(agents=1), 3)
     snapshot = state.snapshot()
     assert snapshot["state"]["background"] == 1
-    assert [item["type"] for item in snapshot["events"]] == ["user.message"]  # no turn record
+    assert [item["type"] for item in snapshot["events"]] == ["user.message"]
     _append(state, SessionClosed(reason="requested"), 4)
     assert state.snapshot()["state"]["background"] == 0
     _append(state, BackgroundChanged(agents=1), 5)
@@ -653,9 +653,6 @@ def test_pending_request_is_a_deep_copy_and_ends_with_the_card() -> None:
     assert state.snapshot()["events"][0]["data"]["summary"] == "read a.md"
     _append(state, RequestAnswered(tool_use_id="toolu_1"), 2, native_request=binding)
     assert state.pending_request("toolu_1") is None
-
-
-# --- steers (a message folded into a running turn) ---------------------------------------------
 
 
 def test_snapshot_lists_turn_records_then_steers_then_cards() -> None:

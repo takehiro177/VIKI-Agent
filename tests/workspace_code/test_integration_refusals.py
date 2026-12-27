@@ -343,9 +343,6 @@ def test_a_full_commit_and_integrate_open_nothing_under_git(
     assert any(PurePath(name).name == "a.txt" for name in opened)
 
 
-# --- the strings the modules hold ---------------------------------------------------------------
-
-
 def _docstrings(tree: ast.Module) -> set[int]:
     """The ids of every string that is a statement of its own: a docstring, not an argument."""
     return {

@@ -1,4 +1,3 @@
-/** Filename checks for the standalone tree copied by electron-builder. */
 import {
   closeSync,
   lstatSync,

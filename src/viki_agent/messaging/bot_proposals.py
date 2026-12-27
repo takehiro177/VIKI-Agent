@@ -110,8 +110,6 @@ class ProposalStore:
     def __init__(self, store: SessionStore) -> None:
         self.store = store
 
-    # --- runs
-
     def start_run(
         self,
         workspace_id: str,
@@ -234,8 +232,6 @@ class ProposalStore:
         for (run_id,) in old:
             connection.execute("DELETE FROM bot_proposals WHERE run_id=?", (run_id,))
             connection.execute("DELETE FROM bot_runs WHERE run_id=?", (run_id,))
-
-    # --- proposals
 
     def add(self, run: Run, proposals: Iterable[Proposal], now: str) -> int:
         """Seal and store each proposal as open; answers how many were stored. Past the Bot's
@@ -417,8 +413,6 @@ class ProposalStore:
                 "ORDER BY decided_at DESC,proposal_id LIMIT -1 OFFSET ?)",
                 (bot, bot, MAX_DECIDED_PER_BOT),
             )
-
-    # --- lesson counters
 
     def score(self, workspace_id: str, bot_id: str, scores: Iterable[Score], now: str) -> int:
         """Count each verdict once per lesson and episode, in one write transaction: the first

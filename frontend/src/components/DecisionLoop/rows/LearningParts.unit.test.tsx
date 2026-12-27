@@ -46,8 +46,6 @@ function rowFor(text: string): HTMLElement {
 // fitted_at + 5 minutes, so WhatChanged's own `updatedAt` reads "5 minutes ago" deterministically.
 const NOW_MS = Date.parse("2026-10-20T03:00:00.000Z") + 5 * 60_000;
 
-// --- WhatChanged ---
-
 describe("WhatChanged", () => {
   test("shows at most 5 movers of at least 0.05, largest first", () => {
     render(<WhatChanged learning={baseLearning()} nowMs={NOW_MS} />);
@@ -102,8 +100,6 @@ describe("WhatChanged", () => {
   });
 });
 
-// --- AllNumbers ---
-
 describe("AllNumbers", () => {
   test("lists every number's start, now and support, plus the Interruption bar", () => {
     render(<AllNumbers learning={baseLearning()} />);
@@ -147,8 +143,6 @@ describe("AllNumbers", () => {
     expect(screen.queryByText(/Japanese/)).toBeNull();
   });
 });
-
-// --- CalibrationPart ---
 
 function baseCalibration(overrides: Partial<LearningCalibration> = {}): LearningCalibration {
   return { ...decisionLoopExamples().page.learning.calibration, ...overrides };
@@ -207,8 +201,6 @@ describe("CalibrationPart", () => {
   });
 });
 
-// --- QuestionsPart ---
-
 describe("QuestionsPart", () => {
   test("shows each question's yes and no useful rates", () => {
     const questions = decisionLoopExamples().page.learning.questions;
@@ -238,8 +230,6 @@ describe("QuestionsPart", () => {
     ).toBeTruthy();
   });
 });
-
-// --- ShadowPart ---
 
 function baseShadow(overrides: Partial<LearningShadowStats> = {}): LearningShadowStats {
   return { ...decisionLoopExamples().page.learning.shadow, ...overrides };

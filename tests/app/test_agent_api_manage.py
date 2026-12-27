@@ -105,9 +105,6 @@ def _weekly(rig: Rig) -> dict[str, Any]:
     return {**_document(rig)["schedule"], "kind": "weekly", "times": ["08:00"], "days": [1]}
 
 
-# Reads
-
-
 def test_a_routine_is_shown_whole_and_nothing_is_journaled(rig: Rig) -> None:
     routine_id = _enabled(rig, prompt=f"Mail from {SECRET}.")
     last_run = {"occurrence_id": ident(), "state": "finished"}
@@ -207,9 +204,6 @@ def test_profiles_are_listed_and_shown_with_what_uses_them(rig: Rig) -> None:
     assert code(rig.send("GET", f"profiles/{ident()}")) == (404, "not_found")
     assert code(rig.send("GET", "profiles/x")) == (400, "invalid_id")
     assert rig.journal() == []
-
-
-# Routine edits
 
 
 def test_a_schedule_edit_of_the_owner_s_routine_applies_at_once_and_keeps_it_on(rig: Rig) -> None:
@@ -402,9 +396,6 @@ def test_a_retried_routine_edit_answers_as_the_first_and_an_old_revision_conflic
     assert len(rig.journal()) == len(_notices(rig)) == rig.scheduler.wakes == 1
 
 
-# Routine pause, delete and test
-
-
 def test_a_pause_acts_at_once_and_only_the_owner_turns_it_back_on(rig: Rig) -> None:
     routine_id = _tested_here(rig, _document(rig))
     assert _enable(rig, routine_id).status_code == 200
@@ -416,7 +407,7 @@ def test_a_pause_acts_at_once_and_only_the_owner_turns_it_back_on(rig: Rig) -> N
     notice = _notices(rig)[-1]
     assert (notice["kind"], notice["summary"]["action"]) == ("managed", "routine_pause")
     assert notice["summary"]["routine_id"] == routine_id
-    assert _state(rig, routine_id, "pause", 3, command).status_code == 200  # a retry adds nothing
+    assert _state(rig, routine_id, "pause", 3, command).status_code == 200
     assert len(_notices(rig)) == 2 and rig.scheduler.wakes == wakes + 1
     assert _enable(rig, routine_id, 4).status_code == 202
     assert rig.routines.get(routine_id)["state"] == "paused"
@@ -498,9 +489,6 @@ def test_a_test_that_could_not_run_is_refused_and_not_held(rig: Rig) -> None:
     rig.routines.archive(routine_id, ident(), 3)
     assert code(_run(rig, routine_id)) == (409, "invalid_transition")
     assert rig.held() == [] and rig.runner.calls == []
-
-
-# Bots
 
 
 @pytest.mark.parametrize("kind", ["mcp", "auto", "connection", "routine"])
@@ -653,9 +641,6 @@ def test_a_stale_bot_delete_leaves_the_bot_and_its_delivery_alone(rig: Rig) -> N
     assert steps == [] and len(rig.bots.list()) == 1
     missing = rig.send("POST", f"bots/{ident()}/delete", {"expected_state_revision": 1})
     assert code(missing) == (404, "not_found")
-
-
-# Profiles
 
 
 def test_a_plain_profile_is_made_at_once_and_a_bot_on_it_waits_for_apply(rig: Rig) -> None:
@@ -874,9 +859,6 @@ def test_a_profile_that_cannot_be_edited_is_refused_and_not_held(rig: Rig) -> No
     refused = _patch(rig, "profiles", profile_id, {"name": "x"})
     assert code(refused) == (422, "profile_archived")
     assert rig.held() == [] and rig.journal() == []
-
-
-# What a chat and the log see, and how much a card takes
 
 
 def test_no_prompt_or_instructions_reach_status_or_the_log(

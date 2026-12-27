@@ -117,7 +117,6 @@ interface CardSpec {
   title: string;
   status: string;
 }
-/** A vault of `kanban/` cards, all tagged for the research seat, the Bot of this file. */
 function cardVault(cards: readonly CardSpec[]): VaultApi {
   return {
     entries: vi.fn().mockResolvedValue({
@@ -194,7 +193,6 @@ interface SetupOptions {
   tabs?: Pick<AppProps, "organization" | "sessionWindowsApi">;
   /** Runs on the fakes before the first render, to hold back or fail one of their answers. */
   prepare?: (fakes: { bots: BotsApi; launch: ProfileLaunchApi }) => void;
-  /** Gives the rail a Between chats client, the plain Home's marker. */
   betweenChats?: boolean;
 }
 
@@ -627,7 +625,6 @@ test("a card waiting for the owner is a row under Needs you that opens Kanban, a
     "Decide the plan",
   ]);
   expect(cards()[0]?.closest("[data-group]")?.getAttribute("data-group")).toBe("needs");
-  // The rows are the one count: the icon carries none.
   const icon = () => sidebar().getByRole("button", { name: "Kanban" });
   expect(icon().textContent).toBe("");
   await act(async () =>

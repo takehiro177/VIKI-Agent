@@ -49,7 +49,6 @@
   color: var(--t2);
 }
 
-/* Stop square shown while recording. */
 .voice-mic-stop {
   display: inline-flex;
   width: 10px;

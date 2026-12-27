@@ -313,8 +313,6 @@ class SessionRoots:
     def sessions_in(self, worktree_id: str) -> list[str]:
         return self._store.session_roots_in_worktree(worktree_id)
 
-    # --- the catalog's lookup (catalog.RootLookup), called from blocking catalog threads -----
-
     def root_of(self, session_id: str) -> Path | None:
         """The recorded cwd of a session's spawns, so its transcripts' project folder follows."""
         try:
@@ -368,8 +366,6 @@ class SessionRoots:
     async def live_in(self, worktree_id: str) -> bool:
         ids = await asyncio.to_thread(self._store.sessions_using_worktree, worktree_id)
         return any((actor := self._actor(sid)) is not None and actor.live for sid in ids)
-
-    # --- the spawn check (session.RootResolver) ----------------------------------------------
 
     async def resolve(self, session_id: str) -> Path | None:
         """The cwd of this spawn, or None for the launch's own folder; refuses a root that is no

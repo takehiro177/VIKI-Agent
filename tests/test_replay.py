@@ -110,7 +110,7 @@ def test_fake_touch_writes_the_text_bytes_into_the_cwd_and_emits_nothing(tmp_pat
 
     replayer.boot()
 
-    assert (tmp_path / "shared.txt").read_bytes() == b"from the session\n"  # LF, not CRLF
+    assert (tmp_path / "shared.txt").read_bytes() == b"from the session\n"
     assert writes == []
 
 

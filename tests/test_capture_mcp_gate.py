@@ -66,11 +66,11 @@ async def test_45_opens_a_gated_bot_session_before_any_provider(tmp_path: Path) 
         MCP_MATCHER,
         GUARD_MATCHER,
     ]
-    assert not (root / ".mcp.json").exists()  # removed even though the turn never ran
+    assert not (root / ".mcp.json").exists()
     (gate,) = matchers[2].hooks
     context = cast(HookContext, {"signal": None})
     call = cast(HookInput, {"hook_event_name": "PreToolUse", "tool_name": PLAIN, "tool_input": {}})
-    assert await gate(call, "t", context) == {}  # nothing is off in the first session
+    assert await gate(call, "t", context) == {}
     settings = json.loads(Path(launch.bot_memory_settings).read_text(encoding="utf-8"))
     assert settings["enabledMcpjsonServers"] == [capture.PLAIN_45, capture.ODD_45]
     assert settings["autoMemoryEnabled"] is False

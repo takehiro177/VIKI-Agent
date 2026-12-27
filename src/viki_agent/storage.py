@@ -2703,7 +2703,7 @@ class SessionStore:
                     raise StateError("corrupt")
             if check_file(destination):
                 raise StateError("unavailable")
-            osfs.rename_no_replace(stage, destination)  # Never replaces, as for initial creation.
+            osfs.rename_no_replace(stage, destination)
             osfs.fsync_dir(destination.parent)
             # Validate the published recovery file before changing the source store.
             if not check_file(destination):

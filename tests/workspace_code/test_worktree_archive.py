@@ -259,7 +259,7 @@ def test_restore_files_holds_the_archive_commits_own_content_whatever_a_replace_
 
     restore_files(git, restored, archive)
 
-    assert (restored / "unstaged.txt").read_bytes() == b"unstaged\n"  # the archive's own file
+    assert (restored / "unstaged.txt").read_bytes() == b"unstaged\n"
     assert (restored / "new.txt").read_bytes() == b"untracked\n"
 
 
@@ -424,7 +424,7 @@ def test_a_proven_branch_goes_while_its_base_still_names_the_proven_commit(
 
     assert gone is True
     assert f"refs/heads/{BRANCH}" not in _refs(root, "refs/heads/")
-    assert _git(root, "branch", "--contains", head).strip() == "* main"  # nothing lost
+    assert _git(root, "branch", "--contains", head).strip() == "* main"
 
 
 @pytest.mark.parametrize(

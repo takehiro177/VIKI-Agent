@@ -20,8 +20,6 @@ import { join } from "node:path";
 
 import { prodPackages } from "./licences.mjs";
 
-// -- productionSbom -----------------------------------------------------------------------------
-
 /** The npm SBOM property name marking a component reachable from a dev path (present even on
  * a component that is also locked on a production path). */
 const DEV_PROPERTY = "cdx:npm:package:development";
@@ -69,8 +67,6 @@ export function productionSbom(sbom, lock) {
   return { ...sbom, components, dependencies };
 }
 
-// -- NPM_SBOM_ARGS / uvExportArgs ----------------------------------------------------------------
-
 /** `npm sbom`'s arguments for a full, offline CycloneDX document: lock-only (no network, no
  * `node_modules` walk) and unfiltered by `--omit dev` or npm's own `scope` field, both of which
  * disagree with the lockfile — `productionSbom` does the filtering instead. */
@@ -99,8 +95,6 @@ export function uvExportArgs(outFile) {
   ];
 }
 
-// -- capture --------------------------------------------------------------------------------
-
 /**
  * Runs `command` and collects its output, without a shell.
  * @param {string} command
@@ -128,8 +122,6 @@ export function capture(command, args, { cwd, env } = {}) {
   });
 }
 
-// -- INSTALLER_SUFFIXES / installerNames ---------------------------------------------------------
-
 /** Top-level installer file suffixes a build writes; a `--dir` build writes none of these,
  * so `installerNames` then returns an empty array and no `SHA256SUMS-<os>.txt` is written. */
 export const INSTALLER_SUFFIXES = [".exe", ".dmg", ".zip", ".AppImage", ".deb"];
@@ -141,8 +133,6 @@ export const INSTALLER_SUFFIXES = [".exe", ".dmg", ".zip", ".AppImage", ".deb"];
 export function installerNames(names) {
   return names.filter((name) => INSTALLER_SUFFIXES.some((suffix) => name.endsWith(suffix)));
 }
-
-// -- sha256File -----------------------------------------------------------------------------
 
 /**
  * @param {string} path
@@ -159,8 +149,6 @@ export function sha256File(path) {
   });
 }
 
-// -- checksumText ---------------------------------------------------------------------------
-
 /**
  * The `SHA256SUMS-<os>.txt` body: coreutils' `sha256sum` text-mode format, so
  * `sha256sum -c`, `shasum -a 256 -c` and `Get-FileHash` all read it back unmodified.
@@ -176,10 +164,6 @@ export function checksumText(entries) {
     .join("");
 }
 
-// -- osLabel --------------------------------------------------------------------------------
-
-/** `process.platform` to the label `SHA256SUMS-<os>.txt` and `THIRD-PARTY-NOTICES-<os>.txt`
- * use. */
 const OS_LABELS = { win32: "windows", darwin: "macos", linux: "linux" };
 
 /**
@@ -194,8 +178,6 @@ export function osLabel(platform) {
   }
   return label;
 }
-
-// -- cleanStaleOutputs ------------------------------------------------------------------------
 
 /** This script's own top-level output file names in `dist/desktop/` a previous run may have left
  * behind: the release SBOMs, the checksum file and the notices copy. Never an installer, and
@@ -222,8 +204,6 @@ export function cleanStaleOutputs(dir) {
     }
   }
 }
-
-// -- freshInstallerNames ----------------------------------------------------------------------
 
 /** Filesystem timestamp slack `freshInstallerNames` allows: some filesystems keep only
  * coarse (for example 2-second) mtime resolution, so an installer electron-builder wrote at or

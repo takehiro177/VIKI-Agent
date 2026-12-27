@@ -48,7 +48,6 @@ if (sandboxOff((name) => app.commandLine.hasSwitch(name))) {
   host();
 }
 
-/** Runs the server and shows its windows until it exits. */
 function host() {
   /** @type {ReturnType<typeof startServer> | null} */
   let server = null;

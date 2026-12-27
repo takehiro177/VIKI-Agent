@@ -125,9 +125,6 @@ def join(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(handover_returns, "JOIN_S", 0.05)
 
 
-# ---- one reply ----------------------------------------------------------------------------------
-
-
 @pytest.mark.usefixtures("waits")
 @pytest.mark.parametrize("place", ["vault", "worktree"])
 def test_claude_code_works_asks_and_its_result_is_in_the_same_reply(
@@ -237,9 +234,6 @@ def test_the_folders_account_counts_since_codex_has_none(stage: Stage) -> None:
         assert env.get("CLAUDE_CONFIG_DIR") == str(stage.work)
 
 
-# ---- the plan pause and the stops ---------------------------------------------------------------
-
-
 def test_until_claude_code_reports_its_plan_the_owner_agrees_to_each_start(
     stage: Stage, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -290,10 +284,7 @@ def test_a_call_left_over_from_an_ended_turn_starts_nothing(stage: Stage) -> Non
         chat.write("Go on")
         assert chat.reply(2) == "Codex used ask."
         assert app.handovers() == [] and stage.children == []
-        assert app.actor(ASKING).waiting is False  # and no card is left
-
-
-# ---- work that ends after its reply -------------------------------------------------------------
+        assert app.actor(ASKING).waiting is False
 
 
 @pytest.mark.usefixtures("waits", "join")
@@ -363,9 +354,6 @@ def test_a_thread_keeps_its_tools_after_a_restart_even_with_the_setting_off(stag
         chat.write(START)
         assert chat.reply(2).startswith("Not started (off): the user turned off handing work")
         assert len(app.handovers()) == 1 and len(stage.children) == 1
-
-
-# ---- what Codex is started with -----------------------------------------------------------------
 
 
 # Codex' process, which keeps each frame it is sent, its arguments and the names (never the values)

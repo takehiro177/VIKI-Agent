@@ -73,9 +73,6 @@ class Event:
         }
 
 
-# --- nested shapes --------------------------------------------------------------------------------
-
-
 @dataclass(frozen=True, kw_only=True)
 class Command:
     name: str  # without the leading slash
@@ -166,9 +163,6 @@ class OtherSession:
     title: str = ""
 
 
-# --- REST shapes (the sessions list and search; catalog.py builds them) ---------------------------
-
-
 @dataclass(frozen=True, kw_only=True)
 class ChatPart:
     """A stretch of a chat that one agent wrote, in a session of its own. The session comes back
@@ -244,9 +238,6 @@ class SearchResult:
     request_id: str = ""  # echoed by the server; "" when the client sent none
 
 
-# --- REST shapes (the rails; rails.py builds them) ------------------------------------------------
-
-
 @dataclass(frozen=True, kw_only=True)
 class AgentInfo:
     """One `.claude/agents/*.md` of the vault, with its real last run."""
@@ -316,9 +307,6 @@ class Rails:
     changes: VaultChanges | None = None  # None when the status read failed; absent on the wire
 
 
-# --- session lifecycle ----------------------------------------------------------------------------
-
-
 @dataclass(frozen=True, kw_only=True)
 class CodeCopy:
     path: str
@@ -371,9 +359,6 @@ class SessionOpenRefused(Event):
 
     TYPE: ClassVar[str] = "session.open.refused"
     reason: Literal["unavailable", "storage_unavailable", "model_review_required"]
-
-
-# --- turn and blocks ------------------------------------------------------------------------------
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -553,9 +538,6 @@ class SubagentDone(Event):
         return data
 
 
-# --- steer (a message sent while a turn is already running) ---------------------------------------
-
-
 @dataclass(frozen=True, kw_only=True)
 class SteerPending(Event):
     """A message Claude Code has not read yet: the actor accepted it to inject into the running
@@ -640,9 +622,6 @@ class RequestAnswered(Event):
 
     TYPE: ClassVar[str] = "request.answered"
     tool_use_id: str
-
-
-# --- status ---------------------------------------------------------------------------------------
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -749,9 +728,6 @@ class KanbanChanged(Event):
     workspace_id: str
 
 
-# --- end of turn ----------------------------------------------------------------------------------
-
-
 @dataclass(frozen=True, kw_only=True)
 class ContextUpdated(Event):
     TYPE: ClassVar[str] = "context.updated"
@@ -792,8 +768,6 @@ def history_item(event: Event) -> dict[str, Any]:
     """An event inside a history page: no session id, no seq."""
     return {"type": event.TYPE, "data": event.data()}
 
-
-# --- client → server ------------------------------------------------------------------------------
 
 # Every client message carries `type` and (except auth, open.* and updates.check) `session_id`.
 # Values are the required data keys; optional keys are listed after "?".

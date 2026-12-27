@@ -262,7 +262,6 @@ test("Ctrl+Shift+K (event.key resolves upper-case 'K') still opens the search pa
 
 const USAGE = { input_tokens: 0, output_tokens: 0, cache_read_tokens: 0, cache_creation_tokens: 0 };
 
-/** The envelope sequence for a turn that runs one Edit tool and finishes. */
 function editTurnFrames(sessionId: string): Record<string, unknown>[] {
   return [
     {
@@ -771,7 +770,6 @@ test("a prompt over the WebSocket frame cap is refused here, not by killing the 
   // saw the frame.
   expect(screen.getByRole("alert").textContent).toContain("Too large to send");
 
-  // The next attempt is saved and accepted through the durable route.
   await sendFromComposer("Short");
   expect(screen.queryByRole("alert")).toBeNull();
   expect(durable.submissions).toHaveLength(1);
@@ -861,7 +859,6 @@ function permissionFrame(sessionId: string, binding?: typeof BINDING) {
   };
 }
 
-/** Open a live session the way the button does, and answer with its own id. */
 function openNewSession(socket: ReturnType<typeof fakeViki>["socket"]): string {
   fireEvent.click(screen.getByText("New session"));
   const opened = socket.sent.find((frame) => frame.type === "session.open") as {

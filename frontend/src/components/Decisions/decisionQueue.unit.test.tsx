@@ -155,7 +155,7 @@ test("flushes every still-pending send on unmount, one after another in enqueue 
 
   act(() => result.current.enqueue("a", "Approve A", sendA));
   act(() => result.current.enqueue("b", "Approve B", sendB));
-  expect(result.current.pending.map((row) => row.key)).toEqual(["b", "a"]); // newest first
+  expect(result.current.pending.map((row) => row.key)).toEqual(["b", "a"]);
 
   unmount();
   await settle();

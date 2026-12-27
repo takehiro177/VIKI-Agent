@@ -25,8 +25,6 @@ function tools(over: { open?: boolean; onToggle?: () => void; panelId?: string }
   };
 }
 
-// --- order ------------------------------------------------------------------------------------
-
 test("renders the pill, the chip, the search button and children in that order", () => {
   const { container } = render(
     <HeaderTrail running={2} onShowRuns={vi.fn()} mode="auto" onMode={vi.fn()} tools={tools()}>
@@ -54,8 +52,6 @@ test("with nothing to show, children still render inside the trail", () => {
   expect(trail.children.length).toBe(1);
   expect(trail.querySelector('[data-testid="tail"]')).not.toBeNull();
 });
-
-// --- the pill: plural, gating, click ----------------------------------------------------------
 
 describe("the agents pill", () => {
   test("reads singular at exactly one", () => {
@@ -96,8 +92,6 @@ describe("the agents pill", () => {
   });
 });
 
-// --- the mode chip: labels, gating -------------------------------------------------------------
-
 describe("the mode chip's label", () => {
   test.each([
     ["default", "Manual"],
@@ -130,8 +124,6 @@ describe("the mode chip's label", () => {
     );
   });
 });
-
-// --- the mode menu: rows, onMode values, current no-op ------------------------------------------
 
 describe("the mode menu", () => {
   test("lists the four choices with their verbatim descriptions, in order", () => {
@@ -210,8 +202,6 @@ describe("the mode menu", () => {
   });
 });
 
-// --- locked --------------------------------------------------------------------------------
-
 test("a locked mode disables the chip, swaps its title, and opens no menu", () => {
   const onMode = vi.fn();
   const { container } = render(<HeaderTrail mode="auto" onMode={onMode} modeLocked />);
@@ -221,8 +211,6 @@ test("a locked mode disables the chip, swaps its title, and opens no menu", () =
   fireEvent.click(trigger);
   expect(screen.queryByRole("menu")).toBeNull();
 });
-
-// --- the search button: attrs, gating, click --------------------------------------------------
 
 describe("the search button", () => {
   test("is absent without a tools toggle", () => {
@@ -282,8 +270,6 @@ describe("the search button", () => {
     expect(icon.getAttribute("height")).toBe("16");
   });
 });
-
-// --- CSS pins --------------------------------------------------------------------------------
 
 describe("HeaderTrail.css", () => {
   const css = readCss(import.meta.url, "HeaderTrail.css");

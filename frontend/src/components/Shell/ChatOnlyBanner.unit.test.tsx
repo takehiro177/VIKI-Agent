@@ -48,7 +48,7 @@ describe("ChatOnlyBanner", () => {
     render(<ChatOnlyBanner snapshot={snapshot} onCommand={onCommand} />);
     screen.getByText(
       "No vault is connected. This conversation runs in a shared temporary working folder.",
-    ); // throws if absent
+    );
     fireEvent.click(screen.getByText("Create a vault"));
     expect(onCommand).toHaveBeenCalledWith("workspace.create");
     fireEvent.click(screen.getByText("Open a folder"));
@@ -67,7 +67,7 @@ describe("ChatOnlyBanner", () => {
     render(<ChatOnlyBanner snapshot={snapshot} onCommand={onCommand} />);
     screen.getByText(
       "A vault is registered and becomes active on the next launch. This conversation continues in the shared temporary folder.",
-    ); // throws if absent
+    );
     expect(screen.queryByText("Create a vault")).toBeNull();
     expect(screen.queryByText("Open a folder")).toBeNull();
     fireEvent.click(screen.getByText("Switch vault"));
@@ -82,7 +82,7 @@ describe("ChatOnlyBanner", () => {
     render(<ChatOnlyBanner snapshot={snapshot} onCommand={vi.fn()} />);
     screen.getByText(
       "A vault is registered and becomes active on the next launch. This conversation continues in the shared temporary folder.",
-    ); // throws if absent
+    );
   });
 
   it("names the real cause and restores Create/Open when the selected vault's root is gone", () => {
@@ -92,7 +92,7 @@ describe("ChatOnlyBanner", () => {
     );
     const onCommand = vi.fn();
     render(<ChatOnlyBanner snapshot={snapshot} onCommand={onCommand} />);
-    screen.getByText("The folder is not where it was registered."); // throws if absent
+    screen.getByText("The folder is not where it was registered.");
     expect(screen.queryByText(/becomes active on the next launch/)).toBeNull();
     fireEvent.click(screen.getByText("Create a vault"));
     expect(onCommand).toHaveBeenCalledWith("workspace.create");
@@ -108,7 +108,7 @@ describe("ChatOnlyBanner", () => {
       listingFixture([workspaceFixture({ bootstrap: "pending" })]),
     );
     render(<ChatOnlyBanner snapshot={snapshot} onCommand={vi.fn()} />);
-    screen.getByText("Creation is still in progress"); // throws if absent
+    screen.getByText("Creation is still in progress");
   });
 
   it("an unread listing cannot disprove the registered sentence, so it stays", () => {
@@ -118,7 +118,7 @@ describe("ChatOnlyBanner", () => {
     render(<ChatOnlyBanner snapshot={snapshot} onCommand={vi.fn()} />);
     screen.getByText(
       "A vault is registered and becomes active on the next launch. This conversation continues in the shared temporary folder.",
-    ); // throws if absent
+    );
   });
 
   it("a stored project selection: chat only, pick a vault, with the switch action", () => {

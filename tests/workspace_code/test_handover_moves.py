@@ -121,9 +121,6 @@ def chat(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Talk:
     return Talk(tmp_path)
 
 
-# ---- it comes to the agent that has the chat now -------------------------------------------------
-
-
 async def test_work_that_ends_after_the_change_comes_to_the_new_agent_once(chat: Talk) -> None:
     child = (await chat.ask()).child
     await chat.reply(CALLER)
@@ -227,9 +224,6 @@ async def test_a_change_that_is_taken_back_leaves_it_with_the_first_agent(chat: 
     assert chat.told == [(CALLER, FIRST_DONE)]
 
 
-# ---- one numbering and one limit -----------------------------------------------------------------
-
-
 async def test_the_numbers_go_on_over_three_changes(chat: Talk) -> None:
     order = [CALLER, NEXT, CALLER, THIRD]
     children = []
@@ -265,9 +259,6 @@ async def test_the_limit_counts_the_chat_and_not_one_agents_part(chat: Talk) -> 
     assert await chat.refusal(chat.ask(caller=NEXT)) == "used_up"
 
 
-# ---- the worker checks go by the chat's agent of now ---------------------------------------------
-
-
 async def test_a_running_worker_is_judged_by_the_agent_that_has_the_chat_now(chat: Talk) -> None:
     child = (await chat.ask("codex")).child
     attached = worker_row(chat.store, child)
@@ -279,9 +270,6 @@ async def test_a_running_worker_is_judged_by_the_agent_that_has_the_chat_now(cha
     chat.mode("manual", NEXT)
     with pytest.raises(StartError):
         chat.service.check_codex(attached, "auto_review")
-
-
-# ---- an agent without the tools ------------------------------------------------------------------
 
 
 async def test_results_wait_for_an_agent_that_can_read_them(chat: Talk) -> None:
@@ -307,9 +295,6 @@ async def test_an_agent_that_hands_work_over_itself_can_read_the_result(chat: Ta
     chat.turn(child, "Done.")
     await chat.rest()
     assert chat.told == [(CALLER, FIRST_DONE)]
-
-
-# ---- before the message is out -------------------------------------------------------------------
 
 
 async def test_the_next_agent_gets_the_tools_before_the_work_is_its_own(chat: Talk) -> None:

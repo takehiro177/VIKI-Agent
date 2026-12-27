@@ -17,9 +17,6 @@ def test_new_ring_starts_empty_at_offset_zero() -> None:
     assert ring.replay_end == 0
 
 
-# ---- append / overrun --------------------------------------------------------------------
-
-
 def test_overrun_keeps_the_newest_bytes_and_moves_start_offset() -> None:
     ring = OutputRing(capacity=10)
     ring.append(b"0123456789", Modes())
@@ -36,9 +33,6 @@ def test_modes_is_whatever_the_latest_append_passed() -> None:
     assert ring.modes == Modes()
 
 
-# ---- read_from ----------------------------------------------------------------------------
-
-
 def test_read_from_jumps_a_dropped_offset() -> None:
     ring = OutputRing(capacity=10)
     ring.append(b"0123456789ABC", Modes())
@@ -46,9 +40,6 @@ def test_read_from_jumps_a_dropped_offset() -> None:
     assert ring.read_from(0, 5) == (3, b"34567")
     assert ring.read_from(3, 5) == (3, b"34567")
     assert ring.read_from(5, 3) == (5, b"567")
-
-
-# ---- replay: line boundary after a drop --------------------------------------------------
 
 
 def test_replay_after_a_drop_starts_after_the_first_lf() -> None:
@@ -72,9 +63,6 @@ def test_replay_without_a_drop_needs_no_lf() -> None:
     assert ring.replay() == b"no newline here" + fixup(Modes())
 
 
-# ---- replay: alternate screen -----------------------------------------------------------
-
-
 def test_replay_alt_on_with_its_entry_kept() -> None:
     ring = OutputRing(capacity=100)
     ring.append(b"before-alt", Modes())
@@ -89,9 +77,6 @@ def test_replay_alt_on_with_its_entry_dropped() -> None:
     ring.append(b"Z" * 7 + b"ab\ncdefg", alt_modes)  # 15 bytes; trims the first 5
     assert ring.start_offset == 5
     assert ring.replay() == fixup(alt_modes)
-
-
-# ---- replay: never ends inside a sequence the scanner still holds ------------------------------
 
 
 def test_replay_stops_at_the_boundary_and_the_live_stream_resumes_there() -> None:
@@ -142,10 +127,7 @@ def test_replay_end_is_none_while_a_sequence_from_before_the_ring_start_is_open(
     assert ring.start_offset > 2
     assert ring.replay_end is None  # no kept byte is a place to resume from
     assert ring.replay() == fixup(scanner.modes())
-    assert feed(b"\x07$ ") == ring.replay_end == ring.end_offset  # the copy ends
-
-
-# ---- memory bound -------------------------------------------------------------------------
+    assert feed(b"\x07$ ") == ring.replay_end == ring.end_offset
 
 
 def test_64_mib_in_32_kib_chunks_peaks_under_3_mib() -> None:

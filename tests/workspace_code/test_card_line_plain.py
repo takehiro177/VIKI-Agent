@@ -86,7 +86,7 @@ async def test_the_owners_start_of_a_plain_card_claims_a_run_and_makes_no_copy(
     copies: Copies, line: Line, status: str
 ) -> None:
     plain(line, status)
-    assert await line.checked() is None  # the dry run reads it ready too
+    assert await line.checked() is None
     session_id = ident()
     started = await line.start(session_id)
     assert started == {
@@ -98,7 +98,7 @@ async def test_the_owners_start_of_a_plain_card_claims_a_run_and_makes_no_copy(
     assert line.runs() == [(started["run_id"], session_id, "task", "live")]
     assert nothing_made(line)
     assert copies.store.bot_code_baseline(copies.folder) is None
-    assert line.notified == [copies.wid]  # the watch took the claimed run
+    assert line.notified == [copies.wid]
     assert line.line.auto_cards() == frozenset()
 
 
@@ -119,7 +119,7 @@ async def test_an_owners_plain_start_is_given_back_by_unclaim(line: Line) -> Non
     await line.start(session_id)
     assert await line.unclaim(session_id) is True
     assert line.runs() == [] and nothing_made(line)
-    assert (await line.start())["worktree_id"] is None  # the card is free again
+    assert (await line.start())["worktree_id"] is None
 
 
 @pytest.mark.parametrize(
@@ -199,7 +199,6 @@ async def test_an_automatic_plain_start_with_the_vault_on_starts_and_is_remember
     assert nothing_made(line)
     assert line.line.auto_cards() == frozenset({(copies.wid, line.key)})
     assert line.notified == [copies.wid]
-    # A lost answer: the same session replays its own claim.
     assert await line.start(session_id, auto=True) == started
     assert len(line.runs()) == 1
 
@@ -291,7 +290,7 @@ async def test_code_and_plain_cards_share_the_cap(copies: Copies, line: Line) ->
     line.switch()
     (code,) = cards(line, 1)
     plain_first, plain_second = plains(line, 2)
-    await line.start(ref=REF, auto=True)  # a code card
+    await line.start(ref=REF, auto=True)
     started = await line.start(ref=plain_first, auto=True)
     assert await line.checked(ref=plain_second, auto=True) == "auto_full"
     assert await line.checked(ref=code, auto=True) == "auto_full"

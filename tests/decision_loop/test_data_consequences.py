@@ -94,7 +94,7 @@ async def test_delete_all_decision_history_removes_and_keeps(rig: Rig) -> None:
     await rig.service.delete_all()
 
     assert rig.rows("decision_episodes") == [] and rig.rows("decision_calls") == []
-    assert rig.rows("decision_items") == []  # the open suggestion is removed too
+    assert rig.rows("decision_items") == []
     with rig.state._connection() as connection:
         after_preferences = [
             tuple(row)

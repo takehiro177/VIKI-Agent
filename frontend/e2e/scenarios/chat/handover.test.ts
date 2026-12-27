@@ -306,7 +306,6 @@ test("a Codex chat hands work to Claude Code, and the result is in its reply", a
   await page.getByRole("menuitemradio", { name: "Codex", exact: true }).click();
   await mode("Full access", "Ask for approval");
   const work = JSON.stringify({ agent: "claude", title: TITLE, task: "Run the tests" });
-  // The scripted Codex makes the call that a line names.
   const ask = `Have Claude Code run the tests.\nCALL hand_over ${work}`;
 
   const first = await handOver(page, `${ask}\nCALL handover_result {}`, "codex-ask-to-start");

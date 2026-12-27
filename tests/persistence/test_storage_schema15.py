@@ -104,7 +104,7 @@ def test_v14_store_upgrades_to_v15_with_rows_intact(tmp_path: Path) -> None:
         assert saved.execute("PRAGMA user_version").fetchone() == (14,)
         assert saved.execute("PRAGMA quick_check").fetchall() == [("ok",)]
         assert _ddl(saved) == {}
-        state._store._validate(saved, (14,))  # the store's own check, at the version it names
+        state._store._validate(saved, (14,))
     with contextlib.closing(sqlite3.connect(database)) as connection:
         assert connection.execute("PRAGMA user_version").fetchone() == (59,)
         assert _ddl(connection) == storage.ROOT_SCHEMAS_V46

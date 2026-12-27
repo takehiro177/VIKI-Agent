@@ -134,7 +134,7 @@ def test_export_redacts_planted_material_by_default(tmp_path: Path) -> None:
     selected_text = content_text(selected)
     assert TOKEN not in selected_text  # redact() strips the secret line even when included
     document = json.loads(selected_text)
-    assert "identity.display_name" not in document["settings"]  # personal key stays out
+    assert "identity.display_name" not in document["settings"]
     assert document["settings"]["appearance.theme"] == "dark"
     assert selected.files[0].redactions >= 1
 
@@ -238,7 +238,7 @@ def test_settings_export_drops_avatar_ids_with_or_without_identity(tmp_path: Pat
     text = content_text(included)
     assert "identity.user_avatar_id" not in text
     assert "identity.assistant_avatar_id" not in text
-    assert "identity.display_name" in text  # the other identity keys still export
+    assert "identity.display_name" in text
     assert "identity.assistant_name" in text
     assert json.loads(text)["settings"]["values"]["identity.assistant_name"] == "Nova"
 
@@ -261,7 +261,7 @@ def test_registrations_redact_display_root_unless_paths_included(tmp_path: Path)
     without_paths = svc.preview("diagnostics", {"registrations": True})
     document = json.loads(content_text(without_paths))
     assert document["workspaces"][0]["display_root"] == "<redacted>"
-    assert document["workspaces"][0]["name"] == "owner-vault"  # non-path fields still useful
+    assert document["workspaces"][0]["name"] == "owner-vault"
     assert without_paths.files[0].redactions >= 1
 
     with_paths = svc.preview("diagnostics", {"registrations": True, "paths": True})
@@ -339,7 +339,7 @@ def test_export_refuses_denied_destinations_and_existing_files(tmp_path: Path) -
 
     with pytest.raises(ExportError) as excinfo:
         write(svc, preview.preview_id, str(ok_dir))
-    assert excinfo.value.code == "exists"  # never overwrite
+    assert excinfo.value.code == "exists"
 
     missing = tmp_path / "does-not-exist"
     with pytest.raises(ExportError) as excinfo:
@@ -382,10 +382,10 @@ def test_write_refuses_device_and_unc_forms_and_every_denied_variant(tmp_path: P
     assert refused(f"\\\\?\\{vault_str}") == "invalid_path"
     assert refused(f"\\\\.\\{vault_str}") == "invalid_path"
     assert refused(f"\\\\?\\UNC\\{vault_str}") == "invalid_path"
-    assert refused(vault_str.replace("\\", "/")) == "denied_destination"  # forward slashes
-    assert refused(vault_str + "\\") == "denied_destination"  # trailing separator
-    assert refused(vault_str.upper()) == "denied_destination"  # case-insensitive
-    assert refused(str(sibling / ".." / "vault")) == "denied_destination"  # ".."
+    assert refused(vault_str.replace("\\", "/")) == "denied_destination"
+    assert refused(vault_str + "\\") == "denied_destination"
+    assert refused(vault_str.upper()) == "denied_destination"
+    assert refused(str(sibling / ".." / "vault")) == "denied_destination"
 
     link = tmp_path / "link_to_vault"
     make_junction(link, vault)
@@ -481,7 +481,7 @@ def test_denied_root_that_is_a_junction_denies_both_its_spellings(tmp_path: Path
         with pytest.raises(ExportError) as excinfo:
             write(svc, preview.preview_id, str(destination))
         assert excinfo.value.code == "denied_destination", destination
-    assert not list(real.iterdir())  # nothing was written through either spelling
+    assert not list(real.iterdir())
 
     # A root that does not exist still denies by its literal spelling.
     missing = tmp_path / "missing_codex"

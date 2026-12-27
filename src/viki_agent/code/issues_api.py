@@ -28,7 +28,6 @@ from viki_agent.storage import StateError
 
 _LOGGER = logging.getLogger(__name__)
 _KEYS = frozenset({b"worktree", b"q", b"number"})
-# An issue number as a query or an agent operation names it: digits, no leading zero.
 NUMBER = re.compile(r"[1-9][0-9]{0,9}")
 
 STATUS = {

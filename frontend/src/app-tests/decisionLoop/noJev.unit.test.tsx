@@ -102,10 +102,6 @@ function sidebar() {
   return within(screen.getByRole("navigation", { name: "Navigation and sessions" }));
 }
 
-// ---------------------------------------------------------------------------
-// The launcher: every state, every level, and the working arc
-// ---------------------------------------------------------------------------
-
 const EXAMPLE_LAUNCHER = decisionLoopExamples().launcher;
 
 function launcherView(overrides: Partial<LauncherView>): LauncherView {
@@ -157,11 +153,6 @@ test("the launcher shows no jev or System 1 in any state, level or the working a
     unmount();
   }
 });
-
-// ---------------------------------------------------------------------------
-// App-mounted Decision surfaces: the open panel, VIKI's chat, the Decision page and
-// Context & loadout's Decision tab
-// ---------------------------------------------------------------------------
 
 const pending = () => new Promise<never>(() => {});
 const profiles: ProfileApi = {
@@ -402,11 +393,6 @@ test("Context & loadout's Decision tab, opened with a call, shows no jev or Syst
   assertNoJev(document.body);
 });
 
-// ---------------------------------------------------------------------------
-// The Bots summary (messaging/bots.py, BotChatActivity.tsx): a held delivery, Decision's own
-// hold reasoning surfacing on a Bot's activity panel
-// ---------------------------------------------------------------------------
-
 test("the Bots summary shows a held delivery with no jev or System 1", async () => {
   const BOT = "10000000-0000-4000-8000-000000000001";
   const PROFILE = "10000000-0000-4000-8000-000000000002";
@@ -564,10 +550,6 @@ test("the Bots summary shows a held delivery with no jev or System 1", async () 
   assertNoJev(document.body);
 });
 
-// ---------------------------------------------------------------------------
-// HelpCenter (every topic) and the raw markdown behind it
-// ---------------------------------------------------------------------------
-
 test("HelpCenter shows no jev or System 1 on every topic", () => {
   expect(HELP_TOPICS.length).toBeGreaterThan(0);
   for (const topic of HELP_TOPICS) {
@@ -603,10 +585,6 @@ test("every help topic's raw markdown file names neither jev nor System 1", () =
   });
   expect(offenders).toEqual([]);
 });
-
-// ---------------------------------------------------------------------------
-// Negative control: the matcher itself must still catch a planted label
-// ---------------------------------------------------------------------------
 
 test("the matcher catches a planted JEV label and a planted System 1 label", () => {
   const jevCase = render(

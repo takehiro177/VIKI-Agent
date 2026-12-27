@@ -730,7 +730,6 @@ const DATA_PANELS = ["locations", "export", "import", "reset"];
 const NO_ROUTINES: RoutinesSnapshot = { status: "idle", items: [], scheduler: null, error: null };
 const noRoutinesStore = { subscribe: () => () => {}, getSnapshot: () => NO_ROUTINES };
 
-/** What App reads in place of the terminals client when it has none. */
 const NO_TERMINALS: TerminalsSnapshot = {
   ready: false,
   supported: false,
@@ -1317,7 +1316,6 @@ function withFileTab(
   return next === added ? l : next;
 }
 
-/** A file's name: its ref's last segment. */
 function fileName(ref: string): string {
   return ref.split(/[\\/]/).pop() ?? ref;
 }
@@ -2808,7 +2806,6 @@ export function App({
   // DecisionInbox mount, so a reopened Approvals waits behind whatever the last close is still
   // sending instead of starting a line of its own.
   const [approvalLine] = useState(decisionLine);
-  // The vault or skill proposal whose inspector is open, or null.
   const [inspecting, setInspecting] = useState<ProposalRow | null>(null);
   // Sessions whose skill hint the user dismissed (Not now) or already acted on (Make this a
   // skill), keyed by session id: SkillTurnActions reads its own session's entry.
@@ -3934,7 +3931,6 @@ export function App({
     const unchecked = [...uncheckedFiles.current];
     if (unchecked.length === 0) return;
     const listed = Boolean(codeApi && shell);
-    // The open vault's notes are file tabs too (`VaultNoteTab`).
     const notesListed = Boolean(vaultApi && shell);
     if ((listed || notesListed) && shellSnapshot.workspacesStatus !== "ready") return;
     uncheckedFiles.current.clear();
@@ -5006,7 +5002,6 @@ export function App({
     return items;
   }
   paneKeyRef.current = (key) => {
-    // The panes show only in the chat, as the strip does.
     if (!organization || view !== "chat") return false;
     const l = newestPanes.current;
     if (key === "split") {
@@ -7382,7 +7377,6 @@ export function App({
     return true;
   }
 
-  /** A rail row's or a notification's routine, selected in the Routines view. */
   function openRoutine(routineId: string): void {
     navigate({ view: "routines" }, routineId);
   }
@@ -8259,7 +8253,6 @@ export function App({
     return place?.workspaceId === root.workspace_id ? place : null;
   }
 
-  /** Open in terminal on a chat: a Shell tab in that chat's root. */
   function openSessionTerminal(sessionId: string): void {
     const place = terminalRoot(sessionId);
     if (place) void startTerminal("shell", place);
@@ -8627,7 +8620,6 @@ export function App({
     if (view !== "decision")
       setDecisionTarget((target) => (target.row === null ? target : { ...target, row: null }));
   }, [view]);
-  // What the launcher lists, for the page's second group.
   const [launcherItems] = useState(createLauncherItems);
 
   // Context & loadout opens on its Decision tab for each new request (the launcher's "See what
@@ -8817,12 +8809,10 @@ export function App({
     }
   }
 
-  /** The Decision page on what waits, or on the given row of its settings. */
   function openDecision(row?: string, origin?: HTMLElement): void {
     if (navigate({ view: "decision" }, undefined, origin))
       setDecisionTarget(({ serial }) => ({ row: row ?? null, serial: serial + 1 }));
   }
-  /** A chat at its open request, for a row of the Decision page. */
   function openChatAtRequest(sessionId: string): void {
     const card = appSnapshot.sessions[sessionId]?.cards[0];
     setCardTarget(null);
@@ -9010,7 +9000,6 @@ export function App({
     const startCards = new Set(
       handovers && view.cards.length > 0 ? handoverBlocks(view).map((block) => block.id) : [],
     );
-    // A chat that took work over says who gave it, and leads back there.
     const asker = askers.get(sid) ?? handovers?.askedBy(sid) ?? null;
     const handedFrom = wasHanded(view)
       ? (view.turns.find((turn) => turn.user?.fromAgent)?.user?.fromAgent ??
@@ -10417,7 +10406,6 @@ export function App({
       case "send_failures":
       case "send_review":
       case "remove_worktree":
-        // The worktree page runs the git and pull request actions and holds their confirms.
         if (row?.worktreeId)
           openProjectsPage({ kind: "worktree", workspaceId, worktreeId: row.worktreeId });
         return;
@@ -12907,7 +12895,6 @@ export function App({
     ],
   );
 
-  // Project: the chat's registered code folder, with its Projects group.
   const projectFolder = explorerChatId === null || !codeApi ? null : chatFilesFolder;
   const projectGroup = projectFolder
     ? projectGroups.find((group) => group.workspaceId === projectFolder.workspace_id)
@@ -14620,7 +14607,6 @@ export function App({
     const request = tab === null ? null : paneRequest(tab);
     return request && codeApi ? { ...request, api: codeApi } : null;
   }
-  /** The pane holding file tab `owner`, by its label, for a refused Edit's sentence. */
   function paneLabelOf(owner: string): string {
     const index = paneGroups(panes.layout).findIndex((group) => group.tabs.includes(owner));
     return index < 0 ? "another pane" : `Pane ${index + 1}`;

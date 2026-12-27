@@ -1649,7 +1649,6 @@ def test_operation_rows_are_bounded_by_their_checks(tmp_path: Path) -> None:
             with pytest.raises(sqlite3.IntegrityError):
                 connection.execute(insert, refused)
         assert connection.execute("SELECT count(*) FROM vault_operations").fetchone() == (1,)
-        # Every admitted kind takes a row, and the row walks every state the journal records.
         for index, kind in enumerate(("rename", "move", "archive", "delete", "restore")):
             connection.execute(
                 insert, (f"00000000-0000-4000-8000-{index:012d}", *row[1:4], kind, *row[5:])
@@ -1736,7 +1735,6 @@ def test_fresh_schema_13_ddl_is_frozen(tmp_path: Path) -> None:
             "SELECT type,name,sql FROM sqlite_schema "
             f"WHERE tbl_name IN ({_SCHEMA_THIRTEEN_TABLES}) ORDER BY type,name"
         ).fetchall()
-        # One index on the memory table, its primary key's.
         assert [row[1] for row in connection.execute("PRAGMA index_list(memory_reviews)")] == [
             "sqlite_autoindex_memory_reviews_1"
         ]
@@ -1782,7 +1780,6 @@ def test_schema_thirteen_bounds_hold(tmp_path: Path) -> None:
         ):
             with pytest.raises(sqlite3.IntegrityError):
                 connection.execute(review, refused)
-        # The same record reviewed in another vault, and another record in this one.
         connection.execute(review, (OTHER, _MEMORY_ID, _OTHER_HASH, _STAMP))
         connection.execute(review, (SID, OTHER, _HASH, _STAMP))
         assert connection.execute("SELECT count(*) FROM memory_reviews").fetchone() == (3,)
@@ -2105,7 +2102,6 @@ def test_a_start_sweeps_only_orphan_migration_stage_files(tmp_path: Path) -> Non
     after = {path.name: path.is_dir() for path in tmp_path.iterdir()}
     assert after == {name: folder for name, folder in before.items() if name not in _STAGE_ORPHANS}
     assert {name: (tmp_path / name).read_bytes() for name in _NOT_STAGES} == kept
-    # Running it again finds nothing to do.
     AppState(tmp_path / "state.json", Prefs())
     assert {path.name: path.is_dir() for path in tmp_path.iterdir()} == after
 
@@ -2878,7 +2874,6 @@ def test_schema_seven_migrates_to_eight_with_a_valid_backup(
             == []
         )
     assert _schema_seven_counts(backup) == before
-    # Each run made one backup, at the version it started from.
     assert _backup_versions(tmp_path) == [7, 45]
     with contextlib.closing(sqlite3.connect(database)) as connection:
         assert connection.execute("PRAGMA user_version").fetchone() == (SCHEMA_VERSION,)
@@ -3493,7 +3488,6 @@ def test_schema_twelve_migrates_to_thirteen_with_a_valid_backup(tmp_path: Path) 
         ] == _CURRENT_SCHEMA_NAMES
         # The same objects a fresh store has, autoindexes included, under the same names.
         assert _schema_thirteen_objects(connection) == objects
-        # Every column of every row, the sealed body included, comes across unchanged.
         assert _rebuilt_rows(connection) == rows
         assert connection.execute("SELECT count(*) FROM memory_reviews").fetchone() == (0,)
         # The copied rows now take the two widened bounds.
@@ -3665,7 +3659,7 @@ def test_update_settings_runs_the_callback_in_the_writer_transaction_and_prunes_
     # A replayed command_id keeps the committed receipt instead of writing a second one.
     replayed = store.update_settings(command, lambda current, existing: (_settings(2), "c" * 64))
     assert replayed[1]["patch_hash"] == "b" * 64
-    assert replayed[0] == row  # the document is never rewritten by a stale replay
+    assert replayed[0] == row
     assert store.get_settings() == row
 
 
@@ -3800,7 +3794,7 @@ def test_update_workspace_refuses_a_row_whose_id_does_not_match_the_argument(
     with pytest.raises(StateError) as failure:
         store.update_workspace(SID, lambda current, rows: _workspace(OTHER))
     assert failure.value.code == "unavailable"
-    assert store.list_workspaces() == []  # nothing written under either id
+    assert store.list_workspaces() == []
 
 
 def test_update_workspace_freezes_identity_while_publication_recovery_is_live(

@@ -241,7 +241,7 @@ async def test_happy_path_spawns_the_pinned_argv(tmp_path: Path) -> None:
             VoiceResult("final", CAPTURE, 0, None, "final-32000"),
             VoiceResult("done", CAPTURE),
         ]
-        await engine.begin(OTHER, "auto")  # done freed the capture
+        await engine.begin(OTHER, "auto")
         await engine.cancel(OTHER)
         assert await next_result(engine) == VoiceResult("cancelled", OTHER)
         await engine.begin(CAPTURE, "en")
@@ -351,7 +351,7 @@ async def test_auto_with_a_broken_gpu_install_falls_back_visibly(
     assert engine.status() == "backend_missing"
     try:
         await engine.start()
-        assert engine.backend == "cpu" and engine.model_id == "fake-stderr"  # the CPU pair's
+        assert engine.backend == "cpu" and engine.model_id == "fake-stderr"
         assert engine.fallback == Fallback("cuda", "backend_missing", None)
     finally:
         await engine.close()
@@ -659,7 +659,7 @@ async def test_unread_worker_is_overloaded(tmp_path: Path) -> None:
                 await engine.audio(CAPTURE, BIG)
             except VoiceError as exc:
                 assert exc.code == "overloaded"
-                assert stdin.transport.get_write_buffer_size() == pending  # nothing written
+                assert stdin.transport.get_write_buffer_size() == pending
                 break
         else:
             pytest.fail("the unread pipe never overloaded")
@@ -789,7 +789,7 @@ async def test_a_start_right_after_a_gpu_crash_runs_cpu(tmp_path: Path) -> None:
         await engine.start()
         assert recorder.backends() == ["cuda", "cpu"] and engine.backend == "cpu"
         assert engine.fallback == Fallback("cuda", "worker_crashed", None)
-        assert recorder.reaped_before == [True, True]  # the cpu spawn came after the reap
+        assert recorder.reaped_before == [True, True]
     finally:
         await engine.close()
 
@@ -806,7 +806,7 @@ async def test_a_start_waits_for_the_crashed_worker_to_be_reaped(tmp_path: Path)
         recorder.release.set()
         await asyncio.wait_for(starting, HANG_GUARD_S)
         assert recorder.backends() == ["cuda", "cpu"] and engine.backend == "cpu"
-        assert recorder.reaped_before == [True, True]  # the cpu spawn came after the reap
+        assert recorder.reaped_before == [True, True]
         await engine.begin(CAPTURE, "en")  # the old reap left the new worker's handles alone
     finally:
         recorder.release.set()
@@ -846,7 +846,7 @@ async def test_close_during_a_crash_reap_finishes_the_reap(tmp_path: Path) -> No
         await asyncio.sleep(0)
     assert not closing.done()  # close() waits for the reap, which waits for stderr's EOF
     recorder.release.set()
-    await asyncio.wait_for(closing, HANG_GUARD_S)  # no CancelledError
+    await asyncio.wait_for(closing, HANG_GUARD_S)
     assert recorder.pump is not None
     await recorder.pump
     assert recorder.all_reaped() and recorder.children[0].job.active_processes() == 0

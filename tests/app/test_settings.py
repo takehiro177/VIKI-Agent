@@ -256,7 +256,7 @@ def test_chat_worker_mode_asks_by_default_and_a_chat_cannot_change_it(tmp_path: 
     service = _service(_store(tmp_path))
     assert service.read().effective["chat.worker_mode"] == "ask"
     kept, _replayed = service.patch(ident(), 0, {"chat.worker_mode": "off"})
-    assert kept.effective["chat.worker_mode"] == "off"  # a stored choice stays
+    assert kept.effective["chat.worker_mode"] == "off"
     saved, _replayed = service.patch(ident(), kept.document.revision, {"chat.worker_mode": "auto"})
     assert saved.effective["chat.worker_mode"] == "auto"
     with pytest.raises(SettingsError) as failure:
@@ -348,7 +348,7 @@ def test_max_live_sessions_reads_stored_value_and_falls_back_on_newer_or_corrupt
             "UPDATE settings SET version=1, document=? WHERE scope='app'", ("not json",)
         )
         connection.commit()
-    assert service.max_live_sessions() == 30  # corrupt is read-only too
+    assert service.max_live_sessions() == 30
 
 
 def test_max_live_sessions_store_failure_keeps_the_last_value_read(
@@ -2876,13 +2876,13 @@ def test_bots_max_tasks_service_is_one_when_read_only_or_store_fails(
             (2, 1, json.dumps({"bots.max_tasks": 7}), "2026-01-01T00:00:00.000Z"),
         )
         connection.commit()
-    assert service.max_tasks() == 1  # a newer document is read-only
+    assert service.max_tasks() == 1
 
     with monkeypatch.context() as patch:
         patch.setattr(
             store, "get_settings", lambda: (_ for _ in ()).throw(StateError("unavailable"))
         )
-        assert service.max_tasks() == 1  # a failed read gives the same floor
+        assert service.max_tasks() == 1
 
 
 def test_chat_agent_defaults_are_separate_from_claude_preferences(tmp_path: Path) -> None:

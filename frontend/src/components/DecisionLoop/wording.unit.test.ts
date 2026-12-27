@@ -27,8 +27,6 @@ import {
   statusLine,
 } from "./wording";
 
-// --- word maps ---
-
 test("KIND_LABELS covers exactly the five kinds, with the exact approved words", () => {
   expect(Object.keys(KIND_LABELS).sort()).toEqual([...KINDS].sort());
   expect(KIND_LABELS).toEqual({
@@ -143,8 +141,6 @@ test("candidateLabel words an action from its name and keeps Other for a name of
   expect(candidateLabel("act_")).toBe("Other");
 });
 
-// --- relativeTime ---
-
 test("relativeTime reads just under a minute as just now", () => {
   expect(relativeTime(1_000, 1_000)).toBe("just now");
   expect(relativeTime(1_000, 1_000 + 59_999)).toBe("just now");
@@ -184,8 +180,6 @@ test("relativeTime clamps a stamp after now (clock skew) to just now", () => {
   expect(relativeTime(10_000, 1_000)).toBe("just now");
 });
 
-// --- shared helpers ---
-
 test("formatMoney shows cents, and < $0.01 below a cent", () => {
   expect(formatMoney(0.07)).toBe("$0.07");
   expect(formatMoney(0.004)).toBe("< $0.01");
@@ -224,8 +218,6 @@ test("RULES_ONLY_MODEL_STATES holds every model state but ready", () => {
 test("localClock gives '' for a stamp that does not parse", () => {
   expect(localClock("not a date")).toBe("");
 });
-
-// --- statusLine ---
 
 test("statusLine reads a plain StatusLineView object", () => {
   const view: StatusLineView = {
@@ -352,8 +344,6 @@ test("statusLine combines the base line with both Focus and rules-only suffixes"
     `Watching · 2 open · checked 2 min ago · Focus until ${hhmm(focusUntil)} · rules only`,
   );
 });
-
-// --- statusLine: plans_waiting ---
 
 test("statusLine joins 1 plan waits for you right after Watching, while on", () => {
   const view = launcherWith({

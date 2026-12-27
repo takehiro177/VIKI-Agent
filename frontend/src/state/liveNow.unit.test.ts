@@ -861,7 +861,6 @@ describe("placeLiveNow", () => {
     expect(sinceOfFirst(later)).toBe(iso(T));
     const known = placeLiveNow([item("a", { since: iso(T - 3000) })], later.places, T + 6000);
     expect(sinceOfFirst(known)).toBe(iso(T - 3000));
-    // A second time, earlier or later, moves nothing.
     for (const since of [iso(T - 8000), iso(T + 2000)]) {
       expect(sinceOfFirst(placeLiveNow([item("a", { since })], known.places, T + 7000))).toBe(
         iso(T - 3000),

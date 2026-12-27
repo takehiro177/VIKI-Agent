@@ -127,7 +127,6 @@ function vaultApi(): VaultApi {
   };
 }
 
-/** A vault and a code folder in the listing; `active` says which one the window is on. */
 function shellApi(active: "vault" | "code" | null, effective: Record<string, unknown> = {}) {
   const stored = settingsFixture({ "onboarding.completed": true });
   const settings = { ...stored, effective: { ...stored.effective, ...effective } };
@@ -217,7 +216,6 @@ async function openFile(): Promise<void> {
   await settled();
 }
 
-/** Settings, from the app menu. */
 async function openSettings(): Promise<void> {
   await click(screen.getByRole("button", { name: "App menu" }));
   await click(screen.getByRole("menuitem", { name: /^Settings/ }));
@@ -346,7 +344,6 @@ test("a code folder is active: the Files tab shows its tree; a vault is active: 
   await settled();
   const code = explorer();
   expect(code).toBeTruthy();
-  // The folder the tree belongs to is named (the old Project select is gone).
   expect(within(code as HTMLElement).getByText("app code")).toBeTruthy();
   expect(within(code as HTMLElement).getByRole("button", { name: "a.ts" })).toBeTruthy();
   cleanup();

@@ -156,9 +156,6 @@ class Idea:
     note: str
 
 
-# ---- the digest ----------------------------------------------------------------------------------
-
-
 def build_digest(
     picture: Picture,
     served: Iterable[Candidate],
@@ -310,9 +307,6 @@ def _excerpt(detail: str) -> str:
     return _one_line(first)[:MAX_EXCERPT].rstrip()
 
 
-# ---- the reply -----------------------------------------------------------------------------------
-
-
 def parse_reply(text: object, digest: Digest) -> tuple[tuple[Idea, ...], Counter[str]]:
     """The valid ideas in `text` and the drops counted by reason.
 
@@ -415,9 +409,6 @@ def _idea(one: object, digest: Digest, targets: Counter[str]) -> tuple[str | Non
         cited=tuple(own[fact] for fact in cited),
         note=flat,
     )
-
-
-# ---- the items -----------------------------------------------------------------------------------
 
 
 def idea_candidates(

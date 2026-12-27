@@ -120,9 +120,6 @@ def _committed(tmp_path: Path) -> Path:
     return root
 
 
-# --- create -----------------------------------------------------------------------------------
-
-
 @needs_git
 async def test_create_makes_a_ready_worktree_at_the_pinned_base(tmp_path: Path) -> None:
     root = _committed(tmp_path)
@@ -442,9 +439,6 @@ def test_worktree_area_sits_beside_the_data_folder(tmp_path: Path) -> None:
     assert worktree_area(tmp_path / "viki-agent") == tmp_path / "viki-agent-worktrees"
 
 
-# --- hooks and long paths ---------------------------------------------------------------------
-
-
 def _guard(rig: Rig) -> Path:
     """Swap in a CodeGit that checks the folder's Git settings against a Bot-copy baseline of
     their current state; answers the folder's root."""
@@ -526,9 +520,6 @@ async def test_a_file_past_max_path_is_checked_out(tmp_path: Path, hooks: bool) 
         assert _exists(Path(worktree.path) / relative)
     finally:  # pytest's own cleanup cannot always delete past MAX_PATH
         _git(root, "-c", "core.longpaths=true", "worktree", "remove", "--force", worktree.path)
-
-
-# --- the Git-settings guard -------------------------------------------------------------------
 
 
 @needs_git
@@ -702,9 +693,6 @@ async def test_recovery_skips_a_folder_whose_settings_changed(
     assert "failed (CodeError)" not in caplog.text
 
 
-# --- state-selected reads -----------------------------------------------------------------------
-
-
 @needs_git
 async def test_recovery_and_the_dry_run_find_their_rows_behind_any_history(
     tmp_path: Path,
@@ -721,9 +709,6 @@ async def test_recovery_and_the_dry_run_find_their_rows_behind_any_history(
 
     assert _state(rig, crashed.worktree_id) == "ready"
     assert {d.worktree_id for d in decisions} == {crashed.worktree_id, ready.worktree_id}
-
-
-# --- adopt pinned to what was shown -------------------------------------------------------------
 
 
 @needs_git

@@ -13,7 +13,6 @@ import { CheckOutput } from "./CheckOutput";
 import { rootRefusal } from "./rootRefusal";
 import "./Checks.css";
 
-/** How often the list is read again while a run of it is live. */
 const LIST_POLL_MS = 1000;
 const LIVE_LIMIT = 4;
 
@@ -310,7 +309,6 @@ function ChecksPanel({
     setAdding(false);
   }
 
-  /** The checkout a run was made in, by its worktree id. */
   const checkoutOf = (id: string | null) => {
     if (id === null) return copy.thisFolder;
     const row = ready.find((worktree) => worktree.worktree_id === id);

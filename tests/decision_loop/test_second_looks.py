@@ -29,9 +29,6 @@ LONG = "long_task_look"
 CORRECTION = "correction_look"
 
 
-# ---- kind_of -----------------------------------------------------------------------------------
-
-
 @pytest.mark.parametrize(
     ("plan", "kind"),
     [
@@ -73,9 +70,6 @@ def test_kind_of_reads_only_the_first_line(plan: object, kind: str) -> None:
 def test_kind_of_reads_only_the_first_4096_characters() -> None:
     assert second_looks.kind_of("Kind: flaw" + " " * 4086 + "x") == "flaw"  # the cut is at 4,096
     assert second_looks.kind_of(" " * 4096 + "Kind: flaw") == "other"
-
-
-# ---- admitted ----------------------------------------------------------------------------------
 
 
 @pytest.mark.parametrize(
@@ -139,9 +133,6 @@ def test_admitted_refuses_a_str_subclass() -> None:
         __slots__ = ()
 
     assert not second_looks.admitted(Ref("a.md"))
-
-
-# ---- offer -------------------------------------------------------------------------------------
 
 
 def _hint(**changes: Any) -> SecondLookHint:
@@ -245,9 +236,6 @@ def test_no_offer_without_an_admitted_ref_or_for_an_unknown_trigger() -> None:
     assert second_looks.offer(_hint(trigger="repeated_request"), SCOPE) is None
 
 
-# ---- what the model is sent --------------------------------------------------------------------
-
-
 def test_a_second_look_sends_only_its_kind_and_title_to_the_model() -> None:
     refs = ("notes/garden-plan.md", "notes/beds.md")
     offer = second_looks.offer(_hint(refs=refs), SCOPE)
@@ -264,9 +252,6 @@ def test_a_second_look_sends_only_its_kind_and_title_to_the_model() -> None:
         assert "Garden plan" in sent
         for private in (*refs, "garden-plan", "beds", SESSION, TURN, SCOPE, "flaw", "m-"):
             assert private not in sent, private
-
-
-# ---- finding -----------------------------------------------------------------------------------
 
 
 def _found(**changes: Any) -> Finding:
@@ -312,8 +297,6 @@ def test_a_finding_has_its_own_key_per_mission() -> None:
     assert offer is not None
     assert second_looks.finding(_found(look=LONG)).item_key != offer.item_key
 
-
-# ---- yields ------------------------------------------------------------------------------------
 
 START = NOW - timedelta(days=3)
 
@@ -446,7 +429,7 @@ def test_an_accept_resets_the_streak() -> None:
 
 def test_a_streak_reads_the_newest_rows_whatever_their_order() -> None:
     rows = _rows(LONG, ["accepted:flaw"] + ["rejected:flaw"] * 5)
-    assert _kind(rows[::-1]).rejected_in_a_row == 5  # oldest first
+    assert _kind(rows[::-1]).rejected_in_a_row == 5
     assert _kind(rows).paused
 
 
@@ -466,7 +449,7 @@ def test_nothing_and_other_make_no_streak() -> None:
     rows = _rows(LONG, ["rejected:other"] * 9 + ["nothing"] * 3 + ["app_closed"])
     found = second_looks.yields(rows, Restarts(), {}, learning=True)
     assert all(k.rejected_in_a_row == 0 and not k.paused for k in found.kinds)
-    assert [k.kind for k in found.kinds] == list(contracts.FINDING_KINDS)  # no "other" entry
+    assert [k.kind for k in found.kinds] == list(contracts.FINDING_KINDS)
     # Neither a look that found nothing nor an unreadable one breaks a streak of the kind.
     between = ["rejected:flaw"] * 3 + ["nothing", "app_closed"] + ["rejected:flaw"] * 2
     assert _kind(_rows(LONG, between)).rejected_in_a_row == 5
@@ -481,7 +464,7 @@ def test_a_raise_again_stamp_cuts_the_kind_rows_before_it() -> None:
     other = _kind(rows, restarts=Restarts(kinds={"approach": cut}))
     assert other.paused  # another kind's stamp does not cut this one
     trigger = _trigger(rows, restarts=Restarts(kinds={"flaw": NOW}))
-    assert (trigger.made, trigger.rejected) == (6, 6)  # Raise again leaves the type's counts
+    assert (trigger.made, trigger.rejected) == (6, 6)
 
 
 def test_paused_kinds_follow_the_kind_order() -> None:
@@ -491,8 +474,6 @@ def test_paused_kinds_follow_the_kind_order() -> None:
         "missing",
     )
 
-
-# ---- restarts ----------------------------------------------------------------------------------
 
 LATER = NOW + timedelta(hours=2)
 
@@ -504,7 +485,7 @@ def test_restarted_and_restarts_round_trip() -> None:
     assert both == {"looks": {LONG: stamp(NOW)}, "kinds": {"flaw": stamp(LATER)}}
     assert second_looks.restarts(both) == Restarts({LONG: NOW}, {"flaw": LATER})
     again = second_looks.restarted(both, look=LONG, now=LATER)
-    assert second_looks.restarts(again).looks == {LONG: LATER}  # a newer stamp replaces
+    assert second_looks.restarts(again).looks == {LONG: LATER}
     assert second_looks.restarts(again).kinds == {"flaw": LATER}
 
 
@@ -563,8 +544,6 @@ def test_restarted_refuses_a_name_that_is_not_a_type_or_kind(arguments: dict[str
     with pytest.raises(ValueError, match="invalid_"):
         second_looks.restarted(None, now=NOW, **arguments)
 
-
-# ---- project plans -----------------------------------------------------------------------------
 
 STALLED = "stalled_project"
 OVERDUE = "overdue_tasks"

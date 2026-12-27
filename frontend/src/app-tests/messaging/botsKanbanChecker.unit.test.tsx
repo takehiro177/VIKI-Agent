@@ -231,7 +231,6 @@ test("Resume binds a stopped card's new task thread to it, naming the run's own 
   ).toBeTruthy();
 });
 
-// P5: with a Bot in the Checker seat, Resume's message says the Checker checks the card.
 test("Resume tells the run's Bot that the Checker checks the card when a Bot holds that seat", async () => {
   const durable = fakeDurable();
   const cardRun = vi
@@ -282,7 +281,6 @@ test("Resume tells the run's Bot that the Checker checks the card when a Bot hol
   expect(command?.text).not.toBe(resumeThreadMessage(STOPPED_REF, false));
 });
 
-// P5: with a Bot in the Checker seat, Start's message says the Checker checks the card.
 test("Start tells the owner Bot that the Checker checks the card when a Bot holds that seat", async () => {
   const durable = fakeDurable();
   const claim = vi.fn().mockResolvedValue({
@@ -418,7 +416,6 @@ function reviewKanbanVault(): VaultApi {
   } as unknown as VaultApi;
 }
 
-/** The research seat's Bot (the file's `bot`, renamed) and a Bot named for the Checker seat. */
 function checkerTeamList() {
   return vi.fn().mockResolvedValue({
     bots: [
@@ -435,7 +432,6 @@ function checkerTeamList() {
   });
 }
 
-/** A task thread's prepare answering launchable for whatever profile and session it was asked for. */
 function launchableForAnyProfile(app: ReturnType<typeof setup>) {
   app.launch.prepare = vi.fn(async (profileId, _command, sessionId) => ({
     ...prepared,
@@ -766,7 +762,6 @@ function routineItem(routine_id: string, name: string): RoutineItem {
     active_run: null,
   };
 }
-/** Optional kanban catalog responses, including a stalled or incomplete inspection. */
 function kanbanCatalog(
   readiness: "ready" | "missing" | "partial" | "failed" | "loading" = "ready",
 ): NativeAssetsApi {

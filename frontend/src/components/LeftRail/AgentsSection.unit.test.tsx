@@ -120,7 +120,7 @@ test("an expanded row shows its profile only", () => {
     "Surveys sources and writes notes.",
     "Model inherit · Tools all tools · Last run never",
   ]);
-  expect(container.querySelectorAll("button")).toHaveLength(1); // the researcher row itself
+  expect(container.querySelectorAll("button")).toHaveLength(1);
 });
 
 test("the expanded profile stays with its agent when a row is inserted", () => {

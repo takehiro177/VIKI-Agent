@@ -293,7 +293,7 @@ async def test_the_exit_is_handed_over_before_the_release(rig: Rig) -> None:
     assert rig.outputs[1][2].alt_since == 3  # the reader's own running offset
     fake.exit(0)
     await rig.until(lambda: len(rig.events) == 2)
-    assert rig.events == [("exit", 0), ("released", 1)]  # released before on_released ran
+    assert rig.events == [("exit", 0), ("released", 1)]
     assert fake.terminated == 1  # what ends a ConPTY's output after its shell exits
 
 

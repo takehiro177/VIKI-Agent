@@ -52,8 +52,6 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-// --- useRunStops -------------------------------------------------------------------------
-
 test("a fresh key is idle until asked", () => {
   const { result } = renderStops(undefined, { keys: new Set(["k1"]) });
   expect(result.current.phase("k1")).toBeUndefined();
@@ -160,8 +158,6 @@ test("the default `now` reads the real (faked) clock", async () => {
   await settle();
   expect(result.current.phase("k1")).toEqual({ kind: "sent", at: 4321 });
 });
-
-// --- RunStop -------------------------------------------------------------------------------
 
 /** Wires RunStop to a tiny local phase so a click can drive a real transition, the same as the
  * real AgentRuns+useRunStops pairing — proving focus moves only on the user's own click, not

@@ -890,7 +890,7 @@ async def test_duplicate_post_racing_the_first_commit_keeps_the_winners_claim(
     done, pending = await asyncio.wait(
         {first, second}, timeout=5.0, return_when=asyncio.FIRST_COMPLETED
     )
-    assert len(done) == 1 and len(pending) == 1  # only the loser has answered
+    assert len(done) == 1 and len(pending) == 1
     loser = done.pop().result()
     assert loser.status_code == 200, loser.text  # replay of the committed row
     # The loser released its own claim. The winner still holds one and is still delivering.

@@ -108,7 +108,6 @@ def test_v13_store_upgrades_to_v14_with_rows_intact(tmp_path: Path) -> None:
         ]
         # The same objects a fresh store has, autoindexes included, under the same names.
         assert _workspace_objects(connection) == objects
-        # Every column of every row comes across unchanged, the active flag included.
         assert _rows(connection) == rows
         # The re-created index still admits one selected workspace only.
         with pytest.raises(sqlite3.IntegrityError):

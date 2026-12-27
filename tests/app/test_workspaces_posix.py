@@ -79,9 +79,6 @@ def refusal(raw: str) -> tuple[str, dict[str, object]]:
     return failure.value.code, dict(failure.value.extra)
 
 
-# --- every OS: the pure rules -------------------------------------------------------------
-
-
 def test_posix_grammar_accepts_absolute_paths_and_refuses_the_rest() -> None:
     assert workspaces._syntax_ok_posix("/a/b")
     assert workspaces._syntax_ok_posix("/a/b/")  # resolve() drops a trailing separator
@@ -110,9 +107,6 @@ def test_root_keys_per_platform() -> None:
     assert workspaces._key_for(nfd, "darwin") == workspaces._key_for(nfc, "darwin")
     assert workspaces._key_for("/home/me/Notes", "linux") == "/home/me/Notes"
     assert workspaces._key_for("C:\\Vault", "win32") == ntpath.normcase("C:\\Vault")
-
-
-# --- POSIX: registration on a real filesystem ---------------------------------------------
 
 
 @posix_only
@@ -168,8 +162,6 @@ def test_a_path_inside_a_registration_is_refused(tmp_path: Path) -> None:
         service.register_existing(OTHER_COMMAND, str(child))
     assert nested.value.code == "overlaps_registration"
 
-
-# --- POSIX: the deny set ------------------------------------------------------------------
 
 # Paths that exist nowhere, so no probe below lies inside them and each entry refuses under its
 # own category (a candidate that holds a denied root is refused by the first such entry).
@@ -330,9 +322,6 @@ def test_a_path_spelled_through_var_is_refused_by_its_private_key(
         assert denial(path, deny) == ("denied_location", {"denied": "system"}), path
 
 
-# --- macOS: one key for every spelling of one folder --------------------------------------
-
-
 @macos_only
 def test_case_and_normalization_variants_share_one_key(tmp_path: Path) -> None:
     assert sys.platform == "darwin"
@@ -349,9 +338,6 @@ def test_case_and_normalization_variants_share_one_key(tmp_path: Path) -> None:
     stored = canonical_root(str(tmp_path / on_disk), deny=())
     assert typed.key == stored.key
     assert typed.display == stored.display == str(tmp_path / on_disk)
-
-
-# --- POSIX: a FIFO in place of an instruction or settings file refuses instead of blocking ------
 
 
 @posix_only

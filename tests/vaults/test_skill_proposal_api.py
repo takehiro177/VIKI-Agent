@@ -373,7 +373,6 @@ def test_a_foreign_origin_is_403_on_every_route_and_an_absent_one_on_each_get(
         ):
             assert call.status_code == 403 and _code(call) == "forbidden_origin"
     assert harness.client.get(detail_url, headers=foreign).status_code == 403
-    # Nothing was created by the refused creates, and the GET still accepts an absent Origin.
     assert harness.create().status_code == 201
     assert harness.client.get(detail_url, headers=AUTH).status_code == 404
     assert harness.client.get(detail_url, headers={**AUTH, "Origin": ORIGIN}).status_code == 404

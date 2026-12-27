@@ -224,7 +224,7 @@ def find_on_path(name: str, path: str | None) -> Path | None:
         entry = raw.strip()
         if sys.platform == "win32":
             entry = entry.strip('"')
-        if not os.path.isabs(entry):  # an empty entry is not absolute either
+        if not os.path.isabs(entry):
             continue
         try:
             return resolve_exe(Path(entry) / name)
@@ -966,7 +966,6 @@ else:
     # alive before it is treated as ended, so wait_tree cannot hang on it forever.
     _EPERM_GRACE_S = 5.0
     _monotonic = time.monotonic
-    # The desktop's default-handler command for open_external().
     _OPENER: tuple[str, ...] = ("/usr/bin/open",) if sys.platform == "darwin" else ("xdg-open",)
     # The runtime-directory fallback's base, when TMPDIR/XDG_RUNTIME_DIR is unusable. A constant
     # (not tempfile.gettempdir(), read again) so tests can point it at tmp_path.
@@ -1292,8 +1291,6 @@ else:
                 if started is not None:
                     result[pid] = started
             return result
-
-    # --- one running app: a flock and a FIFO in a private runtime directory ---------------------
 
     def _safe_name(name: str) -> str:
         """`name` as a file name: the Windows `Local\\...` names carry a backslash."""

@@ -123,9 +123,6 @@ async def there(chats: Chats) -> None:
     claude._emit(TurnDone(status="success", usage=Usage()))
 
 
-# ---- the way there and back ----------------------------------------------------------------------
-
-
 async def test_the_message_that_changes_the_agent_makes_one_chat(chats: Chats) -> None:
     add_turn(chats.open(CODEX, codex=True), "First question", "First answer")
     chats.open(CLAUDE, fresh=True)
@@ -182,9 +179,6 @@ async def test_a_new_session_of_an_agent_that_had_a_part_gets_the_whole_chat(cha
     # The first part is older than this launch and has no file here: a gap stands for the rest.
     assert [entry.get("user") for entry in told] == [None, "First question", "Second question"]
     assert chats.recorded() == [(1, CODEX), (2, CLAUDE), (3, THIRD)]
-
-
-# ---- who is not let in ---------------------------------------------------------------------------
 
 
 async def test_a_message_into_a_part_the_chat_has_left_is_refused(chats: Chats) -> None:
@@ -307,9 +301,6 @@ async def test_two_windows_that_change_one_chat_make_one_change(chats: Chats) ->
         assert lost.json()["error"]["code"] == "stale_generation"
 
 
-# ---- a message that never went out ---------------------------------------------------------------
-
-
 @pytest.mark.parametrize("back", [False, True], ids=["first change", "way back"])
 async def test_a_message_refused_after_the_record_takes_it_back(
     chats: Chats, monkeypatch: Any, back: bool
@@ -359,9 +350,6 @@ async def test_a_send_that_may_have_gone_keeps_the_record(chats: Chats, monkeypa
     receipt = await chats.go_on(CODEX, CLAUDE)
     assert (receipt.json()["state"], len(receipt.json()["parts"])) == ("unknown", 2)
     assert chats.recorded() == [(1, CODEX), (2, CLAUDE)]
-
-
-# ---- the route -----------------------------------------------------------------------------------
 
 
 @pytest.mark.parametrize(

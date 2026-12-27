@@ -222,9 +222,6 @@ def sweep(folder: Path, keep: Collection[str]) -> None:
             _remove(folder / name)
 
 
-# --- reading the folder ----------------------------------------------------------------------
-
-
 @contextmanager
 def _reading(git: CodeGit, root: Path) -> Iterator[None]:
     """One Git operation on `root` whose every failure is a `CopyRefused`."""
@@ -423,9 +420,6 @@ def _opened(path: str, flags: int) -> int:
     return os.open(path, flags)
 
 
-# --- comparing it with a commit --------------------------------------------------------------
-
-
 @contextmanager
 def _through(look: _Look) -> Iterator[Callable[..., str]]:
     """Git on the folder's files through a throwaway Git folder: its objects are the
@@ -520,9 +514,6 @@ def _base(look: _Look) -> str:
     return look.head if shared is None else _one_oid(shared)
 
 
-# --- what an agent takes as orders ------------------------------------------------------------
-
-
 def _name(path: str) -> str:
     """One text for all the spellings a disk may open `path` by: any letter case and, on macOS,
     an accented letter as one character or two, and on its older disks characters that show
@@ -591,9 +582,6 @@ def _of_base(look: _Look, path: str, oid: str) -> bytes:
     return look.git.git(
         look.root, "cat-file", "blob", oid, timeout=FILES_TIMEOUT_S, keep_cr=True
     ).encode()
-
-
-# --- writing the copy ------------------------------------------------------------------------
 
 
 def _settled(look: _Look, base: str | None, work: Path) -> ReviewCopy:

@@ -473,8 +473,6 @@ class Handovers:
         if self._tasks:
             await asyncio.wait(self._tasks, timeout=CLOSE_S)
 
-    # --- following a chat, on the loop
-
     def _follow(self, child: _Child, kind: object, data: Mapping[str, Any], closing: bool) -> None:
         ask = child.ask
         _steer(child.steers, kind, data)
@@ -600,8 +598,6 @@ class Handovers:
         for wait in chat.waits:
             wait.set()
 
-    # --- answers
-
     def _view(self, child: _Child, ask: _Ask | None = None) -> HandoverView:
         ask = ask or child.ask  # the newest
         state: State | None = ask.outcome
@@ -639,8 +635,6 @@ class Handovers:
         if child is None:
             raise HandoverRefused("unknown_handover")
         return child
-
-    # --- the store
 
     async def _load(self, caller: str) -> _Chat:
         if (chat := self._chats.get(caller)) is not None:

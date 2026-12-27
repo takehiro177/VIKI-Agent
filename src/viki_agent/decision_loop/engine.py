@@ -507,7 +507,7 @@ log = logging.getLogger(__name__)
 
 CADENCE_S: Mapping[str, float] = {"change": OBSERVE_S, "5m": 300.0, "15m": 900.0}
 WINDOW_S = 60.0  # the sliding window `MAX_PER_MINUTE` counts requests in
-SLOT_WAIT_S = 5.0  # how long a request waits for an in-flight slot: one request's deadline
+SLOT_WAIT_S = 5.0
 COOL_S = 60.0  # how long a 429 or 529 that names no wait cools every item
 MAX_COOL_S = 600.0
 RETRY_FIRST_S = 60.0
@@ -731,7 +731,6 @@ class DecisionLoopEngine:
         self._wake_due: float | None = None
         self._wake_reason = "change"
         self._cadence_s = float(OBSERVE_S)
-        # the model's limits and state
         self._in_flight = 0
         self._window: deque[float] = deque()
         self._cool_until = -math.inf
@@ -747,7 +746,6 @@ class DecisionLoopEngine:
         self._last_error: str | None = None
         self._last_test: tuple[datetime, int] | None = None
         self._checked_at: datetime | None = None
-        # the memory between cycles
         self._failed: dict[str, dict[str, str]] = {}
         self._nudges: dict[str, float] = {}  # this λ window's attention newly asked, per scope
         self._improve: dict[str, list[Candidate]] = {}  # the beat's candidates, per scope

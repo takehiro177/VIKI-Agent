@@ -147,7 +147,6 @@ export function DecisionQueue(props: DecisionQueueProps): ReactElement {
     const now = document.activeElement;
     // Never take the focus from somewhere else in the window.
     const ours = now === document.body || root.current?.contains(now);
-    // Another entry starts at its top, whatever the last one was scrolled to.
     if (pane.current && was?.entry.key !== shown?.key) pane.current.scrollTop = 0;
     const { current } = moved;
     moved.current = null;

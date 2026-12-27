@@ -20,7 +20,6 @@ const HANG_GUARD_MS = 5000;
 
 const pkg = JSON.parse(readFileSync(join(DESKTOP_ROOT, "package.json"), "utf8"));
 
-/** The `[project]` table's `version` from `<repo>/pyproject.toml`. */
 function pyprojectVersion() {
   const toml = readFileSync(join(REPO_ROOT, "pyproject.toml"), "utf8");
   const project = toml.split(/^\[/m).find((section) => section.startsWith("project]"));
@@ -28,8 +27,6 @@ function pyprojectVersion() {
   if (!match) throw new Error("pyproject.toml has no [project] version");
   return match[1];
 }
-
-// -- top level --------------------------------------------------------------------------------
 
 test("package.json names the publisher and the dist script", () => {
   assert.equal(pkg.author, "VIKI Agent");
@@ -40,8 +37,6 @@ test("package.json names the publisher and the dist script", () => {
 test("package.json version matches pyproject.toml's [project] version", () => {
   assert.equal(pkg.version, pyprojectVersion());
 });
-
-// -- build: identity and output -----------------------------------------------------------------
 
 test("build pins the app id, output layout and bundled files", () => {
   assert.equal(pkg.build.appId, "app.viki-agent.desktop");
@@ -85,8 +80,6 @@ test("build carries the compiled server, the brand mark and the third-party noti
   ]);
 });
 
-// -- build: fuses (ADR-053) ---------------------------------------------------------------------
-
 test("build hardens every Electron fuse", () => {
   assert.deepEqual(pkg.build.electronFuses, {
     runAsNode: false,
@@ -99,8 +92,6 @@ test("build hardens every Electron fuse", () => {
     resetAdHocDarwinSignature: true,
   });
 });
-
-// -- build: per-OS targets ----------------------------------------------------------------------
 
 test("build targets Windows with a one-click, per-user NSIS installer", () => {
   assert.deepEqual(pkg.build.win, {
@@ -270,8 +261,6 @@ test("dist refuses a foreign target before looking for the compiled backend", ()
     rmSync(repo, { recursive: true, force: true });
   }
 });
-
-// -- publish feed and placeholders ---------------------------------------------------------
 
 test("publish is the public draft-only GitHub feed and no .invalid remains in homepage/author/build", () => {
   assert.deepEqual(pkg.build.publish, {

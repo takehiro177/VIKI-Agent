@@ -169,9 +169,6 @@ def refused(code: str, operation: Callable[..., object], *args: object, **kwargs
     assert caught.value.code == code and str(caught.value) == code
 
 
-# ---- sealing -----------------------------------------------------------------------------------
-
-
 def test_bodies_are_sealed_at_rest(agenda: DecisionAgenda, store: SessionStore) -> None:
     stored = agenda.upsert(SCOPE, write(1, mission_id=MISSION), NOW)
     call_id = agenda.record_call(SCOPE, call_write(), NOW)
@@ -358,9 +355,6 @@ def test_a_sealed_call_body_of_the_wrong_shape_lists_without_a_body(
     execute(store, update, (protection.protect(plain, context=context), call_id))
     assert [entry.body for entry in agenda.calls(SCOPE)] == [None]
     refused("unknown_item", agenda.call, SCOPE, call_id)
-
-
-# ---- items -------------------------------------------------------------------------------------
 
 
 def test_open_items_are_capped(agenda: DecisionAgenda, store: SessionStore) -> None:
@@ -559,9 +553,6 @@ def test_prune_deletes_closed_items_after_thirty_days(
     assert agenda.prune(SCOPE, NOW) == (0, 4)
     left = {(row["scope"], row["item_key"]) for row in rows(store, "decision_items")}
     assert left == {(SCOPE, key(0)), (SCOPE, key(9)), (OTHER, key(1))}
-
-
-# ---- calls -------------------------------------------------------------------------------------
 
 
 def test_twenty_calls_are_kept(agenda: DecisionAgenda) -> None:
@@ -840,9 +831,6 @@ def test_item_data_methods_refuse_invalid_filters_and_cursors(agenda: DecisionAg
         {"ids": [key(1)] * 51},
     ):
         refused("invalid_request", agenda.delete_items, SCOPE, **options)
-
-
-# ---- refusals ----------------------------------------------------------------------------------
 
 
 @pytest.mark.parametrize(

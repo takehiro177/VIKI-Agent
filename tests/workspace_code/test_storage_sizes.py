@@ -125,9 +125,6 @@ async def _pass(sizes: StorageSizes, *, force: bool = True) -> None:
     await _until(lambda: not sizes.snapshot().measuring)
 
 
-# tree_bytes
-
-
 def test_tree_bytes_sums_the_regular_files_of_a_plain_folder(tmp_path: Path) -> None:
     _file(tmp_path / "a.txt", 10)
     _file(tmp_path / "sub" / "b.txt", 5)
@@ -179,9 +176,6 @@ def test_tree_bytes_does_not_follow_a_link_inside_the_tree(tmp_path: Path) -> No
     _link(tree / "out", outside)
 
     assert tree_bytes(tree) == 7
-
-
-# StorageSizes: snapshot and the pass
 
 
 async def test_snapshot_does_no_io_and_never_waits_on_a_pass() -> None:
@@ -438,9 +432,6 @@ async def test_a_missing_session_temp_root_is_empty_and_a_linked_one_is_unknown(
     assert measured.bytes is None
 
 
-# StorageSizes: nudge
-
-
 async def test_nudges_in_one_tick_coalesce_into_one_pass() -> None:
     store = _Store(_row("a", TREE))
     sizes = _sizes(store, measure=_Measure({TREE: 1}))
@@ -605,9 +596,6 @@ async def test_a_forced_nudge_pending_when_the_run_stops_starts_no_pass() -> Non
 
     assert len(store.states) == 1
     assert sizes.snapshot().measuring is False
-
-
-# StorageReport
 
 
 def _report(

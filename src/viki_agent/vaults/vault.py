@@ -724,7 +724,7 @@ class VaultService:
                     try:
                         info = lstat(item.name)
                     except OSError:
-                        continue  # gone since it was listed
+                        continue
                     rows.append(
                         (
                             item.name,

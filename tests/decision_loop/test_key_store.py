@@ -96,9 +96,6 @@ def refuse(data: bytes, *, context: bytes) -> bytes:
     raise protection.ProtectionError()
 
 
-# ---- sealing and saving ------------------------------------------------------------------------
-
-
 def test_the_key_is_sealed_at_rest(keys: DecisionKeyStore, store: SessionStore) -> None:
     assert keys.save(KEY) is None
 
@@ -200,9 +197,6 @@ def test_a_failed_save_keeps_the_saved_key(
     refused("unavailable", keys.save, OTHER_KEY)
     monkeypatch.undo()
     assert rows(store) == before and keys.load() == KEY
-
-
-# ---- unreadable and unavailable ----------------------------------------------------------------
 
 
 def test_a_flipped_byte_reads_unreadable(
@@ -309,9 +303,6 @@ def test_a_store_that_does_not_work_reads_unavailable(
     assert (keys.status(), keys.saved()) == ("unavailable", False)
     monkeypatch.undo()
     assert rows(store) == before
-
-
-# ---- refusals and leaks ------------------------------------------------------------------------
 
 
 MALFORMED: dict[str, object] = {

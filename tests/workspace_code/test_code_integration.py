@@ -178,9 +178,6 @@ def _count_git(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, ...
     return calls
 
 
-# --- integrate ----------------------------------------------------------------------------------
-
-
 @needs_git
 async def test_integrate_fast_forwards_the_folder_to_the_reviewed_head(tmp_path: Path) -> None:
     rig = _rig(tmp_path)
@@ -193,7 +190,7 @@ async def test_integrate_fast_forwards_the_folder_to_the_reviewed_head(tmp_path:
     assert _git(rig.folder, "symbolic-ref", "HEAD").strip() == "refs/heads/main"
     assert (rig.folder / "a.txt").read_text(encoding="utf-8") == "worktree 2\n"
     assert _git(rig.folder, "status", "--porcelain") == ""
-    assert _head(path) == head  # the worktree is untouched
+    assert _head(path) == head
     assert _git(path, "symbolic-ref", "HEAD").strip() == f"refs/heads/{BRANCH}"
 
 
@@ -350,9 +347,6 @@ async def test_a_busy_session_in_the_folder_is_checkout_busy(tmp_path: Path) -> 
     assert await rig.integrate() == _head(path)
 
 
-# --- a protected vault inside the folder ------------------------------------------------------
-
-
 def _tree(root: Path) -> list[tuple[str, bytes | None]]:
     return sorted(
         (path.relative_to(root).as_posix(), None if path.is_dir() else path.read_bytes())
@@ -455,9 +449,6 @@ async def test_a_folder_whose_id_cannot_be_read_refuses_the_integrate(
     assert not (rig.folder / "docs" / "n.md").exists()
 
 
-# --- push ---------------------------------------------------------------------------------------
-
-
 @needs_git
 async def test_push_a_new_branch_and_then_a_fast_forward(tmp_path: Path) -> None:
     rig = _rig(tmp_path)
@@ -557,9 +548,6 @@ async def test_no_origin_and_an_unsupported_remote(tmp_path: Path) -> None:
     assert await _refused(rig.push()) == "remote_unsupported"
 
 
-# --- check (every platform) ---------------------------------------------------------------------
-
-
 @needs_git
 async def test_check_reads_the_remotes_branch(tmp_path: Path) -> None:
     rig = _rig(tmp_path)
@@ -577,9 +565,6 @@ async def test_check_reads_the_remotes_branch(tmp_path: Path) -> None:
 
     _git(rig.folder, "remote", "set-url", "origin", str(rig.short / "missing"))
     assert await _refused(check(rig.workspace_id, "origin", "main", later)) == "push_failed"
-
-
-# --- argv and platform --------------------------------------------------------------------------
 
 
 @needs_git

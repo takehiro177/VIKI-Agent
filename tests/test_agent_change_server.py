@@ -343,9 +343,6 @@ def test_a_chat_that_goes_there_and_back_stays_one_chat(stage: Stage) -> None:
         assert parts_of(app, FIRST) == [FIRST, SECOND, FIRST, SECOND]
 
 
-# ---- the work a chat handed over ----------------------------------------------------------------
-
-
 def event(app: App, seen: Seen, kind: str, count: int = 1) -> dict[str, Any]:
     return app.on_loop(lambda: seen.until(kind, count, HANG_GUARD_S))["data"]
 
@@ -485,9 +482,6 @@ def test_a_codex_thread_without_the_tools_leaves_the_result_to_the_next_agent(
         assert event(app, claude, "handover.returned")["ended"] == (("h1", "finished"),)
         event(app, claude, "turn.done", 2)
         assert "handover.returned" not in codex.types
-
-
-# ---- the message that changes the agent does not go through --------------------------------------
 
 
 @pytest.mark.usefixtures("late")

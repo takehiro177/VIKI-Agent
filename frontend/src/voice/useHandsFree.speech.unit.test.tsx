@@ -250,12 +250,10 @@ function setup({
       requests[index]?.fail(new VoiceboxError(code));
       await settled();
     },
-    /** Ends the Voicebox chunk now sounding. */
     async end() {
       ends.at(-1)?.();
       await settled();
     },
-    /** Ends, or fails, the system voice's chunk now speaking. */
     async endSpeech(how: "onend" | "onerror" = "onend") {
       act(() => utterances.at(-1)?.[how]?.());
       await settled();
@@ -526,7 +524,6 @@ test.each([
   await advance(REARM_DELAY_MS);
   expect(t.phase()).toBe("listening");
   expect(t.now().note).toBe(note);
-  // The next words heard clear it.
   t.send("captureDone");
   expect(t.now().note).toBeNull();
 });

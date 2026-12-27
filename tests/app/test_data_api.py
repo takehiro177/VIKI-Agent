@@ -361,7 +361,7 @@ def test_reset_matrix_preserves_vault_homes_and_registrations(tmp_path: Path) ->
     assert snapshot(claude_home) == before_claude
     assert snapshot(codex_home) == before_codex
     assert active_drafts.get(DRAFT_KEY).text == ""  # deleted: reset back to the empty default
-    assert foreign_drafts.get(DRAFT_KEY).text == "foreign scope draft"  # a different scope
+    assert foreign_drafts.get(DRAFT_KEY).text == "foreign scope draft"
     # ResetService.reset never calls update_workspace/delete on the workspaces table at all;
     # drafts/commands are the only scoped tables it touches, through delete_scope_rows.
     assert store.get_workspace(OTHER_WORKSPACE_ID) == workspace_row(OTHER_WORKSPACE_ID)
@@ -821,9 +821,9 @@ def test_clear_scratch_empties_files_but_never_follows_a_junction(tmp_path: Path
     result = response.json()["results"]["scratch"]
     # leftover.txt, another.txt and subdir (one rmtree'd entry) are removed; the junction is not.
     assert result == {"status": "partial", "count": 3}
-    assert list(scratch_root.iterdir()) == [link]  # only the un-followed junction survives
+    assert list(scratch_root.iterdir()) == [link]
     after_vault = {p.name: p.read_bytes() for p in vault.rglob("*") if p.is_file()}
-    assert after_vault == before_vault  # the junction's target was never touched
+    assert after_vault == before_vault
 
 
 def test_deeply_nested_body_field_is_invalid_body_not_a_crash(tmp_path: Path) -> None:

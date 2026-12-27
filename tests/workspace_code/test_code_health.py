@@ -149,9 +149,6 @@ def _spy(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str | None, tuple[str, .
     return calls
 
 
-# --- sync_base ----------------------------------------------------------------------------------
-
-
 @needs_git
 def test_the_base_is_the_remote_copy_of_the_main_branch_when_the_remote_is_ready(
     tmp_path: Path,
@@ -201,9 +198,6 @@ def test_a_branch_viki_cannot_name_has_no_base(tmp_path: Path) -> None:
     rig = _rig(tmp_path)
     _git(rig.folder, "switch", "-q", "-c", "a+b")
     assert sync_base(rig.git, rig.folder) is None
-
-
-# --- rows ---------------------------------------------------------------------------------------
 
 
 @needs_git
@@ -440,9 +434,6 @@ def test_a_bot_copy_row_reads_with_its_hooks_off(
     assert sum(1 for who, _ in calls if who == worktree_id) <= 14
 
 
-# --- the folder and the row refusals ------------------------------------------------------------
-
-
 @needs_git
 def test_a_main_checkout_on_a_branch_viki_cannot_name_still_reads_its_rows(tmp_path: Path) -> None:
     rig = _rig(tmp_path)
@@ -602,9 +593,6 @@ def test_a_row_whose_git_fails_answers_git_failed_and_others_go_on(
     rows = _rows(_read(rig))
     assert rows[bad] == {"worktree_id": bad, "error": "git_failed"}
     assert "error" not in rows[good]
-
-
-# --- the budget and the read-only promise -------------------------------------------------------
 
 
 @needs_git

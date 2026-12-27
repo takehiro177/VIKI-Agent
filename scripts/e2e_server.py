@@ -196,7 +196,6 @@ def main(argv: list[str] | None = None) -> int:
         server.ALLOWED_HOSTS = frozenset({f"127.0.0.1:{port}", f"localhost:{port}"})
         server.ORIGINS = frozenset({f"http://127.0.0.1:{port}", f"http://localhost:{port}"})
         root = SCRATCH / str(port)
-        # Only off the default port: a default run calls `_serve(app, sock)` exactly as before.
         served = {"port": port, "scratch": root}
     if args.scratch:
         _scratch(
@@ -511,8 +510,6 @@ def _parse(argv: list[str] | None) -> argparse.Namespace:
     return parser.parse_args(argv)
 
 
-# --- the fake dictation engine ----------------------------------------------------------------
-
 FAKE_VOICE_MODELS = ("small-q8_0", "large-v3-turbo-q8_0")
 
 
@@ -538,9 +535,6 @@ def _fake_voice(data_dir: Path) -> Path:
         (folder / vad.name).write_bytes(b"fake vad")
         voice_models.MODELS[model_id] = replace(model, weights=pin(model.weights.name, weights))
     return REPO / "tests" / "fake_voice_worker.py"
-
-
-# --- what a test may look at ------------------------------------------------------------------
 
 
 def _test_routes(

@@ -189,14 +189,12 @@ export class AppStore {
     if (status !== this.snapshot.status) this.commit({ ...this.snapshot, status });
   }
 
-  /** Apply local tracking or history-request state to one session. */
   update(sessionId: string, change: (view: SessionView) => SessionView): void {
     const view = this.snapshot.sessions[sessionId] ?? emptyView(sessionId);
     const next = change(view);
     if (next !== view) this.setView(sessionId, next);
   }
 
-  /** Forget a session's view (the user closed it). */
   remove(sessionId: string): void {
     if (!(sessionId in this.snapshot.sessions)) return;
     const { [sessionId]: _dropped, ...sessions } = this.snapshot.sessions;

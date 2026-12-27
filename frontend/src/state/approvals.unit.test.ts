@@ -315,7 +315,6 @@ test("an ambiguous post retains one choice id and blocks a second choice", async
   expect(retained.choice_id).toMatch(/^[0-9a-f-]{36}$/);
   expect(retained.choice).toBeUndefined(); // identifiers only: no choice body in browser storage
 
-  // The opposite answer, immediately afterwards: it inspects the retained ID and records nothing.
   expect(
     await store.decide(card(), SESSION, GENERATION, { kind: "permission", allow: false }),
   ).toBe("unknown");

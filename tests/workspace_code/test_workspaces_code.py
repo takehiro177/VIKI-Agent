@@ -48,9 +48,6 @@ def trusted(service: WorkspaceService, root: Path) -> str:
     return workspace.workspace_id
 
 
-# --- no relabelling ---------------------------------------------------------------------------
-
-
 def test_a_vault_path_cannot_register_as_code(tmp_path: Path) -> None:
     root = folder(tmp_path, "notes")
     service = service_at(tmp_path)
@@ -113,9 +110,6 @@ def test_a_code_copy_of_a_protected_vault_is_bound_protected_and_never_trusted(
     assert select.value.code == "vault_required"
 
 
-# --- vault services never see a code folder ---------------------------------------------------
-
-
 def test_get_and_list_default_to_vaults(tmp_path: Path) -> None:
     service = service_at(tmp_path)
     vault, _ = service.register_existing(COMMAND, str(folder(tmp_path, "notes")))
@@ -132,9 +126,6 @@ def test_get_and_list_default_to_vaults(tmp_path: Path) -> None:
     assert (code.kind, code.policy) == ("code", "ordinary")
     assert service.get(code_id, kind="code") == code
     assert admits_note_writes(code) is False
-
-
-# --- trust acknowledgements -------------------------------------------------------------------
 
 
 def test_a_code_inspection_shows_mcp_json_and_requires_claude_config(tmp_path: Path) -> None:
@@ -174,9 +165,6 @@ def test_a_vault_inspection_shows_mcp_json_and_requires_claude_config(tmp_path: 
     inspection = service.inspect_policy(vault.workspace_id)
     assert inspection.markers["mcp_json"] is True and len(inspection.markers) == 7
     assert inspection.acknowledgements_required == ["claude_config_present"]
-
-
-# --- untrusted runs nothing -----------------------------------------------------------------
 
 
 def committed_repo(root: Path) -> Path:
@@ -316,9 +304,6 @@ def test_a_code_folder_is_never_selected_trusted_or_not(tmp_path: Path) -> None:
         assert service.selected_id() == vault.workspace_id
 
 
-# --- a code selection stored by an earlier version ----------------------------------------------
-
-
 def test_a_stored_code_selection_launches_chat_only_and_is_kept(tmp_path: Path) -> None:
     """A selection an earlier version stored stays in the store: the launch runs Chat only in
     the scratch folder, names the stored id, and writes nothing."""
@@ -358,9 +343,6 @@ def test_viki_vault_naming_a_code_folder_is_ignored(
     active = service_at(tmp_path, store, env={"VIKI_VAULT": str(root)}).resolve_active()
     assert active.workspace.kind == "scratch" and active.selected_by == "builtin"
     assert "VIKI_VAULT ignored: code_root" in caplog.messages
-
-
-# --- removing a code folder -------------------------------------------------------------------
 
 
 def _worktree_row(workspace_id: str, path: Path) -> dict[str, object]:
@@ -574,8 +556,6 @@ def test_remove_refuses_a_project_with_live_work_until_it_stops(tmp_path: Path) 
     assert service.list(kind=None) == []
 
 
-# --- what Trust binds, and the identity read of a project where Bots work -----------------------
-
 needs_git = pytest.mark.skipif(shutil.which("git") is None, reason="git is not available")
 
 
@@ -615,7 +595,6 @@ def test_trust_refuses_instructions_or_hooks_changed_since_the_trust_page(
     )
     assert service.get(workspace.workspace_id, kind="code").policy == "existing_readonly"
 
-    # Read again, the page binds what it now shows.
     again = service.inspect_policy(workspace.workspace_id)
     assert again.digest != shown.digest
     trusted_now = service.set_policy(
@@ -876,11 +855,11 @@ def test_a_failed_or_timed_out_identity_probe_keeps_what_the_row_knew(
         raise subprocess.TimeoutExpired(["git"], 5.0)
 
     monkeypatch.setattr(winproc, "git", timed_out)
-    shown = service.inspect_policy(workspace.workspace_id)  # the untrusted read
-    trusted_now = service.set_policy(  # Trust, and its trusted re-probe
+    shown = service.inspect_policy(workspace.workspace_id)
+    trusted_now = service.set_policy(
         OTHER_COMMAND, workspace.workspace_id, 1, "ordinary", shown.acknowledgements_required
     )
-    service.inspect_policy(workspace.workspace_id)  # the trusted read
+    service.inspect_policy(workspace.workspace_id)
     for identity in (
         trusted_now.identity,
         service.get(workspace.workspace_id, kind="code").identity,

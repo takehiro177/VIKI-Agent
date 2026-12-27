@@ -61,7 +61,7 @@ describe("PathForm", () => {
     );
     const input = screen.getByLabelText("Path");
     expect(input.getAttribute("aria-describedby")).toBe("p-example");
-    screen.getByText("D:\\VIKI\\Vaults\\My notes"); // throws if absent
+    screen.getByText("D:\\VIKI\\Vaults\\My notes");
   });
 
   it("an error line is role=alert and wins aria-describedby over the example", () => {
@@ -131,7 +131,6 @@ describe("PathForm", () => {
     fireEvent.click(button);
     await flush();
     expect(onChange).toHaveBeenCalledWith("D:\\VIKI\\Vaults\\My notes");
-    // title = label, single pick.
     expect(api.calls).toContainEqual({ method: "pickFolders", args: [false, "Path"] });
   });
 

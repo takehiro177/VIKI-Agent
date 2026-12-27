@@ -92,8 +92,6 @@ function mountHowRow(overrides: RowOverrides = {}) {
   return { api, onRefresh, onOpenData };
 }
 
-// --- DoRow -----------------------------------------------------------------------------------
-
 test("DoRow starts closed, kept mounted, and opens when its own disclosure is clicked", () => {
   render(
     <DoRow
@@ -753,8 +751,6 @@ test("a held brake shows no line and no Holding chip while both grants only ask"
   expect(screen.getByRole("status").textContent).toBe("On");
 });
 
-// --- DoRow groups, legend and notes ------------------------------------------------------------
-
 function groupTitles(): string[] {
   return Array.from(document.querySelectorAll("#do-body h4")).map((h4) => h4.textContent ?? "");
 }
@@ -1048,8 +1044,6 @@ test("upkeep has no radio, only its vault-changes limit", () => {
   expect(upkeep.getByText("Today: 1 of 3 vault changes")).toBeTruthy();
 });
 
-// --- HowRow ----------------------------------------------------------------------------------
-
 test("HowRow starts closed, kept mounted, and opens when its own disclosure is clicked", () => {
   render(
     <HowRow
@@ -1230,8 +1224,6 @@ test("HowRow disables its feedback and report controls when not writable", () =>
   ).toBe(true);
 });
 
-// --- Run my saved checks -----------------------------------------------------------------------
-
 const CHECKS_HINT =
   "When a trusted project stays for ten minutes at a new commit that its saved checks have not run on, a pulled commit included, VIKI runs the saved checks you have run in that folder before, as Run in its Checks tab does, and reports whether they passed. Ask first offers Run checks in VIKI's launcher instead. Each check is your own command: it runs with your account's rights and can change files and use the network.";
 
@@ -1342,8 +1334,6 @@ test("an allowed check grant alone does not make the brake hold show Holding", (
   expect(screen.getByRole("status").textContent).toBe("On");
 });
 
-// --- Suggest destinations for my inbox -----------------------------------------------------------
-
 const INBOX_HINT =
   "When your inbox has more than three captures, or one older than three days, and some have no suggested destination, VIKI asks Claude Code once, with read-only tools, where each could go, ten minutes after the newest one changed, so suggestions wait in Triage inbox. It sends your captures' opening text to Anthropic, as Ask VIKI to suggest does, and denies any permission that run asks for. Ask first offers Suggest destinations in VIKI's launcher instead.";
 
@@ -1412,8 +1402,6 @@ test("an allowed inbox grant alone makes the brake hold show Holding", () => {
   });
   expect(screen.getByRole("status").textContent).toBe("Holding");
 });
-
-// --- Ideas ---------------------------------------------------------------------------------------
 
 const IDEAS_LABEL = "Ideas for things nothing else covers";
 

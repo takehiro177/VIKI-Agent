@@ -66,7 +66,7 @@ async def test_a_first_window_that_cannot_spawn_reports_the_app_closed() -> None
     await manager.start()
     assert manager.count == 0
     assert manager.first_failed is True
-    assert closed == [1]  # the app was told to shut down, not left serving blind
+    assert closed == [1]
 
 
 async def test_a_failing_on_last_closed_does_not_escape_start() -> None:

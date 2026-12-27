@@ -1,4 +1,3 @@
-/* The editor beside the disk version: side by side when there is room, stacked below. */
 .code-editor {
   display: flex;
   flex-direction: column;

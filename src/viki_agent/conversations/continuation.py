@@ -103,9 +103,6 @@ class Continuation:
         return cls(_identifier(value["session_id"]), _identifier(value["generation"]))
 
 
-# --- the format -------------------------------------------------------------------------------
-
-
 def _json(value: object) -> str:
     return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
 
@@ -154,9 +151,6 @@ def split(text: str) -> tuple[str, tuple[Entry, ...] | None]:
             except TypeError, ValueError, RecursionError:
                 pass
     return text, None
-
-
-# --- reading a chat ---------------------------------------------------------------------------
 
 
 def _without_excerpt_bodies(text: str) -> str:
@@ -275,9 +269,6 @@ def missed_by(agent: str, entries: Sequence[Entry]) -> list[Entry]:
         if isinstance(entry, Exchange) and entry.agent == agent and _answered(entry):
             return list(entries[index + 1 :])
     return list(entries)
-
-
-# --- the quote --------------------------------------------------------------------------------
 
 
 def _left_out(count: int) -> str:

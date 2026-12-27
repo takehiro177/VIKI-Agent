@@ -56,7 +56,7 @@ def test_probe_the_poll_answers_while_a_writer_holds_the_store(
     app, workspace_id = _vault_app(tmp_path)
     url = f"/api/v2/vaults/{workspace_id}/captures/suggest"
     with TestClient(app, base_url=BASE) as client:
-        assert client.get(url, headers=BEARER).status_code == 200  # free store: fine
+        assert client.get(url, headers=BEARER).status_code == 200
         writer = sqlite3.connect(tmp_path / "data" / "app.sqlite3")
         writer.execute("BEGIN EXCLUSIVE")  # what a commit holds for its fsyncs
         try:

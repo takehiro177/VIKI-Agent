@@ -113,7 +113,7 @@ def test_an_exported_variable_joins_the_linux_consoles_environment(
             "creationflags": 0,
         }
     ]
-    assert env["CLAUDE_CONFIG_DIR"] == "/old"  # the caller's mapping is not changed
+    assert env["CLAUDE_CONFIG_DIR"] == "/old"
 
 
 def test_the_macos_command_file_exports_the_variable_before_the_command(tmp_path: Path) -> None:

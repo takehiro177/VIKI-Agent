@@ -158,9 +158,6 @@ async def start_refusal(roots: SessionRoots) -> str:
     return failure.value.message
 
 
-# --- prepare ----------------------------------------------------------------------------------
-
-
 async def test_prepare_records_a_trusted_folder_once(env: Env) -> None:
     workspace_id = env.code()
     roots = env.roots
@@ -256,9 +253,6 @@ async def test_prepare_refuses_another_root_for_a_recorded_session(env: Env) -> 
     assert env.roots.list() == ([SessionRoot(SESSION, workspace_id, None)], False)
 
 
-# --- forks ------------------------------------------------------------------------------------
-
-
 async def test_a_fork_copies_its_source_root(env: Env) -> None:
     workspace_id = env.code()
     env.worktree(workspace_id)
@@ -273,9 +267,6 @@ async def test_a_fork_copies_its_source_root(env: Env) -> None:
 def test_a_fork_of_a_session_without_a_root_gets_none(env: Env) -> None:
     env.roots.copy_for_fork(SESSION, FORK)
     assert env.roots.list() == ([], False)
-
-
-# --- resolve: no row --------------------------------------------------------------------------
 
 
 async def test_resolve_without_a_row_in_a_vault_writes_nothing(env: Env) -> None:
@@ -298,9 +289,6 @@ async def test_resolve_without_a_row_after_a_stored_code_selection_writes_nothin
     assert await env.roots.resolve(SESSION) is None
     assert env.roots.list() == ([], False)
     assert env.store.get_session_root(SESSION) is None
-
-
-# --- resolve: a recorded root -----------------------------------------------------------------
 
 
 async def test_resolve_gives_the_recorded_folder(env: Env) -> None:
@@ -401,16 +389,13 @@ async def test_resolve_lets_a_store_failure_through(
         await env.roots.resolve(SESSION)
 
 
-# --- removal --------------------------------------------------------------------------------
-
-
 async def test_live_in_needs_a_live_actor_in_that_worktree(env: Env) -> None:
     workspace_id = env.code()
     env.worktree(workspace_id)
     env.worktree(workspace_id, OTHER_WORKTREE)
     roots = env.roots
     await roots.prepare(SESSION, workspace_id, WORKTREE)
-    assert not await roots.live_in(WORKTREE)  # no actor
+    assert not await roots.live_in(WORKTREE)
     env.actors[SESSION] = FakeActor(live=False)
     assert not await roots.live_in(WORKTREE)
     env.actors[SESSION].live = True
@@ -438,9 +423,6 @@ async def test_bot_users_are_live_without_becoming_session_roots(env: Env, threa
     with env.store._connection(write=True) as connection:
         connection.execute("UPDATE bot_code_copies SET state='released'")
     assert not await roots.live_in(WORKTREE)
-
-
-# --- the catalog's lookup ---------------------------------------------------------------------
 
 
 def failing_read(*_args: object) -> object:

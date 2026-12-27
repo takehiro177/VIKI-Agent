@@ -350,9 +350,9 @@ async def test_observe_stores_a_source_only_the_first_time_it_is_seen(roots: Fen
     fence = _fence(roots, taint)
     assert await fence.observe(_input("WebFetch", {"url": "https://x"}), "t1", _CONTEXT) == {}
     assert await fence.observe(_input("WebFetch", {"url": "https://y"}), "t2", _CONTEXT) == {}
-    assert taint.stored == ["web"]  # same source again: held, but not stored twice
+    assert taint.stored == ["web"]
     assert await fence.gate(_input("mcp__x__y", {}), "t3", _CONTEXT) == {}
-    assert taint.stored == ["web", "mcp"]  # a different source still stores
+    assert taint.stored == ["web", "mcp"]
     assert await fence.gate(_input("mcp__x__z", {}), "t4", _CONTEXT) == {}
     assert taint.stored == ["web", "mcp"]
 
@@ -396,8 +396,6 @@ def test_hooks_ride_only_a_bot_launch(tmp_path: Path) -> None:
     assert "hooks" not in repr(Launch(sid, hooks=hooks))
 
 
-# --- the MCP gate
-
 CALENDAR = (
     "claude.ai Example Calendar"  # paired with its tool name in tests/fixtures/claude/fork.jsonl
 )
@@ -420,7 +418,7 @@ def test_the_mcp_matcher_matches_every_mcp_tool_and_no_other(tool: str) -> None:
 
 def test_a_server_off_for_one_bot_is_refused_by_the_name_claude_code_gives_its_tools() -> None:
     assert mcp_gate_reason(CALENDAR_TOOL, {}, _off(CALENDAR), frozenset()) == msg_mcp_off(CALENDAR)
-    assert mcp_gate_reason(CALENDAR_TOOL, {}, NOTHING_OFF, frozenset()) is None  # another Bot
+    assert mcp_gate_reason(CALENDAR_TOOL, {}, NOTHING_OFF, frozenset()) is None
     assert "'claude.ai Example Calendar'" in msg_mcp_off(CALENDAR)
 
 
@@ -656,7 +654,7 @@ async def test_any_reader_exception_refuses_but_never_the_sessions_own_servers(
     assert denied["permissionDecisionReason"] == MSG_MCP_FAILED
     reads = reader.reads
     assert await fence.gate(_input("mcp__viki_x__y", {}), "t", _CONTEXT) == {}
-    assert reader.reads == reads  # an own server's call does not even read
+    assert reader.reads == reads
 
 
 async def test_a_call_the_gate_refuses_marks_nothing(roots: FenceRoots) -> None:
@@ -978,9 +976,6 @@ async def test_the_guard_refuses_when_the_vault_check_cannot_run(
     assert output == _denied_with(MSG_GUARD_FAILED)
 
 
-# --- a worker chat's fence (E3): writes only in its worktree, no MCP server, the push guard
-
-
 @pytest.fixture
 def worker_roots(tmp_path: Path) -> FenceRoots:
     vault, tree = tmp_path / "vault", tmp_path / "work" / "proj" / "tree1"
@@ -1212,9 +1207,6 @@ def test_worker_hooks_ride_a_worker_launch(worker_roots: FenceRoots) -> None:
     assert build_argv(["claude"], worker, mode="auto", effort="low") == build_argv(
         ["claude"], Launch(sid), mode="auto", effort="low"
     )
-
-
-# --- Claude Code's homes (E3 fix round 2): no Bot or worker writes them, by file tool or shell
 
 
 @pytest.fixture
@@ -1468,8 +1460,6 @@ async def test_the_hook_reads_the_session_id_from_its_input_never_from_the_path(
     assert await tainted.fence(call(SID), "t", _CONTEXT) == _denied_with(MSG_CLAUDE_HOME_WRITE)
 
 
-# --- a card run the app started: the tainted places, no taint
-
 CARD_RUN_PLACES = [
     "system/memory/lessons.md",
     ".claude/skills/kanban/SKILL.md",
@@ -1514,7 +1504,7 @@ async def test_a_card_run_is_refused_the_marked_places_without_marking(
         denied = await fence.fence(_input("Write", _write(roots.vault / ref)), "t", _CONTEXT)
         assert denied == _denied_with(MSG_CARD_RUN), ref
     assert await fence.fence(_input("Write", note), "t", _CONTEXT) == {}
-    assert taint.stored == []  # a card run is never a taint source
+    assert taint.stored == []
     assert not fence.is_tainted()
 
 
@@ -1863,9 +1853,6 @@ async def test_the_guard_refuses_claude_homes_for_a_worker_and_a_bot(
     ):
         call = _worker_input(home_roots, "Bash", {"command": command})
         assert await worker.guard(call, "t", _CONTEXT) == {}
-
-
-# --- a target is also judged as Claude Code may expand it (the fence reads it itself)
 
 
 @pytest.mark.parametrize("tool", ["Write", "Edit", "MultiEdit", "NotebookEdit"])

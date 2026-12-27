@@ -109,9 +109,6 @@ def _race(*calls: Callable[[], Any]) -> list[str]:
     return sorted(outcomes)
 
 
-# Checks.
-
-
 def test_a_check_round_trips_and_lists_oldest_first(tmp_path: Path) -> None:
     store = _store(tmp_path)
     assert store.get_check(_CHECK) is None
@@ -126,7 +123,7 @@ def test_a_check_round_trips_and_lists_oldest_first(tmp_path: Path) -> None:
 
 def test_the_33rd_check_of_a_folder_is_capacity(tmp_path: Path) -> None:
     store = _store(tmp_path)
-    store.insert_check(_check(_id(100), folder=_OTHER_FOLDER), limit=32)  # another folder's
+    store.insert_check(_check(_id(100), folder=_OTHER_FOLDER), limit=32)
     for n in range(32):
         store.insert_check(_check(_id(n + 1)), limit=32)
     assert _code(lambda: store.insert_check(_check(_id(33)), limit=32)) == "capacity"
@@ -194,11 +191,8 @@ def test_delete_check_removes_its_runs_and_answers_false_the_second_time(tmp_pat
     assert store.delete_check(_CHECK) is True
     assert store.get_check(_CHECK) is None
     assert store.get_check_run(_id(1)) is None
-    assert store.get_check_run(_id(2)) == _run(2, check_id=_id(2))  # another check's run stays
+    assert store.get_check_run(_id(2)) == _run(2, check_id=_id(2))
     assert store.delete_check(_CHECK) is False
-
-
-# Runs.
 
 
 def test_a_run_for_an_absent_check_is_not_found(tmp_path: Path) -> None:
@@ -221,7 +215,7 @@ def test_insert_keeps_the_newest_finished_runs_and_every_running_one(tmp_path: P
     runs = store.check_runs_of(_CHECK, 30)
     assert [row["run_id"] for row in runs] == [_id(run) for run in range(24, 3, -1)] + [_id(1)]
     assert [row["outcome"] for row in runs].count("running") == 2
-    assert store.get_check_run(_id(50)) is not None  # another check's runs are not trimmed
+    assert store.get_check_run(_id(50)) is not None
     assert [row["run_id"] for row in store.check_runs_of(_CHECK, 2)] == [_id(24), _id(23)]
 
 
@@ -240,7 +234,7 @@ def test_finish_check_run_moves_only_from_running(tmp_path: Path) -> None:
         "ended_at": _ENDED,
     }
     assert _finish(store, 1) is False
-    assert _finish(store, 2) is False  # no such run
+    assert _finish(store, 2) is False
 
 
 def test_a_settle_trims_its_checks_finished_runs_to_keep(tmp_path: Path) -> None:
@@ -251,7 +245,7 @@ def test_a_settle_trims_its_checks_finished_runs_to_keep(tmp_path: Path) -> None
         store.insert_check_run({**_run(run), "started_at": _stamp(second)}, keep=20)
     assert _finish(store, 1, keep=2) is True
     assert _finish(store, 2, keep=2) is True
-    assert _ids(store) == [_id(3), _id(2), _id(1)]  # run 3 still running
+    assert _ids(store) == [_id(3), _id(2), _id(1)]
     assert _finish(store, 3, keep=2) is True
     assert _ids(store) == [_id(3), _id(2)]
 
@@ -263,7 +257,7 @@ def test_a_settle_that_does_not_set_trims_nothing(tmp_path: Path) -> None:
         store.insert_check_run(_run(run), keep=20)
         assert _finish(store, run) is True
     assert _finish(store, 1, keep=1) is False  # already settled
-    assert _finish(store, 9, keep=1) is False  # no such run
+    assert _finish(store, 9, keep=1) is False
     assert _ids(store) == [_id(3), _id(2), _id(1)]
 
 
@@ -317,7 +311,7 @@ def test_last_check_runs_keeps_the_folder_and_each_worktree_apart(tmp_path: Path
     store.insert_check_run(_run(4, worktree_id=_TREE_B), keep=20)
     store.insert_check_run(_run(5, worktree_id=_TREE_B), keep=20)
     store.insert_check_run(_run(6, check_id=_id(2), worktree_id=_TREE_B), keep=20)
-    store.insert_check_run(_run(7, check_id=_id(3)), keep=20)  # another folder's check
+    store.insert_check_run(_run(7, check_id=_id(3)), keep=20)
     assert store.last_check_runs(_FOLDER, None) == {_CHECK: _run(2)}
     assert store.last_check_runs(_FOLDER, _TREE_A) == {_CHECK: _run(3, worktree_id=_TREE_A)}
     assert store.last_check_runs(_FOLDER, _TREE_B) == {
@@ -338,7 +332,7 @@ def test_check_run_states_read_the_folders_runs_without_their_output(tmp_path: P
     # Runs 4 and 5 share a start, so the run id breaks the tie: 5 is the newer of the two.
     store.insert_check_run({**_run(4), "head_oid": None, "dirty": None}, keep=20)
     store.insert_check_run({**_run(5, check_id=_id(2)), "started_at": _stamp(4)}, keep=20)
-    store.insert_check_run(_run(6, check_id=_id(3)), keep=20)  # another folder's check
+    store.insert_check_run(_run(6, check_id=_id(3)), keep=20)
 
     def state(check_id: str, worktree_id: str | None, head_oid: str | None, outcome: str) -> Any:
         return {
@@ -376,9 +370,9 @@ def test_count_running_check_runs_counts_only_the_named_running_runs(
     store.insert_check_run(_run(4, check_id=_id(2)), keep=20)  # running, but not named
     assert _finish(store, 3) is True
     assert store.count_running_check_runs([_id(1), _id(2), _id(3), _id(9)]) == 2
-    assert store.count_running_check_runs([_id(3)]) == 0  # ended
+    assert store.count_running_check_runs([_id(3)]) == 0
     monkeypatch.setattr(store, "_connection", _forbidden_connection)
-    assert store.count_running_check_runs([]) == 0  # no id opens no connection
+    assert store.count_running_check_runs([]) == 0
 
 
 def _forbidden_connection(*_args: object, **_kwargs: object) -> Any:

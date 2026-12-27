@@ -187,9 +187,6 @@ def _chat_new(client: TestClient, app: App, folders: Folders, name: str) -> dict
     return _answer(response, 201)
 
 
-# --- the window's create and restore ----------------------------------------------------
-
-
 @needs_git
 def test_window_create_copies_and_runs_the_setup_check(tmp_path: Path) -> None:
     folders = _folders(tmp_path, git=True)
@@ -327,7 +324,7 @@ def test_window_restore_of_the_owners_tree_copies_again_and_starts_no_setup_run(
     with running(again.built) as client:
         _restore_from_window(client, again, folders, worktree["worktree_id"])
         runs = [r for r in _runs(client, check_id) if r["worktree_id"] == worktree["worktree_id"]]
-    assert (tree / ".env.local").read_bytes() == LOCAL  # the copy is made
+    assert (tree / ".env.local").read_bytes() == LOCAL
     assert len(runs) == 1  # only the create's run: the restore's setup is one click in Checks
 
 
@@ -372,9 +369,6 @@ def test_a_moved_archive_ref_starts_no_setup_on_a_window_restore(tmp_path: Path)
     assert len(runs) == 1  # but no second run: nothing starts on content a chat could choose
 
 
-# --- a chat's `worktree new` ------------------------------------------------------------
-
-
 @needs_git
 def test_chat_new_copies_and_holds_the_setup_and_apply_runs_it(tmp_path: Path) -> None:
     folders = _folders(tmp_path, git=True)
@@ -392,7 +386,6 @@ def test_chat_new_copies_and_holds_the_setup_and_apply_runs_it(tmp_path: Path) -
         )
         assert reply["included"]["copied"] == 1
         assert (tree / ".env.local").read_bytes() == LOCAL
-        # Held: no run exists and the check's command has not touched the tree.
         assert _runs(client, check_id) == []
         assert not (tree / MARKER).exists()
         [hold] = _answer(client.get("/api/v2/agent-changes", headers=BEARER))["changes"]

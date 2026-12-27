@@ -373,7 +373,7 @@ test("an empty replay frame still completes and stops dropping", async () => {
   const { sink, write, input } = setupReal();
 
   sink.reset();
-  await write("", true); // the ring had nothing to replay
+  await write("", true);
   await write("\x1b[6n", false);
   expect(input).toHaveBeenCalledTimes(1);
 });

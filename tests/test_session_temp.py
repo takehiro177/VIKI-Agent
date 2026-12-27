@@ -193,7 +193,7 @@ async def test_an_exit_after_a_cancelled_close_still_deletes_the_folder(tmp_path
     closing.cancel()
     with pytest.raises(asyncio.CancelledError):
         await closing
-    assert folder.is_dir()  # the process still runs
+    assert folder.is_dir()
     spawns.fake.children[0].process.exit(3)
     await eventually(lambda: not driver.alive)
     assert driver._temp_release is not None
@@ -381,7 +381,7 @@ def test_purge_deletes_only_noted_eight_hex_plain_folders(tmp_path: Path) -> Non
         + [made.path.name]
     )
     assert (outside / "keep.txt").read_text(encoding="utf-8") == "kept"
-    assert (root / "cafebabe" / "keep.txt").exists()  # the link stays a link
+    assert (root / "cafebabe" / "keep.txt").exists()
 
 
 def test_purge_never_enters_a_linked_root(tmp_path: Path) -> None:

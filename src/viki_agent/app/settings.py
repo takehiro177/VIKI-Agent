@@ -83,7 +83,6 @@ _CHAT_FIELDS = {
     "chat.default_model": "model",
 }
 _RESET_PATCH_HASH = hashlib.sha256(b"VIKI settings reset v1").hexdigest()
-# decision.paused_until/decision.focus_until: checked in `_validate_change` by `_valid_instant`.
 _INSTANT_KEYS = frozenset({"decision.paused_until", "decision.focus_until"})
 # layout.launcher/layout.launcher_panel: "R,B"/"W,H" pixel pairs, checked in `_validate_change`.
 _PIXEL_PAIR_KEYS = frozenset({"layout.launcher", "layout.launcher_panel"})
@@ -100,7 +99,6 @@ _NEVER_SEND_UNREADABLE = "!unreadable"
 # default "[]" (no vault off), so `manual_vault_ids` reads it as unreadable and every vault's
 # Bots stay off; checked in `_stored_value`.
 _MANUAL_VAULTS_UNREADABLE = "!unreadable"
-# bots.hues: the closed set of selectable Bot colours (`_bot_hues`); checked in `_validate_change`.
 _BOT_HUES = frozenset({"blue", "green", "orange", "purple", "red", "teal", "amber", "pink"})
 # bots.icons: the closed set of Bot emblems in botIconDesign.ts (`_bot_icons`).
 _BOT_ICONS = frozenset(

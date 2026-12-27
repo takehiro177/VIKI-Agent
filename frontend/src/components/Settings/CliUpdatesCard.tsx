@@ -29,7 +29,6 @@ function isNewer(latest: string, version: string): boolean {
   return false;
 }
 
-/** The sentence announced for this row, and whether the command belongs under it. */
 function outcome(row: CliAgent): { message: string; command: boolean } {
   const agent = agentName(row.id);
   switch (row.state) {

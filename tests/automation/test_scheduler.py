@@ -450,8 +450,6 @@ async def test_system_clock_wait_times_out_without_raising() -> None:
     assert isinstance(clock.monotonic(), float)
 
 
-# --- Scheduler: each due instant decided once ---
-
 SCOPE = "ab" * 32
 OWNER = "44444444-4444-4444-8444-4444444444ab"
 NINE = datetime(2026, 9, 27, 9, 0, tzinfo=UTC)
@@ -689,7 +687,7 @@ async def test_misfires_are_skipped_and_a_rollback_claims_nothing_again(
     clock = FakeClock(NINE - timedelta(days=10, hours=1))
     scheduler, runner = _scheduler(store, clock)
     week_old, recent = _create(scheduler, ["09:00"]), _create(scheduler, ["09:00"])
-    assert await _pass(scheduler) is None  # nothing is enabled yet
+    assert await _pass(scheduler) is None
     _enable(scheduler, week_old)
     _move(clock, NINE - timedelta(days=3, hours=1))
     _enable(scheduler, recent)
@@ -1726,9 +1724,6 @@ async def test_a_decision_parses_only_the_governing_revision_and_its_successor(
     assert 1 <= len(parsed) <= 2
 
 
-# --- The loop: attended ticks, clock jumps, idle ---
-
-
 def _count_passes(scheduler: Scheduler, monkeypatch: pytest.MonkeyPatch) -> list[datetime]:
     """Every pass reads the plans once: record the wall time of each read."""
     read, passes = scheduler.routines.plans, []
@@ -2265,9 +2260,6 @@ async def test_start_after_close_starts_no_loop(store: SessionStore) -> None:
     assert scheduler.status()["state"] == "stopped" and scheduler._loop_task is loop_task
 
 
-# --- Run only if a card waits ---
-
-
 def _create_gated(scheduler: Scheduler, times: list[str]) -> str:
     raw = _raw(times, run_only_if={"kind": "card", "seat": "research"})
     return scheduler.routines.create(_ident(), raw)[0]["routine_id"]
@@ -2620,8 +2612,6 @@ async def test_a_failing_kanban_check_runs_the_slot_and_logs_one_fixed_line(
     assert [record.getMessage() for record in caplog.records] == ["routine Kanban check failed"]
     assert "vault detail" not in caplog.text
 
-
-# --- Run only if a note changed under a folder ---
 
 TEN = NINE + timedelta(hours=1)
 

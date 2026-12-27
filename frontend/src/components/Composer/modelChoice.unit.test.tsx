@@ -483,9 +483,9 @@ test("a model revert sent before the first switch lands ends applied for the rev
       schedule={fakeSchedule().schedule}
     />,
   );
-  fireEvent.click(screen.getByText("pick opus")); // switching away, pending
+  fireEvent.click(screen.getByText("pick opus"));
   expect(screen.getByTestId("text").textContent).toBe("Switching to Opus 5…");
-  fireEvent.click(screen.getByText("pick sonnet")); // back to what's running: a revert, sent like any pick
+  fireEvent.click(screen.getByText("pick sonnet"));
   expect(setModel).toHaveBeenLastCalledWith("s1", "sonnet");
   expect(screen.getByTestId("text").textContent).toBe("Switching to Sonnet 5…");
   // the abandoned switch's own confirmation lands first: must not be mistaken for the revert applying
@@ -501,7 +501,6 @@ test("a model revert sent before the first switch lands ends applied for the rev
     />,
   );
   expect(screen.getByTestId("kind").textContent).toBe("pending");
-  // the revert's own confirmation lands: applied, for the reverted value
   rerender(
     <Harness
       sessionId="s1"
@@ -570,15 +569,14 @@ test("an unstable labelOf (a fresh arrow every render, as App.tsx passes it) sti
       setEffort={vi.fn()}
     />,
   );
-  fireEvent.click(screen.getByText("pick opus")); // switching away, pending
+  fireEvent.click(screen.getByText("pick opus"));
   expect(screen.getByTestId("text").textContent).toBe("Switching to Opus 5…");
-  fireEvent.click(screen.getByText("pick sonnet")); // back to what's running: a revert, sent like any pick
+  fireEvent.click(screen.getByText("pick sonnet"));
   expect(setModel).toHaveBeenLastCalledWith("s1", "sonnet");
   // must still read the revert's own pending note, not jump to "Now using..." just because
   // sonnet is already what's running
   expect(screen.getByTestId("kind").textContent).toBe("pending");
   expect(screen.getByTestId("text").textContent).toBe("Switching to Sonnet 5…");
-  // the abandoned opus switch's own confirmation lands first
   rerender(
     <UnstableHarness
       sessionId="s1"
@@ -590,7 +588,6 @@ test("an unstable labelOf (a fresh arrow every render, as App.tsx passes it) sti
     />,
   );
   expect(screen.getByTestId("kind").textContent).toBe("pending");
-  // the revert's own confirmation lands: applied, for the reverted value
   rerender(
     <UnstableHarness
       sessionId="s1"

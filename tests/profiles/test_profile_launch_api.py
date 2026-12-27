@@ -463,7 +463,7 @@ def test_a_spawn_at_another_version_never_evicts_a_prepared_catalog(tmp_path: Pa
     assert catalogs.latest("claude", ADAPTER_VERSION, FIXTURE_VERSION) is not None
     with rig.state.store._connection() as connection:
         retained = connection.execute("SELECT count(*) FROM provider_catalogs").fetchone()[0]
-    assert retained == MAX_CATALOGS  # the skipped observation wrote no row of its own
+    assert retained == MAX_CATALOGS
 
 
 def test_retried_preview_with_a_transcript_reopens_instead_of_attaching(
@@ -943,7 +943,7 @@ def test_an_unwritable_mcp_config_names_the_restart_and_the_private_folder(
         assert errors[-1]["data"]["code"] == "bad_request"
         assert errors[-1]["data"]["message"] == UNAVAILABLE_MESSAGE
     assert rig.drivers == []
-    assert path.read_bytes() == other  # the refused launch wrote nothing over what was there
+    assert path.read_bytes() == other
 
 
 # The start check, the catalog label and the refusal text on a newer, start-checked 2.x.

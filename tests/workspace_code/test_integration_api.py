@@ -249,9 +249,6 @@ def _answer(response: Any) -> Any:
     return response.json()
 
 
-# --- the six answers ----------------------------------------------------------------------------
-
-
 def test_review_route_answers_the_contract() -> None:
     stub = Stub()
     with TestClient(_stubbed(stub)) as client:
@@ -399,9 +396,6 @@ def test_a_folder_commit_passes_a_null_worktree() -> None:
     assert stub.calls[0][1][1] is None
 
 
-# --- the gate: Bearer, Origin, path ids ---------------------------------------------------------
-
-
 @pytest.mark.parametrize("route", ROUTES)
 def test_every_route_needs_bearer(route: str) -> None:
     stub = Stub()
@@ -470,9 +464,6 @@ def test_another_method_is_405() -> None:
         for route in POSTS:
             assert client.get(POSTS[route][0], headers=AUTH).status_code == 405
     assert stub.calls == []
-
-
-# --- the query ----------------------------------------------------------------------------------
 
 
 @pytest.mark.parametrize(
@@ -580,8 +571,6 @@ def test_any_query_on_a_post_is_400_invalid_query(route: str, query: str) -> Non
         _refused(post(client, url + query, fields), 400, "invalid_query")
     assert stub.calls == []
 
-
-# --- the body -----------------------------------------------------------------------------------
 
 DROP = object()
 OIDS_BAD: list[Any] = ["a" * 39, "a" * 41, "A" * 40, "g" * 40, "a" * 63, "", 5, None]
@@ -716,8 +705,6 @@ def test_a_body_over_262144_bytes_is_413_too_large_and_exactly_262144_passes(rou
     assert [name for name, _ in stub.calls] == [route]
 
 
-# --- every code a service can raise -------------------------------------------------------------
-
 STATUS = {
     code: status
     for status, codes in {
@@ -792,9 +779,6 @@ def test_anything_else_is_503_unavailable_with_one_warning_naming_the_type(
     ]
 
 
-# --- capacity and cancellation ------------------------------------------------------------------
-
-
 async def test_a_fifth_request_is_429_overloaded_and_the_permits_come_back() -> None:
     stub = Stub()
     stub.gate, stub.entered, stub.expect = (
@@ -843,9 +827,6 @@ async def test_a_client_that_leaves_does_not_cancel_the_operation_or_release_its
         await asyncio.wait_for(asyncio.gather(*workers), HANG_GUARD_S)
         await asyncio.sleep(0)
     assert stub.log == ["leased", "finished", "released"] and not workers
-
-
-# --- one real review ----------------------------------------------------------------------------
 
 
 @needs_git

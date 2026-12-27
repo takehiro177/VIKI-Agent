@@ -114,7 +114,7 @@ async def test_committed_receipt_exact_copy_and_duplicate_after_actor_replaced(r
     actor, value = prepare(manager, drafts)
     target = await client.get(f"/api/v2/sessions/{SID}/target", headers=AUTH)
     assert target.json() == actor.command_context()
-    assert not drivers  # target and draft work do not start a provider
+    assert not drivers
     result = await client.post(PATH, headers=WRITE, json=value)
     assert result.status_code == 202 and result.json()["state"] == "accepted"
     assert "text" not in result.json()

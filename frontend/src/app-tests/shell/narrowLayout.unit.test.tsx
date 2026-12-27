@@ -117,7 +117,6 @@ function mount(dirty = 0) {
   return { ...utils, socket, viewport };
 }
 
-/** Open a drawer by its top-bar toggle and wait for the panel. */
 async function openDrawer(label: string): Promise<HTMLElement> {
   fireEvent.click(await screen.findByRole("button", { name: label }));
   return screen.getByRole("dialog", { name: label });
@@ -132,7 +131,6 @@ async function rowInDrawer(dialog: HTMLElement): Promise<HTMLElement> {
   });
 }
 
-/** Open the session (which closes the drawer) and start it. */
 async function liveSession(socket: ReturnType<typeof mount>["socket"]) {
   const dialog = await openDrawer("Sessions and agents");
   fireEvent.click(await rowInDrawer(dialog));

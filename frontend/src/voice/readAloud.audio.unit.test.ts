@@ -104,18 +104,15 @@ function setup(withAudio = true) {
     devices,
     controller,
     notified: () => notified,
-    /** Begins for `owner` and plays chunk 1 with the rest from the feed. */
     async start(owner = "a") {
       const ok = controller.playAudio(controller.begin(owner), owner, chunk(1), feed);
       await flush();
       return ok;
     },
-    /** Answers the feed's open request. */
     async give(bytes: ArrayBuffer | null) {
       asks.at(-1)?.resolve(bytes);
       await flush();
     },
-    /** Ends the chunk now sounding. */
     async end() {
       ends.at(-1)?.();
       await flush();

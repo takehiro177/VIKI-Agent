@@ -533,8 +533,6 @@ test("unmounting aborts the in-flight read", async () => {
   expect(calls[0]?.signal?.aborted).toBe(true);
 });
 
-// --- stop ------------------------------------------------------------------------------------
-
 test("stop renders RunStop right after Jump to chat, wired to onAsk/onCancel/onSend", async () => {
   const { api, pending } = fakeApi();
   const onAsk = vi.fn();
@@ -581,8 +579,6 @@ test("without stop, no Stop control renders", async () => {
 
   expect(screen.queryByRole("button", { name: /^Stop /i })).toBeNull();
 });
-
-// --- requests ----------------------------------------------------------------------------------
 
 test("requests renders one RequestActions per tool-kind item, labelled Waiting for you", async () => {
   const { api, pending } = fakeApi();
@@ -655,8 +651,6 @@ test("without the requests prop, no section renders", async () => {
   expect(document.querySelector(".run-peek-requests")).toBeNull();
 });
 
-// --- ended counts as not running ---------------------------------------------------------------
-
 test("an ended row counts as not running: face inactive, Result shown, polling stops for good", async () => {
   const { api, calls, pending } = fakeApi();
   const row: RunRow = { ...makeRow({ status: "running" }), ended: true };
@@ -684,8 +678,6 @@ test("an ended row counts as not running: face inactive, Result shown, polling s
   expect(calls).toHaveLength(1); // ended counts as not running, so no further poll is scheduled
 });
 
-// --- which request an answer reaches -----------------------------------------------------------
-//
 // jsdom does not lay anything out and does not move focus as a browser does. `stackRequests`
 // stands for the layout; each focus test starts from a button that could still answer (its
 // request withdrawn, or answered in the chat, while the user was on it), which is the same start
@@ -818,7 +810,6 @@ test("a request answered in Peek leaves, and the one that moves up under the poi
   });
   expect(onDecide.mock.calls).toEqual([["first", true]]);
 
-  // request.answered: the first request leaves and the second takes its place.
   rerender(<RunPeek {...props} requests={{ items: [second], waitingSince: null, onDecide }} />);
   const allowSecond = screen.getByRole("button", { name: "Allow once: Write second" });
   fireEvent.click(allowSecond, { detail: 2 });

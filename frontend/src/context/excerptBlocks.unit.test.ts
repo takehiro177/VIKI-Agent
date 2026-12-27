@@ -48,7 +48,7 @@ describe("splitExcerpts", () => {
       `${label()}\n\`\`\`\nbody\n\`\`\`\``, // a longer line does not close a three-backtick fence
       `${label()}\n\`\`\`\``,
       `${label()}\n\`\`\``,
-      `${label()}\n\`\`\`\n\`\`\``, // empty body
+      `${label()}\n\`\`\`\n\`\`\``,
     ])
       expect(splitExcerpts(text)).toEqual([{ kind: "text", text }]);
   });

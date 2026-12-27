@@ -163,9 +163,6 @@ def _rig(
     return rig
 
 
-# --- the move -----------------------------------------------------------------------------------
-
-
 async def test_move_in_moves_the_tree_and_the_row_takes_its_new_path_and_name(
     tmp_path: Path,
 ) -> None:
@@ -179,11 +176,11 @@ async def test_move_in_moves_the_tree_and_the_row_takes_its_new_path_and_name(
 
     assert (moved.worktree_id, moved.path, moved.state) == (worktree.worktree_id, str(new), "ready")
     assert not tree.exists() and new.is_dir()
-    assert (new / "dirty.txt").read_text(encoding="utf-8") == "untracked\n"  # no copy, no loss
+    assert (new / "dirty.txt").read_text(encoding="utf-8") == "untracked\n"
     assert (new / "a.txt").read_text(encoding="utf-8") == "edited\n"
     assert rig.row(worktree.worktree_id) == (str(new), "moved", "ready", "adopted")
     assert _git(new, "rev-parse", "--abbrev-ref", "HEAD").strip() == "feat/one"
-    assert not (rig.folder / ".scratch" / "moved").exists()  # a moved-in tree has no scratch
+    assert not (rig.folder / ".scratch" / "moved").exists()
     assert Path(new).resolve() in {
         Path(line.removeprefix("worktree ")).resolve()
         for line in rig.listing().splitlines()
@@ -204,9 +201,6 @@ async def test_a_moved_tree_stays_adopted_uncounted_and_is_never_swept(tmp_path:
     assert rig.row(worktree.worktree_id)[2:] == ("ready", "adopted")
     [view] = rig.case.service.views(workspace_id=rig.case.workspace_id)[0]
     assert (view.name, view.origin, view.scratch) == ("moved", "adopted", None)
-
-
-# --- refusals ----------------------------------------------------------------------------------
 
 
 async def test_an_invalid_name_is_refused_before_anything(tmp_path: Path) -> None:
@@ -306,7 +300,7 @@ async def test_move_in_keeps_the_adopted_trees_own_name(tmp_path: Path) -> None:
     worktree, _tree = await rig.adopt(branch="feat/one")
     own = rig.row(worktree.worktree_id)[1]
     assert own == "one"  # `_adopt_names`: the branch's last segment
-    assert not (rig.folder / own).exists()  # nothing at the destination
+    assert not (rig.folder / own).exists()
 
     moved = await rig.move(worktree.worktree_id, own)
 
@@ -419,9 +413,6 @@ async def test_a_transcript_keyed_to_the_old_path_is_refused(tmp_path: Path) -> 
     assert await rig.refusal(worktree.worktree_id) == "has_chats"
 
 
-# --- Git refuses ---------------------------------------------------------------------------------
-
-
 async def test_failed_git_move_reverts_row(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     rig = _rig(tmp_path)
     worktree, tree = await rig.adopt()
@@ -459,9 +450,6 @@ async def test_a_move_cut_short_after_the_rename_still_settles_the_row(
 
     assert rig.row(worktree.worktree_id) == (str(rig.folder / "moved"), "moved", "ready", "adopted")
     assert moved.path == str(rig.folder / "moved")
-
-
-# --- recovery ------------------------------------------------------------------------------------
 
 
 async def test_recovery_finishes_a_move_whose_row_write_was_lost(tmp_path: Path) -> None:
@@ -525,11 +513,8 @@ async def test_forget_refuses_the_old_path_of_a_move_git_left_half_done(tmp_path
     )
 
     assert removal == OutsideRemoval("kept", "changed")
-    assert admin.is_dir()  # the live, moved tree keeps its admin folder
+    assert admin.is_dir()
     assert _git(new, "rev-parse", "--abbrev-ref", "HEAD").strip() == "feat/one"
-
-
-# --- the removal's claim and spawn block ---------------------------------------------------------
 
 
 async def test_a_remove_and_a_second_move_are_busy_while_a_move_waits(
@@ -561,7 +546,7 @@ async def test_a_remove_and_a_second_move_are_busy_while_a_move_waits(
     with pytest.raises(WorktreeError) as second:
         await rig.move(worktree.worktree_id, "other")
     assert second.value.code == "worktree_busy"
-    assert tree.is_dir()  # nothing moved yet
+    assert tree.is_dir()
 
     release.set()
     assert (await asyncio.wait_for(first, HANG_GUARD_S)).path == str(rig.folder / "moved")

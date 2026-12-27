@@ -71,9 +71,6 @@ class Frames(list[dict[str, Any]]):
         return [f["type"] for f in self]
 
 
-# --- framing ------------------------------------------------------------------------------------
-
-
 def _lines(framer: LineFramer, data: bytes, size: int) -> list[bytes | None]:
     return [line for i in range(0, len(data), size) for line in framer.push(data[i : i + size])]
 
@@ -131,9 +128,6 @@ def test_framer_flush_returns_an_unterminated_tail() -> None:
     framer = LineFramer(64)
     assert list(framer.push(b'{"last":true}')) == []
     assert framer.flush() == b'{"last":true}'
-
-
-# --- the transport with the SDK's Query, over the in-process fake -----------------------------
 
 
 async def _allow(
@@ -504,9 +498,6 @@ async def test_a_transport_runs_one_process_only() -> None:
         await transport.connect()
 
 
-# --- the per-task stop declaration on what claude's stdin receives ----------------------------
-
-
 async def _stdin_bytes(
     line: str, monkeypatch: pytest.MonkeyPatch, append_system_prompt: str | None = None
 ) -> bytes:
@@ -601,9 +592,6 @@ async def test_every_other_line_reaches_claude_byte_for_byte(
     line: str, prompt: str | None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     assert await _stdin_bytes(line, monkeypatch, prompt) == line.encode("utf-8")
-
-
-# --- the real transport over a real process: fake_claude.py through winproc.spawn -------------
 
 
 def _fake_env(script: Path, state: Path | None = None) -> dict[str, str]:

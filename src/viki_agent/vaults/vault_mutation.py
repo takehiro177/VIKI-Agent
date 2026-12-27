@@ -637,7 +637,6 @@ class VaultPublication:
                 except OSError as exc:
                     raise MutationError("folder_create_failed") from exc
                 created.append(PurePosixPath(*chain).as_posix())
-        # Verify the chain a write will travel, end to end, through handles.
         with _guard_parent(root, parent_parts):
             pass
         return tuple(created)

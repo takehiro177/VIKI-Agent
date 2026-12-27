@@ -26,7 +26,6 @@ FILES_LIMIT = 100
 MAX_FOLDER_NAME = 255
 
 Place = Literal["vault", "folder", "outside"]
-# The first reason that applies is the one the answer gives.
 _PRECEDENCE = (
     "cancelled",
     "time_budget",
@@ -181,7 +180,6 @@ class BotFiles:
         sizes = [_encoded(row) for row in rows]
 
         def fits(count: int, why: str) -> bool:
-            # The frame with no rows, plus each kept row and the commas between them.
             return _encoded(framed([], why)) + sum(sizes[:count]) + max(count - 1, 0) <= (
                 MAX_RESPONSE
             )

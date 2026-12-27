@@ -310,7 +310,6 @@ test("session rows show the shared state marks, and a finished row's check never
         expect(await mark.evaluate((node) => node.getAnimations({ subtree: true }).length)).toBe(0);
       }
     }
-    // The one live motion left is the working dot's own breathing; reduced motion stills it.
     update([started]);
     const dot = page.locator(`[data-session-id="${ID}"] .state-mark-dot`);
     await dot.waitFor();

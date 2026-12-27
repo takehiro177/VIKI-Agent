@@ -529,8 +529,6 @@ async def test_proposal_read_runtime_error_propagates(
             await client.get("/api/v2/decisions", headers=AUTH)
 
 
-# ---- vault-change proposals ----------------------------------------------------
-
 PLAN_TASKS = "10-projects/plan/tasks.md"
 GARDEN_TASKS = "10-projects/garden/tasks.md"
 
@@ -686,7 +684,7 @@ async def test_filing_and_change_acts_leave_the_vault_tree_as_it_was(
         draft = approved["draft"]
         assert approved["change"]["state"] == "approved"
         assert f"`{PLAN_TASKS}`" in draft and "`90-archive/plan tasks done 2026.md`" in draft
-        assert await act(approved["change"], "approve") == approved  # Draft again
+        assert await act(approved["change"], "approve") == approved
         rejected = await act(rows[GARDEN_TASKS], "reject")
         assert (rejected["change"]["state"], rejected["draft"]) == ("rejected", None)
     assert tree(notes) == before
@@ -733,8 +731,6 @@ async def test_a_read_only_vault_files_no_change_proposals_until_it_is_ordinary(
         assert tree(notes) == before
     assert tree(notes) == before
 
-
-# ---- a skill suggestion ------------------------------------------------------------------
 
 CHAT = "00000000-0000-4000-8000-0000000000c3"
 SKILL = "sprint-retro"
@@ -808,7 +804,6 @@ async def test_a_vault_skill_is_suggested_and_nothing_about_it_is_sent(
         assert saved.status_code == 200
         await suggested([])
     asked = [request.state.get("candidate") for request in rig.model.requests]
-    # The model was asked about the task and the suggestion, which goes by its fixed title.
     assert {found["title"] for found in asked if isinstance(found, dict)} == {
         TASK,
         "A skill for this chat",
@@ -819,8 +814,6 @@ async def test_a_vault_skill_is_suggested_and_nothing_about_it_is_sent(
         assert [text for text in unsent if text in sent] == []
     assert tree(notes) == before
 
-
-# ---- message drafts -----------------------------------------------------------------
 
 TURN = "00000000-0000-4000-8000-0000000000e7"
 
@@ -889,9 +882,6 @@ async def test_message_drafts_wait_in_the_launcher_and_nothing_about_the_chat_is
     assert tree(notes) == before
 
 
-# ---- the plan brake -----------------------------------------------------------------------
-
-
 async def test_the_plan_reading_reaches_the_brake_and_the_page(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -942,9 +932,6 @@ async def test_the_plan_reading_reaches_the_brake_and_the_page(
     assert missions.json()["hold"] == {"until": until}
 
 
-# ---- the seat host ------------------------------------------------------------------
-
-
 async def test_the_seat_host_reaches_the_engine_the_page_and_the_card_watch(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -983,8 +970,6 @@ async def test_the_seat_host_reaches_the_engine_the_page_and_the_card_watch(
         rig.app.state.routine_tasks._watch()
         assert wakes == ["change"]
 
-
-# ---- the chat watch -----------------------------------------------------------------
 
 WATCHED = "00000000-0000-4000-8000-0000000000c5"
 UNWATCHED = "00000000-0000-4000-8000-0000000000c6"
@@ -1074,7 +1059,7 @@ async def test_a_read_only_session_reaches_the_watch_and_is_left_out_of_it(
         plain = manager.create(WATCHED)
         assert plain.own_run is False
         finish_turn(read_only, "error")
-        assert rig.engine._wake_due is None  # a failed run of VIKI's own wakes nothing
+        assert rig.engine._wake_due is None
         finish_turn(plain)
         assert {session for session, flag in heard if flag} == {UNWATCHED}
         assert {session for session, flag in heard if not flag} == {WATCHED}
@@ -1123,7 +1108,7 @@ async def test_a_chats_events_reach_the_picture_after_a_pass(
         await rig.cycles(1)
         finish_turn(manager.create(WATCHED), "error")
         finish_turn(manager.create(UNWATCHED, read_only_tools=True), "error")
-        opened = await client.post(f"{PREFIX}launcher/open", headers=WRITE)  # runs its cycle
+        opened = await client.post(f"{PREFIX}launcher/open", headers=WRITE)
         assert opened.status_code == 200
     assert rig.engine is not None and rig.engine.picture is not None
     chats = [line for line in rig.engine.picture.lines if line.kind == "chat"]
@@ -1151,7 +1136,7 @@ async def test_a_chat_focused_since_its_turn_ended_is_not_unopened(
         )
         assert reported.status_code == 204
         rig.clock.advance(UNOPENED_LIMIT_S)
-        opened = await client.post(f"{PREFIX}launcher/open", headers=WRITE)  # runs its cycle
+        opened = await client.post(f"{PREFIX}launcher/open", headers=WRITE)
         assert opened.status_code == 200
     assert rig.engine is not None and rig.engine.picture is not None
     flags = {line.key: line.flag for line in rig.engine.picture.lines if line.kind == "chat"}
@@ -1185,14 +1170,11 @@ async def test_a_chat_watched_finishing_then_left_is_neither_failed_nor_unopened
         rig.clock.advance(5)
         await look_at(UNWATCHED)  # the switch is the window's next report
         rig.clock.advance(UNOPENED_LIMIT_S)
-        opened = await client.post(f"{PREFIX}launcher/open", headers=WRITE)  # runs its cycle
+        opened = await client.post(f"{PREFIX}launcher/open", headers=WRITE)
         assert opened.status_code == 200
     assert rig.engine is not None and rig.engine.picture is not None
     chats = [line for line in rig.engine.picture.lines if line.kind == "chat"]
     assert [(line.key, line.flag) for line in chats] == []
-
-
-# ---- the Look readers --------------------------------------------------------------------
 
 
 async def test_the_look_readers_reach_the_engine(
@@ -1338,9 +1320,6 @@ async def test_the_code_reader_and_the_look_root_reach_the_engine(
     assert rig.state.store.get_session_root(refused) is None
 
 
-# ---- saved checks ------------------------------------------------------------------------
-
-
 async def test_saved_checks_reach_the_launcher_and_nothing_about_them_is_sent(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1412,12 +1391,10 @@ async def test_saved_checks_reach_the_launcher_and_nothing_about_them_is_sent(
     with rig.state.store._connection() as connection:
         started = connection.execute("SELECT COUNT(*) FROM decision_missions").fetchone()[0]
     assert started == 0
-    assert len(reads) == read_before  # the cycle after the flag turned false read nothing
+    assert len(reads) == read_before
     assert page.status_code == 200
     assert page.json()["missions"]["checks"] is None
 
-
-# ---- inbox suggestions ------------------------------------------------------------
 
 CAPTURES = {
     "00-inbox/2026-10-21-orchid-feed.md": "Orchid fertiliser schedule for the greenhouse\n",
@@ -1568,7 +1545,7 @@ async def test_allowed_pre_runs_once_and_sends_nothing_about_the_captures(
         assert reported.status_code == 204
         rig.clock.advance(COALESCE_S)
         await rig.cycles(rig.polls + 1)
-        opened = await client.post(f"{PREFIX}launcher/open", headers=WRITE)  # runs its cycle
+        opened = await client.post(f"{PREFIX}launcher/open", headers=WRITE)
         assert opened.status_code == 200
     assert started == [active_scope(tmp_path, rig.state)]
     assert asked_about_triage(rig)
@@ -1605,9 +1582,6 @@ async def test_shutdown_closes_the_suggestion_host_after_the_engine_stops(
     with pytest.raises(DecisionLoopError) as refused:
         await host.start(active_scope(tmp_path, rig.state), KEY)
     assert refused.value.code == "unavailable"
-
-
-# ---- the sight ---------------------------------------------------------------------------
 
 
 async def test_the_sight_reaches_the_engine_and_never_waits_for_a_gh_slot(

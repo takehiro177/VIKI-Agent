@@ -179,7 +179,6 @@ function seatBot(seat: string, cardRuns: BotCardRun[] = []): BotRow {
   } as BotRow;
 }
 
-/** The engineer's task run of `ref`, ended `agoS` seconds ago under another session. */
 function endedRun(ref: string, agoS: number): BotCardRun {
   const end = Date.now() - agoS * 1000;
   return {

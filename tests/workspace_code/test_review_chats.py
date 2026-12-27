@@ -181,9 +181,6 @@ def reviews(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Reviews:
     return made
 
 
-# --- start ----------------------------------------------------------------------------------
-
-
 @pytest.mark.parametrize(("agent", "mode"), [("claude", "manual"), ("codex", "ask")])
 async def test_a_review_starts_on_a_copy_in_the_one_mode_that_only_reads(
     reviews: Reviews, agent: AgentProvider, mode: str
@@ -263,9 +260,6 @@ async def test_the_copy_is_of_the_asking_chats_folder_from_its_worktrees_start(
     assert ("continue_in", CALLER) not in [entry[:2] for entry in reviews.order]
 
 
-# --- every start and every turn ---------------------------------------------------------------
-
-
 @pytest.mark.parametrize("agent", CHAT_AGENTS)
 async def test_a_follow_up_reads_the_folder_as_it_is_then(
     reviews: Reviews, agent: AgentProvider
@@ -326,9 +320,6 @@ async def test_a_reply_that_runs_keeps_the_copy_it_reads(reviews: Reviews) -> No
     reviews.service._renew.add(child)
     assert await reviews.service.reading(child) == reviews.folder(child)
     assert len(reviews.copier.made) == 1
-
-
-# --- no copy ------------------------------------------------------------------------------------
 
 
 @pytest.mark.parametrize("agent", CHAT_AGENTS)
@@ -415,9 +406,6 @@ async def test_a_chat_whose_copy_is_being_made_is_one_of_the_three(reviews: Revi
     assert await reviews.refusal(reviews.ask()) == "full"
     gate.set()
     assert (await third).copied_at == copy_time(1)
-
-
-# --- what changed since ---------------------------------------------------------------------------
 
 
 async def test_a_review_ends_with_the_count_of_what_changed_since(reviews: Reviews) -> None:
@@ -509,9 +497,6 @@ async def test_a_closed_chat_still_tells_what_changed(reviews: Reviews) -> None:
     await reviews.folders.close()
     assert not reviews.folder(child).exists() and reviews.view().moved == 1
     assert await reviews.handovers.moved(CALLER, 1) == ["a.txt"]
-
-
-# --- the next launch ------------------------------------------------------------------------------
 
 
 async def test_the_next_launch_knows_what_was_read_and_leaves_no_copy(reviews: Reviews) -> None:

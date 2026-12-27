@@ -1036,7 +1036,6 @@ def test_bot_copy_of_a_husky_folder_runs_no_hooks(tmp_path: Path) -> None:
     with git.operation(copy):  # a nested command keeps its operation's hooks off
         git.git(copy, "update-ref", "refs/heads/probe", "HEAD")
     assert not ran.exists() and not planted.exists()
-    # The main folder keeps its hooks.
     git.git(root, "update-ref", "refs/heads/probe-main", "HEAD")
     assert ran.read_text(encoding="utf-8").split() == ["reference-transaction"] * 2
     (root / ".husky" / "_" / "pre-commit").write_bytes(b"#!/bin/sh\nexit 0\n")
@@ -1069,7 +1068,6 @@ def test_ordinary_worktrees_of_a_husky_folder_keep_their_own_hooks(tmp_path: Pat
     assert git.changes(linked).state == "ready"
     git.git(other, "update-ref", "refs/heads/probe-other", "HEAD")
     assert other_ran.read_text(encoding="utf-8").split() == ["reference-transaction"] * 2
-    # The main folder keeps its own hooks and was not run by the worktrees.
     assert not ran.exists()
     git.git(root, "update-ref", "refs/heads/probe-main", "HEAD")
     assert ran.read_text(encoding="utf-8").split() == ["reference-transaction"] * 2

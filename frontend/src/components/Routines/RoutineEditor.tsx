@@ -166,7 +166,6 @@ function toDocument(form: Form): RoutineDocument {
   };
 }
 
-/** The scheduled-run condition the form picks; a folder loses its outer spaces and slashes. */
 function runOnlyIf(form: Form): Pick<RoutineDocument, "run_only_if"> {
   if (form.runIf === "card") return { run_only_if: { kind: "card", seat: form.seat } };
   if (form.runIf === "changed") {

@@ -335,7 +335,6 @@ async function shownAndPicked() {
 const WAIT = { timeout: HANG_GUARD_MS, interval: 1 };
 const USAGE = { input_tokens: 0, output_tokens: 0, cache_read_tokens: 0, cache_creation_tokens: 0 };
 
-/** One native event, through the real reducer. */
 function event(app: AppStore, sessionId: string, item: HistoryItem) {
   app.update(sessionId, (view) =>
     applyEnvelope(view, {
@@ -1724,7 +1723,6 @@ describe("shared Bot threads", () => {
     expect([...f.durable.commands.values()][0]?.text).toContain(
       "Keep the entire final reply, including the VIKI_RESULT line, below 16000 characters",
     );
-    // The clipped reply gets its one repair, and the repair's reply is clipped too.
     expect(f.send).toHaveBeenCalledTimes(2);
     expect(f.store.getSnapshot().threads[0]).toMatchObject({
       phase: "paused",
@@ -3070,7 +3068,6 @@ describe("shared Bot threads", () => {
       if (kind === "late") {
         answer(f.app, held.sessionId, `First pass.\nVIKI_HANDOFF ${id(2)}`);
         for (let n = 0; n < 20; n++) await Promise.resolve();
-        // The finished turn waits for its steer; nothing retires it yet.
         expect(f.viki.actions.closeSession).not.toHaveBeenCalled();
       }
       readSteer(f, held);
@@ -3193,7 +3190,6 @@ describe("shared Bot threads", () => {
     const held = holdFirst(f);
     const sending = f.store.send(f.threadId, "find it");
     await vi.waitFor(() => expect(f.store.steerable(f.threadId)).toBe(true), WAIT);
-    // T1 ends with nothing to route: the relay sends its one fixed repair.
     answer(f.app, held.sessionId, "Looking, nothing yet.");
     await vi.waitFor(() => expect(held.repair).not.toBe(""), WAIT);
     // Hold the repair's own turn open past its reply, as a background agent would, so a further
@@ -3221,7 +3217,6 @@ describe("shared Bot threads", () => {
     // T1 ends with a valid result while a background agent it started still runs.
     event(f.app, held.sessionId, { type: "background.changed", data: { agents: 1 } });
     answer(f.app, held.sessionId, asks("Found it in T1."));
-    // The agent ends and Claude Code's own continuation (T2) ends with nothing to route.
     event(f.app, held.sessionId, { type: "turn.started", data: { turn_id: id(79) } });
     event(f.app, held.sessionId, { type: "background.changed", data: { agents: 0 } });
     answer(f.app, held.sessionId, "Still working, nothing more to add.");

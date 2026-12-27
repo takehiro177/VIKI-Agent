@@ -431,7 +431,7 @@ class CodeReview:
             raise CodeError("private_path")
         if integration and worktree_id is None:
             raise ValueError("an integration view needs a worktree")
-        with self._git.scope():  # one operation, as `review`
+        with self._git.scope():
             found = checkout(self._store, self._git, workspace_id, worktree_id)
             if integration:
                 # From the merge base, as the range's path list is: what the folder changed
@@ -462,7 +462,7 @@ def _read(
         text = read_at(root, path, max_bytes=max_bytes, on_read=on_read)
     except CodeError as refused:
         if refused.code not in _REFUSED_KINDS:
-            raise  # `unavailable`
+            raise
         return _REFUSED_KINDS[refused.code], None
     if text.reason is not None:
         return _READ_KINDS[text.reason], None

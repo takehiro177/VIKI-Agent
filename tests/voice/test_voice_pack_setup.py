@@ -141,9 +141,6 @@ def _progress(lines: list[dict[str, Any]], step: str) -> list[tuple[int, int]]:
     return [(line["done"], line["total"]) for line in lines if line.get("step") == step]
 
 
-# ---- a full, from-scratch install -------------------------------------------------------------
-
-
 def test_full_install_produces_the_designed_layout_and_done(tmp_path: Path) -> None:
     data = tmp_path / "data"
     data.mkdir()
@@ -319,9 +316,6 @@ def test_a_bad_archive_is_refused_without_promoting_a_broken_tree(tmp_path: Path
     assert _lines(out)[-1] == {"type": "error", "code": "bad_archive"}
 
 
-# ---- disk space, checked before any request ----------------------------------------------------
-
-
 def test_disk_full_sends_no_request(tmp_path: Path) -> None:
     data = tmp_path / "data"
     data.mkdir()
@@ -423,9 +417,6 @@ def test_a_server_tree_without_its_exe_is_replaced(tmp_path: Path) -> None:
     assert not (broken / "leftover.txt").exists()
 
 
-# ---- resume across two launches, as a kill-and-relaunch would ----------------------------------
-
-
 def test_install_resumes_after_a_kill(tmp_path: Path) -> None:
     data = tmp_path / "data"
     data.mkdir()
@@ -468,9 +459,6 @@ def test_install_resumes_after_a_kill(tmp_path: Path) -> None:
     assert opener.requests[-1] == (pin.url, partial_size)
     assert (voice_pack.snapshot_dir(data) / pin.name).read_bytes() == body
     assert _lines(out)[-1] == {"type": "done"}
-
-
-# ---- dictation: the in-app installer for one small-q8_0/turbo model (AC-1) --------------------
 
 
 def test_dictation_installs_weights_and_vad_and_emits_progress_then_done(tmp_path: Path) -> None:
@@ -716,9 +704,6 @@ def test_dictation_model_id_reaches_dictation_files_and_model_dir(tmp_path: Path
     assert (directory / "sub" / "extra.bin").read_bytes() == file_blobs[files[1].url]
 
 
-# ---- dictation/install argument refusals: exit 2, nothing written (AC-2) -----------------------
-
-
 def test_unknown_model_exits_2_with_nothing_written(tmp_path: Path) -> None:
     data = tmp_path / "data"
     data.mkdir()
@@ -788,9 +773,6 @@ def test_install_with_model_exits_2_with_nothing_written(tmp_path: Path) -> None
     assert not (data / "voice").exists()
 
 
-# ---- progress throttling: at most 1/0.25s per step, first and last always land -----------------
-
-
 def test_progress_is_throttled_but_first_and_last_always_land(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -818,9 +800,6 @@ def test_progress_is_throttled_but_first_and_last_always_land(
     assert code == 0
     dones = [done for done, _ in _progress(_lines(out), "model")]
     assert dones == [10, 40, 70, 100]
-
-
-# ---- errors: a structured code, and an unexpected failure --------------------------------------
 
 
 def test_a_setup_error_surfaces_as_an_error_line(
@@ -939,9 +918,6 @@ def test_an_unexpected_exception_is_write_failed_with_no_traceback_on_stdout(
     assert "Traceback" not in out.getvalue()
 
 
-# ---- the import guard: only setup, fetch and unpack may import one another ---------------------
-
-
 def test_only_setup_fetch_and_unpack_import_each_other() -> None:
     allowed = {"voice_pack_setup", "voice_pack_fetch", "voice_pack_unpack"}
     source_root = REPO / "src" / "viki_agent"
@@ -973,9 +949,6 @@ def test_only_setup_fetch_and_unpack_import_each_other() -> None:
         if hit:
             offenders.append(f"{path.relative_to(REPO)}: {sorted(hit)}")
     assert offenders == []
-
-
-# ---- the real process under -I -B: proves the imports resolve, no network ----------------------
 
 
 def test_help_runs_under_isolated_mode(tmp_path: Path) -> None:

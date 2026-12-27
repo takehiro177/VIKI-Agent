@@ -395,8 +395,6 @@ test("Tab follows the current hit list and wraps inside the modal as results cha
   expect(document.activeElement).toBe(input);
 });
 
-// --- observation states -------------------------------------------------------------------------
-
 const hit = (session_id: string, title = session_id): SearchHit => ({
   session_id,
   title,
@@ -756,7 +754,7 @@ function terminalIds(container: HTMLElement): (string | null)[] {
 
 test("typing part of a terminal's title, program or folder lists it under Terminals", () => {
   const { input, container } = mountWithTerminals();
-  expect(container.querySelector(".hit-terminal")).toBeNull(); // blank lists none
+  expect(container.querySelector(".hit-terminal")).toBeNull();
   type(input, "CLAUDE");
   expect(terminalIds(container)).toEqual(["t1"]);
   expect(container.querySelector('ul[aria-label="Terminals"]')).not.toBeNull();

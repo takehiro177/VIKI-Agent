@@ -6,8 +6,6 @@
    smaller shell, BlockedCard's holder line, and the body-line rule the two card kinds share
    (the design uses the same body scale for both). */
 
-/* --- error card / rate-limit card ------------------------------------------------------------- */
-
 .error-card {
   margin-top: 16px;
   /* The design's own values: the border and the fill are tokens.css role tokens, --b-strong and
@@ -38,8 +36,6 @@
 /* .card-actions (Cards.css) already gives the retry button's row its 12px-above spacing; no
    error-card-specific override needed. */
 
-/* --- blocked card (session already open elsewhere) -------------------------------------------- */
-
 .blocked-holder {
   font-size: 12px;
   color: var(--t2);
@@ -54,8 +50,6 @@
   line-height: 21px;
   color: var(--t2);
 }
-
-/* --- sign-in strip (SignInStrip) --------------------------------------------------------------- */
 
 .signin-strip {
   margin-top: 8px;

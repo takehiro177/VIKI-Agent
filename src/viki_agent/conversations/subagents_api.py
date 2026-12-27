@@ -124,7 +124,6 @@ def _names(meta: Path, tool_use_id: str) -> bool:
         document = json.loads(raw) if len(raw) <= MAX_META_BYTES else None
     except OSError, ValueError, RecursionError:
         return False
-    # Only a string can equal the string `tool_use_id`.
     return isinstance(document, dict) and document.get("toolUseId") == tool_use_id
 
 

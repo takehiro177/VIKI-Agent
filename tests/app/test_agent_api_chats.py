@@ -161,9 +161,6 @@ def start_body(tree_id: object, **given: Any) -> dict[str, Any]:
     return {"worktree": tree_id, "message": "Fix the failing test.", **given}
 
 
-# --- the table ------------------------------------------------------------------------------------
-
-
 def test_the_chat_ops_their_levels_bodies_and_window_routes() -> None:
     chat_ops = {key: level for key, level in OPS.items() if key[1].startswith("chats")}
     assert chat_ops == {
@@ -186,9 +183,6 @@ def test_the_chat_ops_their_levels_bodies_and_window_routes() -> None:
         ("POST", "chats"): frozenset({"worktree", "message"}),
         ("POST", "chats/{id}/send"): frozenset({"message"}),
     }
-
-
-# --- each operation -------------------------------------------------------------------------------
 
 
 def test_start_runs_as_the_grants_chat_and_adds_the_trees_setup(w: World) -> None:
@@ -331,8 +325,6 @@ def test_an_operation_the_table_lacks_is_not_found(w: World) -> None:
     assert w.chats.calls == []
 
 
-# --- refusals -------------------------------------------------------------------------------------
-
 STATUS = {
     "not_allowed": 403,
     "not_your_worktree": 403,
@@ -416,9 +408,6 @@ def test_without_history_a_read_is_503_and_reads_no_row(
         assert code(made.rig.send("GET", f"chats/{CHAT}")) == (503, "unavailable")
         assert made.rig.send("GET", "chats").status_code == 200
     assert made.chats.calls == [("rows", SESSION)]
-
-
-# --- bodies and the caller ------------------------------------------------------------------------
 
 
 def test_a_body_with_extra_missing_or_mistyped_keys_is_refused(w: World) -> None:

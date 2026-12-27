@@ -233,9 +233,6 @@ def offered(store: SessionStore, offers: SavedOffers, shape: Shape = PLAN) -> Of
     return found
 
 
-# ---- the tally
-
-
 def test_three_accepts_on_two_days_give_one_sealed_offer(
     store: SessionStore, offers: SavedOffers
 ) -> None:
@@ -425,9 +422,6 @@ def test_an_offer_checks_its_arguments(offers: SavedOffers, scope: str, now: dat
     refused("invalid_request", lambda: offers.offer(scope, now))
 
 
-# ---- D-4 and the cap
-
-
 def test_a_declined_offer_blocks_its_shape_for_good(
     store: SessionStore, offers: SavedOffers
 ) -> None:
@@ -437,7 +431,7 @@ def test_a_declined_offer_blocks_its_shape_for_good(
     assert offers.offer(SCOPE, NOW) is None
     assert len(rows(store)) == 1
     seed(store, *ready(PLANLESS, prefix="other-"))
-    assert offers.offer(SCOPE, NOW) is not None  # another shape still comes
+    assert offers.offer(SCOPE, NOW) is not None
 
 
 def test_a_retired_row_blocks_its_shape_for_good(
@@ -488,9 +482,6 @@ def test_the_cap_counts_rows_and_open_offers_of_every_scope(
     raw_offer(store, 91, scope=OTHER, rejected=True)
     seed(store, *ready())
     assert (offers.offer(SCOPE, NOW) is not None) is comes
-
-
-# ---- the item
 
 
 WHY = "You saved this from ideas you kept accepting. VIKI raises it again for the same thing."
@@ -607,9 +598,6 @@ def test_every_shapes_item_keeps_the_windows_limits(shape: Shape) -> None:
         assert button["text"] is None or sized(button["text"], 1, 4000)
     accepts = item["accepts"]
     assert isinstance(accepts, list) and len(accepts) == 31
-
-
-# ---- approve and reject
 
 
 def test_approve_writes_exactly_one_shadow_row_with_the_offer(
@@ -772,9 +760,6 @@ def test_a_row_of_the_shape_made_since_leaves_the_offer_open(
     )
     assert rows(store)[0][4:] == (None, None, None)
     assert len(table(store)) == 1
-
-
-# ---- the scope, the other families and a store that does not work
 
 
 GOOD_BODY = {

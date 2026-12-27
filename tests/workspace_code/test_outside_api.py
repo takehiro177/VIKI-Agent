@@ -171,9 +171,6 @@ def _refused(response: Any, status: int, code: str) -> dict[str, Any]:
     return error
 
 
-# --- the answers --------------------------------------------------------------------------------
-
-
 def test_list_answers_the_listing_as_the_client_reads_it() -> None:
     spy = Spy()
     with TestClient(_app(spy)) as client:
@@ -403,8 +400,6 @@ def test_the_managed_list_carries_each_rows_origin() -> None:
     ]
 
 
-# --- the gate: origin, token, id, query, body ---------------------------------------------------
-
 ALL_ROUTES = ["list", *POST_ROUTES]
 
 
@@ -556,8 +551,6 @@ def test_a_body_that_is_not_json_is_400_and_one_over_the_limit_is_413(route: str
         _refused(client.post(URLS[route], content=big, headers=JSON), 413, "too_large")
     assert spy.calls == []
 
-
-# --- every code a service can raise -------------------------------------------------------------
 
 # code -> (status, fixed message), for each code the new services add.
 NEW_CODES: dict[str, tuple[int, str]] = {
@@ -743,9 +736,6 @@ def test_anything_else_is_503_unavailable_with_one_warning_naming_the_type(
     assert [(r.levelno, r.getMessage()) for r in records] == [
         (logging.WARNING, "roots route failed (OSError)")
     ]
-
-
-# --- the app's wiring ---------------------------------------------------------------------------
 
 
 def test_the_app_registers_the_four_routes(tmp_path: Path) -> None:

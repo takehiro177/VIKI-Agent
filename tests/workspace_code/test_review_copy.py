@@ -120,9 +120,6 @@ def _base_repo(tmp_path: Path, files: dict[str, str] | None = None) -> Path:
     return root
 
 
-# --- what the copy and its diff hold ---------------------------------------------------------
-
-
 def test_a_copy_holds_the_files_as_they_are_and_its_diff_every_change(
     tmp_path: Path, desktop_umask: None
 ) -> None:
@@ -318,9 +315,6 @@ def test_a_change_behind_an_index_flag_shows_and_a_file_not_on_disk_is_named(
     assert _named(changes, "Tracked by Git but not on disk here") == ["c.txt", "d.txt"]
     monkeypatch.setattr(review_copy, "MAX_NAMED", 1)
     assert 'so not compared: "c.txt", and 1 more\n' in _copied(tmp_path, root)[2]
-
-
-# --- nothing the writer left reaches the reader as code or orders ----------------------------
 
 
 @pytest.mark.parametrize("trust", [True, False], ids=["trusted", "untrusted"])
@@ -731,9 +725,6 @@ def test_a_nested_repository_is_named_and_no_text_passes_for_a_part_of_the_diff(
     assert set(_diffs(changes)) == {"a.txt"}
 
 
-# --- the folder is only read, and refused in time --------------------------------------------
-
-
 def test_a_vault_is_only_read_its_git_folder_included(tmp_path: Path) -> None:
     vault = _repo(tmp_path / "vault")
     _write(vault, {"note.md": "one\n", "same.md": "same\n", "empty.md": "", "AGENTS.md": "base\n"})
@@ -854,9 +845,6 @@ def test_the_limits_hold_before_anything_is_written(
     delete(_dest(tmp_path))
     assert _refusal(tmp_path, root) == "too_large"
     assert not _dest(tmp_path).exists()
-
-
-# --- a copy made again, compared and deleted -------------------------------------------------
 
 
 def test_a_second_make_brings_the_same_folder_to_the_new_state(

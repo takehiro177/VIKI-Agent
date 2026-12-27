@@ -81,7 +81,7 @@ async def test_start_runs_the_suggesters_own_run_once_per_key() -> None:
     )
     await finish(tasks)
 
-    assert isinstance(second, DecisionLoopError) and second.code == "busy"  # the key is pending
+    assert isinstance(second, DecisionLoopError) and second.code == "busy"
     run = suggester.run_for(WS)
     assert run is not None and first == run.run_id
     assert await refused(host_port.start(WS, KEY)) == "not_applicable"
@@ -102,7 +102,7 @@ async def test_a_busy_suggester_is_asked_again_later() -> None:
     assert await refused(host_port.start(WS, OTHER)) == "busy"
     look = host_port.read(WS)
     assert look.run == InboxRun(first, "running", None, STAMP)
-    assert look.started == {KEY: first}  # the busy key is not kept
+    assert look.started == {KEY: first}
     for task in tasks:
         task.cancel()
     await finish(tasks)
@@ -138,7 +138,7 @@ async def test_a_refusal_is_remembered_and_not_asked_again(
     assert await refused(host_port.start(WS, KEY)) == code
     assert await refused(host_port.start(WS, KEY)) == "not_applicable"
 
-    assert captures.calls == [WS]  # the suggester was asked once
+    assert captures.calls == [WS]
     assert host_port.read(WS).started == {KEY: ""}
     assert suggester.run_for(WS) is None and not tasks
 
@@ -209,7 +209,7 @@ async def test_close_cancels_a_start_in_flight_and_refuses_the_next() -> None:
     assert creates(host) == [] and not tasks and suggester.run_for(WS) is None
     assert host_port.read(WS).started == {}
     assert await refused(host_port.start(WS, OTHER)) == "unavailable"
-    assert captures.calls == [WS]  # the refused start never reached the suggester
+    assert captures.calls == [WS]
 
 
 async def test_read_answers_the_suggesters_memory() -> None:
@@ -220,7 +220,7 @@ async def test_read_answers_the_suggesters_memory() -> None:
     run_id = await host_port.start(WS, KEY)
     await finish(tasks)
 
-    assert before == InboxLook(None, {}, {})  # a copy: the start did not change it
+    assert before == InboxLook(None, {}, {})
     assert host_port.read(WS) == InboxLook(
         InboxRun(run_id, "done", None, STAMP), {REF_A: STAMP, REF_B: STAMP}, {KEY: run_id}
     )
@@ -275,7 +275,7 @@ async def test_a_capture_written_since_the_cycle_listed_the_inbox_sends_nothing(
     assert await refused(host_port.start(WS, KEY)) == "not_applicable"
     assert await refused(host_port.start(WS, KEY)) == "not_applicable"
 
-    assert captures.calls == [WS]  # listed once, then remembered
+    assert captures.calls == [WS]
     assert creates(host) == [] and not host.sent.is_set() and not tasks
     assert host_port.read(WS).started == {KEY: ""} and suggester.run_for(WS) is None
     await suggester.start(WS)  # no bound: the user's own run

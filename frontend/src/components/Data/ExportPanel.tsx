@@ -1,4 +1,3 @@
-/** Lets the user choose export contents, review the text preview and provide a destination through the caller's path field. */
 import { type ReactElement, type ReactNode, type RefObject, useRef, useState } from "react";
 import type {
   ExportInclude,

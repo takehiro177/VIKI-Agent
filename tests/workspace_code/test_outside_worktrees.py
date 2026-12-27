@@ -95,9 +95,6 @@ def _manage(rig: Rig, tree: Path) -> None:
     rig.force(MANAGED_ID, "ready")
 
 
-# --- classes and verdicts ---------------------------------------------------------------------
-
-
 def test_list_names_every_class_and_verdict(tmp_path: Path) -> None:
     rig = _rig(tmp_path)
     clean = _tree(rig, "clean")
@@ -322,7 +319,7 @@ def test_a_row_names_the_ignored_entries_that_matter_before_caches_and_dependenc
 
     row = _by_name(_list(rig))["repo-like"]
 
-    assert row.ignored_count == 15  # every entry still counts
+    assert row.ignored_count == 15
     assert row.ignored == (
         "config/app.local",
         "docs/work/",
@@ -398,9 +395,6 @@ def test_a_tree_on_the_branch_a_remote_head_names_holds_the_base(tmp_path: Path)
     assert "trunk" in listing.base
 
 
-# --- Git in a tree the app did not make -------------------------------------------------------
-
-
 def test_a_planted_git_pointer_starts_no_program(tmp_path: Path) -> None:
     rig = _rig(tmp_path)
     (rig.repo / ".gitattributes").write_text("* filter=evil\n", encoding="utf-8")
@@ -461,7 +455,7 @@ def test_an_unreadable_admin_folder_reads_unreadable_and_runs_no_git_there(
     assert row.verdict == "unreadable"
     assert not (row.remove or row.adopt or row.forget)
     assert os.path.normcase(os.path.realpath(tree)) not in ran
-    assert ran  # the project's own commands did run
+    assert ran
 
 
 def test_the_probe_is_read_only(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -504,10 +498,7 @@ def test_a_listing_changes_nothing(tmp_path: Path) -> None:
         rig.store.worktrees_in_states(("creating", "ready", "removing", "kept", "removed")),
         sorted(p.name for p in clean.iterdir()),
     )
-    assert (rig.repo / ".git" / "worktrees" / "gone").is_dir()  # nothing pruned
-
-
-# --- deadline and failures --------------------------------------------------------------------
+    assert (rig.repo / ".git" / "worktrees" / "gone").is_dir()
 
 
 def _late() -> Callable[[], float]:
@@ -579,9 +570,6 @@ def test_an_untrusted_folder_is_refused_before_any_listing(tmp_path: Path) -> No
         _list(rig)
 
     assert refused.value.code == "trust_required"
-
-
-# --- the merge proof --------------------------------------------------------------------------
 
 
 class FakeIndex:
@@ -859,7 +847,7 @@ def test_bases_are_read_once_and_the_index_runs_once_before_any_probe(
     assert index.runs == 1
     assert sorted(branch for _root, branch in index.fetched) == ["one", "three", "two"]
     assert {root for root, _branch in index.fetched} == {rig.repo}
-    assert events[:3] == ["fetch"] * 3  # every fetch precedes the first probe
+    assert events[:3] == ["fetch"] * 3
     assert "status" in events[3:]
     bases = [args for _cwd, args in calls if any("%(tree)" in part for part in args)]
     assert len(bases) == 1

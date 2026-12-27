@@ -108,9 +108,9 @@ def test_only_new_or_changed_notes_are_read(vault: Vault, reader: DecisionNotesR
             DecisionNote(TEA, "accepted", date(2026, 11, 1), CHANGED, ()),
         )
     )
-    assert vault.reads == ["decisions/b.md", TEA]  # the newest change first
+    assert vault.reads == ["decisions/b.md", TEA]
     assert reader.read(WORKSPACE) == first
-    assert len(vault.reads) == 2  # nothing changed: no read
+    assert len(vault.reads) == 2
 
     vault.reads.clear()
     vault.put(TEA, EPOCH + 120, status="proposed")
@@ -144,9 +144,9 @@ def test_only_the_newest_notes_count_past_the_cap(
     assert MAX_NOTES == 512
     for n in range(MAX_NOTES + 1):
         vault.put(f"decisions/n{n:03d}.md", EPOCH + n)
-    found = reader.read(WORKSPACE)  # one call reads them all
+    found = reader.read(WORKSPACE)
     assert len(found.notes) == len(vault.reads) == MAX_NOTES
-    assert "decisions/n000.md" not in vault.reads  # the oldest
+    assert "decisions/n000.md" not in vault.reads
     assert found.failures == ()
 
 
@@ -291,7 +291,7 @@ def test_a_note_that_left_the_folder_is_forgotten(
     assert reader.read(WORKSPACE) == DecisionNotes(())
     vault.modified[TEA] = modified
     reader.read(WORKSPACE)
-    assert vault.reads == [TEA, TEA]  # read afresh
+    assert vault.reads == [TEA, TEA]
 
 
 @pytest.mark.parametrize(
@@ -397,9 +397,6 @@ def test_a_vault_without_the_folder_has_no_decisions(tmp_path: Path) -> None:
     (tmp_path / "vault").mkdir()
     reader = DecisionNotesReader(VaultService(workspaces(tmp_path / "vault")))
     assert reader.read(WID) == DecisionNotes(())
-
-
-# ---- what the Decision model's request needs of a note -----------------------------------------
 
 
 def test_a_note_tells_its_title_tags_and_day(vault: Vault, reader: DecisionNotesReader) -> None:

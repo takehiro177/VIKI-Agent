@@ -224,8 +224,6 @@ const decision = (row: WorktreeJson, over: Partial<DecisionJson> = {}): Decision
 const planOf = (...rows: DecisionJson[]): ReadonlyMap<string, DecisionRead> =>
   new Map([[W, { status: "ok", byWorktree: new Map(rows.map((row) => [row.worktree_id, row])) }]]);
 
-// --- Rows ------------------------------------------------------------------------------------
-
 test("the table has its column headers", async () => {
   await setup(stub([worktree({ branch: "viki/a" })]));
   expect(screen.getAllByRole("columnheader").map(text)).toEqual([
@@ -396,8 +394,6 @@ test("a change list cut at the cap reads as a floor even mid-merge", async () =>
   expect(rowOf("viki/a").getByText("500+ changed")).toBeTruthy();
 });
 
-// --- The main button -------------------------------------------------------------------------
-
 test("Start chat passes both ids and shows a returned refusal beside the button", async () => {
   const row = worktree({ branch: "viki/go" });
   const { onStartSession } = await setup(stub([row]), { start: async () => "too_many_sessions" });
@@ -497,8 +493,6 @@ test("an untrusted project offers Trust this project and no chat", async () => {
   fireEvent.click(screen.getByRole("button", { name: "Trust this project" }));
   expect(onTrust).toHaveBeenCalledTimes(1);
 });
-
-// --- Pending creations -----------------------------------------------------------------------
 
 const pending = (over: Partial<PendingCreation> = {}): PendingCreation => ({
   id: "pending-1",
@@ -767,8 +761,6 @@ test("the Branch column names the base, not a commit", async () => {
   expect(rowOf("viki/a").getByText("viki/a → origin/main")).toBeTruthy();
 });
 
-// --- Clean up and Remove from list -----------------------------------------------------------
-
 const keptDecision = (row: WorktreeJson) => decision(row, { action: "archive", reason: "dirty" });
 
 /** Clean up asks first: press the row's button, then answer the card. */
@@ -867,8 +859,6 @@ test("without the client's done there is no Clean up button", async () => {
   expect(rowOf("viki/nodone").getByText("Merged")).toBeTruthy();
   expect(screen.queryByRole("button", { name: "Clean up" })).toBeNull();
 });
-
-// --- Remove ----------------------------------------------------------------------------------
 
 test("a cancelled confirm calls nothing", async () => {
   const api = stub([worktree({ branch: "viki/keep" })]);
@@ -1073,8 +1063,6 @@ test("a project without a physical id disables Remove, Move in and Restore and s
   ).toBe(true);
   expect(screen.getByText("This folder can't be changed now.")).toBeTruthy();
 });
-
-// --- Archived worktrees ------------------------------------------------------------------------
 
 const archive = (over: Partial<ArchiveJson> = {}): ArchiveJson => ({
   worktree_id: "00000000-0000-4000-8000-0000000000a1",
@@ -1403,8 +1391,6 @@ test("an archive date is text even beside markup in a listed branch", async () =
   expect(document.querySelector("script")).toBeNull();
 });
 
-// --- Bot copies ------------------------------------------------------------------------------
-
 const botCopy = (over: Partial<NonNullable<WorktreeJson["bot_copy"]>> = {}) => ({
   kind: "session" as const,
   bot_name: "Ada",
@@ -1479,14 +1465,11 @@ test("Removing a Bot copy adds the consequence to the confirm; another row's doe
   expect(api.remove).not.toHaveBeenCalled();
 });
 
-// --- Git settings ----------------------------------------------------------------------------
-
 const SAVED = "ab".repeat(32);
 const CURRENT = "cd".repeat(32);
 const CHANGED_WORDS = EN["worktrees.refusal.git_settings_changed"];
 const changedError = () => new RootsApiError("git_settings_changed");
 
-/** A stub whose Remove is refused for changed Git settings, with the two settings methods. */
 function settingsStub(over: Partial<RootsApi> = {}, held: WorktreeJson[] = []) {
   return stub(held, {
     remove: vi.fn().mockRejectedValue(changedError()),
@@ -1830,8 +1813,6 @@ test("leaving the tab aborts the read and the confirm", async () => {
   expect(signals.every((signal) => signal?.aborted)).toBe(true);
   await act(async () => waiting.reject(new Error("aborted")));
 });
-
-// --- Adopted worktrees: Move in --------------------------------------------------------------
 
 const moveStub = (over: Partial<OutsideApi> = {}): OutsideApi => ({
   list: vi.fn().mockResolvedValue({ rows: [], claudeCount: 0, base: ["main"] }),

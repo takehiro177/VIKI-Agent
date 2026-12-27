@@ -67,9 +67,6 @@ def _committed(tmp_path: Path, name: str, content: bytes) -> tuple[Path, CodeGit
     return root, git, workspace_id
 
 
-# --- diff --------------------------------------------------------------------------------------
-
-
 @needs_git
 def test_a_modified_file_diffs_against_head(tmp_path: Path) -> None:
     root, git, workspace_id = _committed(tmp_path, "src dir/a b.txt", b"one\ntwo\n")
@@ -325,9 +322,6 @@ def test_a_folder_gone_from_the_worktree_is_not_a_file_and_runs_no_diff(
     assert "diff" not in _subcommands(calls)
 
 
-# --- failures ---------------------------------------------------------------------------------
-
-
 @pytest.mark.parametrize(
     ("failing", "kind"),
     [("rev-parse", "timeout"), ("cat-file", "timeout"), ("diff", "runtime"), ("diff", "timeout")],
@@ -362,9 +356,6 @@ def test_a_git_failure_is_git_unavailable_and_logs_no_path(
     expected = "RuntimeError" if kind == "runtime" else "TimeoutExpired"
     assert record.getMessage() == f"code: git {failing} failed ({expected})"
     assert root.name not in caplog.text
-
-
-# --- repository config runs nothing -----------------------------------------------------------
 
 
 @needs_git

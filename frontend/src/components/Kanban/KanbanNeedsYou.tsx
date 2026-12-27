@@ -185,7 +185,6 @@ function focusOnMount(node: HTMLElement | null) {
   node?.focus();
 }
 
-/** The option tile's secondary line: "Recommended." (and/or the effect), or "" for neither. */
 function optionEffect(option: CardOption): string {
   return [option.recommended ? t("kanban.needs.recommended") : null, option.effect]
     .filter((part): part is string => Boolean(part))

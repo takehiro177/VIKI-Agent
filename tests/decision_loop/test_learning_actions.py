@@ -96,9 +96,6 @@ def _terms(row: LearningRow, goal_link: float) -> dict[str, float]:
     return terms
 
 
-# ---- snapshots stored before actions ----------------------------------------------------------
-
-
 def test_a_snapshot_without_action_topics_reads_as_before() -> None:
     stored = _stored()
     learned = parse(json.loads(canonical_json(stored)))
@@ -111,10 +108,7 @@ def test_a_snapshot_without_action_topics_reads_as_before() -> None:
         costs=stored["costs"],
         support=stored["support"],
     )
-    assert canonical_json(encode(learned)) == canonical_json(stored)  # written back the same
-
-
-# ---- relearn -----------------------------------------------------------------------------------
+    assert canonical_json(encode(learned)) == canonical_json(stored)
 
 
 def test_relearn_fits_a_registered_action_topic() -> None:
@@ -175,9 +169,6 @@ def test_relearn_keeps_the_actions_with_the_most_rows_up_to_the_cap(
     assert parse(encode(learned)) == learned
 
 
-# ---- parse -------------------------------------------------------------------------------------
-
-
 def test_action_topics_round_trip_and_an_unregistered_one_reads() -> None:
     stored = _stored(**{ACTION: -0.5, "act_from_a_newer_build": 1.5})
     learned = parse(stored)
@@ -235,7 +226,7 @@ _REFUSED: list[tuple[str, dict[str, Any]]] = [
 def test_parse_refuses_an_extra_that_is_not_a_paired_bounded_action_topic(
     stored: dict[str, Any],
 ) -> None:
-    assert parse(_PAIRED) is not None  # the paired snapshot itself reads
+    assert parse(_PAIRED) is not None
     assert parse(stored) is None
 
 
@@ -248,9 +239,6 @@ def test_encode_leaves_out_a_weight_that_is_no_action_topic() -> None:
         support={**learned.support, "topic.nope": 1},
     )
     assert encode(odd) == encode(learned)
-
-
-# ---- size --------------------------------------------------------------------------------------
 
 
 def _longest(low: float, high: float) -> float:

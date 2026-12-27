@@ -1,4 +1,3 @@
-/** Reads pasted or selected JSON as text, previews the import, and applies only the rows the user leaves checked. */
 import {
   type ChangeEvent,
   type ReactElement,

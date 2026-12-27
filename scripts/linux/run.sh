@@ -26,8 +26,6 @@ esac
 mkdir -p "$OUT" /cache/uv /cache/npm /cache/electron
 : > "$OUT/steps.jsonl"
 
-# Appends {"step", "exit", "seconds"} to /out/steps.jsonl for step $1, which exited $2 and started
-# at $3 (epoch seconds), and prints "step <name> exit <code>".
 record() {
   printf '{"step": "%s", "exit": %s, "seconds": %s}\n' "$1" "$2" "$(($(date +%s) - $3))" >> "$OUT/steps.jsonl"
   echo "step $1 exit $2"
@@ -83,7 +81,6 @@ keep_report() {
   as_user cat "$REPORTS/$1" > "$OUT/$1" || rm -f "$OUT/$1"
 }
 
-# Copies the file $1 (any path) to /out/$2 the same way.
 keep_report_file() {
   as_user cat "$1" > "$OUT/$2" || rm -f "$OUT/$2"
 }
@@ -124,7 +121,6 @@ failing_files() {
   ' "$1" 2>/dev/null
 }
 
-# /out/$1.log without colour codes (Vitest's survive in the log).
 plain_log() {
   sed 's/\x1b\[[0-9;]*[A-Za-z]//g' "$OUT/$1.log" 2>/dev/null
 }

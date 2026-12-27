@@ -455,8 +455,6 @@ def test_a_retired_action_is_known_and_never_raised(monkeypatch: pytest.MonkeyPa
     assert action_registry.candidates(pic(line()), SCOPE, late) == []
 
 
-# ---- saved records ------------------------------------------------------------------------------
-
 SAVED_SCOPE = "00000000-0000-4000-8000-000000000001"
 SAVED = "act_my_chat_failed"
 OPEN = Step("open_line", "Open the chat")

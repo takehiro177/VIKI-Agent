@@ -629,9 +629,6 @@ async def test_a_long_reply_to_a_returned_result_still_says_whose_result_came(da
     assert note.startswith("Note from VIKI Agent") and answer == "Answer"
 
 
-# --- a whole chat, for a quote of it -------------------------------------------------------------
-
-
 def _chat(turns: int, *extra: dict[str, Any]) -> list[list[dict[str, Any]]]:
     return [
         [_user(f"Turn {index}"), *extra, _reply(f"Note {index}"), _reply(f"Answer {index}")]

@@ -275,12 +275,12 @@ async def test_memory_gains_no_authority_from_its_own_file(harness: Harness) -> 
     before = tree(harness.root)
     outcome = await harness.service.approve(harness.wid, memory_id, revision, *harness.admission())
     assert outcome == Reviewed(memory_id, revision)
-    assert tree(harness.root) == before  # no vault byte written
+    assert tree(harness.root) == before
     assert harness.saves.refs == []
     assert harness.states() == {memory_id: "active"}
 
     path = harness.path(memory_id)
-    path.write_bytes(path.read_bytes().replace(b"coffee", b"Coffee"))  # one changed byte
+    path.write_bytes(path.read_bytes().replace(b"coffee", b"Coffee"))
     assert harness.states() == {memory_id: "pending"}
 
     # An inference stays pending even with this device's hash for its exact bytes.
@@ -396,7 +396,7 @@ async def test_protected_memory_is_a_proposal_and_writes_nothing(protected: Harn
     )
 
     assert isinstance(outcome, Proposed) and not replayed
-    assert outcome.memory_id == command_id  # the command id is the record's id
+    assert outcome.memory_id == command_id
     assert outcome.ref == f"memory/{outcome.memory_id}.md"
     row = harness.store.read_vault_proposal(outcome.proposal_id)
     assert row is not None and row["origin"] == "memory_promotion"
@@ -550,8 +550,8 @@ async def test_a_held_lease_refuses_vault_locked_once_the_deadline_passes(
             )
 
     assert refused.code == "vault_locked"
-    assert tree(harness.root) == before  # no stage file, no rewrite
-    assert harness.states() == {candidate: "candidate"}  # no hash recorded either
+    assert tree(harness.root) == before
+    assert harness.states() == {candidate: "candidate"}
 
 
 async def test_a_correction_saves_the_new_record_before_retiring_the_old(

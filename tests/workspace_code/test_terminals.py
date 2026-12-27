@@ -212,9 +212,6 @@ async def _refused(rig: Rig, workspace_id: str, worktree_id: str | None, agent: 
     return refused.value.code
 
 
-# --- starts ------------------------------------------------------------------------------------
-
-
 async def test_a_shell_starts_in_the_folder_with_the_terminal_environment(
     rig: Rig, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -246,7 +243,7 @@ async def test_a_shell_starts_in_the_folder_with_the_terminal_environment(
 async def test_only_an_agent_tab_answers_a_probe_its_program_prints(rig: Rig) -> None:
     rig.install("claude")
     rig.started.make_pty = ProbingPty
-    await rig.start()  # a shell
+    await rig.start()
     await rig.start(agent="claude")
     shell, agent = (call.pty for call in rig.started.calls)
     assert isinstance(shell, ProbingPty) and isinstance(agent, ProbingPty)
@@ -387,9 +384,6 @@ async def test_the_service_names_the_windows_build_on_windows_only(rig: Rig) -> 
         assert rig.service.windows_build is None
 
 
-# --- refusals ----------------------------------------------------------------------------------
-
-
 async def test_off_the_supported_platforms_a_start_is_refused_first(
     rig: Rig, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -422,7 +416,7 @@ async def test_a_workspace_the_gate_refuses_starts_nothing(
 @pytest.mark.parametrize("state", ["removing", "kept", "removed", "missing"])
 async def test_a_worktree_that_is_not_ready_starts_nothing(rig: Rig, state: str) -> None:
     path = _worktree(rig.built, rig.folders, "ready" if state == "missing" else state)
-    if state == "missing":  # a ready row whose folder is gone
+    if state == "missing":
         path.rmdir()
     assert await _refused(rig, rig.folders.code_id, WORKTREE, "shell") == "worktree_not_ready"
 
@@ -441,7 +435,7 @@ async def test_a_worktree_a_removal_holds_starts_nothing(rig: Rig) -> None:
     ("agent", "code"), [("nope", "unknown_agent"), ("codex", "agent_not_found")]
 )
 async def test_an_unknown_or_missing_agent_starts_nothing(rig: Rig, agent: str, code: str) -> None:
-    rig.install("claude")  # another agent's program is on PATH
+    rig.install("claude")
     assert await _refused(rig, rig.folders.code_id, None, agent) == code
 
 
@@ -509,16 +503,13 @@ async def test_a_shell_that_cannot_start_answers_start_failed_and_drops_its_rese
     assert not rig.service.in_worktree(WORKTREE)
 
 
-# --- lifecycle ---------------------------------------------------------------------------------
-
-
 async def test_the_worktree_is_in_use_from_the_reservation_to_the_close(rig: Rig) -> None:
     _worktree(rig.built, rig.folders)
     rig.started.gate = threading.Event()
     assert not rig.service.in_worktree(WORKTREE)
     starting = asyncio.create_task(rig.start(WORKTREE))
     assert await asyncio.to_thread(rig.started.entered.wait, HANG_GUARD_S)
-    assert rig.service.in_worktree(WORKTREE) and rig.service.rows() == []  # reserved, unlisted
+    assert rig.service.in_worktree(WORKTREE) and rig.service.rows() == []
     rig.started.gate.set()
     terminal_id = await starting
     assert rig.service.in_worktree(WORKTREE)
@@ -589,7 +580,7 @@ async def test_in_workspace_is_true_from_the_reservation_to_the_close(rig: Rig) 
     assert not rig.service.in_workspace(code_id)
     starting = asyncio.create_task(rig.start(WORKTREE))  # in a worktree of the project
     assert await asyncio.to_thread(rig.started.entered.wait, HANG_GUARD_S)
-    assert rig.service.in_workspace(code_id) and rig.service.rows() == []  # reserved, unlisted
+    assert rig.service.in_workspace(code_id) and rig.service.rows() == []
     rig.started.gate.set()
     terminal_id = await starting
     assert rig.service.in_workspace(code_id)
@@ -620,14 +611,11 @@ async def test_a_start_under_way_at_shutdown_ends_its_own_shell(rig: Rig) -> Non
     rig.started.gate.set()
     await stopping
     [call] = rig.started.calls
-    assert starting.done()  # shutdown waited for the start, and for the shell it ended
+    assert starting.done()
     assert call.pty.calls == ["terminate", "release"] and rig.service.rows() == []
     with pytest.raises(TerminalError) as refused:
         await starting
     assert refused.value.code == "unavailable"
-
-
-# --- what the modules hold ---------------------------------------------------------------------
 
 
 def test_only_winproc_and_the_terminal_service_name_start_pty() -> None:

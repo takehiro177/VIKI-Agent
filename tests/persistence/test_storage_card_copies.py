@@ -168,9 +168,6 @@ def _plain_tree(store: storage.SessionStore, number: int, origin: str) -> None:
         )
 
 
-# --- insert_bot_copy(card=) ---
-
-
 def test_card_copy_insert_writes_tree_binding_and_link_in_one_write(
     store: storage.SessionStore,
 ) -> None:
@@ -324,9 +321,6 @@ def test_card_copy_insert_refuses_a_bot_that_is_gone(store: storage.SessionStore
     assert _counts(store) == [0, 0, 0]
 
 
-# --- card_copy, is_card_copy ---
-
-
 @pytest.mark.parametrize("state", ["bound", "released"])
 def test_card_copy_finds_a_bound_or_released_copy(store: storage.SessionStore, state: str) -> None:
     worktree_id = _make(store)
@@ -378,9 +372,6 @@ def test_card_copy_refuses_more_than_one_copy(store: storage.SessionStore) -> No
     with pytest.raises(storage.StateError) as error:
         store.card_copy(VAULT, KEY)
     assert error.value.code == "conflict"
-
-
-# --- card_copy_for_session ---
 
 
 @pytest.mark.parametrize("state", ["bound", "released"])
@@ -477,9 +468,6 @@ def test_card_copy_for_session_refuses_two_copies(store: storage.SessionStore) -
     assert error.value.code == "conflict"
 
 
-# --- card_sessions ---
-
-
 def test_card_sessions_lists_the_bound_session_and_its_task_check_and_fix_runs(
     store: storage.SessionStore,
 ) -> None:
@@ -496,9 +484,6 @@ def test_card_sessions_lists_the_bound_session_and_its_task_check_and_fix_runs(
 def test_card_sessions_without_a_copy_lists_none(store: storage.SessionStore) -> None:
     _run(store, CHECK, kind="check")
     assert store.card_sessions(VAULT, KEY) == []
-
-
-# --- release_card, release_card_copy ---
 
 
 def test_release_card_releases_the_bound_copy_once(store: storage.SessionStore) -> None:
@@ -585,9 +570,6 @@ def test_release_card_copy_refuses_a_tree_that_is_no_card_copy(
     assert store.bound_copy(START) == _binding(200)
 
 
-# --- sessions_using_worktree: the removal and git-action guards see every card session ---
-
-
 def test_sessions_using_a_card_copy_include_every_session_of_the_card(
     store: storage.SessionStore,
 ) -> None:
@@ -612,8 +594,6 @@ def test_sessions_using_a_plain_copy_or_a_window_tree_are_unchanged(
     assert store.sessions_using_worktree(_id(200)) == [START]
     assert store.sessions_using_worktree(_id(300)) == []
 
-
-# --- rebind_card_copy: a reopened card continues in its released tree ---
 
 NEW = _id(10)
 LATER = "2026-12-06T00:00:00.000Z"

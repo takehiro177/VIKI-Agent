@@ -124,9 +124,6 @@ def into(harness: Harness, item: dict[str, Any], state: str) -> None:
     assert harness.states()[NAME][0] == state
 
 
-# ---- the request and the refusals every action shares ----------------------------------------
-
-
 @pytest.mark.parametrize(
     ("action", "revision", "kwargs"),
     [
@@ -272,9 +269,6 @@ def test_act_refuses_while_its_vault_is_not_open(
     )
 
 
-# ---- approve -------------------------------------------------------------------------------
-
-
 def test_approve_records_the_approval_at_the_revision_the_owner_saw(
     harness: Harness, clock: list[int]
 ) -> None:
@@ -361,9 +355,6 @@ def test_approve_is_stale_after_a_rejection_made_at_its_revision_after_the_read(
     assert (tree(harness.vault), tree(harness.home)) == before
 
 
-# ---- reject --------------------------------------------------------------------------------
-
-
 def test_reject_keeps_the_record_with_its_reason_stripped(
     harness: Harness, clock: list[int]
 ) -> None:
@@ -420,9 +411,6 @@ def test_reject_takes_any_state_but_applied(harness: Harness, state: str) -> Non
     assert rejected["state"] == ("unknown" if state == "unknown" else "rejected")
 
 
-# ---- edit ----------------------------------------------------------------------------------
-
-
 def test_edit_rebases_onto_a_changed_skill(harness: Harness, clock: list[int]) -> None:
     harness.install(INSTALLED)
     item = harness.create()
@@ -448,7 +436,6 @@ def test_edit_rebases_onto_a_changed_skill(harness: Harness, clock: list[int]) -
     assert detail["text"] == EDITED
     diff = cast(str, detail["diff"]).splitlines()
     assert "-\tSteps written elsewhere" in diff and f"+\t{EDITED_BODY}" in diff
-    # The revision the user saw before the edit has moved on.
     assert refusal(harness, item["id"], "approve", item["revision"]) == (
         "stale_revision",
         {"current_revision": edited["revision"]},
@@ -565,9 +552,6 @@ def test_edit_refuses_when_sealing_is_unavailable(
     )
 
 
-# ---- withdraw ------------------------------------------------------------------------------
-
-
 @pytest.mark.parametrize("state", ["open", "handed", "rejected", "applied", "unknown"])
 def test_withdraw_removes_the_record_in_any_state(harness: Harness, state: str) -> None:
     harness.install(INSTALLED)
@@ -582,9 +566,6 @@ def test_withdraw_removes_the_record_in_any_state(harness: Harness, state: str) 
     assert harness.store.read_skill_proposal(item["id"]) is None
     assert harness.service.inbox_items() == []
     assert refusal(harness, item["id"], "withdraw", item["revision"]) == ("unknown_proposal", {})
-
-
-# ---- a row that moves on between the read and the write --------------------------------------
 
 
 @pytest.mark.parametrize("how", ["edited", "withdrawn"])
@@ -625,9 +606,6 @@ def test_a_row_moved_on_between_the_read_and_the_write_is_refused_as_stale(
     assert (current is None) == (how == "withdrawn")
     assert harness.store.read_skill_proposal(item["id"]) == now
     assert (tree(harness.vault), tree(harness.home)) == before
-
-
-# ---- what no action does -------------------------------------------------------------------
 
 
 def test_the_trees_are_byte_identical_after_every_action(harness: Harness) -> None:

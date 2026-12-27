@@ -90,7 +90,7 @@ async function openAllRows(): Promise<void> {
 
 test("shows the loading kit while the first page is in flight, then the card and rows", async () => {
   render(<DecisionLoopPage {...baseProps()} />);
-  expect(screen.queryByRole("heading", { level: 1 })).toBeNull(); // the page draws the head
+  expect(screen.queryByRole("heading", { level: 1 })).toBeNull();
   expect(screen.getByText("Loading Decision…")).toBeTruthy();
   await waitFor(() => expect(screen.queryByText("Loading Decision…")).toBeNull());
   expect(screen.getByRole("region", { name: "Proactive VIKI" })).toBeTruthy();
@@ -395,10 +395,10 @@ test("drops a stale answer that settles after a newer one (out-of-order loads)",
   const basePage = decisionLoopExamples().page;
   // The chip counts the weekly check's unanswered rows: the newest page has none, the stale
   // one keeps the example's one unanswered row.
-  resolvers[1]?.({ ...basePage, held_back: [] }); // newest settles first
+  resolvers[1]?.({ ...basePage, held_back: [] });
   await waitFor(() => expect(howStatusText()).toBe("Nothing to do now"));
 
-  resolvers[0]?.(basePage); // stale, settles late
+  resolvers[0]?.(basePage);
   await act(async () => {}); // give the (wrongly) accepted stale update a chance to apply
   expect(howStatusText()).toBe("Nothing to do now");
 });

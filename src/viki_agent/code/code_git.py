@@ -44,7 +44,6 @@ ARGV_PATH_CHARS = 16_000
 # The filter drivers and named transports one Bot copy's commands can switch off: each is a few
 # `-c` options on every command line there.
 MAX_BOT_COPY_SETTINGS = 32
-# The most entries of a repository's `worktrees/` folder `admin_dir` reads.
 MAX_ADMIN_ENTRIES = 256
 
 _LOGGER = logging.getLogger(__name__)

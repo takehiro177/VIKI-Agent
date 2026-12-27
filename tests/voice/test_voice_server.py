@@ -105,7 +105,7 @@ def test_voice_socket_needs_auth(tmp_path: Path) -> None:
             ws.send_json({**AUTH, "token": "wrong"})
             ws.send_json(BEGIN)
             assert refused_with(ws) == server.UNAUTHORIZED
-        assert service._engine is None  # no capture reached the service
+        assert service._engine is None
 
 
 def test_a_capture_ends_done_and_shutdown_leaves_no_worker(tmp_path: Path) -> None:

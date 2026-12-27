@@ -168,9 +168,6 @@ def _assert_code_only(caplog: pytest.LogCaptureFixture, worktree: Worktree, tmp_
         assert secret not in caplog.text
 
 
-# ---- every owner deletion, then release ------------------------------------------------------
-
-
 TRIGGERS = ["bot_main", "bot_task", "bot_reset", "bot_thread", "chat_label", "commands_reset"]
 
 
@@ -251,9 +248,6 @@ async def test_unregistering_the_folder_finishes_a_copy_the_user_already_removed
     assert _binding_state(rig, worktree) == "former"
 
 
-# ---- bound copies stay, cleanup on or off -------------------------------------------------------
-
-
 @needs_git
 async def test_archiving_a_chat_keeps_its_idle_merged_copy_bound_through_every_sweep(
     tmp_path: Path,
@@ -295,9 +289,6 @@ async def test_with_cleanup_off_the_sweep_still_releases_and_keeps_bound_copies(
     assert _binding_state(rig, kept) == "bound"
 
 
-# ---- changed or unintegrated work is archived, branch kept; restore and the cap ---------------
-
-
 @needs_git
 async def test_a_released_copy_with_changes_is_archived_and_restores_within_the_cap(
     tmp_path: Path,
@@ -318,7 +309,7 @@ async def test_a_released_copy_with_changes_is_archived_and_restores_within_the_
 
     assert _verdicts(decisions) == {worktree.worktree_id: ("archive", "dirty")}
     assert rig.state(worktree.worktree_id) == "removed" and not tree.exists()
-    assert worktree.branch in _branches(rig)  # an archived copy keeps its branch
+    assert worktree.branch in _branches(rig)
     archive = _archive(rig, worktree.worktree_id)
     assert _git(rig.repo, "show", f"{archive}:a.txt") == "edited\n"
     assert _binding_state(rig, worktree) == "former"
@@ -358,9 +349,6 @@ async def test_an_unintegrated_commit_is_archived_and_its_branch_kept(tmp_path: 
         commit
     )
     assert _binding_state(rig, worktree) == "former"
-
-
-# ---- pending: live, locked, kept, stale, changed settings, cancelled ----------------------------
 
 
 @needs_git
@@ -624,9 +612,6 @@ async def test_launch_recovery_takes_no_pr_index_run_and_never_fetches(tmp_path:
     assert prs.runs == 1
 
 
-# ---- a nested repository: kept, with no Git started inside it -----------------------------------
-
-
 async def _nesting(rig: Rig, how: str, marker: Path) -> Worktree:
     """A released copy holding a nested repository whose own config touches `marker` when Git
     works inside it: `populated`, at the commit the copy's entry for it names; `untracked`, one
@@ -690,9 +675,6 @@ async def test_removing_a_copy_with_a_nested_entry_staged_for_deletion_reports_t
     _assert_pending(rig, worktree)
 
 
-# ---- a folder the release renamed aside and could not delete -----------------------------------
-
-
 @needs_git
 async def test_a_folder_a_release_could_not_delete_goes_at_the_next_sweep_with_cleanup_off(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -700,7 +682,7 @@ async def test_a_folder_a_release_could_not_delete_goes_at_the_next_sweep_with_c
     rig = _rig(tmp_path, enabled=lambda: False)
     worktree = await _released(rig)
     with monkeypatch.context() as patch:
-        patch.setattr(worktrees, "_delete_trash", lambda trash: None)  # a delete that failed
+        patch.setattr(worktrees, "_delete_trash", lambda trash: None)
         assert _verdicts(await rig.service.release_copies()) == {
             worktree.worktree_id: ("remove", "merged")
         }

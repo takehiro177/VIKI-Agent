@@ -48,9 +48,6 @@ def _envelope(kind: str, **data: Any) -> dict[str, Any]:
     return {"type": kind, "data": data}
 
 
-# --- episodes and taint
-
-
 async def test_a_watched_turn_becomes_one_episode_and_web_tools_taint_it(
     service: BotService,
 ) -> None:
@@ -171,17 +168,14 @@ async def test_a_turn_cut_by_a_requested_close_is_one_cancelled_episode(
 
     written = store.episodes(bot["bot_id"], limit=10, include_tainted=True)
     episodes = {e.session_id: e for e in written}
-    assert set(episodes) == {cut, done}  # a browser_gone or idle close writes none
+    assert set(episodes) == {cut, done}
     assert episodes[done].status == "success"
     stopped = episodes[cut]
     assert (stopped.status, stopped.tools, stopped.kind) == ("cancelled", 1, "task")
     assert stopped.tainted and store.tainted(cut)  # built as a turn.done would build it
     assert stopped.lessons == lessons and not stopped.reflected
     assert parse_stamp(stopped.finished_at) > parse_stamp(stopped.started_at)
-    assert recorder.watching(cut) is None  # the close still forgets the session
-
-
-# --- owner_stopped
+    assert recorder.watching(cut) is None
 
 
 def _turn(
@@ -343,9 +337,6 @@ def test_removing_a_bot_drops_its_episodes_but_keeps_its_marks(service: BotServi
     assert store.tainted(session)
 
 
-# --- recall
-
-
 def _item(
     claim: str,
     *,
@@ -403,9 +394,6 @@ def test_a_lesson_rests_on_its_scores_not_its_uses() -> None:
     assert recalled == {item.fields.id for name, item in items.items() if name != "rests"}
     assert scored_out(stats[items["rests"].fields.id])
     assert not scored_out(None) and not scored_out(stats[items["few"].fields.id])
-
-
-# --- proposals
 
 
 def _proposal(claim: str = "The lab uses arXiv ids", op: str = "fact_add") -> Proposal:
@@ -471,7 +459,7 @@ def test_fact_add_notes_covers_more_than_listings_window_and_only_fact_add(
 
     decisions = store.fact_add_notes(BOT)
     assert len(decisions) == 70  # every fact_add, past listing's 60-open window
-    assert {d.op for d in decisions} == {"fact_add"}  # the lesson_add is left out
+    assert {d.op for d in decisions} == {"fact_add"}
 
     store.decide(decisions[0].proposal_id, expected="open", state="rejected", now=stamp(NOW))
     store.decide(decisions[1].proposal_id, expected="open", state="applied", now=stamp(NOW))
@@ -592,9 +580,6 @@ def test_a_score_counts_once_per_lesson_and_kept_episode(
     assert ledger() == [(theirs.episode_id, theirs.session_id, "helpful")]
     assert store.stats(workspace, other_bot) == other_stats
     assert store.stats(workspace, BOT)[lesson] == LessonStat(2, 1, 1, second.finished_at)
-
-
-# --- applying
 
 
 class _Bots:
@@ -782,7 +767,7 @@ async def test_the_fence_gates_mcp_by_the_sessions_bot_and_its_own_servers(
         own_reads.append(session_id)
         return frozenset({"viki_x"})
 
-    assert learning.fence(SESSION, mcp_off=mcp_off, own=own) is None  # no Bot owns it
+    assert learning.fence(SESSION, mcp_off=mcp_off, own=own) is None
     assert own_reads == []
 
     info = SessionInfo(BOT, harness.wid, "main")
@@ -793,7 +778,7 @@ async def test_the_fence_gates_mcp_by_the_sessions_bot_and_its_own_servers(
     assert await fence.gate(_hook_input("mcp__viki_x__search"), "t1", context) == {}
     denied = cast(dict[str, Any], await fence.gate(_hook_input("mcp__notes__x"), "t2", context))
     assert denied["hookSpecificOutput"]["permissionDecisionReason"] == MSG_MCP_ALL
-    assert asked == [BOT]  # by the Bot's id, at the call
+    assert asked == [BOT]
 
 
 async def test_a_session_with_a_task_row_gets_the_card_run_fence(
@@ -817,7 +802,7 @@ async def test_a_session_with_a_task_row_gets_the_card_run_fence(
             "session_id": SESSION,
         },
     )
-    assert await fence.fence(call, "t1", context) == {}  # no card run yet
+    assert await fence.fence(call, "t1", context) == {}
     with harness.store._connection(write=True) as connection:
         connection.execute(
             "INSERT INTO card_runs VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
@@ -838,7 +823,7 @@ async def test_a_session_with_a_task_row_gets_the_card_run_fence(
         )
     denied = cast(dict[str, Any], await fence.fence(call, "t2", context))
     assert denied["hookSpecificOutput"]["permissionDecisionReason"] == MSG_CARD_RUN
-    assert not learning.episodes.tainted(SESSION)  # the fence marked nothing
+    assert not learning.episodes.tainted(SESSION)
     other = str(uuid.uuid4())
     elsewhere = SessionInfo(BOT, str(uuid.uuid4()), "main")
     learning.episodes.mark_tainted(str(uuid.uuid4()), elsewhere, "web", stamp(NOW))
@@ -1352,7 +1337,7 @@ async def test_more_than_sixty_open_files_are_never_duplicated(tmp_path: Path) -
     third = _finished(learning, learning.import_legacy(BOT))
     assert (third.proposed, third.rejected) == (0, 0)  # every file is already noted
     after = [s.body["notes"][0]["note"] for s in learning.proposals.fact_add_notes(BOT)]
-    assert sorted(after) == sorted(before)  # no duplicates
+    assert sorted(after) == sorted(before)
 
 
 async def test_file_401_becomes_reachable_once_earlier_files_are_noted(tmp_path: Path) -> None:
@@ -1367,7 +1352,7 @@ async def test_file_401_becomes_reachable_once_earlier_files_are_noted(tmp_path:
     harness.write(f"{folder}/f400.md", b"Earlier note about a wholly different later topic\n")
 
     first = _finished(learning, learning.import_legacy(BOT))
-    assert (first.proposed, first.rejected) == (1, 399)  # f400 is never reached this call
+    assert (first.proposed, first.rejected) == (1, 399)
     first_notes = {s.body["notes"][0]["note"] for s in learning.proposals.fact_add_notes(BOT)}
     assert first_notes == {f"{folder}/f000.md"}
 
@@ -1393,7 +1378,7 @@ async def test_approved_files_are_noted_so_later_files_stay_reachable(
     for n in range(15):
         harness.write(f"{folder}/f{n:02d}.md", f"Earlier note topic{n} detail{n}\n".encode())
 
-    for _ in range(2):  # two imports, every proposal approved
+    for _ in range(2):
         run = _finished(learning, learning.import_legacy(BOT))
         assert run.proposed == 5
         for stored in [s for s in learning.proposals.listing(BOT) if s.state == "open"]:
@@ -1523,7 +1508,7 @@ def test_a_proven_lesson_is_offered_as_an_installable_skill(tmp_path: Path) -> N
     harness, learning, memory_id, text, offered = _proven_lesson(tmp_path)
     head = parse_skill_text(text)
     assert head.name == f"lesson-{memory_id[:8]}" and "Research" in head.description
-    assert learning.offer_skills(harness.wid, BOT, "Research") == 0  # not used yet
+    assert learning.offer_skills(harness.wid, BOT, "Research") == 0
     first, second = str(uuid.uuid4()), str(uuid.uuid4())
     _scored(harness, memory_id, [("helpful", first)] * 2 + [("helpful", second)] * 2)
     _scored(harness, memory_id, [("harmful", first)], start=10)

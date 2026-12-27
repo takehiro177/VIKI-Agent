@@ -76,9 +76,6 @@ def wire(kind: bytes, payload: bytes = b"", length: int | None = None) -> io.Byt
     return io.BytesIO(struct.pack(">cI", kind, size) + payload)
 
 
-# ---- framing -------------------------------------------------------------------------------
-
-
 def test_read_frame_returns_kind_and_payload_then_none_at_eof() -> None:
     stream = io.BytesIO(
         struct.pack(">cI", b"A", 4) + b"\x01\x00\x02\x00" + struct.pack(">cI", b"E", 0)
@@ -171,9 +168,6 @@ def test_parse_begin_accepts_pause_frames() -> None:
 def test_parse_begin_refuses(payload: bytes) -> None:
     with pytest.raises(FrameError):
         parse_begin(payload, LANGUAGES)
-
-
-# ---- endpointer ----------------------------------------------------------------------------
 
 
 def events(endpointer: Endpointer, pcm: bytes) -> list[tuple[int, str]]:
@@ -281,9 +275,6 @@ def test_reset_keeps_the_configured_end_silence_frames() -> None:
     endpointer.end_silence_frames = 200
     endpointer.reset()
     assert endpointer.end_silence_frames == 200
-
-
-# ---- session -------------------------------------------------------------------------------
 
 
 @dataclass

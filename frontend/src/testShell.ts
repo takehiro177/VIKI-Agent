@@ -46,7 +46,6 @@ export const FAKE_WORKSPACE_ID = "22222222-2222-4222-8222-222222222222";
 export const FAKE_PREVIEW_ID = "33333333-3333-4333-8333-333333333333";
 export const FAKE_VAULT_ROOT = "D:\\VIKI\\Vaults\\My notes";
 
-/** The settings document's fifteen keys. */
 const SPECS: Readonly<
   Record<
     string,

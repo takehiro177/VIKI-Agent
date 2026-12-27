@@ -369,7 +369,7 @@ KANBAN_POLL_S = 1.0
 # worktree, and an Undo, itself a change, starts the wait again.
 KANBAN_SETTLE_S = 15.0
 ASSET_POLL_S = 3600.0
-WS_MAX_SIZE = 1 << 20  # bytes; given to uvicorn as ws_max_size
+WS_MAX_SIZE = 1 << 20
 PROTOCOL_MISMATCH = 4406
 RESYNC_REQUIRED = 4410
 MAX_SOCKET_CONNECTIONS = MAX_WINDOWS
@@ -394,9 +394,6 @@ SOCKET_WRITE_TIMEOUT_S = 5.0
 VAULT_LEASE_WAIT_S = 10.0
 
 logger = logging.getLogger(__name__)
-
-
-# --- security middleware ---------------------------------------------------------------------
 
 
 class SecurityMiddleware:
@@ -450,8 +447,6 @@ async def _server_error(_request: Request, _exc: Exception) -> Response:
     headers = {**SECURITY_HEADERS, "Cache-Control": "no-store"}
     return PlainTextResponse("Internal Server Error", status_code=500, headers=headers)
 
-
-# --- client message validation ----------------------------------------------------------------
 
 _UUID_FIELDS = frozenset(
     {
@@ -616,9 +611,6 @@ def _valid_open_url(value: str) -> bool:
     return value.lower().startswith(_URL_SCHEMES)
 
 
-# --- REST auth --------------------------------------------------------------------------------
-
-
 _BEARER_PREFIX = "Bearer "  # case-sensitive scheme, exactly one space; nothing else is accepted
 
 
@@ -643,9 +635,6 @@ def _bad_request(reason: str) -> Response:
     """A refused query parameter. `reason` names the parameter and what is wrong with it; the
     value itself never travels back (or into a log), since it is the user's search text."""
     return Response(_dumps({"error": reason}), status_code=400, media_type="application/json")
-
-
-# --- outbound JSON ---------------------------------------------------------------------------
 
 
 def _dumps(obj: Any) -> str:
@@ -813,9 +802,6 @@ async def _watch_kanban_loop(
                     logger.warning("kanban change hook failed")
                 hook_failing = True
         await asyncio.sleep(poll_s)
-
-
-# --- app -----------------------------------------------------------------------------------------
 
 
 def transcripts_in(homes: Callable[[], Sequence[Path]]) -> Callable[[Path], bool]:
@@ -1114,7 +1100,7 @@ def create_app(
     decision_watch: ChatWatch | None = None
     inbox_host: SuggestionHost | None = None
     idea_runs: IdeaRuns | None = None
-    kanban_watch: tuple[VaultService, str] | None = None  # the reader and the vault it watches
+    kanban_watch: tuple[VaultService, str] | None = None
     scope = draft_scope(vault)
     assets = AssetService(config.data_dir / "assets", manager.app_state.store, scope)
     avatars = AvatarService(config.data_dir / "assets" / "avatars", manager.app_state.store, assets)
@@ -3711,11 +3697,8 @@ def create_app(
             choose_account=manager.choose_account,
         )
     )
-    # Made with the one CodeGit below; a chat's `viki-agent issues` and `viki-agent pull` read
-    # them when they run.
     issue_reader: IssueReader | None = None
     pull_reader: PullReader | None = None
-    # Registers with `workspaces`: the native agent and skill sources and their catalogs.
     if native_inspector is not None:
         routes.extend(
             native_asset_routes(
@@ -3991,7 +3974,6 @@ def create_app(
 
         decisions = DecisionService(workspaces, proposal_items=proposal_items)
         captures = CaptureService(workspaces, reader)
-        # Both keep their part of each vault's suggestion state in the store across restarts.
         suggestion_memory = SuggestionMemory(manager.app_state.store)
         suggester = CaptureSuggester(manager, captures, tasks=background, memory=suggestion_memory)
         # Decision's cycle and its Suggest destinations route start the user's own suggestion run
@@ -4112,8 +4094,6 @@ def create_app(
                     lambda: (config.claude_home, *(accounts.extra_homes if accounts else ()))
                 ),
             )
-            # The one setup service for a new worktree: the window's create and restore (below)
-            # and a chat's `worktree new` and restore (`agent_routes`' `ready`) share it.
             worktree_ready = WorktreeReady(
                 manager.app_state.store, workspaces, code_git, check_runner
             )
@@ -4236,8 +4216,6 @@ def create_app(
                 actor = manager.get(session_id)
                 return actor is not None and actor.busy
 
-            # The one health and update services: the window's sync routes and a chat's
-            # `viki-agent` health, fetch, update and abort (`agent_routes`) share them.
             code_health = CodeHealth(manager.app_state.store, code_git)
             code_update = CodeUpdate(
                 code_git,
@@ -4481,8 +4459,6 @@ def create_app(
                 bots.bind_auto_cards(card_line.auto_cards)
                 if card_publisher is not None:  # and the cards published by themselves
                     bots.bind_published_cards(card_publisher.published_cards)
-        # VIKI's worker chats in the worktrees a chat made: none without the worktree service
-        # or the settings (the agent ops then answer `unavailable`).
         if worktree_service is not None and settings is not None:
             worker_chats = WorkerChats(
                 manager.app_state.store,

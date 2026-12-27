@@ -279,8 +279,6 @@ export function WatchRow({
   );
 }
 
-// How VIKI may reach you
-
 const NUDGES_OPTIONS = [0, 1, 2] as const;
 type NudgesOption = (typeof NUDGES_OPTIONS)[number];
 

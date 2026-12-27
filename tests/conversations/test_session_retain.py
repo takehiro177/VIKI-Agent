@@ -55,16 +55,16 @@ def task_and_chat(
 async def test_waiting_is_an_open_card_on_the_live_driver(tmp_path: Path) -> None:
     manager, drivers, _ = task_and_chat(tmp_path)
     actor = manager.create(CHAT)
-    assert actor.waiting is False  # no process yet
+    assert actor.waiting is False
     assert await actor.start()
-    assert actor.waiting is False  # a process, and no card open
+    assert actor.waiting is False
     drivers[CHAT].cards.append("card")
     assert actor.waiting is True
     assert actor.respond("card", PermissionAnswer(allow=True))
-    assert actor.waiting is False  # answered
+    assert actor.waiting is False
     drivers[CHAT].cards.append("left-open")
     await actor.close()
-    assert actor.waiting is False  # the process went with the close
+    assert actor.waiting is False
 
 
 async def test_settle_spares_a_retained_card_and_waits_only_for_the_other_chats(
@@ -86,7 +86,7 @@ async def test_settle_spares_a_retained_card_and_waits_only_for_the_other_chats(
     # Returns with the chat idle, long before the grace: the task's turn is not waited for.
     await asyncio.wait_for(settling, HANG_GUARD_S)
     assert task.busy and task.waiting and drivers[TASK].answers == []
-    assert "close" not in drivers[TASK].calls + drivers[CHAT].calls  # settle only settles
+    assert "close" not in drivers[TASK].calls + drivers[CHAT].calls
 
 
 async def test_settle_follows_the_predicate_at_each_poll(
@@ -123,7 +123,7 @@ async def test_close_unretained_closes_only_the_chats_nothing_retains(tmp_path: 
     assert drivers[CHAT].answers == [("chat-card", DENIED)]  # denied first, as close_all does
     assert drivers[CHAT].calls[-1] == "close"
     assert (await chat_seen.until("session.closed"))["data"]["reason"] == "browser_gone"
-    assert manager.live() == [task] and task.waiting  # its process and its card are kept
+    assert manager.live() == [task] and task.waiting
     assert drivers[TASK].answers == [] and "close" not in drivers[TASK].calls
     assert "session.closed" not in task_seen.types
 
@@ -168,7 +168,7 @@ async def test_hold_returns_once_a_window_is_back(tmp_path: Path) -> None:
     assert not holding.done()
     windows = 1  # a second launch opened a window
     await asyncio.wait_for(holding, HANG_GUARD_S)
-    assert task.live and task.waiting and drivers[TASK].answers == []  # it denied nothing
+    assert task.live and task.waiting and drivers[TASK].answers == []
 
 
 async def test_hold_returns_once_nothing_is_retained(tmp_path: Path) -> None:
@@ -182,7 +182,7 @@ async def test_hold_returns_once_nothing_is_retained(tmp_path: Path) -> None:
     assert not holding.done()
     retained.clear()  # the predicate lets the task's chat go
     await asyncio.wait_for(holding, HANG_GUARD_S)
-    assert task.live and "close" not in drivers[TASK].calls  # hold closes nothing itself
+    assert task.live and "close" not in drivers[TASK].calls
 
 
 async def test_hold_returns_when_its_limit_passes(tmp_path: Path) -> None:
@@ -195,7 +195,7 @@ async def test_hold_returns_when_its_limit_passes(tmp_path: Path) -> None:
     began = clock()
     await asyncio.wait_for(manager.hold(0.1, until=lambda: True, poll_s=0.01), HANG_GUARD_S)
     assert clock() - began >= 0.1  # the whole limit, the task still retained throughout
-    assert task.waiting and drivers[TASK].answers == []  # it denied nothing
+    assert task.waiting and drivers[TASK].answers == []
 
 
 async def test_retaining_counts_the_live_chats_the_predicate_accepts(tmp_path: Path) -> None:

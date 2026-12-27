@@ -187,7 +187,6 @@ async def test_a_slow_history_read_answers_429_only_for_history_and_leaves_entri
         assert (await slow).status_code == 200
         await asyncio.sleep(0)
         assert not workers
-        # Both permits came back: a new history read is admitted.
         assert (await client.get(HISTORY, headers=AUTH)).status_code == 200
 
 
@@ -425,7 +424,6 @@ async def test_a_third_excerpt_read_is_429_and_leaves_entries_alone() -> None:
         assert [(await call).status_code for call in slow] == [200, 200]
         await asyncio.sleep(0)
         assert not workers
-        # Both permits came back.
         assert [(await client.get(url, headers=AUTH)).status_code for _ in range(2)] == [200, 200]
 
 

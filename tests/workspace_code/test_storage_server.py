@@ -196,7 +196,7 @@ def test_a_launch_gets_its_own_folder_under_the_session_temp_root(tmp_path: Path
         folder = Path(env[ENV])
         assert folder.parent == (built.data / "session-tmp").absolute()
         assert folder.is_dir()
-    assert not folder.exists()  # the chat closed at shutdown, and its folder went with it
+    assert not folder.exists()
 
 
 def test_an_earlier_runs_leftover_folder_is_purged_at_launch(tmp_path: Path) -> None:

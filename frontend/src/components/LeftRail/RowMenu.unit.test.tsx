@@ -1,5 +1,3 @@
-/** RowMenu's own tests (no frozen acceptance test owns this component yet). */
-
 import { cleanup, fireEvent, render } from "@testing-library/react";
 import type { ComponentProps } from "react";
 import { afterEach, expect, test, vi } from "vitest";

@@ -504,7 +504,7 @@ test("a new chat's pick moves the label without a socket frame, and Send writes 
   await waitFor(() => expect(durable.submissions).toHaveLength(1));
 
   act(() => socket.receive(started(key, 1)));
-  expect(chipText(container)).toBe("Sonnet 5 · max ▾"); // the label now reads info
+  expect(chipText(container)).toBe("Sonnet 5 · max ▾");
   viki.client.close();
 });
 

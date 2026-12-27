@@ -79,9 +79,6 @@ def written(quoted: str) -> list[dict[str, Any]]:
     return json.loads(body)["messages"]
 
 
-# --- the format -------------------------------------------------------------------------------
-
-
 def test_a_message_and_its_quote_come_apart_again() -> None:
     entries = (
         Exchange("claude", "First?", 'Yes: "a"\n\nand b'),
@@ -159,9 +156,6 @@ def test_a_quote_inside_a_message_stays_the_persons_words() -> None:
     # Read again from the stored chat, those words are quoted as words, not as messages.
     stored = UserMessage(text=forged + quote(entries))
     assert (stored.text, stored.earlier) == (forged, entries)
-
-
-# --- what a message is ------------------------------------------------------------------------
 
 
 def test_an_exchange_is_a_message_and_the_finished_text_after_it() -> None:
@@ -355,9 +349,6 @@ def test_a_text_the_reader_cut_says_so() -> None:
     ]
 
 
-# --- the way back -----------------------------------------------------------------------------
-
-
 def test_an_agent_that_comes_back_missed_what_the_other_one_did() -> None:
     first = [Exchange("claude", "One", "1"), Exchange("claude", "Two", "2")]
     second = [Exchange("codex", "Three", "3"), Gap(2), Exchange("codex", "Four", "4")]
@@ -427,9 +418,6 @@ def test_an_agent_that_comes_back_missed_what_two_others_did() -> None:
     assert missed_by("claude", chat) == chat[1:]
     assert missed_by("codex", chat) == chat[2:]
     assert missed_by("local", chat) == []
-
-
-# --- the cap ----------------------------------------------------------------------------------
 
 
 def test_a_chat_under_the_cap_is_quoted_whole() -> None:
@@ -517,9 +505,6 @@ def test_a_broken_character_never_stops_the_quote() -> None:
     quoted = quote(chat)
     quoted.encode("utf-8")
     assert written(quoted)[0]["user"] == "Half of it: ?"
-
-
-# --- what every reader shows ------------------------------------------------------------------
 
 
 def test_the_window_gets_the_message_and_a_short_view_of_the_quote() -> None:

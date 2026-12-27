@@ -16,9 +16,6 @@ from viki_agent.decision_loop.rules import Prefs, Verdict, decide, evidence_key,
 NOW = datetime(2026, 10, 9, 9, 0, 0, tzinfo=UTC)
 
 
-# ---- vocabularies and constants ------------------------------------------------------
-
-
 def test_vocabularies_hold_every_value_the_design_names() -> None:
     assert rules.ATTENTION == rules.ELIGIBLE == ("silent", "defer", "notify")
     assert rules.POLICY_VERSION == "rules-1"
@@ -73,7 +70,7 @@ def test_reasons_cover_every_rule_with_no_duplicates() -> None:
         "inbox_unsorted",
     }
     assert set(rules.REASONS) == expected
-    assert len(rules.REASONS) == len(expected)  # no duplicates
+    assert len(rules.REASONS) == len(expected)
 
 
 def test_constants_match_the_threshold_decisions() -> None:
@@ -104,9 +101,6 @@ def test_candidate_names_match_the_legacy_policy_one_to_one() -> None:
         *contracts.INBOX_TRIAGE,
         *contracts.IMPROVE,
     ) == contracts.CANDIDATES
-
-
-# ---- present() ------------------------------------------------------------------------
 
 
 @pytest.mark.parametrize(
@@ -345,15 +339,9 @@ def test_every_look_has_a_reason() -> None:
     assert set(rules._LOOK_REASONS) == set(contracts.LOOKS)
 
 
-# ---- decide(): input validation --------------------------------------------------------
-
-
 def test_decide_rejects_an_unknown_candidate() -> None:
     with pytest.raises(ValueError, match="unknown candidate"):
         decide("nope", {}, NOW, Prefs())
-
-
-# ---- decide(): mute and later precedence, for every candidate --------------------------
 
 
 def test_mute_silences_the_candidate() -> None:
@@ -389,10 +377,7 @@ def test_mute_and_later_are_per_candidate() -> None:
     prefs = Prefs(muted=frozenset({"inbox"}))
     evidence = {"dirty": 1}
     result = decide("uncommitted", evidence, NOW, prefs)
-    assert result.reason == "uncommitted_changes"  # unaffected by inbox's mute
-
-
-# ---- decide(): per-candidate rules, every threshold boundary ---------------------------
+    assert result.reason == "uncommitted_changes"
 
 
 def test_approvals_always_notifies() -> None:
@@ -494,9 +479,6 @@ def test_routine_paused_outranks_an_otherwise_soon_next_run() -> None:
     assert result.reason == "routines_paused"
 
 
-# ---- decide(): mission_report, the one candidate with no presence poll -----------------
-
-
 def test_mission_report_always_notifies() -> None:
     evidence = {"mission_id": "m1"}
     result = decide("mission_report", evidence, NOW, Prefs())
@@ -518,9 +500,6 @@ def test_mission_report_defers_like_any_other_candidate() -> None:
         "later_by_owner",
         later_until,
     )
-
-
-# ---- decide(): the four self-improvement types, each unconditional once present -------
 
 
 @pytest.mark.parametrize(
@@ -576,9 +555,6 @@ def test_self_improvement_types_are_still_muted_and_deferred_like_any_other(
     )
 
 
-# ---- evidence_key -----------------------------------------------------------------------
-
-
 def test_evidence_key_is_stable_across_key_order() -> None:
     a = {"count": 1, "oldest": NOW, "checked": 0}
     b = {"oldest": NOW, "checked": 0, "count": 1}
@@ -593,9 +569,6 @@ def test_evidence_key_is_a_sha256_hex_digest() -> None:
     key = evidence_key({"dirty": 1})
     assert len(key) == 64
     assert all(char in "0123456789abcdef" for char in key)
-
-
-# ---- frozen dataclasses ---------------------------------------------------------------
 
 
 def test_prefs_is_frozen_with_the_documented_defaults() -> None:

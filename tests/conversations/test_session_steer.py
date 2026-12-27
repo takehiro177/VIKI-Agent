@@ -168,7 +168,7 @@ async def test_a_send_while_a_turn_runs_steers_into_it(tmp_path: Path) -> None:
     assert actor.busy  # the waiting steer keeps the chat busy, so the next send steers too
     assert await send(actor, "second") == SENT
     assert driver.calls == ["open", "opened", "steer first", "steer second"]
-    assert seen.types == ["steer.pending", "steer.pending"]  # no user.message, no turn of its own
+    assert seen.types == ["steer.pending", "steer.pending"]
     assert [event["data"]["steer_id"] for event in seen] == driver.steers
     await actor.close()
 
@@ -403,7 +403,7 @@ async def test_a_slash_command_is_never_steered(tmp_path: Path) -> None:
     seen = watch(actor)
     result = await send(actor, "/compact")
     assert result == CommandDispatchResult("not_dispatched", "runtime_changed")
-    assert seen.types == [] and driver.calls == ["open", "opened"]  # nothing emitted or written
+    assert seen.types == [] and driver.calls == ["open", "opened"]
     assert actor._sent is False
     await actor.close()
 
@@ -417,7 +417,7 @@ async def test_an_image_that_cannot_be_read_drops_only_that_steer(
     seen = watch(actor)
 
     def unreadable(steer_id: str) -> None:
-        if crash:  # the process dies while the image is read
+        if crash:
             driver.crash([steer_id])
         raise AttachmentUnavailable
 
@@ -430,7 +430,7 @@ async def test_an_image_that_cannot_be_read_drops_only_that_steer(
     if crash:
         assert seen.types == ["steer.pending", "steer.ended", "turn.done", "error"]
         assert seen[-1]["data"]["code"] == "crashed" and not actor.live
-    else:  # the running turn goes on: no turn.done, only the notice
+    else:
         assert seen.types == ["steer.pending", "steer.ended", "error"]
         assert seen[-1]["data"] == {
             "code": "bad_request",
@@ -546,7 +546,7 @@ async def test_a_busy_profile_chat_without_steer_evidence_refuses(
     else:
         assert await attempt == CommandDispatchResult("not_dispatched", "runtime_changed")
     assert driver.steers == [] and driver.calls[-1] == "send first"
-    assert seen.types == []  # nothing emitted or written
+    assert seen.types == []
     await actor.close()
 
 
@@ -575,7 +575,7 @@ async def test_wait_idle_waits_for_a_waiting_steer(tmp_path: Path) -> None:
     await eventually(lambda: bool(actor._idle_waiters))
     driver.busy = False
     driver.emit(TurnDone(status="success", usage=Usage()))
-    assert not actor._idle_waiters[0].done()  # the turn is over, the steer still waits
+    assert not actor._idle_waiters[0].done()
     driver.end(0, "dropped")
     assert await asyncio.wait_for(idle, HANG_GUARD_S) is True
     await actor.close()

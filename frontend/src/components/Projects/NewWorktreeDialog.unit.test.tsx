@@ -306,7 +306,6 @@ describe("NewWorktreeDialog", () => {
       expect(isOff(createButton())).toBe(true);
       click(createButton());
       expect(props.onCreate).not.toHaveBeenCalled();
-      // Choosing the project that is left clears it.
       type("Project", SITE);
       expect(screen.queryByText(REMOVED)).toBeNull();
       expect(isOff(createButton())).toBe(false);

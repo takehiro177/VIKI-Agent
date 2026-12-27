@@ -419,7 +419,6 @@ def _idea_item(
     )
 
 
-# A saved record's step type and the idea step word `_idea_actions` builds its button from.
 _SAVED_STEP_WORDS: Mapping[str, str] = {
     "open_line": "open",
     "draft_chat": "draft",
@@ -516,9 +515,6 @@ def _idea_open(value: object) -> contracts.ActionSpec | None:
     ids = {key: _str_or_none(value.get(key)) for key in ("session_id", "workspace_id", "ref")}
     ids["routine_id"] = _str_or_none(value.get("routine_id"))
     return _action(kind, **ids)
-
-
-# ---- what ---------------------------------------------------------------------------------------
 
 
 def _what(candidate: contracts.Candidate) -> str:
@@ -951,14 +947,10 @@ def _mission_report_what(facts: Mapping[str, object]) -> str:
     return _MISSION_REPORT_WHAT.get(state_key, _MISSION_REPORT_DEFAULT_WHAT)
 
 
-# ---- why ----------------------------------------------------------------------------------------
-
-
 def _why(
     candidate: contracts.Candidate, outcome: contracts.Outcome, answers: contracts.Answers
 ) -> str:
     if candidate.type in contracts.CARDS or candidate.type in contracts.SEATS:
-        # A card's or seat's why is its own sentence on the rules and the model path alike.
         sentence = (
             _card_why(candidate) if candidate.type in contracts.CARDS else _seat_why(candidate)
         )
@@ -1100,9 +1092,6 @@ def _noul_at_least(answers: contracts.Answers, name: str, threshold: float) -> b
     return isinstance(answer, contracts.NoulAnswer) and answer.p >= threshold
 
 
-# ---- evidence -----------------------------------------------------------------------------------
-
-
 def _evidence(candidate: contracts.Candidate) -> tuple[contracts.EvidenceLabel, ...]:
     """At most three `EvidenceLabel`s from `candidate.evidence`, never from an excerpt: a ref's
     label is its file name without the extension — a vault basename is already the note's
@@ -1123,7 +1112,6 @@ def _evidence(candidate: contracts.Candidate) -> tuple[contracts.EvidenceLabel, 
         return _ref_evidence(candidate.facts.get("refs"), workspace_id)
     if candidate.type in contracts.PROJECT_PLANS:
         return _plan_evidence(candidate.facts, workspace_id)
-    # A card's launcher chip reads its title, else the stem label like any note.
     card_title = (
         _field(candidate.title, _EVIDENCE_LABEL_LIMIT) if candidate.type in contracts.CARDS else ""
     )
@@ -1222,9 +1210,6 @@ def _evidence_label_text(one: contracts.Evidence) -> str:
         if name:
             return name
     return _OUTSIDE_EVIDENCE_LABEL if one.outside else _VAULT_EVIDENCE_LABEL
-
-
-# ---- actions ------------------------------------------------------------------------------------
 
 
 def _actions(
@@ -1640,9 +1625,6 @@ def _question_tune_draft(candidate: contracts.Candidate) -> str:
         "review in Approvals.",
     ]
     return "\n".join(lines)
-
-
-# ---- small helpers -------------------------------------------------------------------------------
 
 
 def _str_or_none(value: object) -> str | None:

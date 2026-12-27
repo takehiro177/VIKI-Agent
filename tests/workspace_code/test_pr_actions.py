@@ -193,9 +193,6 @@ def _timeout_on(rig: Rig, subcommand: str) -> None:
     rig.run.during = during
 
 
-# --- the scan -----------------------------------------------------------------------------------
-
-
 def _module_strings() -> list[str]:
     """Every string literal of `pr_actions`, docstrings left out, f-string parts included."""
     tree = ast.parse(Path(pr_actions.__file__).read_text(encoding="utf-8"))
@@ -214,7 +211,6 @@ def _module_strings() -> list[str]:
 
 def test_the_module_names_no_banned_flag_or_command() -> None:
     strings = _module_strings()
-    # The scan reads the argv literals themselves.
     assert {"create", "ready", "merge", "--squash", "--draft"} <= set(strings)
     assert [text for text in strings if _banned([text, *text.split()])] == []
 
@@ -229,9 +225,6 @@ def test_the_scan_catches_every_banned_form() -> None:
     ]
     assert _banned(["close", "comment", "review", "api"]) == ["close", "comment", "review", "api"]
     assert _banned(["--title=--admin", "--title=review", "stale_review"]) == []
-
-
-# --- create -------------------------------------------------------------------------------------
 
 
 async def test_create_runs_its_exact_argv_in_the_worktree(rig: Rig) -> None:
@@ -425,9 +418,6 @@ async def test_create_answers_gh_refusals_by_their_codes(
         assert text not in caplog.text
 
 
-# --- ready --------------------------------------------------------------------------------------
-
-
 async def test_ready_runs_its_exact_argv(rig: Rig) -> None:
     rig.answer(_out([rig.pr(41, isDraft=True)]), Done(stdout=""))
     found = await rig.ready()
@@ -466,9 +456,6 @@ async def test_ready_answers_gh_refusals_by_their_codes(rig: Rig) -> None:
     rig.answer(_out([rig.pr(41, isDraft=True)]))
     _timeout_on(rig, "ready")
     assert await _refused(rig.ready()) == "gh_timeout"
-
-
-# --- merge --------------------------------------------------------------------------------------
 
 
 async def test_merge_pins_the_head_and_cleans_up_after_a_merge_at_that_head(rig: Rig) -> None:
@@ -770,9 +757,6 @@ def test_a_known_merge_answers_only_for_its_branch_head_and_a_base_name(tmp_path
     assert KnownMerge(BRANCH, "c" * 40, 41, None).answer(tmp_path, BRANCH, "c" * 40, names) is None
 
 
-# --- the shared pre-checks, in order ------------------------------------------------------------
-
-
 async def test_an_unknown_worktree_is_refused_before_anything(rig: Rig) -> None:
     assert await _refused(rig.create(worktree_id=str(uuid.uuid4()))) == "unknown_worktree"
     assert rig.run.calls == []
@@ -896,7 +880,6 @@ async def test_a_refusal_from_before_create_stops_gh_pr_create(
     assert await _refused(_create_card(rig, before_create=card_busy)) == "card_busy"
     assert calls == [1]
     assert [argv[:2] for argv in rig.argvs()] == [["pr", "list"]]
-    # The slot and the worktree are free again.
     rig.answer(_out([]), _url())
     assert await _create_card(rig) == Created(41, f"{PULL}/41")
 

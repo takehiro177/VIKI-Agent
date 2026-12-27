@@ -137,7 +137,7 @@ async def test_release_ends_a_grandchild_orphaned_by_the_launched_pid() -> None:
     child, grandchild = await _spawn_parent(0, 120)
     try:
         await asyncio.wait_for(child.process.wait(), HANG_GUARD_S)
-        assert _alive(grandchild)  # orphaned, still alive
+        assert _alive(grandchild)
     finally:
         child.release()
     await _until_gone(grandchild)
@@ -278,8 +278,8 @@ async def test_open_external_detaches_the_handler(
             while not out.exists():
                 await asyncio.sleep(0.02)  # polls real OS state
         pid, sid = map(int, out.read_text(encoding="utf-8").split())
-        assert sid == pid != os.getsid(0)  # a session of its own
-        assert _alive(pid)  # it outlives the call
+        assert sid == pid != os.getsid(0)
+        assert _alive(pid)
     finally:
         # Always release the handler, so a failed assertion above never leaves it polling.
         (tmp_path / "seen.go").touch()

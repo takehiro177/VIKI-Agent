@@ -182,7 +182,6 @@ test("Enter and Steer each send one durable command, never turn.send, and a pend
   act(() => socket.receive(steerPending("s1", 3, "steer-1", "steer by enter")));
   expect(container.querySelector(".steer-waiting-text")?.textContent).toBe("steer by enter");
 
-  // It reaches Claude Code: the waiting row goes, replaced by an ordinary user turn.
   act(() => socket.receive(steerEnded("s1", 4, "steer-1", "started")));
   act(() => socket.receive(userMessage("s1", 5, "steer by enter")));
   expect(container.querySelector(".steer-waiting")).toBeNull();

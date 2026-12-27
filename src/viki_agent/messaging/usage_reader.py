@@ -105,7 +105,7 @@ def read_calls(path: Path, offset: int, budget: int, *, agent: bool, prompt_id: 
                 done = exhausted
                 if exhausted:
                     break
-                continue  # more of the file may remain: loop for another window
+                continue
             if exhausted:
                 done = True  # an unterminated tail at EOF stays wholly unread
                 break

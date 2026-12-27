@@ -150,9 +150,6 @@ def _insert(rig: Rig, path: Path, name: str, origin: str, *, pinned: bool = Fals
     return worktree_id
 
 
-# --- pinned ---------------------------------------------------------------------------------
-
-
 @needs_git
 async def test_a_pinned_tree_is_kept_by_the_plan_and_the_sweep_until_unpinned(
     tmp_path: Path,
@@ -186,9 +183,6 @@ async def test_a_pinned_tree_is_kept_by_the_plan_and_the_sweep_until_unpinned(
     assert Path(window.path).is_dir()
 
 
-# --- the managed rule -----------------------------------------------------------------------
-
-
 @needs_git
 async def test_only_a_managed_row_is_decided_the_rest_read_unknown(tmp_path: Path) -> None:
     home = _home(tmp_path)
@@ -220,9 +214,6 @@ async def test_a_row_without_a_slug_is_not_managed(tmp_path: Path) -> None:
     stray = _insert(home.rig, other / "stray", "stray", "cli")  # no project holds `proj-2`
 
     assert _verdicts(await home.rig.service.plan()) == {stray: ("keep", "unknown")}
-
-
-# --- sweep: trash and scratch -----------------------------------------------------------------
 
 
 @needs_git
@@ -351,7 +342,7 @@ async def test_remove_from_list_unregisters_a_home_tree_deleted_by_hand_and_dele
     assert home.rig.state(worktree.worktree_id) == "removed"
     assert not note.exists() and not home.scratch("proof-1").exists()
     assert home.names() == [".scratch"]
-    assert "viki/proof-1" in _branches(home.rig)  # a missing tree's branch stays
+    assert "viki/proof-1" in _branches(home.rig)
 
 
 @needs_git
@@ -406,9 +397,6 @@ async def test_the_window_removal_of_a_home_tree_deletes_its_scratch_only_when_i
     assert home.names() == [".scratch"] and list(home.scratch_root.iterdir()) == []
 
 
-# --- sweep: the purge ---------------------------------------------------------------------------
-
-
 @needs_git
 async def test_the_purge_deletes_a_home_rows_trash_but_no_link_stray_name_or_running_removal(
     tmp_path: Path,
@@ -436,7 +424,7 @@ async def test_the_purge_deletes_a_home_rows_trash_but_no_link_stray_name_or_run
     assert not os.path.lexists(leftover)
     assert stray.is_dir() and os.path.lexists(link) and busy.is_dir()
     assert (outside / "keep.txt").read_text(encoding="utf-8") == "keep\n"
-    assert Path(fourth.path).is_dir()  # a live row's tree is no trash
+    assert Path(fourth.path).is_dir()
 
 
 @needs_git
@@ -452,9 +440,6 @@ async def test_the_purge_never_looks_in_an_unmanaged_rows_folder(tmp_path: Path)
     assert await home.rig.service.sweep() == []
 
     assert (kept / "keep.txt").is_file()
-
-
-# --- finishing ------------------------------------------------------------------------------
 
 
 @needs_git
@@ -480,7 +465,7 @@ async def test_a_finishing_row_skips_the_idle_window_and_an_archive_keeps_its_br
     )
     assert not tree.exists() and not home.scratch("proof-1").exists()
     assert home.rig.state(worktree.worktree_id) == "removed"
-    assert ("viki/proof-1" in _branches(home.rig)) is dirty  # an archive keeps the branch
+    assert ("viki/proof-1" in _branches(home.rig)) is dirty
 
 
 @needs_git
@@ -496,9 +481,6 @@ async def test_a_finishing_row_that_is_pinned_is_kept(tmp_path: Path) -> None:
 
     assert (decision.action, decision.reason) == ("keep", "pinned")
     assert Path(worktree.path).is_dir() and home.rig.state(worktree.worktree_id) == "ready"
-
-
-# --- restore ----------------------------------------------------------------------------------
 
 
 async def _swept(home: Home, name: str = "proof-1") -> Worktree:
@@ -633,9 +615,6 @@ async def test_a_restore_whose_add_fails_leaves_no_scratch_behind(
     _nothing_came_back(home, worktree)
 
 
-# --- launch recovery: a stray scratch ---------------------------------------------------------
-
-
 def _cut_short_create(home: Home, name: str = "proof-1") -> str:
     """A `creating` row of a chat's tree whose scratch was made but whose tree never was: the app
     died between the two steps of `create_named`."""
@@ -654,7 +633,7 @@ async def test_recovery_removes_the_empty_scratch_of_a_creation_cut_short(tmp_pa
 
     assert home.rig.store.get_worktree(worktree_id) is None
     assert list(home.scratch_root.iterdir()) == []
-    made = await home.make()  # the name is free again
+    made = await home.make()
     assert Path(made.path) == home.folder / "proof-1"
 
 

@@ -244,9 +244,6 @@ def texts(app: App, child: str) -> list[str]:
     return [e["data"]["text"] for e in page["data"]["events"] if "text" in e["data"]]
 
 
-# ---- Codex checks -------------------------------------------------------------------------------
-
-
 def frames(stage: Stage) -> list[dict[str, Any]]:
     """What every Codex process with a thread was sent, oldest process first."""
     logs = sorted(stage.data.glob("recorded-*.jsonl"), key=lambda path: path.stat().st_mtime_ns)
@@ -312,9 +309,6 @@ def test_codex_reads_a_copy_and_writes_nothing_at_every_start(stage: Stage) -> N
     assert [t["effort"] for t in turns[1:3]] == ["low", "high"]
 
 
-# ---- Claude Code checks -------------------------------------------------------------------------
-
-
 def test_claude_code_reads_a_copy_and_gets_no_permission_at_every_start(stage: Stage) -> None:
     vault = in_vault(stage)
     with stage.launch() as app, codex_chat(app) as chat:
@@ -373,9 +367,6 @@ def test_the_check_runs_on_the_account_of_the_asking_chats_folder(stage: Stage) 
         assert json.loads(chat.reply())["handovers"][0]["state"] == "finished"
         [(_, _, _, env)] = stage.children
         assert env.get("CLAUDE_CONFIG_DIR") == str(stage.work)
-
-
-# ---- either agent -------------------------------------------------------------------------------
 
 
 @pytest.mark.parametrize(("agent", "looser"), [("claude", "auto"), ("codex", "full_access")])

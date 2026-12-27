@@ -86,7 +86,6 @@ MAX_BODY_BYTES = 16_384
 _LOGGER = logging.getLogger(__name__)
 
 _CARD_BUSY = "A Bot is working on this card now. Try again once it stops."
-# The pull request map (its push, Git, checkout and `gh` codes), then the card's own codes.
 STATUS = {
     **pr_actions_api.STATUS,
     "invalid_input": 400,
@@ -306,7 +305,7 @@ def card_line_routes(
                 vault_id, body["ref"], body["bot_id"], body["session_id"],
                 auto="auto" in body, start_key=body["start_key"], **extra,
             )  # fmt: skip
-        elif "auto" in body:  # the window's automatic start
+        elif "auto" in body:
             started = await line.start(
                 vault_id, body["ref"], body["bot_id"], body["session_id"], auto=True, **extra
             )

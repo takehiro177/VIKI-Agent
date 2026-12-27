@@ -208,9 +208,6 @@ def remembered(session_id: str) -> list[tuple[Any, ...]]:
     ]
 
 
-# --- _Turn.text -------------------------------------------------------------------------------
-
-
 def test_turn_text_falls_back_to_the_running_delta_for_a_block_the_turn_never_finished() -> None:
     """`order` can hold a delta-only id (a block still streaming when the turn ended); the
     bare `self.finished[block_id]` raised `KeyError` on it instead of using what `deltas` has."""
@@ -246,9 +243,6 @@ async def settle(tasks: set[asyncio.Task[None]]) -> None:
 def ended(run: SuggestionRun, reason: str | None = None, **counts: int) -> SuggestionRun:
     state = "done" if reason is None else "failed"
     return replace(run, state=state, finished_at=STAMP, reason=reason, **counts)
-
-
-# --- one click ------------------------------------------------------------------------------------
 
 
 async def test_one_click_runs_one_session_in_default_mode_at_low_effort() -> None:
@@ -305,13 +299,13 @@ async def test_a_second_start_while_one_runs_is_refused() -> None:
     (first,) = [value for value in starts if isinstance(value, SuggestionRun)]
     (refused,) = [value for value in starts if isinstance(value, CaptureError)]
     assert (refused.code, refused.extra) == ("suggestion_running", {"run_id": first.run_id})
-    assert captures.calls == [WS]  # the refused start listed nothing
+    assert captures.calls == [WS]
     async with asyncio.timeout(HANG_GUARD_S):
         await host.sent.wait()
     for task in tasks:
         task.cancel()
     await settle(tasks)
-    second = await suggester.start(WS)  # an ended run no longer blocks a start
+    second = await suggester.start(WS)
     await settle(tasks)
     assert {second.run_id, second.session_id}.isdisjoint({first.run_id, first.session_id})
     assert host.calls == remembered(first.session_id) + remembered(second.session_id)
@@ -382,9 +376,6 @@ async def test_every_card_is_denied_from_the_run_task() -> None:
     assert not session.denied_while_emitting  # denied by the task, never by its observer
     assert suggester.run_for(WS) == ended(run, suggested=1)
     assert host.calls == remembered(run.session_id)
-
-
-# --- endings --------------------------------------------------------------------------------------
 
 
 @pytest.mark.parametrize(
@@ -604,16 +595,13 @@ async def test_logs_carry_no_text(caplog: pytest.LogCaptureFixture) -> None:
     second = await suggester.start(WS)
     await settle(tasks)
 
-    assert capture_text in host.sessions[first.session_id].prompts[0]  # the text did travel
+    assert capture_text in host.sessions[first.session_id].prompts[0]
     assert suggester.run_for(WS) == ended(second, "internal")
     messages = [record.getMessage() for record in caplog.records]
     assert messages.count("capture suggestion session close failed: RuntimeError") == 2
     assert "capture suggestion run failed: RuntimeError" in messages
     assert capture_text not in caplog.text and reply_text not in caplog.text
     assert all(record.exc_info is None for record in caplog.records)
-
-
-# --- a real manager -------------------------------------------------------------------------------
 
 
 @pytest.mark.parametrize("custom_default", [False, True])
@@ -663,7 +651,7 @@ async def test_a_real_manager_spawns_read_only_in_default_mode_at_low_effort(
     await settle(tasks)
     assert suggester.run_for(WS) == ended(run, suggested=1)
     assert driver.calls[-1] == "close"
-    assert manager.get(run.session_id) is None  # closed and forgotten
+    assert manager.get(run.session_id) is None
 
 
 async def test_a_read_only_session_respawns_read_only(tmp_path: Path) -> None:
@@ -675,7 +663,7 @@ async def test_a_read_only_session_respawns_read_only(tmp_path: Path) -> None:
     assert await actor.send("one")
     first, _, _, emit = drivers.made[0]
     first.alive = False
-    emit(Error(code="crashed", message="", recoverable=True))  # the process is gone
+    emit(Error(code="crashed", message="", recoverable=True))
     assert not actor.live
 
     assert await actor.send("two")

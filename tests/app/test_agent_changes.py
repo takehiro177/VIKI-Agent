@@ -131,7 +131,6 @@ def test_the_window_lists_a_held_change_and_applies_it_once() -> None:
         again = decide(client, change_id, decision)
         assert again.status_code == 409 and code(again) == "not_pending"
     assert apply.calls == 1
-    # The hold's own journal entry moved on in place.
     assert changes.for_session(SESSION) == {
         "pending": [],
         "recent": [
@@ -220,7 +219,6 @@ def test_holds_cap_at_four_per_chat_and_sixteen_in_all() -> None:
         hold_for(4)
     for refused in (per_chat.value, in_all.value):
         assert (refused.code, refused.status) == ("too_many_pending", 429)
-    # Holds that end give their slots back.
     alive.discard("grant-3")
     hold_for(4)
 
@@ -412,7 +410,7 @@ def test_made_answers_per_session_past_the_journal_s_cap_and_never_for_a_hold() 
     assert changes.made(SESSION, "routines.add", "routine-a")
     assert not changes.made("session-2", "routines.add", "routine-a")
     assert not changes.made(SESSION, "routines.test", "routine-a")
-    assert not changes.made(SESSION, "settings.set", "chat.default_mode")  # held, not applied
+    assert not changes.made(SESSION, "settings.set", "chat.default_mode")
     for n in range(agent_changes.JOURNAL_SIZE):
         changes.record("grant-2", "session-2", "routines.add", f"routine-{n}")
     assert "routine-a" not in [entry["target"] for entry in changes.for_session(SESSION)["recent"]]
@@ -429,7 +427,6 @@ def test_a_notice_is_listed_until_the_window_dismisses_it() -> None:
     client = TestClient(app_for(changes), base_url=BASE)
     change_id = changes.notice(SESSION, NOTICE)
     second = changes.notice("session-2", {**NOTICE, "routine_id": "routine-2"})
-    # Neither its chat's end nor any time passing drops it.
     alive.clear()
     clock.now += 10**6
     listed = client.get(PATH, headers=AUTH).json()
@@ -591,14 +588,13 @@ def test_stop_marks_a_notice_s_routine_until_restart_and_never_a_hold() -> None:
     hold_id = held(changes, Apply())
     seq = changes.seq
     assert not changes.stopped("routine-1")
-    for _ in range(2):  # a second stop changes nothing
+    for _ in range(2):
         stopped = decide(client, change_id, "stop")
         assert stopped.status_code == 200 and stopped.json() == {"state": "stopped"}
     assert changes.stopped("routine-1") and not changes.stopped("routine-2")
     assert changes.seq == seq + 1
     [notice] = client.get(PATH, headers=AUTH).json()["notices"]
     assert notice["change_id"] == change_id and notice["stopped"] is True
-    # The stop outlives the notice.
     assert decide(client, change_id, "dismiss").status_code == 200
     assert changes.stopped("routine-1")
     gone = decide(client, change_id, "stop")

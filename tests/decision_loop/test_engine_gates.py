@@ -163,9 +163,6 @@ async def halted(rig: Rig) -> None:
             await asyncio.sleep(0)
 
 
-# ---- shutdown ----------------------------------------------------------------------------------
-
-
 @pytest.mark.parametrize("operation", ["model", "check", "inbox"])
 async def test_stop_queued_before_dispatch_prevents_a_new_request(
     rig: Rig, monkeypatch: pytest.MonkeyPatch, operation: str
@@ -350,8 +347,6 @@ async def test_a_stopped_engine_still_runs_exclusive_work(rig: Rig) -> None:
     assert rig.gathered == 0
 
 
-# ---- missions ----------------------------------------------------------------------------------
-
 KINDS = ("look", "second_look", "stalled_plan", "overdue_plan", "prepare")
 LOOK_KINDS = KINDS[:4]  # the ones quiet hours hold
 
@@ -391,7 +386,7 @@ def saving(rig: Rig, hold: str, grant: str) -> tuple[Callable[[], None], Callabl
     }
 
     def save() -> None:
-        if hold == "unattended":  # the last app window closed
+        if hold == "unattended":
             rig.attended = False
         elif hold == "stop_all":
             rig.engine.note_stop_all()
@@ -521,16 +516,13 @@ async def test_a_draft_refused_while_busy_starts_once_the_open_mission_ends(
     await rig.engine.recheck()
     (first,) = rig.missions.running()
     assert first.item_key == key_of("Task a")
-    assert starts == [key_of("Task a"), key_of("Task b")]  # b refused busy, not stored
+    assert starts == [key_of("Task a"), key_of("Task b")]
 
     rig.host.actors[first.session_id].emit(TurnDone(status="success", usage=Usage()))
     await rig.engine.recheck()
     await rig.engine.recheck()
     (second,) = rig.missions.running()
     assert second.item_key == key_of("Task b")
-
-
-# ---- Stop all ----------------------------------------------------------------------------------
 
 
 async def test_a_stop_all_holds_vikis_mission_starts_for_a_cadence(
@@ -614,12 +606,6 @@ async def test_a_stop_all_does_not_hold_vikis_inbox_run(rig: Rig) -> None:
     rig.engine.note_stop_all()
     await rig.engine.recheck()
     assert inbox_starts(host) == [("start", SCOPE, TRIAGE)]
-
-
-# ---- seats -------------------------------------------------------------------------------------
-
-
-# ---- `starts_held`: the holds a card start outside the cycles asks ------------------------------
 
 
 async def test_starts_held_is_true_for_a_cadence_after_a_stop_all(rig: Rig) -> None:
@@ -745,7 +731,7 @@ async def test_seat_starts_read_their_gates_again_just_before_them(
     seating(rig)
     in_flight(rig, monkeypatch, lambda: SEAT_HOLDS[hold](rig))
     await rig.engine.recheck()
-    assert ("facts", SCOPE, OWNER_CARD.changed, DAY) in rig.seats.calls  # it planned them
+    assert ("facts", SCOPE, OWNER_CARD.changed, DAY) in rig.seats.calls
     assert started_routines(rig) == []
 
 
@@ -812,9 +798,6 @@ async def test_a_stop_all_holds_vikis_seat_starts_for_a_cadence(rig: Rig) -> Non
     assert seat_starts(rig) == [("start", ROUTINE, 3, None, CARDS_HASH, 4, DAY)]
 
 
-# ---- a halt in the start loops -----------------------------------------------------------------
-
-
 def between_cycles_then(rig: Rig, spawned: list[asyncio.Future[None]]) -> Callable[[], Any]:
     """An awaitable maker: the user's Delete all (`between_cycles`), which halts the cycle at
     once and then waits for it to end; it answers once the halt has landed."""
@@ -871,8 +854,6 @@ async def test_a_halt_during_a_seat_start_starts_no_further_seat(
     await asyncio.wait_for(spawned[0], HANG_GUARD_S)
     assert started_routines(rig) == [ROUTINE]
 
-
-# ---- saved checks ------------------------------------------------------------------------------
 
 CHECK_HOLDS: dict[str, Callable[[Rig], None]] = {
     "decision_off": lambda rig: rig.values.update({"decision.enabled": False}),
@@ -964,9 +945,6 @@ async def test_a_failed_check_start_still_reaches_the_inbox(
     assert SECRET not in logged.text
 
 
-# ---- inbox suggestions -------------------------------------------------------------------------
-
-
 async def test_no_plan_reading_yet_holds_vikis_inbox_run_until_one_comes(rig: Rig) -> None:
     rig.reading = None
     host = inboxing(rig)
@@ -1035,9 +1013,6 @@ async def test_an_allowed_inbox_item_from_an_earlier_launch_offers_suggest_desti
     assert actions(rig.agenda.item(SCOPE, TRIAGE_MORE)) == [("open_triage", "Triage inbox")]
 
 
-# ---- a failed cycle's log line -----------------------------------------------------------------
-
-
 def replaced(error: BaseException) -> DecisionLoopError:
     """The loop's own error as its readers raise it over a store failure: `from None`."""
     try:
@@ -1049,7 +1024,7 @@ def replaced(error: BaseException) -> DecisionLoopError:
             return raised
 
 
-SECRET = "private/payroll planning.md: SELECT * FROM decision_items"  # text no log line holds
+SECRET = "private/payroll planning.md: SELECT * FROM decision_items"
 
 
 def failing_seats(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:

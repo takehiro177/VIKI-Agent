@@ -135,7 +135,6 @@ const names = () =>
   Array.from(document.querySelectorAll(".routines-row-name")).map((el) => el.textContent);
 const WITH_CARD = { s1: { cards: [{}] } } as unknown as RoutinesViewProps["sessions"];
 
-/** Opens the create editor and makes it dirty. */
 async function dirtyEditor() {
   await click(screen.getByRole("button", { name: t("routines.new") }));
   await flush();

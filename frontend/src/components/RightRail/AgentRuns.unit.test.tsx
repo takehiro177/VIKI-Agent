@@ -551,8 +551,6 @@ test("a Done fold the user opened stays open after Peek on a row outside Done, t
   expect((container.querySelector(".run-done") as HTMLDetailsElement).open).toBe(true);
 });
 
-// --- runs / Stop -------------------------------------------------------------------------------
-
 test("a running row shows RunStop after Jump once runs is set, not otherwise", () => {
   const sessions = { s1: view("s1", { turns: [turn("t0", [routing("r1")])] }) };
   const { container, rerender } = render(<AgentRuns {...baseProps({ sessions })} />);
@@ -632,8 +630,6 @@ test("a stops prop is read instead of this component's own hook", () => {
   expect(phase).toHaveBeenCalledWith("s1:r1");
 });
 
-// --- requests feeds groupRuns ---------------------------------------------------------------------
-
 test("requests feeds groupRuns: a needs row reads its own waiting time from it", () => {
   vi.useFakeTimers();
   try {
@@ -653,8 +649,6 @@ test("requests feeds groupRuns: a needs row reads its own waiting time from it",
     vi.useRealTimers();
   }
 });
-
-// --- Peek: stop and onDecide ---------------------------------------------------------------------
 
 test("Peek shows Stop for a live running row once runs is set", async () => {
   const api = fakeApi();
@@ -718,8 +712,6 @@ test("without onDecide, Peek offers no Allow/Deny even for a row with a pending 
   await flush();
   expect(container.querySelector(".run-peek-requests")).toBeNull();
 });
-
-// --- background shell rows ------------------------------------------------------------------------
 
 const START = Date.parse("2026-12-07T09:00:00.000Z");
 

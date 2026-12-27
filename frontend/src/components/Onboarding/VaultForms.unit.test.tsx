@@ -173,7 +173,7 @@ describe("two in-flight suggestion answers cannot race", () => {
       />,
     );
     fireEvent.change(screen.getByLabelText("Name"), { target: { value: "V" } });
-    act(() => void vi.advanceTimersByTime(150)); // the debounce fires the "V" request
+    act(() => void vi.advanceTimersByTime(150));
     fireEvent.change(screen.getByLabelText("Name"), { target: { value: "VIKI" } });
     fireEvent.blur(screen.getByLabelText("Name")); // blur fires a second, "VIKI" request
     expect(resolvers).toHaveLength(2);
@@ -454,7 +454,7 @@ describe("every backend code is a field error with a retry", () => {
     await flush();
     fireEvent.click(screen.getByText("Create"));
     await flush();
-    screen.getByText("Not a usable name (1–256 characters)."); // throws if absent
+    screen.getByText("Not a usable name (1–256 characters).");
   });
 });
 
@@ -752,7 +752,7 @@ describe("a stalled bootstrap can be cancelled from the form", () => {
     await flush();
     fireEvent.click(screen.getByText("Create"));
     await flush();
-    screen.getByText("A previous creation is still in progress."); // throws if absent
+    screen.getByText("A previous creation is still in progress.");
 
     fireEvent.click(screen.getByText("Cancel"));
     await flush();
@@ -788,8 +788,8 @@ describe("a stalled bootstrap can be cancelled from the form", () => {
     await flush();
     fireEvent.click(screen.getByText("Cancel"));
     await flush();
-    screen.getByText("The folder holds files this app did not create; nothing was removed."); // throws if absent
-    screen.getByText("A previous creation is still in progress."); // still shown, throws if absent
+    screen.getByText("The folder holds files this app did not create; nothing was removed.");
+    screen.getByText("A previous creation is still in progress.");
   });
 });
 
@@ -851,7 +851,7 @@ describe("open_existing only hands the Open form a full destination", () => {
     fireEvent.click(screen.getByText("Create"));
     await flush();
     expect(screen.queryByText("Open as an existing folder")).toBeNull();
-    screen.getByText("The folder already has content."); // throws if absent
+    screen.getByText("The folder already has content.");
     expect(onOpenExisting).not.toHaveBeenCalled();
   });
 });
@@ -994,8 +994,8 @@ describe("opening a folder shows it registered read-only", () => {
     await chooseFolder("D:\\x");
     fireEvent.click(screen.getByText("Open"));
     await flush();
-    screen.getByText("This folder is registered as read-only."); // throws if absent
-    screen.getByTestId("inspection"); // throws if absent
+    screen.getByText("This folder is registered as read-only.");
+    screen.getByTestId("inspection");
     expect(renderInspection).toHaveBeenCalledWith(inspectionFixture(), FAKE_WORKSPACE_ID);
   });
 });
@@ -1027,8 +1027,8 @@ describe("a new vault starts switching immediately", () => {
     expect(selectIndex).toBeGreaterThan(createIndex);
     const selectCall = api.calls[selectIndex];
     expect(selectCall?.args[1]).toBe(FAKE_WORKSPACE_ID);
-    screen.getByText("Selection saved. The change takes effect when VIKI Agent restarts."); // throws if absent
-    screen.getByText("Back to chat"); // throws if absent
+    screen.getByText("Selection saved. The change takes effect when VIKI Agent restarts.");
+    screen.getByText("Back to chat");
   });
 });
 
@@ -1054,8 +1054,8 @@ describe("a failed select leaves the vault registered and says how to select it"
     fireEvent.click(screen.getByText("Create"));
     await flush();
 
-    screen.getByText("The vault is registered. Select it in Settings › Vault to try again."); // throws if absent
-    screen.getByText("The operation could not be completed."); // the select's own error, throws if absent
+    screen.getByText("The vault is registered. Select it in Settings › Vault to try again.");
+    screen.getByText("The operation could not be completed.");
     fireEvent.click(screen.getByText("Go to the Vault page"));
     expect(onGoToWorkspaces).toHaveBeenCalledTimes(1);
   });
@@ -1077,8 +1077,8 @@ describe("a failed select leaves the vault registered and says how to select it"
     await chooseFolder("D:\\x");
     fireEvent.click(screen.getByText("Open"));
     await flush();
-    screen.getByText("This folder is registered as read-only."); // throws if absent
-    screen.getByText("The operation could not be completed."); // throws if absent
+    screen.getByText("This folder is registered as read-only.");
+    screen.getByText("The operation could not be completed.");
   });
 });
 
@@ -1128,8 +1128,8 @@ describe("Open: a vault select's 409 acknowledgement_required shows the checklis
 
     expect(selectCalls).toHaveLength(2);
     expect(selectCalls[1]?.[2]).toEqual(["hooks_present", "git_present"]);
-    screen.getByText("Selection saved. The change takes effect when VIKI Agent restarts."); // the done state, throws if absent
-    screen.getByText("Back to chat"); // throws if absent
+    screen.getByText("Selection saved. The change takes effect when VIKI Agent restarts.");
+    screen.getByText("Back to chat");
   });
 
   it("carries the union across two rounds, so a newly-missing item never drops one already ticked (R3)", async () => {
@@ -1191,8 +1191,8 @@ describe("Open: a vault select's 409 acknowledgement_required shows the checklis
     expect(selectCalls).toHaveLength(3);
     expect(selectCalls[1]?.[2]).toEqual(["instructions_present"]);
     expect(selectCalls[2]?.[2]).toEqual(["instructions_present", "claude_config_present"]);
-    screen.getByText("Selection saved. The change takes effect when VIKI Agent restarts."); // the done state, throws if absent
-    screen.getByText("Back to chat"); // throws if absent
+    screen.getByText("Selection saved. The change takes effect when VIKI Agent restarts.");
+    screen.getByText("Back to chat");
   });
 });
 
@@ -1286,7 +1286,7 @@ describe("onCreated fires exactly once per successful create", () => {
     await flush();
 
     expect(onCreated).toHaveBeenCalledTimes(1);
-    screen.getByText("The vault is registered. Select it in Settings › Vault to try again."); // throws if absent
+    screen.getByText("The vault is registered. Select it in Settings › Vault to try again.");
   });
 });
 
@@ -1496,7 +1496,7 @@ describe("the starter template choice reaches createVault", () => {
       />,
     );
     fireEvent.click(screen.getByLabelText("Blank folder"));
-    fireEvent.click(screen.getByLabelText("Write portable metadata")); // throws if absent
+    fireEvent.click(screen.getByLabelText("Write portable metadata"));
 
     fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Trip" } });
     act(() => void vi.advanceTimersByTime(150));

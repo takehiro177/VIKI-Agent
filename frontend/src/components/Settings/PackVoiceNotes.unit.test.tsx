@@ -59,8 +59,6 @@ function renderNotes(
   return { onChange, act, ...view };
 }
 
-// ---- PackVoiceNotes: the installedState gate ----------------------------------------------
-
 test("renders nothing when status is null", () => {
   const { container } = renderNotes(null);
   expect(container.firstChild).toBeNull();
@@ -77,8 +75,6 @@ test("renders nothing while the first install is still running", () => {
   );
   expect(container.firstChild).toBeNull();
 });
-
-// ---- (1) Add the fast voice / downloading it -----------------------------------------------
 
 test("the add-on download keeps the existing pack's notes and hides the add button", () => {
   renderNotes(status({ state: "installing", installed: true }));
@@ -129,8 +125,6 @@ test("shows neither the add line nor progress once Kokoro is installed", () => {
   expect(screen.queryByText(/Add the fast voice:/)).toBeNull();
   expect(screen.queryByText(/Downloading the fast voice/)).toBeNull();
 });
-
-// ---- (2) Speed ------------------------------------------------------------------------------
 
 test("shows both models' measured speed, Kokoro faster and Qwen3 slower", () => {
   // Qwen3's own languages (ja/ko/de/ru) forced to "system" so neither model carries an active
@@ -252,8 +246,6 @@ test("warning paragraphs carry a class the other notes don't", () => {
   }
 });
 
-// ---- (5) Recent hands-free fallbacks ----------------------------------------------------------
-
 test("lists recent fallbacks, mapping voicebox_* codes and leaving others generic", () => {
   const fallbacks = [
     { code: "voicebox_timeout", at: "2026-10-19T05:51:00.000Z" },
@@ -278,8 +270,6 @@ test("hides the fallback block when there are none", () => {
   renderNotes(status({ state: "ready", fallbacks: [] }));
   expect(screen.queryByText("Recent hands-free answers the system voice read:")).toBeNull();
 });
-
-// ---- Fix buttons, speed lines and fallback wording -------------------------------------------
 
 test("Kokoro installed but none of the slow languages is Kokoro's: Use the system voice for them", () => {
   const onChange = vi.fn();
@@ -350,8 +340,6 @@ test("a slow model covering every language says 'every reply' instead of listing
   ).toBeTruthy();
 });
 
-// ---- usePackStatus ----------------------------------------------------------------------------
-
 test("usePackStatus reads status once on mount", async () => {
   const statusFn = vi.fn(async () => status({ state: "stopped" }));
   const api: VoicePackApi = {
@@ -393,7 +381,7 @@ test("usePackStatus polls every 5s, and every 1s once it sees 'installing'", asy
   await act(async () => {
     await vi.advanceTimersByTimeAsync(0);
   });
-  expect(statusFn).toHaveBeenCalledTimes(1); // mount
+  expect(statusFn).toHaveBeenCalledTimes(1);
 
   await act(async () => {
     await vi.advanceTimersByTimeAsync(5000);
@@ -494,5 +482,5 @@ test("act() still re-reads status after a rejected action, and a failed read kee
   });
   expect(actFn).toHaveBeenCalledWith("install");
   expect(statusFn).toHaveBeenCalledTimes(2);
-  expect(result.current.status).toEqual(stopped); // the failed re-read kept the last status
+  expect(result.current.status).toEqual(stopped);
 });

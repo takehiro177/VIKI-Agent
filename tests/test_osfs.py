@@ -226,7 +226,6 @@ def test_rename_at_no_replace_reports_an_unsupported_flag_without_fallback(
             with pytest.raises(OSError) as refused:
                 osfs.rename_at_no_replace(src_fd, "note.md", dst_fd, "note.md")
             assert refused.value.errno == errno.ENOTSUP
-            # No link-and-unlink fallback ran: the source keeps its one name and its single link.
             assert source.read_bytes() == b"synthetic stage"
             assert not (dst_dir / "note.md").exists()
             assert os.stat(source).st_nlink == 1

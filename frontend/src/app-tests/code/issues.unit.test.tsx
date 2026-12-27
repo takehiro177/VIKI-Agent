@@ -175,7 +175,6 @@ async function click(element: Element) {
   await settled();
 }
 
-/** App with the project's page open in Projects; `over` holds the client under test. */
 async function openProjectPage(over: Partial<AppProps> = {}) {
   const fake = fakeViki();
   const durable = fakeDurable();

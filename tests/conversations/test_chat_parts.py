@@ -115,9 +115,6 @@ def row(session_id: str, title: str, modified: str = NOW, **fields: Any) -> Sess
     )
 
 
-# ---- the record ----------------------------------------------------------------------------------
-
-
 def test_the_first_change_makes_two_parts_and_each_later_one_adds_one(chats: Chats) -> None:
     assert chats.parts.chat(CLAUDE) == (part(CLAUDE),)
     chats.go_on(A, B)
@@ -190,9 +187,6 @@ def test_a_session_of_another_chat_cannot_be_written_into_this_one(chats: Chats)
     assert chats.everything() == was
 
 
-# ---- what goes along -----------------------------------------------------------------------------
-
-
 @pytest.mark.parametrize(
     ("old", "own", "new"),
     [
@@ -257,9 +251,6 @@ def test_the_work_it_handed_over_goes_along(chats: Chats) -> None:
     assert parents[in_worktree] == CLAUDE and parents[other] == OTHER
 
 
-# ---- who may take a chat over --------------------------------------------------------------------
-
-
 def test_who_may_take_a_chat_over(chats: Chats) -> None:
     x, y = part(OTHER), part(WORK, "codex")
     chats.go_on(A, B)
@@ -284,9 +275,6 @@ def test_a_chat_that_was_handed_its_work_keeps_its_agent(chats: Chats, side: str
     child = part(chats.hand_over(OTHER, 1), "codex")
     pair = (child, A) if side == "source" else (A, child)
     assert chats.parts.change(*pair) is None
-
-
-# ---- a part that has no history ------------------------------------------------------------------
 
 
 def test_a_part_without_a_history_does_not_count_until_it_has_one(chats: Chats) -> None:
@@ -325,9 +313,6 @@ def test_a_history_that_came_keeps_the_part(chats: Chats) -> None:
     chats.go_on(A, B)
     chats.gone = {CLAUDE}  # an earlier part's file may be gone: the chat still has it
     assert chats.parts.chat(CODEX) == (A, B)
-
-
-# ---- one row, one label --------------------------------------------------------------------------
 
 
 def test_a_chat_is_one_row_with_its_parts(chats: Chats) -> None:

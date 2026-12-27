@@ -19,8 +19,6 @@ import { resetSourcesEnv, type SourcesEnv, useSourcesEnv } from "./sourcesEnv";
 afterEach(cleanup);
 beforeEach(resetSourcesEnv);
 
-// --- fixtures ----------------------------------------------------------------------------------
-
 function turn(blocks: Block[], id = "t1"): Turn {
   return { id, user: null, blocks, status: "success", usage: null, durationMs: 0, history: false };
 }
@@ -110,8 +108,6 @@ function publish(overrides: Partial<PublishSourcesInput> = {}): SourcesEnv {
   return env;
 }
 
-// --- inVault -------------------------------------------------------------------------------------
-
 describe("inVault", () => {
   test("false when the active workspace is not a vault", () => {
     expect(publish({ kind: "code" }).inVault("s1")).toBe(false);
@@ -171,8 +167,6 @@ describe("inVault", () => {
     expect(publish({ roots }).inVault("s1")).toBe(false);
   });
 });
-
-// --- saveAsNote: both save paths ------------------------------------------------------------------
 
 describe("saveAsNote", () => {
   test("null save publishes no saveAsNote", () => {
@@ -289,8 +283,6 @@ describe("saveAsNote", () => {
   });
 });
 
-// --- peek ------------------------------------------------------------------------------------------
-
 describe("peek", () => {
   test("absent without a vault", () => {
     expect(publish({}).peek).toBeUndefined();
@@ -329,8 +321,6 @@ describe("peek", () => {
   });
 });
 
-// --- resolve ---------------------------------------------------------------------------------------
-
 describe("resolve", () => {
   test("absent without a search client", () => {
     expect(publish({}).resolve).toBeUndefined();
@@ -367,8 +357,6 @@ describe("resolve", () => {
     await expect(env.resolve?.("s1", ["b1"])).rejects.toThrow("boom");
   });
 });
-
-// --- publish lifecycle -------------------------------------------------------------------------------
 
 describe("publish lifecycle", () => {
   test("publishes null before mount and again after unmount", () => {

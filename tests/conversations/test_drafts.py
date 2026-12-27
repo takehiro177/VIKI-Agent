@@ -91,7 +91,7 @@ def test_draft_scope_merges_case_and_nfc_nfd_spellings_on_darwin(tmp_path: Path)
 def test_cas_retry_noop_clear_and_aba_conflict(service: DraftService) -> None:
     first = service.save(SID, 0, "one")
     assert service.save(SID, 0, "one") == first  # Lost response, one revision behind.
-    assert service.save(SID, 1, "one") == first  # No changed content, no new timestamp.
+    assert service.save(SID, 1, "one") == first
     with pytest.raises(DraftConflict) as conflict:
         service.save(SID, 0, "different")
     assert conflict.value.current_revision == 1 and not hasattr(conflict.value, "text")
@@ -728,7 +728,7 @@ def test_a_vault_with_4096_chats_typed_in_saves_a_new_chat_s_first_draft(
     service: DraftService,
 ) -> None:
     saved = service.save(SID, 0, "first words")
-    service.save(SID, saved.revision, "")  # the row stays, holding empty text
+    service.save(SID, saved.revision, "")
     _fill_drafts(service, drafts.MAX_DRAFT_KEYS)
 
     assert service.save(OTHER, 0, "a new chat's first words").revision == 1
@@ -796,10 +796,8 @@ def test_a_draft_another_account_sealed_is_replaced_once_and_the_chat_sends_agai
     _seal_elsewhere(service, SID)
     stored = _row(service, SID)[1]
 
-    # Opening the chat reads no text at the stored revision and keeps the row.
     assert _content(service.get(SID)) == (SID, 1, "", (), ())
     assert _row(service, SID)[1] == stored
-    # The next save replaces it, and the revision continues.
     replaced = service.save(SID, 1, TurnInput("a new message") if typed else "a new message")
     assert replaced.revision == 2 and replaced.replaced_unreadable
     assert service.get(SID).text == "a new message"

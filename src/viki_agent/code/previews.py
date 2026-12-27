@@ -74,7 +74,7 @@ class _Preview:
     worktree_id: str | None
     command: str
     port: int
-    done: asyncio.Event = field(default_factory=asyncio.Event)  # set once it has ended
+    done: asyncio.Event = field(default_factory=asyncio.Event)
     buffer: OutputBuffer = field(default_factory=OutputBuffer)
     # Guards the flags below, and keeps a kill_tree or a Job read from racing the release.
     lock: threading.Lock = field(default_factory=threading.Lock)
@@ -183,8 +183,6 @@ class PreviewService:
             return start(command, cwd=root, env=winproc.scrub_env(os.environ))
         except OSError:
             raise CodeRunError("start_failed") from None
-
-    # --- supervising (threads) ---------------------------------------------------------------
 
     def _supervise(
         self, preview: _Preview, shell: ShellRun, loop: asyncio.AbstractEventLoop

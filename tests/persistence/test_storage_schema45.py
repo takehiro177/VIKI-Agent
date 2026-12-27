@@ -133,7 +133,7 @@ def test_v44_store_upgrades_with_backup(tmp_path: Path) -> None:
         }
     (backup,) = tmp_path.glob("app.sqlite3.v44-backup-*.sqlite3")
     with contextlib.closing(sqlite3.connect(f"{backup.as_uri()}?mode=ro", uri=True)) as saved:
-        store._validate(saved, (44,))  # the store's own check, at the version it names
+        store._validate(saved, (44,))
         assert saved.execute("PRAGMA quick_check").fetchall() == [("ok",)]
         assert _every_row(saved) == before
 
@@ -192,7 +192,7 @@ def test_an_interrupted_migration_leaves_v44_untouched(
     with contextlib.closing(sqlite3.connect(backup)) as connection:
         assert connection.execute("PRAGMA user_version").fetchone() == (44,)
     assert not list(tmp_path.glob(".viki-migration-*"))
-    AppState(tmp_path / "state.json", Prefs())  # the next open migrates cleanly
+    AppState(tmp_path / "state.json", Prefs())
 
 
 def test_live_index_caps_one_run_per_card(tmp_path: Path) -> None:
@@ -205,7 +205,6 @@ def test_live_index_caps_one_run_per_card(tmp_path: Path) -> None:
         # A second live run on the same card, even a different kind, is refused.
         with pytest.raises(sqlite3.IntegrityError):
             _insert(connection, "card_runs", _run(run_id=_id(2), session_id=_id(11)))
-        # Ending the first frees the card for a new live run.
         connection.execute(
             "UPDATE card_runs SET state='ended', ended_at=? WHERE run_id=?", (_STAMP, _id(1))
         )

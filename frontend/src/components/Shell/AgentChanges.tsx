@@ -238,7 +238,6 @@ function routineDetail(summary: RoutineEnableSummary): ReactElement | null {
   );
 }
 
-/** The detail lines of a routine a chat added: schedule, profile, vault, the Bot and card lines, the whole prompt. */
 function noticeDetail(summary: RoutineAddedNotice["summary"]): ReactElement {
   return (
     <div className="agent-changes-detail">
@@ -356,7 +355,6 @@ function manageDetail(summary: ManageSummary): ReactElement {
   );
 }
 
-/** The sentence for a change a chat already made. */
 function noticeText(notice: AgentNotice, titleOf: AgentChangesProps["titleOf"]): string {
   const title = visibleLine(titleOf(notice.session_id) || "Untitled chat");
   const name = visibleLine(notice.summary.name);
@@ -557,7 +555,6 @@ export function AgentChanges({
       : changes.length === 1
         ? t("shell.agent_changes.waiting_one")
         : tf("shell.agent_changes.waiting_other", { count: changes.length });
-  // "Routines were added" only when that is all the notices say.
   const kind = notices.every((notice) => notice.kind === "routine_added") ? "added" : "made";
   const madeChanges =
     notices.length === 0

@@ -31,9 +31,6 @@ def rig(tmp_path: Path) -> Rig:
     return Rig(store, DecisionLoopStore(store), DecisionAgenda(store), model, Gate(model))
 
 
-# ---- start_family: which day-limit family a start counts toward --------------------------------
-
-
 @pytest.mark.parametrize(
     ("candidate_type", "work", "expected"),
     [
@@ -57,9 +54,6 @@ def test_start_family_names_the_day_limit_group(
 def test_hold_codes_cover_every_templates_hold_why_key() -> None:
     # Guards the same equality cycle.py asserts at import time, so a drift fails here too.
     assert set(HOLD_CODES) == set(templates.HOLD_WHY)
-
-
-# ---- held_start: the prediction's logic table ----------------------------------------------------
 
 
 def test_held_start_is_none_without_prepare_or_run_work() -> None:
@@ -192,8 +186,6 @@ def test_held_start_any_other_candidate_type_is_none() -> None:
     assert held_start("approvals", "run", "allowed", "now", Holds(brake=True, busy=True)) is None
 
 
-# ---- render: a hold's wording and the "limit" action rule ----------------------------------------
-
 _CANDIDATE = contracts.Candidate(
     item_key="item-key-1",
     type="tasks_due",
@@ -292,9 +284,6 @@ def test_a_limit_hold_still_lets_an_active_mission_win() -> None:
     assert "open_chat" in types
     assert "stop_mission" in types
     assert "start_run" not in types
-
-
-# ---- a whole cycle: _commit wiring ctx.holds and the inbox-since/nothing cases -------------------
 
 
 async def test_a_busy_hold_offers_take_a_second_look_under_allowed(

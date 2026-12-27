@@ -105,9 +105,6 @@ def link_dir(link: Path, target: Path) -> None:
         pytest.skip("this volume refuses symlinks")
 
 
-# --- refs ---------------------------------------------------------------------------------
-
-
 def test_split_ref_accepts_plain_refs() -> None:
     assert split_ref("") == ()
     assert split_ref("a.py") == ("a.py",)
@@ -158,9 +155,6 @@ def test_refused_refs_never_touch_the_filesystem(monkeypatch: pytest.MonkeyPatch
             assert code(files.read_page, workspace_id, ref, None) == expected, ref
 
 
-# --- workspace --------------------------------------------------------------------------
-
-
 def test_unknown_ids_and_vault_ids_are_unknown(tmp_path: Path) -> None:
     notes = tmp_path / "notes"
     notes.mkdir()
@@ -181,9 +175,6 @@ def test_a_vanished_root_is_unavailable(repo: Repo) -> None:
     assert code(lambda: files.tree(workspace_id)) == "root_unavailable"
     assert code(files.read, workspace_id, "a.py") == "root_unavailable"
     assert code(files.read_page, workspace_id, "a.py", None) == "root_unavailable"
-
-
-# --- tree -------------------------------------------------------------------------------
 
 
 def test_tree_lists_sorted_with_private_names_hidden(repo: Repo) -> None:
@@ -222,7 +213,7 @@ def test_tree_holds_at_most_max_entries_and_says_truncated(
         (root / name).write_bytes(b"")
     exact = files.tree(workspace_id)
     assert [entry.name for entry in exact.entries] == ["b.py", "c.py", "d.py"]
-    assert not exact.truncated  # a hidden name does not count
+    assert not exact.truncated
     (root / "a.py").write_bytes(b"")
     over = files.tree(workspace_id)
     assert len(over.entries) == 3 and over.truncated
@@ -258,9 +249,6 @@ def test_links_are_listed_as_links_and_an_outside_link_is_refused(
     assert code(files.read_page, workspace_id, "out/secret.txt", None) == "invalid_path"
     assert code(files.read_page, workspace_id, "gitlink/config", None) == "private_path"
     assert files.read_page(workspace_id, "inner/a.py", None).text == "print(1)\n"
-
-
-# --- read -------------------------------------------------------------------------------
 
 
 @pytest.mark.parametrize(

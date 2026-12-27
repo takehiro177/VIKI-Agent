@@ -245,9 +245,9 @@ export function hueAssigner(deps: {
   return async (bot) => {
     const profile = bot.profile;
     if (profile === null) return; // missing profile
-    if (designFor(bot.profile_id, profile.identity.name).seat !== null) return; // seat name
+    if (designFor(bot.profile_id, profile.identity.name).seat !== null) return;
     const rows = await deps.list();
-    if (rows.some((row) => row.profile_id === bot.profile_id && row.bot_id !== bot.bot_id)) return; // another Bot row
+    if (rows.some((row) => row.profile_id === bot.profile_id && row.bot_id !== bot.bot_id)) return;
     const others = rows.flatMap((row) =>
       row.profile && row.profile_id !== bot.profile_id
         ? [{ profileId: row.profile_id, name: row.profile.identity.name }]

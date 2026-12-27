@@ -270,14 +270,14 @@ def test_a_later_folders_failure_removes_the_trees_already_made_newest_first(
         listed = _no_store(client.get(WORKTREES, headers=AUTH), 200)["worktrees"]
     _task_refused(response, 409, "branch_exists", ids[failing])
     assert rig.store.get_session_root(SESSION) is None
-    assert listed == []  # the listing leaves out removed rows
+    assert listed == []
     rows = _rows(rig)
     assert all(row["state"] == "removed" for row in rows)
     assert [row["workspace_id"] for row in rows] == ids[:failing]
     made_ids = [
         row["worktree_id"] for row in sorted(rows, key=lambda row: ids.index(row["workspace_id"]))
     ]
-    assert removed_order == list(reversed(made_ids))  # newest first
+    assert removed_order == list(reversed(made_ids))
     for workspace_id in ids:
         folder = homes[workspace_id]
         assert sorted(entry.name for entry in folder.iterdir()) == [".scratch"]

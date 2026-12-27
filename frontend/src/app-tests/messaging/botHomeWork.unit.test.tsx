@@ -134,7 +134,6 @@ const codeApi: CodeApi = {
   save: pending,
 };
 
-/** The working card's worktree, a Bot copy linked to the card. */
 const cardCopy: WorktreeJson = {
   worktree_id: WORKTREE_ID,
   workspace_id: CODE_ID,

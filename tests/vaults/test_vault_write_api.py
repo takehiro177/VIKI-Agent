@@ -469,8 +469,6 @@ def test_an_unexpected_os_error_logs_its_type_and_number_never_its_path(
     assert "vault-canary" not in caplog.text + "".join(repr(r.__dict__) for r in caplog.records)
 
 
-# --- the real publication service behind the routes ---------------------------------------------
-
 OLD = b"# old\n"
 NEW = "# new\n"
 # A note save and an instruction save, each replacing a file at the vault's root.
@@ -563,7 +561,7 @@ async def test_a_save_behind_a_held_vault_refuses_vault_locked_before_any_write(
             assert coordinator.waits == [None, REQUEST_LEASE_WAIT_S]
             assert refused.status_code == 423, refused.text
             assert refused.json()["error"]["code"] == "vault_locked"
-            assert _files(vault) == {ref: OLD}  # no stage or backup either
+            assert _files(vault) == {ref: OLD}
             assert journal.list_pending() == []
         saved = await client.put(path, headers=MUTATION, json=body)
 

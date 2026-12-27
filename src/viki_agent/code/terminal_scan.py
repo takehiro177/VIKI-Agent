@@ -95,7 +95,6 @@ class Modes:
     alt_since: int | None = None
 
 
-# A fresh terminal's modes, as the field dict `feed()` changes modes in.
 _POWER_ON = dict(vars(Modes()))
 
 # One compiled regex recognizes every tracked sequence; the last group each alternative closes
