@@ -3658,6 +3658,10 @@ export function App({
     ),
   } satisfies Record<AccountAgent, AgentAccount>;
   const codexAccount = accounts.codex;
+  const selectedAccount = hasOwnAccount(selectedAgent) ? accounts[selectedAgent] : undefined;
+  const handOverReasons: Partial<Record<ChatAgent, string | undefined>> = {
+    claude: claudeBlockedReason(shellSnapshot.capabilities?.provider.claude),
+  };
   const enabledApis: AccountApis = signIn ? { claude: signIn } : {};
   const enabledAccounts: Partial<Record<AccountAgent, AgentAccount>> = {};
   const accountModels: Partial<
@@ -3668,6 +3672,7 @@ export function App({
     if (!api) continue;
     enabledApis[agent] = api;
     enabledAccounts[agent] = accounts[agent];
+    handOverReasons[agent] = accountBlockedReason(accounts[agent].status?.state);
     accountModels[agent] = accounts[agent].status?.models ?? [];
   }
   const botAgents = useBotAgents(
@@ -5319,9 +5324,12 @@ export function App({
   const cliVersion = selectedView?.info ? selectedView.info.cli_version : undefined;
   const handoffAgent = selectedId ? nextAgents.get(selectedId)?.agent : undefined;
   const severalAccounts = extraAccounts(shellSnapshot.capabilities).length > 0;
-  const composerCodex = handoffAgent ? handoffAgent === "codex" : selectedCodex;
-  const showCodexStatus = normalMode && nav.view === "chat" && composerCodex;
-  const notReady = notReadyNotice(shellSnapshot, !showCodexStatus);
+  const composerAgent = handoffAgent ?? selectedAgent;
+  const composerCodex = composerAgent === "codex";
+  const composerAccount = hasOwnAccount(composerAgent) ? accounts[composerAgent] : undefined;
+  const composerApi = accountApi(composerAgent);
+  const showAccountStatus = normalMode && nav.view === "chat" && composerAccount !== undefined;
+  const notReady = notReadyNotice(shellSnapshot, !showAccountStatus);
   let notice: string | undefined;
   if (appSnapshot.status === "unauthorized") notice = "not signed in · relaunch VIKI Agent";
   // Outside a recovery window, both reads start at mount before capabilities resolve the launch
@@ -9605,7 +9613,9 @@ export function App({
             onRaiseLimit={openLimitSetting}
           />
         ) : null}
-        {!codex && view.error?.code === "not_logged_in" && signIn ? (
+        {!hasOwnAccount(chatAgentOf(view.sessionId)) &&
+        view.error?.code === "not_logged_in" &&
+        signIn ? (
           // Keyed: one chat's "opened" line must not stand under another chat's account.
           <SignInStrip key={view.sessionId} api={signIn} account={view.error.account} />
         ) : null}
@@ -12090,15 +12100,15 @@ export function App({
         }
         {...(notice !== undefined ? { notice } : {})}
         planLimit={
-          showCodexStatus ? (
-            codexProviderApi &&
-            codexAccount.status?.state === "ready" &&
-            !codexAccount.status.login_pending &&
-            !codexAccount.busy &&
-            !codexAccount.error ? (
+          showAccountStatus ? (
+            composerApi &&
+            composerAccount.status?.state === "ready" &&
+            !composerAccount.status.login_pending &&
+            !composerAccount.busy &&
+            !composerAccount.error ? (
               <PlanLimitMeter
-                agent="codex"
-                api={codexProviderApi}
+                agent={composerAgent}
+                api={composerApi}
                 refreshKey={`${selectedId ?? ""}:${replyLanded}`}
               />
             ) : undefined
@@ -13878,8 +13888,8 @@ export function App({
                         },
                       }
                     : {})}
-                  {...(accountApis?.claude && normalMode && !composerCodex
-                    ? { accountApi: accountApis.claude }
+                  {...(composerApi && normalMode && !hasOwnAccount(composerAgent)
+                    ? { accountApi: composerApi }
                     : {})}
                   {...(botLearningApi ? { learningApi: botLearningApi } : {})}
                   nextRuns={botNextRuns}
@@ -14531,8 +14541,9 @@ export function App({
           editorSnapshot.editors[key]?.status === "unavailable"
         );
       }) ||
-        (selectedCodex &&
-          (codexAccount.error || (codexAccount.status && codexAccount.status.state !== "ready"))))
+        (selectedAccount &&
+          (selectedAccount.error ||
+            (selectedAccount.status && selectedAccount.status.state !== "ready"))))
     )
       return publish(null);
     if (
@@ -14559,8 +14570,13 @@ export function App({
       if (editors.capacityAvailable(key) && (!draft || draft.status === "loading"))
         return publish("Restoring your chat…");
     }
-    if (codexEnabled && selectedCodex && !codexAccount.status && !codexAccount.error)
-      return publish("Checking Codex…");
+    if (
+      selectedAccount &&
+      accountApi(selectedAgent) &&
+      !selectedAccount.status &&
+      !selectedAccount.error
+    )
+      return publish(tf("chat.agent.account.checking", { agent: agentLabel(selectedAgent) }));
     publish(null);
   });
 
@@ -15241,10 +15257,7 @@ export function App({
     })
       ? {
           own: agent,
-          agents: handOverAgents(agent, {
-            claude: claudeBlockedReason(shellSnapshot.capabilities?.provider.claude),
-            ...(codexEnabled ? { codex: accountBlockedReason(codexAccount.status?.state) } : {}),
-          }),
+          agents: handOverAgents(agent, handOverReasons),
           onMenu: setMentioning,
         }
       : undefined;
@@ -15369,10 +15382,10 @@ export function App({
         )}
         {focused ? <HandsFreeNotice key="voice-notice" handsFree={paneHandsFree} /> : null}
         {focused ? <HandsFreeStrip key="voice-strip" handsFree={paneHandsFree} /> : null}
-        {codex && codexAccount.status?.state !== "ready" && (
+        {hasOwnAccount(agent) && accounts[agent].status?.state !== "ready" && (
           <div className="history-note">
-            <AccountMessage agent="codex" account={codexAccount} />
-            <AccountControls agent="codex" account={codexAccount} />
+            <AccountMessage agent={agent} account={accounts[agent]} />
+            <AccountControls agent={agent} account={accounts[agent]} />
             <button
               type="button"
               className="btn txt sm"
@@ -16028,7 +16041,9 @@ export function App({
             {sessionActionNotice}
             <div className="chat-setup-notices">
               <ChatOnlyBanner snapshot={shellSnapshot} onCommand={onCommand} />
-              {!selectedCodex && <ReadinessBanner snapshot={shellSnapshot} onCommand={onCommand} />}
+              {!hasOwnAccount(selectedAgent) && (
+                <ReadinessBanner snapshot={shellSnapshot} onCommand={onCommand} />
+              )}
             </div>
             {agentChangesApi ? (
               <AgentChanges
