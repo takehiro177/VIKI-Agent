@@ -1570,7 +1570,7 @@ reopening and **Stop all** hold for it. This section says what differs.
 - **When you stop sharing a project:** a reply that runs in the other agent's chat can go on to its
   end. From the next message on, that agent no longer has the project, and what its chat still ran
   in the background has ended. A chat that works in that project alone refuses the message. A check
-  keeps the copy it has and gets no new one.
+  keeps the copy it has until its chat closes, and gets no new one.
 - **When the asking chat's mode changes later:** the agent's follow-up is refused when the asking
   chat is now in a stricter mode. When you write in the other agent's chat yourself, it works in the
   mode that chat shows. **Auto** and **Approve for me** are the exception: they are refused unless
