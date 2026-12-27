@@ -109,7 +109,7 @@ class FakeHost:
     def get(self, session_id: str) -> FakeSession | None:
         return self.actors.get(session_id)
 
-    def create(self, session_id: str, *, agent_cli: bool = False) -> FakeSession:
+    async def create_patiently(self, session_id: str, *, agent_cli: bool = False) -> FakeSession:
         self.calls.append(("create", session_id, agent_cli))
         if self.create_error is not None:
             raise self.create_error

@@ -1048,6 +1048,20 @@ async def patiently[**P, T](call: Callable[P, T], /, *args: P.args, **kwargs: P.
     return await asyncio.to_thread(call, *args, **kwargs)
 
 
+async def patiently_on_loop[T](store: SessionStore, call: Callable[[], T]) -> T:
+    """Make a `call` that can't move to a thread, since after its reads it attaches a chat on the
+    event loop. While another commit holds the store, a thread waits for it and the call is made
+    again, for about `BUSY_WAIT_S`."""
+    give_up = time.monotonic() + BUSY_WAIT_S
+    while True:
+        try:
+            return call()
+        except StateError as exc:
+            if exc.code != "busy" or time.monotonic() >= give_up:
+                raise
+        await asyncio.to_thread(store.wait_until_free)
+
+
 SessionRecord = dict[str, Any]
 
 
@@ -1955,6 +1969,11 @@ class SessionStore:
                     connection.execute("COMMIT")
             except (OSError, sqlite3.Error) as exc:
                 raise _error(exc) from None
+
+    def wait_until_free(self) -> None:
+        """In a thread: return once no other commit holds the store, or raise "busy"."""
+        with self._connection():
+            pass  # it reads the schema as it opens, and a commit holds that up
 
     @contextlib.contextmanager
     def shared_read(self) -> Iterator[None]:

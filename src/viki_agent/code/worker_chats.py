@@ -79,7 +79,13 @@ from viki_agent.drivers.roster import PROVIDERS, provider
 from viki_agent.messaging.bot_fence import FenceRoots, WriteFence
 from viki_agent.session import ReaderLaunch, WorkerLaunch, now_iso
 from viki_agent.state import Prefs
-from viki_agent.storage import CodexSessionRow, SessionStore, StateError
+from viki_agent.storage import (
+    CodexSessionRow,
+    SessionStore,
+    StateError,
+    patiently,
+    patiently_on_loop,
+)
 from viki_agent.turn_input import TurnInput, TurnInputError
 from viki_agent.vaults.vault import BOT_MEMORY_FOLDER
 
@@ -185,7 +191,9 @@ class WorkerHost(Protocol):
     """What the service reaches of `SessionManager`."""
 
     def get(self, session_id: str) -> WorkerSession | None: ...
-    def create(self, session_id: str, *, agent_cli: bool = False) -> WorkerSession: ...
+    async def create_patiently(
+        self, session_id: str, *, agent_cli: bool = False
+    ) -> WorkerSession: ...
     def open(
         self, session_id: str, *, profile: bool | None = None, agent_cli: bool = False
     ) -> WorkerSession: ...
@@ -520,12 +528,13 @@ class WorkerChats:
                 if codex is None:
                     if new.worktree_id is None:
                         self._manager.choose_account(session_id, new.account)
-                    session = self._manager.create(session_id, agent_cli=False)
+                    session = await self._manager.create_patiently(session_id, agent_cli=False)
                 else:
                     # Bind after root preparation. Once the binding can commit, keep the worker
-                    # guard even if attachment fails. As for window chats, bind and attach
-                    # without yielding or inheriting ordinary Codex Full access.
-                    binding = self._store.create_codex_session(
+                    # guard even if attachment fails: whoever attaches this chat reads its row,
+                    # so it never inherits ordinary Codex Full access.
+                    binding = await patiently(
+                        self._store.create_codex_session,
                         session_id,
                         codex.scope,
                         new.model,
@@ -533,7 +542,7 @@ class WorkerChats:
                         effort=new.effort,
                         mode=new.mode,
                     )
-                    session = codex.attach(binding)
+                    session = await patiently_on_loop(self._store, partial(codex.attach, binding))
             except Exception as exc:
                 log.warning("worker chat not created: %s", type(exc).__name__)
                 await self._fail(session_id)
@@ -618,7 +627,9 @@ class WorkerChats:
                     else:
                         assert self._codex is not None
                         try:
-                            session = self._codex.attach(binding)
+                            session = await patiently_on_loop(
+                                self._store, partial(self._codex.attach, binding)
+                            )
                         except Exception:
                             raise WorkerError("codex_unavailable") from None
                     reopened = True

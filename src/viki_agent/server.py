@@ -292,7 +292,14 @@ from viki_agent.session import (
 )
 from viki_agent.session_temp import SessionTemp
 from viki_agent.state import MAX_MODEL_BYTES, MODEL_UNSPECIFIED, Prefs
-from viki_agent.storage import CodexSessionRow, SessionStore, StateError, check_file, patiently
+from viki_agent.storage import (
+    CodexSessionRow,
+    SessionStore,
+    StateError,
+    check_file,
+    patiently,
+    patiently_on_loop,
+)
 from viki_agent.vault_storage import VaultBootstrap
 from viki_agent.vaults.capture_api import capture_routes
 from viki_agent.vaults.capture_suggest import CaptureSuggester
@@ -1550,10 +1557,14 @@ def create_app(
             # A result that names the session is its committed profile binding.
             exists = await asyncio.to_thread(catalog.exists, session_id)
             await asyncio.to_thread(profile_launch.reopenable, session_id, exists)
-            if admitted is not None and not admitted():
-                raise BotError("app_closing")
+
+            def attach() -> SessionActor:
+                if admitted is not None and not admitted():
+                    raise BotError("app_closing")
+                return attach_profile(session_id, exists, result["runtime"])
+
             try:
-                actor = attach_profile(session_id, exists, result["runtime"])
+                actor = await patiently_on_loop(manager.app_state.store, attach)
             except SessionTargetUnavailable:
                 raise ProfileError("provider_unavailable") from None
             result["generation"] = actor.generation
@@ -1718,14 +1729,18 @@ def create_app(
             )
             return result
         preview, exists, source_actor = await bot_chat_source(bot)
-        require_bot_chat(bot)
-        actor = manager.get(session_id)
-        if source_actor is not None and actor is not source_actor:
-            raise BotError("transcript_missing")
-        if actor is not None and (not actor._profile or actor.history_source != session_id):
-            raise BotError("session_exists")
+
+        def attach() -> SessionActor:
+            require_bot_chat(bot)
+            actor = manager.get(session_id)
+            if source_actor is not None and actor is not source_actor:
+                raise BotError("transcript_missing")
+            if actor is not None and (not actor._profile or actor.history_source != session_id):
+                raise BotError("session_exists")
+            return attach_profile(session_id, exists, preview["runtime"])
+
         try:
-            actor = attach_profile(session_id, exists, preview["runtime"])
+            actor = await patiently_on_loop(manager.app_state.store, attach)
         except SessionTargetUnavailable:
             raise BotError("provider_unavailable") from None
         preview["generation"] = actor.generation
@@ -2400,6 +2415,8 @@ def create_app(
                 raise SessionTargetUnavailable
             return actor
 
+        # Each attachment looks for a held actor itself, so it may be made again after a wait.
+        attach = functools.partial(patiently_on_loop, manager.app_state.store)
         actor = manager.get(session_id)
         if actor is not None:
             return check_provider(actor)
@@ -2408,7 +2425,7 @@ def create_app(
             if binding is not None:
                 if provider not in (None, "codex"):
                     raise SessionTargetUnavailable
-                return _attach_codex(binding)
+                return await attach(functools.partial(_attach_codex, binding))
         if provider == "codex" and not codex_enabled:
             raise SessionTargetUnavailable
         # Only Claude Code keeps a chat this app holds no binding for.
@@ -2432,7 +2449,7 @@ def create_app(
             # The worker made the complete source proof; no await separates this held-actor
             # recheck from allocation, and neither attachment starts a provider.
             if profile:
-                return attach_profile(session_id, exists, provider)
+                return await attach(functools.partial(attach_profile, session_id, exists, provider))
             actor = manager.get(session_id)
             if actor is not None:
                 return check_provider(actor)
@@ -2473,14 +2490,17 @@ def create_app(
                 await asyncio.to_thread(profile_launch.reopenable, session_id, exists)
             except ProfileError:
                 raise StateError("corrupt") from None
-            return attach_profile(session_id, exists, provider)
+            return await attach(functools.partial(attach_profile, session_id, exists, provider))
         if provider == "codex":
             if exists or origin is not None or labelled:
                 raise SessionTargetUnavailable
             model = expected_model if isinstance(expected_model, str) else None
             if model and model.startswith(PREFIX):
                 raise SessionTargetUnavailable
-            mode = settings.codex_mode() if settings is not None else DEFAULT_CODEX_MODE
+            mode = DEFAULT_CODEX_MODE
+            if settings is not None:
+                # In a thread, since it answers "ask" for a store that is busy too.
+                mode = await run_sync(settings.codex_mode)
             store = manager.app_state.store
             try:
                 binding = await patiently(
@@ -2501,7 +2521,7 @@ def create_app(
                 )
                 if binding is None:
                     raise
-            return _attach_codex(binding)
+            return await attach(functools.partial(_attach_codex, binding))
         if provider not in (None, "claude"):
             _refuse_unbranched(provider)
         if exists:
@@ -2713,7 +2733,14 @@ def create_app(
                             "data": {},
                         }
                         if actor.provider == "codex":
-                            model, effort = manager.app_state.store.codex_preferences(sid)
+                            store = manager.app_state.store
+                            try:
+                                model, effort = store.codex_preferences(sid)
+                            except StateError as exc:
+                                if exc.code != "busy":
+                                    raise
+                                await asyncio.to_thread(store.wait_until_free)
+                                continue
                             synced["data"] = {
                                 "provider": "codex",
                                 "model": model,

@@ -114,8 +114,8 @@ class Host(FakeHost):
         self.actors[session_id] = actor
         return actor
 
-    def create(self, session_id: str, *, agent_cli: bool = False) -> FakeSession:
-        super().create(session_id, agent_cli=agent_cli)
+    async def create_patiently(self, session_id: str, *, agent_cli: bool = False) -> FakeSession:
+        await super().create_patiently(session_id, agent_cli=agent_cli)
         return self._made(session_id)
 
     def open(

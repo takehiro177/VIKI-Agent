@@ -11,17 +11,17 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from starlette.testclient import WebSocketTestSession
+from starlette.testclient import TestClient, WebSocketTestSession
 
 from tests.conversations.test_codex_sessions import NATIVE_ID, FakeCodex, _client, _mutate, _open
 from tests.conversations.test_session import SID, Drivers, gated, watch
 from tests.profiles.test_profile_launch_api import Rig, authed, ident
-from tests.test_server import NEW, EchoDriver, recv, running
+from tests.test_server import BASE, NEW, EchoDriver, recv, running
 from tests.test_server import authed as authed_window
 from viki_agent import session
 from viki_agent.events import Status
 from viki_agent.state import AppState, Prefs
-from viki_agent.storage import StateError
+from viki_agent.storage import SessionStore, StateError
 
 HANG_GUARD_S = 30
 
@@ -60,6 +60,28 @@ class Held:
 
     async def waits(self) -> None:
         assert await asyncio.to_thread(self.waiting.wait, HANG_GUARD_S)
+
+
+class Commit:
+    """Another commit of the app: from its first read on, the event loop finds the store busy, until
+    a thread has waited for it. Threads read as ever."""
+
+    def __init__(self, monkeypatch: pytest.MonkeyPatch, store: SessionStore) -> None:
+        self.met = self.over = False
+        connection = store._connection
+
+        def held(**options: Any) -> Any:
+            try:
+                asyncio.get_running_loop()
+            except RuntimeError:
+                self.over = self.over or self.met
+            else:
+                if not self.over:
+                    self.met = True
+                    raise StateError("busy")
+            return connection(**options)
+
+        monkeypatch.setattr(store, "_connection", held)
 
 
 async def some_steps() -> None:
@@ -375,3 +397,64 @@ def test_two_windows_open_one_new_codex_chat_while_the_app_saves(
         [one, other] = [_answered(window)[-1] for window in (first, second)]
         assert one["type"] == other["type"] == "session.synced"
         assert one["generation"] == other["generation"]  # both have the same chat
+
+
+@pytest.mark.parametrize("held", [True, False], ids=["after a reload", "after a restart"])
+def test_a_codex_chat_comes_back_while_the_app_saves(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, held: bool
+) -> None:
+    rig = Rig(tmp_path)
+    monkeypatch.setattr(session, "find_codex_cli", lambda: tmp_path / "codex.exe")
+    sid = ident()
+
+    def comes_back(client: TestClient) -> None:
+        with authed(client) as ws:
+            commit = Commit(monkeypatch, rig.state.store)
+            _ask(ws, sid, provider="codex", existing_only=True)
+            assert _answered(ws)[-1]["type"] == "session.synced"
+            assert commit.met and commit.over
+
+    with _client(rig) as client:
+        with authed(client) as ws:
+            assert _open(ws, sid, provider="codex", expected_effort="high")
+        if held:
+            comes_back(client)
+    if not held:
+        with _client(rig) as client:
+            comes_back(client)
+
+
+def test_a_profile_chat_is_prepared_and_comes_back_while_the_app_saves(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rig = Rig(tmp_path)
+    sid = ident()
+    with (
+        TestClient(rig.app(rig.manager()), base_url=BASE) as client,
+        monkeypatch.context() as patch,
+    ):
+        commit = Commit(patch, rig.state.store)
+        assert rig.preview(client, sid, ident())["session_id"] == sid
+        assert commit.met and commit.over
+    for existing_only in (False, True):  # each after a restart
+        with (
+            TestClient(rig.app(rig.manager()), base_url=BASE) as client,
+            authed(client) as ws,
+            monkeypatch.context() as patch,
+        ):
+            commit = Commit(patch, rig.state.store)
+            _ask(ws, sid, existing_only=existing_only)
+            assert _answered(ws)[-1]["type"] == "session.synced"
+            assert commit.met and commit.over
+
+
+def test_a_new_codex_chat_keeps_the_owners_default_mode_while_the_app_saves(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rig = Rig(tmp_path)
+    monkeypatch.setattr(session, "find_codex_cli", lambda: tmp_path / "codex.exe")
+    assert rig.settings.codex_mode() == "full_access"
+    sid = ident()
+    with _client(rig) as client, authed(client) as ws:
+        Commit(monkeypatch, rig.state.store)
+        assert _open(ws, sid, provider="codex")["data"]["mode"] == "full_access"

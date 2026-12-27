@@ -26,7 +26,7 @@ import pytest
 
 from viki_agent import storage
 from viki_agent.state import AppState, Prefs
-from viki_agent.storage import StateError, patiently
+from viki_agent.storage import StateError, patiently, patiently_on_loop
 
 SID = "00000000-0000-4000-8000-000000000001"
 # On the fake clock below a 3.5 s budget allows 4 attempts: the 4th failure reads 4.0.
@@ -406,3 +406,43 @@ async def test_patiently_asks_twice_only_after_busy(code: str, calls: int) -> No
         await patiently(refuse)
     assert failure.value.code == code
     assert len(set(made)) == len(made) == calls and made[0] == threading.get_ident()
+
+
+async def test_patiently_on_loop_calls_again_there_once_the_lock_is_gone(
+    state: AppState, blocker: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(storage, "BUSY_TIMEOUT_S", 0.001)
+    monkeypatch.setattr(storage, "BUSY_WAIT_S", HANG_GUARD_S)
+    made: list[int] = []
+
+    def attach() -> str:
+        made.append(threading.get_ident())
+        row = state.store.get(SID)
+        assert row is not None
+        return row["mode"]
+
+    blocker.execute("BEGIN EXCLUSIVE")
+    attaching = asyncio.create_task(patiently_on_loop(state.store, attach))
+    await asyncio.sleep(0)  # its first call has met the lock; a thread waits for it now
+    assert not attaching.done()
+    blocker.execute("ROLLBACK")
+    assert await asyncio.wait_for(attaching, HANG_GUARD_S) == "plan"
+    assert made == [threading.get_ident()] * 2
+
+
+@pytest.mark.parametrize("code,calls", [("busy", 3), ("unavailable", 1)])
+async def test_patiently_on_loop_gives_up(
+    state: AppState, monkeypatch: pytest.MonkeyPatch, code: str, calls: int
+) -> None:
+    """The store is free each time a thread looks and busy again each time the loop asks."""
+    fast(monkeypatch, WAIT_S)
+    made = 0
+
+    def refuse() -> None:
+        nonlocal made
+        made += 1
+        raise StateError(code)
+
+    with pytest.raises(StateError) as failure:
+        await patiently_on_loop(state.store, refuse)
+    assert (failure.value.code, made) == (code, calls)

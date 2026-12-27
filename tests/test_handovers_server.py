@@ -7,6 +7,7 @@ The scripted Claude Code calls the app's tools as the real one does and gets the
 
 from __future__ import annotations
 
+import asyncio
 import json
 import shutil
 import sys
@@ -415,6 +416,36 @@ def test_codex_works_asks_and_its_result_is_in_the_same_reply(stage: Stage, plac
         [(_, asking, cwd, env)] = stage.children
         assert (cwd, ENV_KEY in env) == (folder, True)
         assert env[ENV_KEY] not in turn + json.dumps(asking.process.replayer.seen)
+
+
+@pytest.mark.parametrize("agent", ["claude", "codex"])
+def test_work_starts_while_the_app_saves(
+    auto_stage: Stage, monkeypatch: pytest.MonkeyPatch, agent: str
+) -> None:
+    met: set[str] = set()
+
+    def busy_at_first(owner: object, name: str) -> None:
+        """Another commit holds the store as the event loop first asks this of the new chat."""
+        call = getattr(owner, name)
+
+        def answer(session_id: str, *args: Any, **kwargs: Any) -> Any:
+            if session_id != ASKING and name not in met and asyncio._get_running_loop():
+                met.add(name)
+                raise StateError("busy")
+            return call(session_id, *args, **kwargs)
+
+        monkeypatch.setattr(owner, name, answer)
+
+    with auto_stage.launch("auto") as app:
+        busy_at_first(app.state, "remember")
+        busy_at_first(app.state.store, "create_codex_session")
+        busy_at_first(app.state.store, "session_origin")
+        app.ask([*BEGIN, *hand_over(agent=agent, task="Look around"), *read_result(), END])
+        [entry] = json.loads(app.tool_answer(2))["handovers"]
+        assert entry["state"] == "finished"
+        assert met >= (
+            {"remember"} if agent == "claude" else {"create_codex_session", "session_origin"}
+        )
 
 
 @pytest.mark.parametrize("place", ["vault", "worktree"])

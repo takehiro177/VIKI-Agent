@@ -319,8 +319,8 @@ class Handovers:
 
     def _copied(self, child: _Child, ask: _Ask) -> asyncio.Task[None] | None:
         """Keep when the copy that this ask of a review reads was made, and return that write. A
-        call is answered after it: at the answer the window opens the chat, which reads the store
-        on the event loop, and there a write that a slow disk holds up would refuse it."""
+        call is answered after it, as the window opens the chat at the answer and would have to
+        wait for it."""
         if child.role != "review" or ask.copied_at is not None:
             return None
         ask.copied_at = self._workers.copied_at(child.session_id)
