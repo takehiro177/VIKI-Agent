@@ -218,6 +218,18 @@ describe("KanbanView heal view", () => {
     );
   });
 
+  it("uses the original worker for Resume when Ops was the last delivery", async () => {
+    const onResume = vi.fn<NonNullable<KanbanViewProps["onResume"]>>().mockResolvedValue("thread");
+    const original = { ...worker, kanban_runs: [], kanban_workers: [run({ auto_kind: "retry" })] };
+    const latest = { ...ops, kanban_runs: [run({ auto_kind: "ops" })] };
+    mount(healOf(), {
+      onResume,
+      botsApi: { list: async () => ({ bots: [original, latest], scheduler, card_runner: true }) },
+    });
+    fireEvent.click(await screen.findByRole("button", { name: /Resume/ }, wait));
+    await waitFor(() => expect(onResume).toHaveBeenCalledWith(original, REF, true), wait);
+  });
+
   it("resumes through the worker run's Bot", async () => {
     const onResume = vi
       .fn<(bot: BotRow, ref: string, plain: boolean) => Promise<WakeResult>>()

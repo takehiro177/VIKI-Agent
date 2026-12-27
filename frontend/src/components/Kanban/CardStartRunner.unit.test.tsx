@@ -69,8 +69,9 @@ async function advance(ms: number): Promise<void> {
   await flush();
 }
 
+const OWNER_CLOSED = "## Handoff\n- 2026-12-01 · owner · done · this card · approved · none\n";
 function source(): string {
-  return "---\ntype: card\nstatus: todo\nmodified: 2026-11-20\n---\n\n## Summary\nWhat: Do it.\n";
+  return "---\ntype: card\nstatus: todo\nmodified: 2026-11-20\n---\n\n## Summary\nWhat: Do it.\n## Request\nDo it\n## Done when\n- [ ] It works\n";
 }
 
 function metadataItem(ref: string, plain = false, status = "todo"): VaultMetadataItem {
@@ -748,6 +749,10 @@ describe("CardStartRunner: hand-offs, keys and waits", () => {
       "## Summary",
       "What: Do it.",
       "",
+      "## Request",
+      "Do it",
+      "## Done when",
+      "- [ ] It works",
       "## Handoff",
       over.line ?? handoffLine("passed on"),
       "",
@@ -945,7 +950,7 @@ describe("CardStartRunner: hand-offs, keys and waits", () => {
     await flush();
     expect(launch).not.toHaveBeenCalled();
 
-    cards[DEP] = { status: "done", modified: MODIFIED_S + 50 };
+    cards[DEP] = { status: "done", source: OWNER_CLOSED, modified: MODIFIED_S + 50 };
     view.rerender(<CardStartRunner {...props({ api, botsApi, launch, changes: 1 })} />);
     await waitFor(() => expect(launch).toHaveBeenCalledTimes(1));
     expect(launch.mock.calls[0]?.[0].startKey).toBe(startKeyOf(text, ["Dep"]));
@@ -953,7 +958,10 @@ describe("CardStartRunner: hand-offs, keys and waits", () => {
 
   it("an archived card that is done lets the waiting card start; a cancelled one never does", async () => {
     const text = markedSource({ waits: ["Old"] });
-    const cards: Cards = { [A]: { source: text }, [ARCHIVED]: { status: "done" } };
+    const cards: Cards = {
+      [A]: { source: text },
+      [ARCHIVED]: { status: "done", source: OWNER_CLOSED },
+    };
     const launch = vi.fn<Launch>().mockResolvedValue("started");
     const api = vault([A, ARCHIVED], { cards });
     const view = render(
@@ -981,6 +989,10 @@ describe("CardStartRunner: hand-offs, keys and waits", () => {
         "status: review",
         "---",
         "",
+        "## Request",
+        "Do it",
+        "## Done when",
+        "- [x] Done",
         "## Check",
         verdict,
         "",
@@ -992,6 +1004,11 @@ describe("CardStartRunner: hand-offs, keys and waits", () => {
     const check = run(DEP, {
       kind: "check",
       review_key: key,
+      verdict: "PROVEN",
+      proof_key: sha('["Do it","Done"]'),
+      check_context: sha(JSON.stringify(["- [x] Done", reviewLine])),
+      head_oid: "b".repeat(40),
+      landing: "merged",
       state: "ended",
       started_at: "2026-11-20T09:59:00.000Z",
       ended_at: "2026-11-20T09:59:30.000Z",
@@ -1004,7 +1021,20 @@ describe("CardStartRunner: hand-offs, keys and waits", () => {
       const api = vault([A, DEP], { cards });
       const launch = vi.fn<Launch>().mockResolvedValue("started");
       const view = render(
-        <CardStartRunner {...props({ api, botsApi: botsOf([engineer(runs)]), launch })} />,
+        <CardStartRunner
+          {...props({
+            api,
+            botsApi: botsOf([
+              engineer([]),
+              {
+                ...engineer(runs),
+                bot_id: "review-bot",
+                profile_id: "9b0e32bf-2d57-46d8-86ce-799a81ecb248",
+              },
+            ]),
+            launch,
+          })}
+        />,
       );
       await waitFor(() => expect(api.note).toHaveBeenCalledTimes(2));
       await flush();
@@ -1012,6 +1042,45 @@ describe("CardStartRunner: hand-offs, keys and waits", () => {
       return launch;
     };
     expect(await start("Verdict: PASS", [check])).toHaveBeenCalledTimes(1);
-    expect(await start("Verdict: FAIL", [check])).not.toHaveBeenCalled();
+    expect(
+      await start("Verdict: PROVEN", [{ ...check, verdict: "NOT PROVEN" }]),
+    ).not.toHaveBeenCalled();
   });
+});
+
+it("does not claim work advertised as server-run", async () => {
+  const api = vault([A]);
+  const fallback = botsOf([engineer()]);
+  const botsApi: Pick<BotsApi, "list"> = {
+    list: async () => ({ ...(await fallback.list()), card_runner: true }),
+  };
+  const launch = vi.fn<Launch>().mockResolvedValue("started");
+  render(<CardStartRunner {...props({ api, botsApi, launch })} />);
+  await waitFor(() => expect(api.note).toHaveBeenCalledTimes(1));
+  await flush();
+  expect(launch).not.toHaveBeenCalled();
+});
+
+it("asks which plain cards wait for a first Start when the server starts the work", async () => {
+  const api = vault([A], { plain: true });
+  const fallback = botsOf([engineer()]);
+  const botsApi: Pick<BotsApi, "list"> = {
+    list: async () => ({ ...(await fallback.list()), card_runner: true }),
+  };
+  const launch = vi.fn<Launch>().mockResolvedValue("started");
+  const onCheckStarts = vi
+    .fn<NonNullable<CardStartRunnerProps["onCheckStarts"]>>()
+    .mockRejectedValue(new Error("overloaded"));
+  const base = props({ api, botsApi, launch, onCheckStarts, autoVault: true });
+  const { rerender } = render(<CardStartRunner {...base} />);
+  await waitFor(() =>
+    expect(onCheckStarts).toHaveBeenCalledWith([{ ref: A, bot_id: "bot-engineer", auto: true }]),
+  );
+  await flush();
+  expect(launch).not.toHaveBeenCalled();
+  // Off for this vault: nothing would start by itself, so nothing is asked.
+  onCheckStarts.mockClear();
+  rerender(<CardStartRunner {...base} autoVault={false} changes={1} />);
+  await flush();
+  expect(onCheckStarts).not.toHaveBeenCalled();
 });

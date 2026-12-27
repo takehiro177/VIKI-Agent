@@ -4,8 +4,8 @@
  *
  * Rules:
  * - Thread rows are the `threads` input's own threads of this window's active `workspaceId`,
- *   paused and noted `waiting`, `noResult` or `checkerFailed` — every other note (`noProgress`,
- *   `checkerRequired`, `limit`, `finished`, `sourceError`, …) and every non-paused phase are left
+ *   paused and noted `waiting`, `noResult` or `verifierFailed` — every other note (`noProgress`,
+ *   `verifierRequired`, `limit`, `finished`, `sourceError`, …) and every non-paused phase are left
  *   out. `bot` is the name of the member `noteBot` names, read from the thread's own `members`;
  *   null when `noteBot` is unset or names no current member.
  * - Proposal rows are the proposals with `attention`, in route order, minus a vault, skill,
@@ -38,7 +38,7 @@ export type NeedRow =
       threadId: string;
       title: string;
       bot: string | null;
-      note: "bots.thread.waiting" | "bots.thread.noResult" | "bots.thread.checkerFailed";
+      note: "bots.thread.waiting" | "bots.thread.noResult" | "bots.thread.verifierFailed";
     }
   | { kind: "proposal"; key: string; item: ProposalNeed };
 
@@ -49,7 +49,7 @@ export interface NeedsYou {
 type ThreadNeedNote = Extract<NeedRow, { kind: "thread" }>["note"];
 
 /** A thread paused with a note that asks the owner to answer or read (`waiting`, `noResult`,
- * `checkerFailed`). The one test behind the Needs you row and the thread's tab and row marks. */
+ * `verifierFailed`). The one test behind the Needs you row and the thread's tab and row marks. */
 export function threadNeedsAnswer(
   thread: TeamThread,
 ): thread is TeamThread & { phase: "paused"; note: ThreadNeedNote } {
@@ -57,7 +57,7 @@ export function threadNeedsAnswer(
     thread.phase === "paused" &&
     (thread.note === "bots.thread.waiting" ||
       thread.note === "bots.thread.noResult" ||
-      thread.note === "bots.thread.checkerFailed")
+      thread.note === "bots.thread.verifierFailed")
   );
 }
 

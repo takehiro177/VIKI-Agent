@@ -29,7 +29,7 @@ def group(bot: dict[str, Any]) -> dict[str, Any]:
         "phase": "idle",
         "members": [
             {
-                "key": "checker",
+                "key": "verifier",
                 "bot_id": bot["bot_id"],
                 "profile_id": bot["profile_id"],
                 "session_id": None,
@@ -159,7 +159,7 @@ def test_foreign_owners_refuse_group_create_and_update_without_changes(
         changed["members"][0]["session_id"] = removed["chat_session_id"]
     else:
         changed["messages"][0].update(
-            member_key="checker",
+            member_key="verifier",
             session_id=removed["chat_session_id"],
             command_id=foreign_command,
         )
@@ -199,7 +199,7 @@ def test_groups_keep_historical_and_legacy_sources_after_bot_removal(
         {
             "id": _id(),
             "at": AT,
-            "member_key": "checker",
+            "member_key": "verifier",
             "session_id": earlier,
             "command_id": command_id,
         },
@@ -268,7 +268,7 @@ def test_source_binding_is_exact_and_forget_drops_group_only(service: BotService
         {
             "id": _id(),
             "at": AT,
-            "member_key": "checker",
+            "member_key": "verifier",
             "session_id": bot["chat_session_id"],
             "command_id": command_id,
         }
@@ -313,7 +313,7 @@ def test_group_remove_keeps_source_rows_byte_for_byte(service: BotService) -> No
         {
             "id": _id(),
             "at": AT,
-            "member_key": "checker",
+            "member_key": "verifier",
             "session_id": bot["chat_session_id"],
             "command_id": command_id,
         }
@@ -376,7 +376,7 @@ def test_reset_commands_removes_linked_group_metadata(service: BotService) -> No
         {
             "id": _id(),
             "at": AT,
-            "member_key": "checker",
+            "member_key": "verifier",
             "session_id": bot["chat_session_id"],
             "command_id": command_id,
         }
@@ -498,7 +498,7 @@ def test_a_save_that_drops_members_keeps_the_mark_each_inherited(service: BotSer
             "enabled": True,
         }
         for key, session_id in (
-            ("checker", reader),
+            ("verifier", reader),
             ("writer", peer),
             ("ops", other),
             ("desk", stays),
@@ -539,7 +539,7 @@ def _marked_group(service: BotService) -> tuple[dict[str, Any], str, str, str]:
         {
             "id": _id(),
             "at": AT,
-            "member_key": "checker",
+            "member_key": "verifier",
             "session_id": bot["chat_session_id"],
             "command_id": command_id,
         }

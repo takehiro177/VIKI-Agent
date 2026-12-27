@@ -1,7 +1,7 @@
 /**
  * The Team text card on the Bots page. It lists each seat Bot whose profile purpose or instructions
  * differ from the seat's starter text. "Update all" saves, for each ticked Bot, a new revision with
- * only the purpose and the instructions replaced: it reads the profile again first and skips a Bot
+ * the new text and any renamed starter: it reads the profile again first and skips a Bot
  * whose revision moved or whose save conflicts, then goes on. The card shows nothing when no Bot
  * differs or a read fails.
  */
@@ -14,13 +14,19 @@ import { botName, TEAM } from "../Bots/team";
 
 interface Row {
   bot: BotRow;
-  starter: { purpose: string; instructions: string };
+  starter: { name: string; purpose: string; instructions: string };
   read: ProfileDefinition;
 }
 
-/** Whether a profile already has its starter's purpose and instructions. */
-const hasText = ({ document }: ProfileDefinition, starter: Row["starter"]) =>
-  document.identity.purpose === starter.purpose && document.instructions === starter.instructions;
+function renameStarter({ starter, read }: Pick<Row, "starter" | "read">) {
+  return starter.name === "Verifier" && read.document.identity.name === "Checker";
+}
+
+/** Whether a profile already has its starter's name, purpose and instructions. */
+const hasText = (read: ProfileDefinition, starter: Row["starter"]) =>
+  !renameStarter({ starter, read }) &&
+  read.document.identity.purpose === starter.purpose &&
+  read.document.instructions === starter.instructions;
 
 export interface TeamTextCardProps {
   bots: readonly BotRow[];
@@ -81,7 +87,11 @@ export function TeamTextCard({ bots, profileApi, onOpenProfile, onUpdated }: Tea
           }
           await profileApi.revise(bot.profile_id, crypto.randomUUID(), read.revision, {
             ...read.document,
-            identity: { ...read.document.identity, purpose: starter.purpose },
+            identity: {
+              ...read.document.identity,
+              purpose: starter.purpose,
+              ...(renameStarter({ starter, read }) ? { name: starter.name } : {}),
+            },
             instructions: starter.instructions,
           });
           saved += 1;
@@ -123,7 +133,7 @@ export function TeamTextCard({ bots, profileApi, onOpenProfile, onUpdated }: Tea
             {tn("settings.bots.team_text_ready", rows.length, { count: rows.length })}
           </p>
           <p className="settings-note">{t("settings.bots.team_text_help")}</p>
-          {rows.map(({ bot }) => (
+          {rows.map(({ bot, starter, read }) => (
             <div className="settings-row" key={bot.bot_id}>
               <div className="settings-row-label">
                 <label>
@@ -139,7 +149,12 @@ export function TeamTextCard({ bots, profileApi, onOpenProfile, onUpdated }: Tea
                       })
                     }
                   />{" "}
-                  {botName(bot)}
+                  {renameStarter({ starter, read })
+                    ? tf("settings.bots.team_text_rename", {
+                        before: read.document.identity.name,
+                        after: starter.name,
+                      })
+                    : botName(bot)}
                 </label>
               </div>
               {onOpenProfile ? (

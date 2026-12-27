@@ -18,7 +18,7 @@ Picks and typed text stay with a question while you look at another one. For hal
 
 When you turn on Proactive VIKI, the Decision Engine can suggest a next step in the launcher or start work within your permissions and daily limits. **How VIKI decides**, the page's second tab, opens with the **Proactive VIKI** card and **How VIKI works**, then groups its controls under **What VIKI notices**, **What VIKI decides with**, **How VIKI tells you** and **Work VIKI can start**, with **History and learning** last. While settings can't change, one notice above them says so.
 
-Open **Decision** in the left sidebar, choose **How VIKI decides** and select **Turn proactive VIKI on**. Until then Decision does not check for work or start it. You can still chat with VIKI in the launcher. Once it's on, the card shows its switch and the launcher's status line. The card also has **Pause for 1 hour**, **Pause until tomorrow** (**Resume** once paused) and **Focus for 1 hour** (**End focus** once on). The launcher's own menu repeats them alongside **Open Decision**. Pause stops Decision's checks and starts. Focus holds nudges and alerts while Decision keeps watching. Kanban runs separately. Even with Decision off or paused, Kanban can start eligible cards, run Checker and send failed checks back to the worker.
+Open **Decision** in the left sidebar, choose **How VIKI decides** and select **Turn proactive VIKI on**. Until then Decision does not check for work or start it. You can still chat with VIKI in the launcher. Once it's on, the card shows its switch and the launcher's status line. The card also has **Pause for 1 hour**, **Pause until tomorrow** (**Resume** once paused) and **Focus for 1 hour** (**End focus** once on). The launcher's own menu repeats them alongside **Open Decision**. Pause stops Decision's checks and starts. Focus holds nudges and alerts while Decision keeps watching. Kanban runs separately. Even with Decision off or paused, Kanban can start eligible cards, run Verifier and send failed checks back to the worker.
 
 **How VIKI works** sits under the card. Its steps are **Notices**, **Decides**, **Tells you** and **Starts work, if you allow**, then Learns and Your data; each opens its settings.
 
@@ -90,7 +90,7 @@ The row **What VIKI sees** shows counts and only the lines that need you, each w
 - Chats that wait on you, failed, stalled, rerunning a failing command, finished unopened or are nearly full
 - Terminals that wait for input or failed
 - Plan windows at 80 % or more
-- Blocked or review cards (with the card's question and the checker's verdict)
+- Blocked or review cards (with the card's question and the verifier's verdict)
 - Failed checks and overdue tasks
 - Worktrees with a conflict, changes left uncommitted for 2 hours or 10 or more commits behind
 
@@ -181,7 +181,7 @@ When Decision holds a chat under **Allowed**, **Why now** tells you why. You can
 
 Set **Pause automatic starts at Claude plan usage** to **Off**, **50%**, **80%** (the default) or **95%**. At or above the threshold, Decision holds its automatic chats, Bot runs, inbox suggestions and idea runs. Automatic Kanban card starts wait too. Look for **Holding** in **What VIKI may do**.
 
-Even with **Off**, these starts wait for Claude Code's first plan usage report after each launch. If you reach your plan limit, they wait until it resets. You can still select **Prepare a plan** or **Start a chat to do it**.
+Even with **Off**, these starts wait for Claude Code's first plan usage report after each launch, except that one Kanban card may start first to get it. If you reach your plan limit, they wait until it resets. You can still select **Prepare a plan** or **Start a chat to do it**.
 
 With **Run my saved checks** set to **Allowed**, checks can still run during the pause, even before the first report. These commands can change files and use the network. Quiet hours hold automatic checks. Choose **Ask first** to have Decision wait for you to select **Run checks**.
 

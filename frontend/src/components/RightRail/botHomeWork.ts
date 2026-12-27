@@ -115,11 +115,13 @@ function sentBack(n: number): string {
 export function closedResult(i: {
   read: CardRead | null;
   fixes: number | null;
+  proven?: boolean;
   worktree?: CardWorktree;
 }): string {
   const verdict = i.read?.body.verdict ?? null;
-  const first =
-    i.fixes !== null && i.fixes > 0
+  const first = i.proven
+    ? t("kanban.card.proven")
+    : i.fixes !== null && i.fixes > 0
       ? sentBack(i.fixes)
       : verdict === "PASS"
         ? t("kanban.card.reported_pass")

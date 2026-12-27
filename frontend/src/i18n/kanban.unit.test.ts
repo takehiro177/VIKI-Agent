@@ -165,9 +165,9 @@ describe("kanban team-heals words", () => {
       "kanban.ops.seat_locked":
         "Its code stays with the Bot whose worktree it uses, but it was handed to another seat. Give it back to that seat and open a card for the other seat's part, or block it with one question for me.",
       "kanban.ops.check_capped":
-        "Checker failed it three times. Don't set it to review again: block it with one question for me, or give it to another seat if a different craft should redo it.",
+        "Verifier failed it three times. Don't set it to review again: block it with one question for me, or give it to another seat if a different craft should redo it.",
       "kanban.ops.check_missing":
-        "Checker ended without a verdict. Set it to review again with a Handoff line, so the Checker runs once more.",
+        "Verifier ended without a verdict. Set it to review again with a Handoff line, so the Verifier runs once more.",
       "kanban.ops.unread":
         "VIKI Agent cannot read its front matter. Repair the front matter as /kanban describes it, changing no word of the body.",
       "kanban.heal.retry_soon": "Stopped · trying again in a minute",

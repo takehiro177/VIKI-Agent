@@ -26,9 +26,10 @@ No options when the owner must give an input instead. The answer goes under the 
 
 ## Done when
 - [ ] <checkable item>
+  <!-- Add run:, see:, shot: or src: and the observed result here. -->
 
 ## Handoff
 <!-- Newest first, about 200 characters each time a seat stops: YYYY-MM-DD · seat · status · notes touched · next step · unverified or blocked. -->
 
 ## Check
-<!-- The checker's verdict, pasted whole. -->
+<!-- Verifier only. One numbered result per item, then Verdict: PROVEN or Verdict: NOT PROVEN. -->

@@ -208,7 +208,7 @@ test("one click in the main composer dismisses floating Decision and lets the us
   await page.close();
 });
 
-test("a Checker and recent VIKI chats share one stable launcher", async () => {
+test("a Verifier and recent VIKI chats share one stable launcher", async () => {
   const vault = await startServer({
     bots: true,
     fixture: "tests/fixtures/claude/text-two-turns.jsonl",
@@ -230,7 +230,7 @@ test("a Checker and recent VIKI chats share one stable launcher", async () => {
     await page.goto(appUrl(vault.port));
     await page.locator('html[data-app-ready="true"]').waitFor();
     await navigateSidebar(page, "Bots");
-    await page.getByRole("button", { name: "Checker", exact: true }).waitFor();
+    await page.getByRole("button", { name: "Verifier", exact: true }).waitFor();
     const launcher = page.locator(".dloop-launcher");
     const original = await launcher.elementHandle();
     await launcher.click();

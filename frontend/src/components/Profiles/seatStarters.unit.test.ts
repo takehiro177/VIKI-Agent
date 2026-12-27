@@ -28,7 +28,7 @@ describe("seat starters", () => {
       "Writer",
       "Engineer",
       "Desk",
-      "Checker",
+      "Verifier",
     ]);
     for (const starter of SEAT_STARTERS) expect(seatOf(starter.name)).toMatch(SEAT);
   });
@@ -80,12 +80,13 @@ describe("seat starters", () => {
       expect(instructions).toContain(
         "- No proof, no done: show evidence for each Done when item first.",
       );
-      expect(instructions).toContain("- Stop and ask me for one decision");
+      expect(instructions).toContain("for Chief");
+      for (const kind of ["run:", "see:", "shot:", "src:"]) expect(instructions).toContain(kind);
       expect(instructions).toContain("the card this chat names, else the oldest todo");
       expect(instructions).toContain("- Team: hand the card to another seat");
       expect(instructions).toContain("never reword or drop it");
     }
-    for (const name of ["Chief", "Ops", "Checker"]) {
+    for (const name of ["Chief", "Ops", "Verifier"]) {
       const starter = SEAT_STARTERS.find((s) => s.name === name);
       expect(starter?.instructions).not.toContain(WORK);
     }
@@ -107,11 +108,11 @@ describe("seat starters", () => {
   });
 
   it("send Ops no card, since Ops picks up none and changes none", () => {
-    const [chief, ops, , , , , checker] = SEAT_STARTERS;
+    const [chief, ops, , , , , verifier] = SEAT_STARTERS;
     expect(chief?.instructions).toMatch(/\n- ops: [^\n]*Ops takes no card/);
     expect(ops?.instructions).toContain("- Change nothing else on a card:");
     expect(ops?.instructions).not.toMatch(/(^|\s)\/kanban\b/);
-    expect(checker?.instructions).not.toMatch(/(^|\s)\/kanban\b/);
+    expect(verifier?.instructions).not.toMatch(/(^|\s)\/kanban\b/);
   });
 
   it("keep Engineer code work in the named copy, commit only and leave publishing to the owner", () => {
@@ -125,25 +126,25 @@ describe("seat starters", () => {
     );
   });
 
-  it("keep Checker read-only in the named copy", () => {
-    const checker = SEAT_STARTERS.find((starter) => starter.name === "Checker");
-    expect(checker?.instructions).toContain(
-      "- In a code copy, read status, diff and log, and re-run the test or build command a Done when item names; name any file the run changed. Edit, merge or commit nothing.",
+  it("keep Verifier read-only in the named copy", () => {
+    const verifier = SEAT_STARTERS.find((starter) => starter.name === "Verifier");
+    expect(verifier?.instructions).toContain(
+      "Leave the copy unchanged. Never commit, push or merge.",
     );
   });
 
-  it("give Checker one decision rule and Chief one outcome per card", () => {
+  it("give Verifier one decision rule and Chief one outcome per card", () => {
     const find = (name: string) => SEAT_STARTERS.find((s) => s.name === name)?.instructions;
     expect(find("Chief")).toContain("Shape each request before you write cards:");
     expect(find("Ops")).toContain("Moves on a troubled card");
-    expect(find("Checker")).toContain(
+    expect(find("Verifier")).toContain(
       "- Each review starts fresh: check every item, not only the ones that failed before.",
     );
-    expect(find("Checker")).not.toContain("After the same failure twice");
-    expect(find("Checker")).toContain(
+    expect(find("Verifier")).not.toContain("After the same failure twice");
+    expect(find("Verifier")).toContain(
       "- Read the request and Done when first and decide what would prove each item; only then read the builder's evidence.",
     );
-    expect(find("Checker")).toContain("what would make it pass and who should fix it.");
+    expect(find("Verifier")).toContain("what would make it pass and who should fix it.");
     expect(find("Chief")).toContain(
       "Role: turn each request I give you into Kanban cards, one per outcome, each owned by the seat that fits.",
     );
@@ -157,7 +158,7 @@ describe("seat starters", () => {
         expect(line).not.toMatch(/\bpaste\b/);
       }
       expect(instructions).toContain(
-        "Then ask for the check: on a card, the way /kanban says when it is installed; in a shared Bot thread, hand it to Checker with paths it can open.",
+        "Then ask for the check: on a card, the way /kanban says when it is installed; in a shared Bot thread, hand it to Verifier with paths it can open.",
       );
     }
     const skill: string = readFileSync(
@@ -170,10 +171,10 @@ describe("seat starters", () => {
       "utf-8",
     );
     expect(skill).toContain(
-      "In a Bot thread, set the card to `review` and hand the check to the Checker",
+      "In a Bot thread, set the card to `review` and hand the check to the Verifier",
     );
     expect(skill).toContain(
-      "The Kanban message that starts your run says whether a Checker Bot is seated.",
+      "The Kanban message that starts your run says whether a Verifier Bot is seated.",
     );
     expect(catalog.en["kanban.wake.check_seated"]).toContain("/kanban");
     expect(catalog.en["kanban.wake.check_unseated"]).toContain("/kanban");

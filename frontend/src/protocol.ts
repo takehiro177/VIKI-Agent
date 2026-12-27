@@ -264,7 +264,7 @@ export interface SessionBlockedData {
   holder: OtherSession;
 }
 export interface SessionClosedData {
-  reason: "requested" | "browser_gone";
+  reason: "requested" | "browser_gone" | "stalled";
 }
 export interface EarlierMessage {
   agent: AgentProvider;

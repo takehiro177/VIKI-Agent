@@ -3,6 +3,7 @@ import {
   type CardCheckItem,
   CardLineApiError,
   type CardPublishBody,
+  type LandingHold,
   MAX_CHECK_CARDS,
 } from "../../clients/code/cardLineApi";
 import type { BotRow, BotsApi } from "../../clients/messaging/botsApi";
@@ -19,15 +20,35 @@ import { Loading } from "../Loading/Loading";
 import "./Kanban.css";
 import {
   type CardCheckEntry,
+  checkPassed,
+  currentCheck,
+  isProven,
   publishWaits,
+  requiresProof,
   reviewAssessment,
-  runsForRef,
+  workerEntries,
   workerRun,
 } from "./cardChecks";
 import type { HealChip, HealView } from "./cardHeals";
-import { handOffNote, stateText, waitContext, waitState } from "./cardStarts";
-import { KanbanNeedsYou, type NeedsYouItem, updatedText } from "./KanbanNeedsYou";
-import { type CardRead, cardDate, handOffSeat, readCard, waitsLine } from "./kanbanBody";
+import {
+  firstStartMissing,
+  handOffNote,
+  startChecks,
+  stateText,
+  waitContext,
+  waitState,
+} from "./cardStarts";
+import { KanbanNeedsYou, MessagePreview, type NeedsYouItem, updatedText } from "./KanbanNeedsYou";
+import {
+  type CardAnswer,
+  type CardRead,
+  cardDate,
+  cardDecisions,
+  handOffSeat,
+  newestHandoff,
+  readCard,
+  waitsLine,
+} from "./kanbanBody";
 import {
   type CardRunView,
   cardRuns,
@@ -46,17 +67,20 @@ import {
   type UnreadCode,
   wakeTarget,
 } from "./kanbanCards";
+import { answerWake, cardLineWords, cardMessage } from "./kanbanMessage";
+import type { LandingLine } from "./landingLines";
 import {
-  cardLineWords,
-  cardMessage,
-  checkerSeated,
-  wakeMessage,
-  wakeThreadMessage,
-} from "./kanbanMessage";
+  autoSlugs,
+  type CardCopyFacts,
+  NO_ROUTE,
+  type ReviewRoute,
+  reviewPlaces,
+  reviewRoute,
+} from "./reviewRoute";
 import { type KanbanWrite, useCardAnswer, type WakeResult } from "./useCardAnswer";
 import { useCardKeys } from "./useCardKeys";
 import { useCardMotion } from "./useCardMotion";
-import { useKanbanRead } from "./useKanbanRead";
+import { useKanbanRead, useLandingTime } from "./useKanbanRead";
 
 /** Everything the Publish confirm shows and the server pins, read in one fresh health read of
  * the card copy's row: the confirm names `branch`, `base`, `title` and `head_oid`, and those
@@ -81,7 +105,8 @@ export interface KanbanViewProps {
     ref: string,
   ) => Promise<WakeResult>;
   /** A stopped card's Resume: a fresh task thread of the run's own Bot, named
-   * unread by the resume text; `plain` is a card with no project. `thread` -> `resumed`, `full` -> `resume_full`, else
+   * unread by the resume text; `plain` is a card with no project. `thread` -> `resumed`,
+   * `full` -> `resume_full`, else
    * (`failed`; `sent`/`busy` never happen here) -> `resume_failed`. */
   onResume?: (bot: BotRow, ref: string, plain: boolean) => Promise<WakeResult>;
   /** Opens the chat a card run works in; a run without `session_id` shows no button. */
@@ -100,7 +125,7 @@ export interface KanbanViewProps {
    * session. Resolves once the thread is open; rejects with the refusal (an error carrying a
    * string `code`). The button is busy meanwhile; without the prop a card shows neither the
    * button nor a note. */
-  onStartCard?: (card: KanbanCard, botId: string) => Promise<void>;
+  onStartCard?: (card: KanbanCard, botId: string, wake?: true) => Promise<void>;
   /** The server's dry run of Start: the refusal code (null: ready) each card would get, in order.
    * Asked once per read for the first 16 cards with a Start button; a rejection, a throw or an
    * answer of the wrong length shows nothing. */
@@ -113,7 +138,8 @@ export interface KanbanViewProps {
   autoVault?: boolean;
   /** The card's card-copy row in the Projects facts, by card ref: null with none, `openPr` true
    * once its branch has an open pull request. App computes it. */
-  cardCopy?: (ref: string) => { openPr: boolean; merged?: boolean } | null;
+  /** `lands`: the server publishes and merges this project's proven cards itself. */
+  cardCopy?: (ref: string) => CardCopyFacts | null;
   /** One fresh health read of the card copy's row for a Publish click: exactly the values the
    * confirm shows and `onPublishCard` sends. Rejects when the row cannot be read. */
   readPublish?: (card: KanbanCard) => Promise<CardPublishValues>;
@@ -125,6 +151,7 @@ export interface KanbanViewProps {
   onPublishRefresh?: () => void;
   /** Lets a code card's worktree go once Approve or Cancel card passed its undo window;
    * best effort, its failure is ignored. */
+  onLetItLand?: (hold: LandingHold) => Promise<void>;
   onReleaseCard?: (card: KanbanCard) => Promise<void>;
   /** The heal runner's view: its chips show on the tiles, and a stopped card it is healing leaves
    * Needs you. Without it (or from another workspace) the tiles and Needs you keep today's rule. */
@@ -179,6 +206,8 @@ const UNREAD_TEXT: Record<UnreadCode, Key> = {
 };
 const HEAL_CHIP_KEY: Record<HealChip, Key> = {
   ops_live: "kanban.heal.ops_live",
+  chief_live: "kanban.heal.chief_live",
+  chief_failed: "kanban.heal.chief_failed",
   ops_failed: "kanban.heal.ops_failed",
   retry_soon: "kanban.heal.retry_soon",
 };
@@ -326,11 +355,12 @@ export function KanbanView({
   onPublishCard,
   onPublishRefresh,
   onReleaseCard,
+  onLetItLand,
   heal,
   focusCard,
 }: KanbanViewProps) {
   const id = useId();
-  const { state, bots, projects, botsRead, request } = useKanbanRead({
+  const kanban = useKanbanRead({
     api,
     workspaceId,
     ...(botsApi === undefined ? {} : { botsApi }),
@@ -338,7 +368,9 @@ export function KanbanView({
     online,
     ...(nowMs === undefined ? {} : { nowMs }),
   });
-  // Message mode: one open draft, one send at a time, kept only in this component — a
+  const { state, bots, projects, botsRead, waiting: heldReviews, request } = kanban;
+  const auto = autoSlugs(projects, autoIds);
+  const knownRuns = botsApi === undefined || botsRead;
   // workspace switch remounts KanbanView (App's `key`) and drops all of it with the rest of state.
   const [draft, setDraft] = useState<MessageDraft | null>(null);
   const [sending, setSending] = useState(false);
@@ -356,18 +388,7 @@ export function KanbanView({
   }, []);
   const { notice, saving, lockedRef, answer, undo } = useCardAnswer({
     write: write ?? null,
-    ...(onWake === undefined
-      ? {}
-      : {
-          // The ref (a Bot-writable file name) never enters the message sent in the
-          // owner's voice — the main chat always gets only the fixed text; a fresh task
-          // thread is the only place the ref reaches, alone on its own line, through
-          // `wakeThreadMessage`.
-          wake: (bot: BotRow, ref: string) => {
-            const seated = checkerSeated(bots, workspaceId);
-            return onWake(bot, wakeMessage(seated), wakeThreadMessage(ref, seated), ref);
-          },
-        }),
+    ...answerWake(kanban, workspaceId, { onWake, onStartCard, autoVault, autoIds, nowMs }),
     ...(onReleaseCard === undefined ? {} : { release: onReleaseCard }),
     onSettled: () => request(),
     ...(nowMs === undefined ? {} : { nowMs }),
@@ -433,8 +454,9 @@ export function KanbanView({
     if (publishAsk && !confirmVisible) setPublishAsk(null);
   }, [publishAsk, confirmVisible]);
   // This workspace's Bots' newest run per card ref; used for the lane tile's run
-  // label, for leaving a Checker-held review card out of Needs you, and for Resume's target Bot.
+  // label, for leaving a Verifier-held review card out of Needs you, and for Resume's target Bot.
   const runs = cardRuns(bots, workspaceId);
+  const landingTime = useLandingTime(bots, workspaceId);
   // Why Start or Publish was refused says nothing once the card runs or has moved on.
   const spentNotes = lanes
     .flatMap((lane) => lane.cards)
@@ -466,11 +488,30 @@ export function KanbanView({
     : null;
   const stoppedRun = (card: KanbanCard): CardRunView | undefined =>
     rule
-      ? (workerRun(card, runsForRef(bots, workspaceId, card.ref), opsBotId) ?? undefined)
+      ? (workerRun(card, workerEntries(bots, workspaceId, card.ref), opsBotId) ?? undefined)
       : runs.get(card.ref);
 
   const set: NeedsYouSet = ready
-    ? needsYouSet(lanes, ready.listing, runs, ready.waitingSince, asking, ready.bodies, rule)
+    ? needsYouSet(
+        lanes,
+        ready.listing,
+        runs,
+        ready.waitingSince,
+        asking,
+        ready.bodies,
+        rule,
+        nowMs ?? landingTime,
+        reviewPlaces(
+          lanes.flatMap((lane) => lane.cards),
+          ready.bodies,
+          ready.listing.modified,
+          bots,
+          workspaceId,
+          nowMs ?? landingTime,
+          cardCopy,
+          auto,
+        ),
+      )
     : { cards: [], held: [], stopped: [], asking: [] };
   const startTexts = new Set<string>();
   for (const card of lanes.find((lane) => lane.id === "todo")?.cards ?? []) {
@@ -481,37 +522,19 @@ export function KanbanView({
   const { review, keys: reviewKeys } = useCardKeys(set.cards, ready?.bodies, startTexts);
 
   // The dry run asks about the first cards (lane order) that show a Start button.
-  const checkItems: CardCheckItem[] = [];
-  if (onCheckStarts && ready && botsRead) {
-    for (const lane of lanes) {
-      for (const card of lane.cards) {
-        if (checkItems.length >= MAX_CHECK_CARDS) break;
-        if (runs.get(card.ref)?.run.state === "live") continue;
-        const target = startTarget(card, bots, workspaceId);
-        if (target?.kind !== "start") continue;
-        const project = card.project === undefined ? undefined : projects.get(card.project);
-        const auto =
-          card.status === "todo" &&
-          (card.project === undefined
-            ? autoVault === true
-            : project !== undefined && autoIds?.has(project) === true);
-        // An automatic start of a handed card carries its start key, hashed from its state text;
-        // until that is hashed the card is left out (its first answer would be `card_started`).
-        const source = ready.bodies.get(card.ref)?.source;
-        let startKey: string | undefined;
-        if (auto && source !== undefined && handOffSeat(source) !== null) {
-          startKey = reviewKeys.get(stateText(card, source));
-          if (startKey === undefined) continue;
-        }
-        checkItems.push({
-          ref: card.ref,
-          bot_id: target.botId,
-          auto,
-          ...(startKey === undefined ? {} : { start_key: startKey }),
-        });
-      }
-    }
-  }
+  const checkItems: CardCheckItem[] =
+    onCheckStarts && ready && botsRead
+      ? startChecks({
+          workspaceId,
+          bots,
+          projects,
+          lanes,
+          bodies: ready.bodies,
+          hashes: reviewKeys,
+          autoIds,
+          autoVault,
+        }).slice(0, MAX_CHECK_CARDS)
+      : [];
   checkAsk.current = {
     items: checkItems,
     notes: lineNotes,
@@ -565,15 +588,9 @@ export function KanbanView({
             });
             for (const [slot, item] of items.entries()) {
               const code = answer[slot];
-              if (
-                item.auto &&
-                !lineBusyRef.current.has(item.ref) &&
-                (code === "auto_unapproved" ||
-                  code === null ||
-                  code === "card_started" ||
-                  code === "auto_budget")
-              )
-                checkAsk.current.onWait?.(workspaceId, item.ref, code === "auto_unapproved");
+              const missing = firstStartMissing(code);
+              if (item.auto && !lineBusyRef.current.has(item.ref) && missing !== null)
+                checkAsk.current.onWait?.(workspaceId, item.ref, missing);
               if (code) codes.set(item.ref, code);
             }
           }
@@ -592,14 +609,62 @@ export function KanbanView({
       card,
       read,
       modifiedS: ready?.listing.modified.get(card.ref),
-      key: review.get(card.ref) ?? null,
+      key: read?.reviewKey ?? review.get(card.ref) ?? null,
     };
   }
 
-  /** Publish is available: a publish waits (`publishWaits`) and the three props are here. */
+  /** Who finishes a review card (`reviewRoute`), from a settled read only: no action shows while the
+   * runs or the card are read again. */
+  function routeOf(entry: CardCheckEntry): ReviewRoute {
+    return botsRead && !ready?.stale && !ready?.reading
+      ? reviewRoute(
+          entry,
+          bots,
+          workspaceId,
+          cardCopy?.(entry.card.ref),
+          holderOf(entry.card),
+          auto,
+        )
+      : NO_ROUTE;
+  }
+
+  /** Publish is available ("a publish is waiting") with the three props and a card copy: on an older
+   * card whose Verifier passed on its current key and that has no pull request open or merged, and
+   * on a proven card where it is the route. */
   function publishAvailable(entry: CardCheckEntry): boolean {
     if (!cardCopy || !readPublish || !onPublishCard) return false;
-    return publishWaits(entry, cardCopy(entry.card.ref), bots, workspaceId);
+    const copy = cardCopy(entry.card.ref);
+    return (
+      (!ready?.stale &&
+        !ready?.reading &&
+        botsRead &&
+        publishWaits(entry, copy, bots, workspaceId)) ||
+      (entry.card.status === "review" && copy !== null && routeOf(entry).action === "publish")
+    );
+  }
+
+  /** The title of the other card of this project whose merge is under way, when this vault has it. */
+  function holderOf(card: KanbanCard): string | undefined {
+    if (card.project === undefined) return undefined;
+    return lanes
+      .flatMap((lane) => lane.cards)
+      .find(
+        (other) =>
+          other.ref !== card.ref &&
+          other.project === card.project &&
+          LANDING_HOLDS.has(runs.get(other.ref)?.run.landing ?? ""),
+      )?.title;
+  }
+
+  /** A review card whose check or fix the server refused until the owner's Start. A verdict that
+   * passed ends the wait, so its landing state shows instead. */
+  function reviewUnapproved(card: KanbanCard, entry: CardCheckEntry): boolean {
+    return (
+      card.status === "review" &&
+      (awaitingStart?.has(card.ref) === true || heldReviews.has(card.ref)) &&
+      !checkPassed(entry, bots, workspaceId) &&
+      !isProven(entry, bots, workspaceId)
+    );
   }
 
   function buildNeedsYouItem(
@@ -608,13 +673,23 @@ export function KanbanView({
     askingRun?: CardRunView,
   ): NeedsYouItem {
     const entry = checkEntry(card);
+    const route = routeOf(entry);
     const target = wakeTarget(card.owners, bots, workspaceId);
     return {
       card,
       read: entry.read,
       ownerTags: ownerTags(card, bots, workspaceId),
-      review: reviewAssessment(entry, bots, workspaceId, ready?.stale),
-      reviewUnapproved: card.status === "review" && awaitingStart?.has(card.ref) === true,
+      proofRequired: !knownRuns || requiresProof(card, bots, workspaceId),
+      closes: route.closes,
+      landing: route.line,
+      onAddVerifier: () => onOpenSeat("verifier"),
+      review: reviewAssessment(
+        entry,
+        bots,
+        workspaceId,
+        ready?.stale || ready?.reading || (botsApi !== undefined && !botsRead),
+      ),
+      reviewUnapproved: reviewUnapproved(card, entry),
       botName: target && "bot" in target ? target.name : null,
       ...(stoppedBot === undefined ? {} : { stopped: { botName: botName(stoppedBot) } }),
       ...(askingRun?.run.session_id === undefined
@@ -691,18 +766,17 @@ export function KanbanView({
         onPublishRefresh?.();
       }
     } catch (error) {
-      const invalidBody =
-        typeof error === "object" &&
-        error !== null &&
-        "code" in error &&
-        error.code === "invalid_body";
+      const code =
+        typeof error === "object" && error !== null && "code" in error ? error.code : null;
       putNote(
         ask.card.ref,
         maybeSent(error)
           ? t("kanban.publish.timeout")
-          : invalidBody
+          : code === "invalid_body"
             ? t("kanban.publish.title_invalid")
-            : cardLineWords(error),
+            : code === "predicate_changed" // the check no longer covers the card as it reads now
+              ? t("kanban.refusal.not_proven")
+              : cardLineWords(error),
       );
       onPublishRefresh?.();
     }
@@ -710,8 +784,12 @@ export function KanbanView({
     if (mountedRef.current) setPublishAsk((current) => (current === ask ? null : current));
   }
 
+  // One card shows one state, in this order: waiting for the first Start (To do, In progress), a
+  // question for the owner (Blocked, or a live chat that asks), then for a card in review not
+  // proven, proven, held (Let it land), landed and reverted. The card's status splits the first
+  // two from the rest, and `currentCheck` gives the rest one run to speak from.
   // `needsYouSet` leaves a review card whose newest run is a live check or fix out of
-  // Needs you (the Checker's or its worker's to finish) until it needs the owner again.
+  // Needs you (the Verifier's or its worker's to finish) until it needs the owner again.
   const waiting = new Set(awaitingStart);
   for (const [ref, code] of startCodes) if (code === "auto_unapproved") waiting.add(ref);
   const starts = onStartCard ? cardsAwaitingStart(lanes, runs, waiting, bots, workspaceId) : [];
@@ -730,10 +808,12 @@ export function KanbanView({
   // keeps today's wording) — `kanbanAttention` itself (frozen) knows nothing of runs. The
   // review count leaves out the review cards hidden above, so the heading counts the items.
   const attention = ready ? kanbanAttention(ready.listing, lanes) : null;
-  // An asking review card is in the review lane's count but listed as asking, so it leaves it too.
-  const askingReview = askingCards.filter((card) => card.status === "review").length;
   const listed = attention
-    ? { ...attention, review: attention.review - set.held.length - askingReview }
+    ? {
+        ...attention,
+        review: set.cards.filter((card) => card.status === "review").length,
+        blocked: set.cards.filter((card) => card.status === "blocked").length,
+      }
     : null;
   const counts = listed
     ? {
@@ -890,7 +970,7 @@ export function KanbanView({
         {startCode ? (
           <p className="kanban-card-note">{cardLineWords({ code: startCode })}</p>
         ) : null}
-        {card.status === "review" && awaitingStart?.has(card.ref) ? (
+        {reviewUnapproved(card, checkEntry(card)) ? (
           <p className="kanban-card-note">{t("kanban.needs.review_unapproved")}</p>
         ) : null}
         {setup ? (
@@ -936,12 +1016,76 @@ export function KanbanView({
   /** The Bot `wakeTarget` currently resolves for a needs-you card, or null (no match, no owner,
    * or a seat with no Bot). An open draft's Bot is fixed at compose time, so both the preview and
    * Send must agree the card still currently resolves to that same Bot before using it. */
-  function liveWakeBot(ref: string): BotRow | null {
-    const match = needsYouItems.find((entry) => entry.card.ref === ref);
-    if (!match) return null;
-    const target = wakeTarget(match.card.owners, bots, workspaceId);
+  function liveWakeBotForCard(card: KanbanCard): BotRow | null {
+    const target = wakeTarget(card.owners, bots, workspaceId);
     return target && "bot" in target ? target.bot : null;
   }
+  function liveWakeBot(ref: string): BotRow | null {
+    const match = needsYouItems.find((entry) => entry.card.ref === ref);
+    const card = match?.card ?? (returnCard?.ref === ref ? returnCard : null);
+    return card ? liveWakeBotForCard(card) : null;
+  }
+  const [returnRef, setReturnRef] = useState<{ ref: string; sha256: string } | null>(null);
+  const [returnText, setReturnText] = useState("");
+  const returnCard =
+    returnRef && ready?.bodies.get(returnRef.ref)?.sha256 === returnRef.sha256
+      ? lanes.flatMap((lane) => lane.cards).find((card) => card.ref === returnRef.ref)
+      : null;
+  function submitAnswer(card: KanbanCard, read: CardRead | null, value: CardAnswer) {
+    if (!read || !knownRuns) return;
+    if (write !== undefined) {
+      setMessageNotice(null);
+      void answer(card, read, wakeTarget(card.owners, bots, workspaceId), value);
+      return;
+    }
+    if (!onWake || sendingRef.current) return;
+    const target = wakeTarget(card.owners, bots, workspaceId);
+    if (!target || !("bot" in target)) return;
+    const text = cardMessage(card.ref, value, cardDate(nowMs ?? Date.now()));
+    if (text === null) {
+      setMessageNotice({
+        kind: "message_refused",
+        title: card.title,
+      });
+      return;
+    }
+    setMessageNotice(null);
+    setDraft({
+      ref: card.ref,
+      sha256: read.sha256,
+      title: card.title,
+      bot: target.bot,
+      botName: target.name,
+      text,
+    });
+  }
+  function openReturn(card: KanbanCard) {
+    const read = ready?.bodies.get(card.ref);
+    if (!read) return;
+    setReturnRef({ ref: card.ref, sha256: read.sha256 });
+    setReturnText("");
+    setDraft(null);
+  }
+  const decisions = lanes
+    .flatMap((lane) => lane.cards)
+    .flatMap((card) => {
+      const read = ready?.bodies.get(card.ref);
+      if (!read) return [];
+      const check =
+        botsRead && !ready?.reading && !ready?.stale
+          ? currentCheck(checkEntry(card), bots, workspaceId)
+          : null;
+      const merged = check?.landing === "merged" && check.verdict === "PROVEN";
+      const lines = cardDecisions(
+        read.source,
+        nowMs ?? landingTime,
+        merged,
+        merged && check.landing_pr && check.landing_at
+          ? { number: check.landing_pr, at: check.landing_at }
+          : undefined,
+      );
+      return lines.length ? [{ card, lines }] : [];
+    });
   const draftLive = draft !== null && liveWakeBot(draft.ref)?.bot_id === draft.bot.bot_id;
 
   // A later read can bring a different sha for the open draft's card while its owners (and so
@@ -969,7 +1113,7 @@ export function KanbanView({
    * and the card counts as sent like `woke`; on `full`, the draft stays open like `busy`. On
    * `unknown` the Bot may have it, so the draft closes: a second Send is not one press away. */
   async function sendDraft(): Promise<void> {
-    if (!draft || !onWake || sendingRef.current || !draftLive) return;
+    if (!knownRuns || !draft || !onWake || sendingRef.current || !draftLive) return;
     const note = api.note;
     if (!note) return; // unreachable: message mode never composes a draft without a note() read.
     sendingRef.current = true;
@@ -1016,6 +1160,7 @@ export function KanbanView({
     if (!mountedRef.current) return;
     setSending(false);
     if (result === "sent" || result === "thread") {
+      setReturnRef(null);
       setSent((prev) =>
         new Map(prev).set(draft.ref, {
           sha256: draft.sha256,
@@ -1073,6 +1218,7 @@ export function KanbanView({
               reading={ready.reading}
               canWrite={write !== undefined}
               saving={saving || sending || resuming}
+              awaitingRuns={!knownRuns}
               lockedRef={lockedRef}
               notice={notice}
               outcome={messageNotice}
@@ -1081,7 +1227,7 @@ export function KanbanView({
                     message: {
                       // A draft whose Bot no longer matches the card's current wakeTarget (a
                       // re-read or a re-seat) is not shown — the actions return instead.
-                      draft: draftLive ? draft : null,
+                      draft: draftLive && returnCard?.ref !== draft?.ref ? draft : null,
                       sent,
                       onSend: () => {
                         void sendDraft();
@@ -1091,37 +1237,8 @@ export function KanbanView({
                   }
                 : {})}
               onAnswer={(item, value) => {
-                if (!item.read) return;
-                if (write !== undefined) {
-                  setMessageNotice(null);
-                  void answer(
-                    item.card,
-                    item.read,
-                    wakeTarget(item.card.owners, bots, workspaceId),
-                    value,
-                  );
-                  return;
-                }
-                if (!onWake || sendingRef.current) return;
-                const target = wakeTarget(item.card.owners, bots, workspaceId);
-                if (!target || !("bot" in target)) return;
-                const text = cardMessage(item.card.ref, value, cardDate(nowMs ?? Date.now()));
-                if (text === null) {
-                  setMessageNotice({
-                    kind: "message_refused",
-                    title: item.card.title,
-                  });
-                  return;
-                }
-                setMessageNotice(null);
-                setDraft({
-                  ref: item.card.ref,
-                  sha256: item.read.sha256,
-                  title: item.card.title,
-                  bot: target.bot,
-                  botName: target.name,
-                  text,
-                });
+                setReturnRef(null);
+                submitAnswer(item.card, item.read, value);
               }}
               onUndo={() => {
                 void undo();
@@ -1133,6 +1250,79 @@ export function KanbanView({
               {...(onOpenChat ? { onOpenChat } : {})}
             />
           </div>
+          {decisions.length ? (
+            <details className="kanban-needs">
+              <summary>{t("kanban.decisions")}</summary>
+              {decisions.map(({ card, lines }) => (
+                <div key={card.ref}>
+                  <button type="button" className="btn txt" onClick={() => onOpenNote(card.ref)}>
+                    {card.title}
+                  </button>
+                  <p>{lines.join("\n")}</p>
+                  {write || (onWake && liveWakeBotForCard(card)) ? (
+                    <button
+                      type="button"
+                      className="btn alt sm"
+                      disabled={runs.get(card.ref)?.run.state === "live"}
+                      onClick={() => openReturn(card)}
+                    >
+                      {t("kanban.needs.send_back_open")}
+                    </button>
+                  ) : null}
+                </div>
+              ))}
+            </details>
+          ) : null}
+          {returnCard && ready.bodies.has(returnCard.ref) ? (
+            <div className="kanban-needs-reply">
+              <strong>{returnCard.title}</strong>
+              {draftLive && draft?.ref === returnCard.ref ? (
+                <MessagePreview
+                  key={JSON.stringify([draft.ref, draft.sha256, draft.text])}
+                  bot={botName(draft.bot)}
+                  text={draft.text}
+                  disabled={sending || !knownRuns}
+                  onSend={() => void sendDraft()}
+                  onCancel={cancelDraft}
+                />
+              ) : (
+                <>
+                  <label>
+                    {t("kanban.needs.send_back_label")}
+                    <textarea
+                      rows={3}
+                      value={returnText}
+                      onChange={(event) => setReturnText(event.target.value)}
+                    />
+                  </label>
+                  <button
+                    type="button"
+                    className="btn go sm"
+                    disabled={
+                      saving ||
+                      sending ||
+                      !knownRuns ||
+                      !returnText.trim() ||
+                      lockedRef === returnCard.ref ||
+                      runs.get(returnCard.ref)?.run.state === "live"
+                    }
+                    onClick={() => {
+                      submitAnswer(returnCard, ready.bodies.get(returnCard.ref) ?? null, {
+                        kind: "send_back",
+                        note: returnText,
+                      });
+                      if (write) setReturnRef(null);
+                    }}
+                  >
+                    {t("kanban.needs.send_back")}
+                  </button>
+                  <button type="button" className="btn alt sm" onClick={() => setReturnRef(null)}>
+                    {t("kanban.needs.cancel")}
+                  </button>
+                </>
+              )}
+            </div>
+          ) : null}
           {ready.listing.refs.length === 0 ? (
             <div className="kanban-empty">
               <p>{t("kanban.empty")}</p>
@@ -1176,6 +1366,21 @@ export function KanbanView({
                         const done = body?.body.done ?? null;
                         const runView = runs.get(card.ref);
                         const chip = rule?.chips.get(card.ref);
+                        const review = lane.id === "review" || lane.id === "done";
+                        const entry = review ? checkEntry(card) : null;
+                        const check =
+                          entry && botsRead && !ready.stale && !ready.reading
+                            ? currentCheck(entry, bots, workspaceId)
+                            : null;
+                        const proven = check?.verdict === "PROVEN";
+                        const closed =
+                          body && lane.id === "done" ? newestHandoff(body.source) : null;
+                        const proofNeeded = review && requiresProof(card, bots, workspaceId);
+                        const route = entry ? routeOf(entry) : NO_ROUTE;
+                        const finish =
+                          lane.id === "review" &&
+                          (route.closes === "merged" ||
+                            (!proofNeeded && cardCopy?.(card.ref)?.merged === true));
                         const stoppedView = rule?.stopped.has(card.ref)
                           ? stoppedRun(card)
                           : undefined;
@@ -1209,10 +1414,31 @@ export function KanbanView({
                             >
                               {card.title}
                             </button>
-                            {lane.id === "blocked" ||
-                            lane.id === "review" ||
-                            starts.includes(card) ? (
+                            {needsYouItems.some((item) => item.card.ref === card.ref) ? (
                               <span className="kanban-badge">{t("kanban.card.needs_you")}</span>
+                            ) : null}
+                            {route.check ? (
+                              <LandingStatus
+                                key={JSON.stringify([
+                                  card.ref,
+                                  route.check.run_id,
+                                  route.check.head_oid,
+                                  route.check.landing,
+                                ])}
+                                run={route.check}
+                                line={route.line}
+                                next={lane.id === "review" && !finish}
+                                release={route.action === "release" ? onLetItLand : undefined}
+                              />
+                            ) : null}
+                            {lane.id === "done" &&
+                            body &&
+                            botsRead &&
+                            !ready.stale &&
+                            !ready.reading &&
+                            !proven &&
+                            !(closed?.seat === "owner" && closed.status === "done") ? (
+                              <p className="kanban-card-note">{t("kanban.card.without_proof")}</p>
                             ) : null}
                             {note ? <p className="kanban-card-note">{note}</p> : null}
                             {body?.body.now ? (
@@ -1263,19 +1489,25 @@ export function KanbanView({
                               <p className="kanban-card-note">{t(HEAL_CHIP_KEY[chip])}</p>
                             ) : null}
                             {!chip &&
-                            (runView?.run.auto || runView?.run.auto_published) &&
+                            runView?.run.auto &&
                             lane.id !== "done" &&
                             lane.id !== "cancelled" ? (
-                              <p className="kanban-card-note">
-                                {t(
-                                  runView?.run.auto_published
-                                    ? "kanban.card.published_itself"
-                                    : "kanban.card.started_itself",
-                                )}
-                              </p>
+                              <p className="kanban-card-note">{t("kanban.card.started_itself")}</p>
                             ) : null}
-                            {lane.id === "review" && cardCopy?.(card.ref)?.merged === true ? (
+                            {finish ? (
                               <p className="kanban-card-note">{t("kanban.card.merged_approve")}</p>
+                            ) : null}
+                            {lane.id === "done" &&
+                            body &&
+                            runView?.run.state !== "live" &&
+                            (write || (onWake && liveWakeBotForCard(card))) ? (
+                              <button
+                                type="button"
+                                className="btn alt sm"
+                                onClick={() => openReturn(card)}
+                              >
+                                {t("kanban.reopen")}
+                              </button>
                             ) : null}
                             {cardLine(card, runView)}
                             {cardChip?.(card.ref) ?? null}
@@ -1294,5 +1526,81 @@ export function KanbanView({
         </>
       ) : null}
     </section>
+  );
+}
+
+/** The landing states that keep a project's other cards waiting (`LANDING_HOLDS_SQL`). */
+const LANDING_HOLDS: ReadonlySet<string> = new Set([
+  "merging",
+  "queued",
+  "postcheck",
+  "trunk_red",
+  "reverting",
+]);
+
+function LandingStatus({
+  run,
+  release,
+  line,
+  next,
+}: {
+  run: CardRunView["run"];
+  line: LandingLine | null;
+  /** Whether the next step shows: not on a closed card, nor where the tile says it already. */
+  next: boolean;
+  release: KanbanViewProps["onLetItLand"];
+}) {
+  const [state, setState] = useState<"ready" | "saving" | "error" | "sent">("ready");
+  const { run_id, head_oid, landing } = run;
+  const hold: LandingHold | null =
+    run.verdict === "PROVEN" &&
+    run_id &&
+    head_oid &&
+    (landing === "github" ||
+      landing === "dependency" ||
+      landing === "private_text" ||
+      landing === "merge_refused" ||
+      landing === "no_checks")
+      ? { run_id, head_oid, reason: landing }
+      : null;
+  return (
+    <>
+      <p className="kanban-card-note">
+        {[
+          // The proof is of another commit than the merged one.
+          landing === "merged_other"
+            ? null
+            : run.verdict === "PROVEN"
+              ? t("kanban.card.proven")
+              : run.verdict === "NOT PROVEN"
+                ? t("kanban.card.unproven")
+                : null,
+          line?.text,
+        ]
+          .filter(Boolean)
+          .join(" · ")}
+      </p>
+      {line && next ? <p className="kanban-card-note">{line.next}</p> : null}
+      {hold && release ? (
+        <>
+          <code>{hold.head_oid}</code>
+          <button
+            type="button"
+            className="btn alt sm"
+            disabled={state === "saving" || state === "sent"}
+            onClick={() => {
+              setState("saving");
+              void release(hold).then(
+                () => setState("sent"),
+                () => setState("error"),
+              );
+            }}
+          >
+            {t(state === "sent" ? "kanban.landing.released" : "kanban.landing.release")}
+          </button>
+          {state === "error" ? <p role="alert">{t("kanban.landing.release_failed")}</p> : null}
+        </>
+      ) : null}
+    </>
   );
 }

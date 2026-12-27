@@ -108,7 +108,9 @@ def task_rows(line: Line, count: int) -> None:
     for _ in range(count):
         stamp = now_iso()
         line.copies.sql(
-            "INSERT INTO card_runs VALUES (?,?,?,?,NULL,?,?,'task',NULL,'ended',?,?)",
+            "INSERT INTO card_runs(run_id,workspace_id,bot_id,session_id,thread_id,"
+            "card_key,ref,kind,review_key,state,started_at,ended_at) VALUES "
+            "(?,?,?,?,NULL,?,?,'task',NULL,'ended',?,?)",
             ident(), line.copies.wid, line.copies.bot_id, ident(), line.key, REF, stamp, stamp,
         )  # fmt: skip
 
@@ -257,7 +259,9 @@ async def test_a_live_key_of_another_card_is_card_started(
     await ran_before(line, kind)
     stamp = now_iso()
     copies.sql(
-        "INSERT INTO card_runs VALUES (?,?,?,?,NULL,?,?,'task',NULL,'live',?,NULL)",
+        "INSERT INTO card_runs(run_id,workspace_id,bot_id,session_id,thread_id,"
+        "card_key,ref,kind,review_key,state,started_at,ended_at) VALUES "
+        "(?,?,?,?,NULL,?,?,'task',NULL,'live',?,NULL)",
         ident(), copies.wid, copies.bot_id, own(line), "d" * 64, "kanban/Other.md", stamp,
     )  # fmt: skip
     line.line._remember((copies.wid, line.key), own(line))  # all but the card holds
@@ -334,7 +338,9 @@ async def test_the_ninth_task_run_is_auto_budget(copies: Copies, line: Line, kin
     task_rows(line, 6)
     stamp = now_iso()
     copies.sql(  # a routine run is no task run
-        "INSERT INTO card_runs VALUES (?,?,?,?,NULL,?,?,'routine',NULL,'ended',?,?)",
+        "INSERT INTO card_runs(run_id,workspace_id,bot_id,session_id,thread_id,"
+        "card_key,ref,kind,review_key,state,started_at,ended_at) VALUES "
+        "(?,?,?,?,NULL,?,?,'routine',NULL,'ended',?,?)",
         ident(), copies.wid, copies.bot_id, ident(), line.key, REF, stamp, stamp,
     )  # fmt: skip
     assert await keyed_checked(line) is None

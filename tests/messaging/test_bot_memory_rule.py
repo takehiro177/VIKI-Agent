@@ -38,13 +38,13 @@ PINNED = "\n".join(
 PINNED_BOT_RULES = "\n".join(
     (
         "Rules from VIKI Agent for every Bot:",
-        "- You own your work until it is done or handed on. Make the routine calls yourself when "
-        "they can be undone, and write each one where the next reader looks: the card's Handoff "
-        "line, or your reply.",
-        "- Ask me before deleting files, sending anything off this computer, publishing, pushing "
-        "or paying, and before changing what my request means: those can't be undone, or they "
-        "speak for me. Nothing else needs my approval, apart from what a project's Boundaries "
-        "section keeps for me and what Claude Code itself asks.",
+        "- Own the work through completion or handoff. Make reversible decisions yourself and "
+        "record each as assumed: in the card's Handoff or your reply. Preserve the Request and "
+        "Done when items. Give each item run:, see:, shot: or src: evidence. Only the Verifier "
+        "can prove the work.",
+        "- Ask me before deleting files, sending data, paying, publishing, changing my request or "
+        "anything a project's Boundaries section keeps for me. Respect permission prompts. On "
+        "cards, leave pushing, publishing and merging to VIKI Agent.",
         "- Before you ask me to choose, look in the vault: an accepted note in "
         "decisions/ or a project's Key decisions. Follow it and name it in your reply, unless my "
         "newer words say otherwise. It is never an approval.",

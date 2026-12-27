@@ -669,6 +669,48 @@ def test_prune_is_a_noop_under_the_cap(store: SessionStore) -> None:
     assert [item["run_id"] for item in remaining] == [row["run_id"]]
 
 
+def test_prune_preserves_task_limit_and_newer_completion_charges(
+    store: SessionStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(card_runs, "MAX_CARD_RUNS", 1)
+    vault, bot = _id(), _id()
+    with store._connection(write=True) as db:
+        for index in range(card_runs.MAX_CARD_STARTS + 1):
+            _seed(
+                db,
+                workspace_id=vault,
+                bot_id=bot,
+                state="ended",
+                started_at=_at(index),
+                ended_at=_at(index),
+                proof_key="b" * 64,
+                auto_kind="start",
+            )
+        check = _seed(
+            db,
+            workspace_id=vault,
+            kind="check",
+            review_key="1" * 64,
+            state="ended",
+            ended_at=_STAMP,
+            completion_at=_at(86400),
+            auto_kind="check",
+        )
+        _seed(
+            db,
+            workspace_id=vault,
+            kind="check",
+            review_key="2" * 64,
+            state="ended",
+            ended_at=_STAMP,
+        )
+        card_runs.prune(db, vault)
+        assert db.execute("SELECT count(*) FROM card_runs WHERE kind='task'").fetchone()[0] == (
+            card_runs.MAX_CARD_STARTS
+        )
+        assert _row(db, check["run_id"])["completion_at"] == _at(86400)
+
+
 def test_prune_never_deletes_live_rows(store: SessionStore) -> None:
     workspace_id = _id()
     with store._connection(write=True) as connection:
@@ -1490,7 +1532,7 @@ def test_rows_for_bot_caps_at_max_bot_rows(store: SessionStore) -> None:
 
 
 def test_rows_for_bot_keeps_a_card_kanban_shows_past_the_newest(store: SessionStore) -> None:
-    """One Checker serves the whole vault: a card that waits in review keeps its check however
+    """One Verifier serves the whole vault: a card that waits in review keeps its check however
     many newer cards that Bot ran on, and an old card that left Kanban still drops out."""
     with store._connection(write=True) as connection:
         bot = _bot(connection)

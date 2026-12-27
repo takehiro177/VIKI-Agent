@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import replace
 from functools import partial
 from typing import TYPE_CHECKING, Any
@@ -103,6 +103,7 @@ class CommandRunner:
         admitted: Callable[[], bool] | None = None,
         finished: Callable[[TerminalState], None] | None = None,
         continuation: Continuation | None = None,
+        revalidate: Callable[[bool], bool] | None = None,
     ) -> tuple[CommandRecord, bool]:
         if self._closing:
             raise CommandDispatchRejected("closing")
@@ -112,7 +113,9 @@ class CommandRunner:
             asyncio.get_running_loop().create_future()
         )
         receipt.add_done_callback(_observe_exception)
-        job = asyncio.create_task(self._attempt(value, receipt, admitted, finished, continuation))
+        job = asyncio.create_task(
+            self._attempt(value, receipt, admitted, finished, continuation, revalidate)
+        )
         self._jobs[job] = value
 
         def done(task: asyncio.Task[None]) -> None:
@@ -145,6 +148,7 @@ class CommandRunner:
         admitted: Callable[[], bool] | None = None,
         finished: Callable[[TerminalState], None] | None = None,
         continuation: Continuation | None = None,
+        revalidate: Callable[[bool], bool] | None = None,
     ) -> None:
         accepted = False
         intent = False
@@ -168,7 +172,7 @@ class CommandRunner:
         async def accept() -> TurnInput | None:
             if self._closing:
                 raise CommandDispatchRejected("closing")
-            check_target()
+            await check_target()
             if (
                 change is None
                 and self._parts is not None
@@ -190,7 +194,7 @@ class CommandRunner:
                 return self.service.accept(value)
 
             record, created = await storage_call(commit, accepted_receipt)
-            check_target()
+            await check_target()
             if not created:
                 return None
             if not context:
@@ -207,7 +211,7 @@ class CommandRunner:
 
         async def dispatch_intent() -> None:
             nonlocal intent
-            check_target()
+            await check_target()
             mark = partial(self.service.mark_dispatching, value.command_id)
             if change is not None:
                 source = self.manager.get(change.source.session_id)
@@ -219,14 +223,19 @@ class CommandRunner:
             except ChatChanged:
                 raise CommandDispatchRejected("stale_generation") from None
             try:
-                check_target()
+                await check_target()
             except CommandDispatchRejected:
                 # Refused before the driver call, synchronously: the native send never ran,
                 # so this attempt is certainly not_dispatched, not unknown.
                 intent = False
                 raise
 
-        def check_target() -> None:
+        async def check_target() -> None:
+            # Some automatic requests depend on a file or project grant. Re-read
+            # those off the loop after waits, under the same actor lock as acceptance
+            # and driver dispatch. The outbox can already have charged an accepted id.
+            if revalidate is not None and not await storage_call(partial(revalidate, accepted)):
+                raise CommandDispatchRejected("no_target")
             if admitted is not None and not admitted():
                 raise CommandDispatchRejected("no_target")
             if continuation is not None:
@@ -252,11 +261,11 @@ class CommandRunner:
                 raise CommandDispatchRejected("no_target")
             if continuation is not None:
                 change = await self._change(continuation, actor)
-                check_target()
+                await check_target()
                 if not await self.manager.same_chat_root(continuation.session_id, value.session_id):
                     raise CommandDispatchRejected("no_target")
                 context, quoted_turns = await self._quote(change, check_target)
-                check_target()
+                await check_target()
             try:
                 result = await actor.send_command(
                     expected_generation=value.generation,
@@ -341,13 +350,15 @@ class CommandRunner:
         assert self._parts is not None
         return await run_sync(self._parts.after, command_id, continuation.session_id, session_id)
 
-    async def _quote(self, change: PartChange, check: Callable[[], None]) -> tuple[str, int]:
+    async def _quote(
+        self, change: PartChange, check: Callable[[], Awaitable[None]]
+    ) -> tuple[str, int]:
         """What the next agent has not seen of the chat, and at which of the source's turns it was
         read."""
         clock = asyncio.get_running_loop()
         deadline = clock.time() + QUOTE_READ_S
         for _ in range(2):  # Once more when the chat went on while it was read.
-            check()
+            await check()
             source = self.manager.get(change.source.session_id)
             if source is None or self._chats is None:
                 break

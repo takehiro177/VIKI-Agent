@@ -24,9 +24,12 @@ from tests.persistence.test_storage import _workspace
 from tests.persistence.test_storage_bot_code import _insert
 from tests.profiles.test_profile_document import document
 from viki_agent.app.settings import MAX_CODEX_BOTS, McpOff, SettingsConflict, codex_bots
+from viki_agent.automation.card_body import handoff_key_text, proof_key
+from viki_agent.automation.card_dispatch import Card, choose, digest
 from viki_agent.automation.kanban import card_key
 from viki_agent.automation.routines import MAX_ROUTINES, RoutineService, parse_stamp, stamp
 from viki_agent.automation.tasks import Attempt, TaskStore
+from viki_agent.code import card_landing
 from viki_agent.code.card_line import CardLine, keyed_session
 from viki_agent.code.code_files import CodeError
 from viki_agent.messaging import bots, bots_api, card_claims, card_runs
@@ -1105,14 +1108,18 @@ def test_remove_and_reset_end_only_the_removed_bots_live_card_runs(
     assert service.get(elsewhere["bot_id"])["card_runs"][0]["ref"] == "kanban/2.md"
 
 
-async def test_a_card_stays_started_after_removing_its_checker(service: bots.BotService) -> None:
+async def test_a_card_stays_started_after_removing_its_verifier(service: bots.BotService) -> None:
     bot = _bot(service)
     workspace = bot["workspace_id"]
-    checker = _bot(service, workspace_id=workspace)
+    verifier = _bot(service, workspace_id=workspace)
     ref = "kanban/review.md"
     path = Path(service.workspaces.get(workspace).root.display) / ref
     path.parent.mkdir()
-    path.write_text("---\nstatus: todo\ntags: [owner/research]\n---\n", encoding="utf-8")
+    path.write_text(
+        "---\nstatus: todo\ntags: [owner/research]\n---\n"
+        "## Request\nA brief\n\n## Done when\n- [ ] A brief\n",
+        encoding="utf-8",
+    )
     with service.store._connection(write=True) as connection:
         connection.execute(
             "INSERT INTO card_approvals VALUES (?,?,?)",
@@ -1120,7 +1127,7 @@ async def test_a_card_stays_started_after_removing_its_checker(service: bots.Bot
         )
         run, _ = card_claims.claim_run(
             connection,
-            bot_id=checker["bot_id"],
+            bot_id=verifier["bot_id"],
             session_id=_id(),
             ref=ref,
             kind="check",
@@ -1142,7 +1149,7 @@ async def test_a_card_stays_started_after_removing_its_checker(service: bots.Bot
     line.bind_hold(lambda *_: False, lambda: 0)
     with pytest.raises(CodeError, match="card_started"):
         await line.check(workspace, ref, bot["bot_id"], auto=True)
-    service.remove(checker["bot_id"], checker["state_revision"])
+    service.remove(verifier["bot_id"], verifier["state_revision"])
     with pytest.raises(CodeError, match="card_started"):
         await line.check(workspace, ref, bot["bot_id"], auto=True)
     with service.store._connection() as connection:
@@ -1620,6 +1627,310 @@ def test_release_callback_runs_after_each_committed_deletion_only(rig: Any) -> N
         )
     assert reset.status_code == 200 and len(released) == 3
     assert released[-1] == {main: "released", shared: "released", reset_copy: "released"}
+
+
+def test_removing_a_later_verifier_does_not_restore_a_stale_proof(service: bots.BotService) -> None:
+    from tests.messaging.test_card_runs import _seed
+
+    first = _bot(service)
+    last = _bot(service, workspace_id=first["workspace_id"])
+    with service.store._connection(write=True) as db:
+        for bot, verdict, key in [(first, "PROVEN", "a"), (last, "NOT PROVEN", "b")]:
+            _seed(
+                db,
+                workspace_id=bot["workspace_id"],
+                bot_id=bot["bot_id"],
+                state="ended",
+                ended_at=_STAMP,
+                kind="check",
+                review_key=key * 64,
+                proof_key="c" * 64,
+                verdict=verdict,
+            )
+    service.remove(last["bot_id"], 1)
+    [row] = service.get(first["bot_id"])["card_runs"]
+    assert "verdict" not in row
+
+
+@pytest.mark.parametrize("status", ["merging", "queued", "postcheck", "trunk_red", "reverting"])
+def test_remove_and_prune_preserve_project_hold_without_reusing_verdict(
+    service: bots.BotService, monkeypatch: pytest.MonkeyPatch, status: str
+) -> None:
+    bot = _bot(service)
+    session_id = _owned_chat(service, bot)
+    with service.store._connection(write=True) as db:
+        card_runs.bind_run(
+            db,
+            bot_id=bot["bot_id"],
+            session_id=session_id,
+            ref="kanban/fix.md",
+            kind="task",
+            thread_id=None,
+            now=_STAMP,
+        )
+        db.execute(
+            "UPDATE card_runs SET state='ended',ended_at=?,kind='check',review_key=?,"
+            "verdict='PROVEN',landing=?,landing_pr=14,landing_project='abc'",
+            (_STAMP, "c" * 64, status),
+        )
+    service.remove(bot["bot_id"], 1)
+    monkeypatch.setattr(card_runs, "MAX_CARD_RUNS", 0)
+    with service.store._connection(write=True) as db:
+        card_runs.prune(db, bot["workspace_id"])
+        row = db.execute(
+            "SELECT verdict,landing,landing_pr,landing_project FROM card_runs"
+        ).fetchone()
+        assert tuple(row) == (None, status, 14, "abc")
+
+
+@pytest.mark.parametrize("stopped", [False, True])
+def test_a_new_verifier_can_check_again_after_the_old_one_is_removed(
+    service: bots.BotService, stopped: bool
+) -> None:
+    from tests.messaging.test_card_runs import _seed
+
+    old = _bot(service)
+    workspace = old["workspace_id"]
+    new = _bot(service, workspace_id=workspace)
+    ref = "kanban/review.md"
+    review = "c" * 64
+    with service.store._connection(write=True) as db:
+        _seed(
+            db,
+            workspace_id=workspace,
+            bot_id=old["bot_id"],
+            card_key=card_key(workspace, ref),
+            ref=ref,
+            kind="check",
+            state="ended",
+            ended_at=_STAMP,
+            review_key=review,
+            proof_key="a" * 64,
+            verdict="PROVEN",
+            owner_stopped=1 if stopped else None,
+        )
+    service.remove(old["bot_id"], 1)
+
+    def claim() -> None:
+        with service.store._connection(write=True) as db:
+            card_claims.claim_run(
+                db,
+                bot_id=new["bot_id"],
+                session_id=_id(),
+                ref=ref,
+                kind="check",
+                review_key=review,
+                now=_STAMP,
+            )
+
+    if stopped:
+        with pytest.raises(card_runs.CardRunError, match="checked"):
+            claim()
+    else:
+        claim()
+    with service.store._connection() as db:
+        kept = db.execute("SELECT verdict FROM card_runs WHERE bot_id=?", (old["bot_id"],))
+        assert [row[0] for row in kept] == [None]
+
+
+def test_only_an_unchecked_codex_chat_of_the_vaults_bots_counts(service: bots.BotService) -> None:
+    bot = _bot(service)
+    workspace = bot["workspace_id"]
+    session = _owned_chat(service, bot)
+
+    def unchecked(mode: str, runtime: str = "codex") -> bool:
+        with service.store._connection(write=True) as db:
+            db.execute("UPDATE sessions SET mode=? WHERE session_id=?", (mode, session))
+            db.execute(
+                "UPDATE session_profile_bindings SET runtime=? WHERE session_id=?",
+                (runtime, session),
+            )
+        with service.store._connection() as db:
+            return bots.unchecked_codex(db, workspace)
+
+    assert not unchecked("auto", "claude")
+    assert not unchecked("full_access")
+    assert not unchecked("ask")
+    assert unchecked("auto_review")
+    assert unchecked("something else")
+    with service.store._connection() as db:
+        assert not bots.unchecked_codex(db, _vault(service))
+    service.remove(bot["bot_id"], 1)
+    with service.store._connection() as db:
+        assert not bots.unchecked_codex(db, workspace)
+
+
+@pytest.mark.parametrize("landing", [None, "merged"], ids=["plain", "code"])
+@pytest.mark.parametrize("removed", ["writer", "verifier", "chatter"])
+def test_a_closed_card_stays_closed_whatever_bot_is_removed(
+    service: bots.BotService, landing: str | None, removed: str
+) -> None:
+    from tests.messaging.test_card_runs import _seed
+
+    workspace = None
+    made = {}
+    for name in ("writer", "verifier", "chatter", "ops", "fresh"):
+        made[name] = _bot(service, workspace_id=workspace) if workspace else _bot(service)
+        workspace = made[name]["workspace_id"]
+    ref = "kanban/release.md"
+    project = "project/demo, " if landing else ""
+    source = (
+        f"---\nstatus: STATUS\ntags: [{project}owner/writer]\n---\n## Request\nA note.\n"
+        "## Done when\n- [x] A note\n## Handoff\n- 2026-12-20 \u00b7 writer \u00b7 review\n"
+    )
+    text = source.replace("STATUS", "review")
+    key = digest(handoff_key_text(text) or "")
+    same = {
+        "workspace_id": workspace,
+        "card_key": card_key(workspace, ref),
+        "ref": ref,
+        "state": "ended",
+        "ended_at": _STAMP,
+    }
+    proof = proof_key(text)
+    with service.store._connection(write=True) as db:
+        _seed(db, **same, bot_id=made["writer"]["bot_id"], proof_key=proof)
+        check = _seed(
+            db,
+            **same,
+            bot_id=made["verifier"]["bot_id"],
+            kind="check",
+            review_key=key,
+            proof_key=proof,
+            verdict="PROVEN",
+            landing=landing,
+        )["run_id"]
+        # A later discussion that named the card.
+        _seed(db, **same, bot_id=made["chatter"]["bot_id"], kind="thread", thread_id=_id())
+    service.remove(made[removed]["bot_id"], 1)
+    team = {
+        "ops": made["ops"],
+        "writer": made["writer"],
+        "verifier": made["fresh" if removed == "verifier" else "verifier"],
+    }
+    if removed == "writer":
+        del team["writer"]
+
+    def next_step(status: str) -> str | None:
+        tags = ("project/demo",) * bool(landing) + ("owner/writer",)
+        with service.store._connection() as db:
+            db.row_factory = sqlite3.Row
+            history = [
+                dict(row) for row in db.execute("SELECT * FROM card_runs ORDER BY rowid DESC")
+            ]
+        note = source.replace("STATUS", status)
+        action = choose(
+            workspace, Card(ref, "Release", status, tags, datetime.now(UTC)), note, team, history
+        )
+        return action.kind if action else None
+
+    assert next_step("done") is None
+    # In review, only a lost proof asks for a new check. A merged card has nothing left to prove.
+    assert next_step("review") == ("check" if removed == "verifier" and not landing else None)
+    with service.store._connection() as db:
+        verdict = db.execute("SELECT verdict FROM card_runs WHERE run_id=?", (check,)).fetchone()
+        assert tuple(verdict) == (None if removed == "verifier" else "PROVEN",)
+        landable = db.execute(
+            f"SELECT 1 FROM card_runs r WHERE {card_landing._ELIGIBLE}"
+        ).fetchall()
+        assert not landable or removed != "verifier"
+
+
+@pytest.mark.parametrize(
+    "landing",
+    [
+        None,
+        "waiting",
+        "merging",
+        "queued",
+        "postcheck",
+        "trunk_red",
+        "reverting",
+        "merged",
+        "merged_other",
+    ],
+)
+def test_a_removed_verifiers_landing_stays_listed_until_it_is_settled(
+    service: bots.BotService, landing: str | None
+) -> None:
+    from tests.messaging.test_card_runs import _seed
+
+    writer = _bot(service)
+    vault = writer["workspace_id"]
+    old, new, ops = (_bot(service, workspace_id=vault) for _ in range(3))
+    ref = "kanban/release.md"
+    note = (
+        "---\nstatus: review\ntags: [project/demo, owner/writer]\n---\n## Request\nA note.\n"
+        "## Done when\n- [x] A note\n## Handoff\n- 2026-12-20 \u00b7 writer \u00b7 review\n"
+    )
+    same = {
+        "workspace_id": vault,
+        "card_key": card_key(vault, ref),
+        "ref": ref,
+        "state": "ended",
+        "ended_at": _STAMP,
+        "proof_key": proof_key(note),
+    }
+    key = digest(handoff_key_text(note) or "")
+    with service.store._connection(write=True) as db:
+        _seed(db, **same, bot_id=writer["bot_id"])
+        check = {**same, "kind": "check", "review_key": key}
+        session = _seed(
+            db,
+            **check,
+            bot_id=old["bot_id"],
+            verdict="PROVEN",
+            landing=landing,
+            landing_pr=41 if landing else None,
+        )["session_id"]
+    service.remove(old["bot_id"], 1)
+
+    def listed() -> dict[str, Any]:
+        with service.store._connection() as db:
+            [item] = card_runs.kanban_runs(db, vault, (ref,))
+        return item
+
+    def next_step() -> str | None:
+        with service.store._connection() as db:
+            db.row_factory = sqlite3.Row
+            rows = db.execute("SELECT * FROM card_runs ORDER BY rowid DESC").fetchall()
+        shown = Card(ref, "Release", "review", ("project/demo", "owner/writer"), datetime.now(UTC))
+        team = {"writer": writer, "verifier": new, "ops": ops}
+        action = choose(vault, shown, note, team, [dict(row) for row in rows])
+        return action.kind if action else None
+
+    if landing in (None, "waiting"):
+        # Nothing was submitted, so its landing ended with the proof. The new Verifier checks.
+        assert listed()["bot_id"] == writer["bot_id"]
+        assert next_step() == "check"
+        with service.store._connection(write=True) as db:
+            fresh = _seed(db, **check, bot_id=new["bot_id"], verdict="PROVEN")["run_id"]
+        item = listed()
+        assert (item["bot_id"], item["run"]["run_id"]) == (new["bot_id"], fresh)
+        assert "removed" not in item
+        return
+    item = listed()
+    assert {k: v for k, v in item.items() if k != "run"} == {
+        "bot_id": old["bot_id"],
+        "workspace_id": vault,
+        "removed": True,
+    }
+    shown = item["run"]
+    assert (shown["session_id"], shown["landing"], shown["landing_pr"]) == (session, landing, 41)
+    assert "verdict" not in shown and "run_id" not in shown  # its proof is gone
+    assert shown.get("closing") == (False if landing == "merged" else None)
+    assert next_step() is None
+    # A later assignment takes over the card, as it does for a seated Bot.
+    with service.store._connection(write=True) as db:
+        _seed(db, **{**same, "bot_id": writer["bot_id"], "kind": "fix", "review_key": key})
+    assert listed()["bot_id"] == writer["bot_id"]
+    service.remove(writer["bot_id"], 1)
+    with service.store._connection() as db:
+        left = card_runs.kanban_runs(db, vault, (ref,))
+    # An unsettled merge still shows. A settled one says nothing about the newer work.
+    assert [entry["run"]["landing"] for entry in left] == (
+        [] if landing in ("merged", "merged_other") else [landing]
+    )
 
 
 def test_removed_routines_past_the_limit_leave_the_bots_page_open(
