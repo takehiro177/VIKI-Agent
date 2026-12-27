@@ -434,13 +434,13 @@ async def test_the_hold_is_decisions_and_bound_before_any_route_serves(
     assert getattr(stops, "__func__", None) is DecisionLoopEngine.stop_alls
     engine: DecisionLoopEngine = stops.__self__  # type: ignore[attr-defined]
     calls.clear()
-    assert held() is True  # an ordinary start has no reading
+    assert held(None, None) is True  # an ordinary start has no reading
     with FIRST_CARD.set(True):
-        assert held() is False  # only the runner can try a first card
+        assert held(None, None) is False  # only the runner can try a first card
         before = stops()
         engine.note_stop_all()
         assert stops() == before + 1
-        assert held() is True  # Stop all also blocks the probe
+        assert held(None, None) is True  # Stop all also blocks the probe
     assert calls == [(engine, False), (engine, True), (engine, True)]
 
 
@@ -508,7 +508,9 @@ async def test_a_stop_all_before_the_cards_first_turn_interrupts_that_turn(
         auto_stack.turn(session_id)
         await auto_stack.ended(session_id)
         session_id = str(uuid.uuid4())
-        assert (await auto_stack.claim(bot, session_id, "a" * 64)).status_code == 201
+        verifier = await auto_stack.verifier()
+        claimed = await auto_stack.claim(verifier, session_id, "a" * 64)
+        assert claimed.status_code == 201, claimed.text
     manager = auto_stack.stack.manager
     actor, own = FakeActor(busy=True), manager.get
     present = [False]
