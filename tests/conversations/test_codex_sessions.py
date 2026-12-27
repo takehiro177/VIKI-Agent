@@ -10,7 +10,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from pathlib import Path
 from typing import Any, Literal
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 from starlette.testclient import TestClient, WebSocketTestSession
@@ -190,6 +190,38 @@ def _open(ws: WebSocketTestSession, sid: str, **fields: Any) -> dict[str, Any]:
         assert frame["type"] == "session.synced"
     assert frame["request_id"] == request
     return frame
+
+
+@pytest.mark.parametrize("source", ["transcript", "origin", "label"])
+def test_codex_cannot_create_over_an_existing_chat(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, source: str
+) -> None:
+    rig, sid = Rig(tmp_path), ident()
+    store = rig.state.store
+    if source == "transcript":
+        rig.catalog.transcripts.add(sid)
+    elif source == "origin":
+        rig.manager().create(sid)
+        assert store.session_origin(sid) == "app"
+    else:
+        store.update_session_metadata(
+            draft_scope(rig.vault),
+            sid,
+            lambda _: dict(
+                session_id=sid, revision=1, title="Old", pinned=0, archived=0, unread=0, color=None
+            ),
+        )
+    manager = rig.manager()
+    monkeypatch.setattr(rig, "manager", lambda: manager)
+    create = Mock(wraps=store.create_codex_session)
+    monkeypatch.setattr(store, "create_codex_session", create)
+    with _client(rig) as client, authed(client) as ws:
+        frame = _open(ws, sid, provider="codex")
+        assert frame["type"] == "session.open.refused"
+        assert frame["data"] == {"reason": "unavailable"}
+        create.assert_not_called()
+        assert manager.get(sid) is None
+        assert store.codex_session(sid) is None
 
 
 def test_third_provider_cannot_attach_a_stored_codex_chat(

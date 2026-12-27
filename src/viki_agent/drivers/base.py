@@ -16,6 +16,8 @@ from viki_agent.turn_input import TurnInput
 
 if TYPE_CHECKING:
     from viki_agent.catalog import HistoryPage
+    from viki_agent.conversations.inventory_api import SkillQuery
+    from viki_agent.domain import CanonicalRoot
     from viki_agent.session import SessionActor
 
 
@@ -273,3 +275,19 @@ class ChatProvider(Protocol):
         expected_generation: str,
         current: Callable[[], bool],
     ) -> tuple[str, str]: ...
+    def attach(
+        self, session_id: str, *, profile: bool | None = None, exists: bool = True
+    ) -> SessionActor: ...
+    async def create(
+        self, session_id: str, *, model: object, effort: str | None, start: bool
+    ) -> SessionActor: ...
+    def sync_data(self, chat: SessionActor) -> dict[str, Any]: ...
+    async def skills(
+        self,
+        session_id: str,
+        query: SkillQuery,
+        folder: CanonicalRoot,
+        *,
+        rooted: bool,
+        chat: SessionActor | None,
+    ) -> dict[str, object] | None: ...

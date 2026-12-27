@@ -10,6 +10,8 @@ from viki_agent.catalog import Catalog, HistoryPage
 from viki_agent.conversations.chat_reader import ChatReader
 from viki_agent.conversations.codex import CodexConversations
 from viki_agent.conversations.continuation import MAX_QUOTE_BYTES
+from viki_agent.conversations.inventory_api import SkillQuery
+from viki_agent.domain import CanonicalRoot
 from viki_agent.drivers.claude.chats import ClaudeChats
 from viki_agent.drivers.codex import chats as codex
 from viki_agent.events import SessionRow, SessionsResult, UserMessage
@@ -59,7 +61,16 @@ async def test_window_page_stops_at_the_start_of_this_launch(store: SessionStore
     catalog = Mock(spec=Catalog)
     history = Mock(spec=CodexConversations)
     chat = Mock(history_source="parent", since=SINCE, native_id="thread", generation="g")
-    await ClaudeChats(catalog).page(chat, "cursor")
+    claude = ClaudeChats(
+        Mock(),
+        catalog,
+        Mock(),
+        accounts=None,
+        workspaces=None,
+        inspector=lambda: None,
+        personal=lambda: None,
+    )
+    await claude.page(chat, "cursor")
     catalog.history.assert_called_once_with("parent", before_uuid="cursor", until=SINCE)
     await CodexChats(store, history, SCOPE).page(chat, "cursor")
     history.page.assert_awaited_once_with("thread", "g", before_uuid="cursor", until=SINCE)
@@ -130,3 +141,16 @@ async def test_whole_without_a_thread_never_asks_codex(store: SessionStore) -> N
     page = await CodexChats(store, history, SCOPE).whole(chat, lambda _: False, 7.5)
     assert page == HistoryPage([], None, "missing")
     history.whole_history.assert_not_awaited()
+
+
+async def test_stored_codex_preview_requires_matching_rooted(store: SessionStore) -> None:
+    history = Mock(spec=CodexConversations)
+    binding = store.create_codex_session("stored", SCOPE, None, SINCE)
+    assert not binding["rooted"]
+    chats = CodexChats(store, history, SCOPE)
+    query = SkillQuery("codex", None, None)
+    folder = CanonicalRoot("project", "project", "1:2", False)
+    assert await chats.skills("stored", query, folder, rooted=True, chat=None) is None
+    history.preview_skills.assert_not_awaited()
+    await chats.skills("stored", query, folder, rooted=False, chat=None)
+    history.preview_skills.assert_awaited_once_with(Path(folder.display))

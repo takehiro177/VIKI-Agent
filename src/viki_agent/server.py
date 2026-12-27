@@ -222,7 +222,6 @@ from viki_agent.domain import CanonicalRoot, Capabilities, StorageReadiness, Wor
 from viki_agent.drivers.base import ChatProvider, SessionTargetUnavailable, StartError, StartFacts
 from viki_agent.drivers.claude.chats import ClaudeChats
 from viki_agent.drivers.claude.control import Launch
-from viki_agent.drivers.codex import DEFAULT_CODEX_MODE
 from viki_agent.drivers.codex.chats import CodexChats
 from viki_agent.drivers.codex.transport import valid_reasoning_effort
 from viki_agent.drivers.provider import CHAT_AGENTS
@@ -235,7 +234,7 @@ from viki_agent.events import (
     VaultSessions,
 )
 from viki_agent.llm.api import connection_routes
-from viki_agent.llm.connections import PREFIX, Connections
+from viki_agent.llm.connections import Connections
 from viki_agent.llm.gateway import Gateway
 from viki_agent.llm.magpie import Magpie
 from viki_agent.llm.magpie_api import magpie_routes
@@ -297,16 +296,13 @@ from viki_agent.session import (
     SessionManager,
     WorkerLaunch,
     _finish_cleanup,
-    now_iso,
 )
 from viki_agent.session_temp import SessionTemp
 from viki_agent.state import MAX_MODEL_BYTES, MODEL_UNSPECIFIED, Prefs
 from viki_agent.storage import (
-    CodexSessionRow,
     SessionStore,
     StateError,
     check_file,
-    patiently,
     patiently_on_loop,
 )
 from viki_agent.vault_storage import VaultBootstrap
@@ -1213,7 +1209,15 @@ def create_app(
     catalog.bind_history_media(assets.find_by_digest)
     catalog.bind_artifacts()
 
-    claude_chats = ClaudeChats(catalog)
+    claude_chats = ClaudeChats(
+        manager,
+        catalog,
+        config,
+        accounts=accounts,
+        workspaces=workspaces,
+        inspector=lambda: native_inspector,
+        personal=lambda: native_home,
+    )
     codex_chats = (
         CodexChats(
             manager,
@@ -1655,17 +1659,10 @@ def create_app(
                 raise SessionTargetUnavailable
             return held
         # Also cover a concurrent Bot preparation after the socket's initial binding read.
-        binding = manager.app_state.store.codex_session(session_id)
-        runtime = "codex" if binding is not None else "claude"
-        if provider is not None and provider != runtime:
+        owner = manager.app_state.store.provider_of(session_id) or "claude"
+        if provider is not None and provider != owner:
             raise SessionTargetUnavailable
-        if binding is not None:
-            return _attach_codex(binding)
-        return (
-            manager.open(session_id, profile=True)
-            if exists
-            else manager.attach_prepared(session_id, profile=True)
-        )
+        return chats_of(owner).attach(session_id, profile=True, exists=exists)
 
     async def prepare_profile(
         profile_id: str,
@@ -2284,11 +2281,6 @@ def create_app(
             pass
         raise StartError("bad_request", "This Codex chat's folder is unavailable.")
 
-    def _attach_codex(binding: CodexSessionRow) -> SessionActor:
-        if codex_chats is None:
-            raise SessionTargetUnavailable
-        return codex_chats.attach_row(binding)
-
     async def _actor_for(
         session_id: str,
         *,
@@ -2309,15 +2301,15 @@ def create_app(
         if actor is not None:
             return check_provider(actor)
         if workspaces is not None:
-            binding = await run_sync(manager.app_state.store.codex_session, session_id)
-            if binding is not None:
-                if provider not in (None, "codex"):
+            owner = await run_sync(manager.app_state.store.provider_of, session_id)
+            if owner is not None:
+                if provider is not None and provider != owner:
                     raise SessionTargetUnavailable
-                return await attach(functools.partial(_attach_codex, binding))
-        if provider == "codex" and not codex_enabled:
-            raise SessionTargetUnavailable
+                return await attach(functools.partial(chats_of(owner).attach, session_id))
+        chats = chats_of(provider or "claude")
         # Only Claude Code keeps a chat this app holds no binding for.
-        if existing_only and provider not in (None, "claude"):
+        unbound = provider in (None, "claude")
+        if existing_only and not unbound:
             raise SessionTargetUnavailable
         if existing_only:
             try:
@@ -2341,7 +2333,7 @@ def create_app(
             actor = manager.get(session_id)
             if actor is not None:
                 return check_provider(actor)
-            return manager.open(session_id, profile=False, agent_cli=True)
+            return await attach(functools.partial(chats.attach, session_id, profile=False))
         exists = await asyncio.to_thread(catalog.exists, session_id)
         # An id with any label row (pinned, titled, archived, or an all-default row left by an
         # unpin) whose transcript is gone is a missing source, not a new chat: starting a fresh
@@ -2379,51 +2371,16 @@ def create_app(
             except ProfileError:
                 raise StateError("corrupt") from None
             return await attach(functools.partial(attach_profile, session_id, exists, provider))
-        if provider == "codex":
-            if exists or origin is not None or labelled:
-                raise SessionTargetUnavailable
-            model = expected_model if isinstance(expected_model, str) else None
-            if model and model.startswith(PREFIX):
-                raise SessionTargetUnavailable
-            mode = DEFAULT_CODEX_MODE
-            if settings is not None:
-                # In a thread, since it answers "ask" for a store that is busy too.
-                mode = await run_sync(settings.codex_mode)
-            store = manager.app_state.store
-            try:
-                binding = await patiently(
-                    store.create_codex_session,
-                    session_id,
-                    scope,
-                    model,
-                    now_iso(),
-                    effort=expected_effort,
-                    mode=mode,
-                )
-            except StateError as exc:
-                # Another window can have made this chat while this one waited.
-                binding = (
-                    await run_sync(store.codex_session, session_id)
-                    if exc.code == "conflict"
-                    else None
-                )
-                if binding is None:
-                    raise
-            return await attach(functools.partial(_attach_codex, binding))
-        if provider not in (None, "claude"):
-            _refuse_unbranched(provider)
-        if exists:
-            return manager.open(session_id, profile=False, agent_cli=True)
-        if labelled:
+        if not unbound and (exists or origin is not None or labelled):
+            raise SessionTargetUnavailable
+        if exists or labelled:
+            # With only a label:
             # A resume actor that never starts here: its history answers transcript_missing,
             # and a send reaches the CLI's own "no conversation found".
-            return manager.open(session_id, profile=False, agent_cli=True)
-        actor = await manager.create_patiently(
-            session_id, expected_model=expected_model, agent_cli=True
+            return await attach(functools.partial(chats.attach, session_id, profile=False))
+        return await chats.create(
+            session_id, model=expected_model, effort=expected_effort, start=start_if_new
         )
-        if start_if_new:
-            await actor.start()
-        return actor
 
     async def window_target_available(session_id: str) -> bool:
         def read() -> None:
@@ -2619,23 +2576,13 @@ def create_app(
                             "seq": actor.seq,
                             "data": {},
                         }
-                        if actor.provider == "codex":
-                            store = manager.app_state.store
-                            try:
-                                model, effort = store.codex_preferences(sid)
-                            except StateError as exc:
-                                if exc.code != "busy":
-                                    raise
-                                await asyncio.to_thread(store.wait_until_free)
-                                continue
-                            synced["data"] = {
-                                "provider": "codex",
-                                "model": model,
-                            }
-                            if actor.opened_as_worker:
-                                synced["data"]["worker"] = True
-                            if effort is not None:
-                                synced["data"]["effort"] = effort
+                        try:
+                            synced["data"] = chats_of(actor.provider).sync_data(actor)
+                        except StateError as exc:
+                            if exc.code != "busy":
+                                raise
+                            await asyncio.to_thread(manager.app_state.store.wait_until_free)
+                            continue
                         if (saved_mode := actor.mode_for_sync()) is not None:
                             synced["data"]["mode"] = saved_mode
                         recovery = actor.recovery(msg.get("generation"), msg.get("after_seq", 0))
@@ -3491,28 +3438,6 @@ def create_app(
             raise WorkspaceError("root_unavailable")
         return folder
 
-    async def menu_home(session_id: str, query: SkillQuery, actor: SessionActor | None) -> Path:
-        """An open chat owns its account. A draft can still choose one before Send."""
-        assert workspaces is not None
-        if accounts is None:
-            if query.account not in (None, "default"):
-                raise NativeAssetError("source_unavailable")
-            return config.claude_home
-        if actor is not None:
-            directory = await actor.claude_config_dir()
-            return Path(directory) if directory else accounts.default_home
-        if accounts.extra:
-            existing = await run_sync(catalog.transcript_home, session_id)
-            if existing is not None:
-                return existing
-        root = await run_sync(manager.app_state.store.get_session_root, session_id)
-        workspace_id = (
-            root["workspace_id"]
-            if root
-            else query.project_id or workspaces.resolve_active().workspace.workspace_id
-        )
-        return await run_sync(accounts.for_new, query.account, None, workspace_id)
-
     async def menu_skills(session_id: str, query: SkillQuery) -> dict[str, object] | None:
         if workspaces is None or session_roots is None or native_inspector is None:
             return None
@@ -3522,43 +3447,34 @@ def create_app(
             actor.provider != agent or project_id is not None or query.account is not None
         ):
             return None
-        if agent == "codex" and actor is not None and actor.live:
+        if actor is not None and actor.tells_skills:
             # A live thread owns its permission and folder checks. A failed check must
             # not fall through to a separate Codex process.
             document = await actor.skills()
             return document if manager.get(session_id) is actor else None
         try:
-            binding = await run_sync(manager.app_state.store.codex_session, session_id)
-            if binding is not None and (
-                agent != "codex" or binding["scope"] != scope or project_id is not None
-            ):
+            owner = await run_sync(manager.app_state.store.provider_of, session_id)
+            if owner is not None and (owner != agent or project_id is not None):
                 return None
             folder = await menu_folder(session_id, project_id)
-            active = workspaces.resolve_active()
-            rooted = folder != active.workspace.root
-            if binding is not None and binding["rooted"] != rooted:
-                return None
-            if agent == "codex":
-                if not codex_enabled:
-                    return None
-                result = await codex_history.preview_skills(Path(folder.display))
-            else:
-                inspector = native_inspector
-                home = await menu_home(session_id, query, actor)
-                if home != config.claude_home or native_home is None:
-                    personal = await asyncio.to_thread(
-                        claude_user_root, home, config_dir_invalid=config.claude_config_dir_invalid
-                    )
-                    inspector = NativeAssetInspector(workspaces, claude_home=personal)
-                # Chat-only scratch and transient vaults aren't native catalog sources.
-                scan = rooted or active.workspace.persistent
-                result = await run_sync(inspector.menu_skills, folder if scan else None)
+            rooted = folder != workspaces.resolve_active().workspace.root
+            result = await chats_of(agent).skills(
+                session_id, query, folder, rooted=rooted, chat=actor
+            )
             if (
                 folder == await menu_folder(session_id, project_id)
                 and manager.get(session_id) is actor
             ):
                 return result
-        except CodeRunError, NativeAssetError, StartError, StateError, WorkspaceError, OSError:
+        except (
+            CodeRunError,
+            NativeAssetError,
+            SessionTargetUnavailable,
+            StartError,
+            StateError,
+            WorkspaceError,
+            OSError,
+        ):
             pass
         return None
 
@@ -4436,8 +4352,8 @@ def create_app(
                 settings,
                 config.data_dir,
                 exists=catalog.exists,
-                codex=CodexWorkers(scope, codex_worker_ready, _attach_codex)
-                if codex_enabled
+                codex=CodexWorkers(scope, codex_worker_ready, codex_chats.attach_row)
+                if codex_chats is not None
                 else None,
                 claude_homes=claude_homes,
                 account_of=account_of,

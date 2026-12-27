@@ -403,3 +403,35 @@ def test_live_codex_inventory_and_control_routes(
     assert calls[-3]["params"]["threadId"] == NATIVE_ID
     assert calls[-2]["params"] == {"cwds": [str(rig.vault)], "forceReload": True}
     assert calls[-1]["params"] == {"cwds": [str(rig.vault)], "forceReload": True}
+
+
+def test_failed_live_skills_never_start_a_preview(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rig, sid = Rig(tmp_path), ident()
+    monkeypatch.setattr(chats, "find_codex_cli", lambda: tmp_path / "codex.exe")
+    _spawn(
+        monkeypatch,
+        [
+            *_setup(tmp_path),
+            _call(4, "thread/start"),
+            _reply(4, _start_result(rig.vault)),
+            _call(5, "turn/start"),
+            _reply(5, {"turn": {"id": "active"}}),
+            _notify(
+                "turn/completed", threadId=NATIVE_ID, turn={"id": "active", "status": "completed"}
+            ),
+        ],
+        tmp_path,
+    )
+    live = AsyncMock(return_value=None)
+    preview = AsyncMock(return_value={"skills": ["other"]})
+    monkeypatch.setattr(CodexDriver, "skills", live)
+    monkeypatch.setattr(codex.CodexConversations, "preview_skills", preview)
+    with _client(rig) as client, authed(client) as ws:
+        opened = _open(ws, sid, provider="codex")
+        assert _mutate(ws, opened, "turn.send", text="Hello")[-1]["data"]["status"] == "applied"
+        response = client.get(f"/api/v2/sessions/{sid}/inventory?skills=codex", headers=AUTH)
+        live.assert_awaited_once()
+        preview.assert_not_awaited()
+        assert response.status_code == 409 and response.json()["error"]["code"] == "unavailable"

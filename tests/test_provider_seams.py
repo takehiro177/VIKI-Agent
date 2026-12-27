@@ -83,7 +83,7 @@ HELD = {
     "src/viki_agent/automation/routines.py": 1,
     "src/viki_agent/code/outside_worktrees.py": 1,
     "src/viki_agent/code/worker_chats.py": 3,
-    "src/viki_agent/conversations/inventory_api.py": 2,
+    "src/viki_agent/conversations/inventory_api.py": 1,
     "src/viki_agent/conversations/stream_state.py": 1,
     "src/viki_agent/events.py": 1,
     "src/viki_agent/llm/api.py": 1,
@@ -91,7 +91,7 @@ HELD = {
     "src/viki_agent/profiles/native_assets_api.py": 1,
     "src/viki_agent/profiles/profile_document.py": 2,
     "src/viki_agent/profiles/profile_launch.py": 14,
-    "src/viki_agent/server.py": 13,
+    "src/viki_agent/server.py": 5,
     "src/viki_agent/session.py": 1,
     "src/viki_agent/storage.py": 1,
 }

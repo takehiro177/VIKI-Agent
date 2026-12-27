@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import asyncio
+import functools
 import hashlib
 import json
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 from anyio.to_thread import run_sync
 
@@ -24,7 +25,8 @@ from viki_agent.code.worker_chats import (
     worker_row,
 )
 from viki_agent.conversations.codex import CodexConversations
-from viki_agent.domain import Workspace
+from viki_agent.conversations.inventory_api import SkillQuery
+from viki_agent.domain import CanonicalRoot, Workspace
 from viki_agent.drivers.base import (
     AgentDriver,
     NextTurn,
@@ -45,7 +47,13 @@ from viki_agent.profiles.service import ProfileError
 from viki_agent.protection import ProtectionError
 from viki_agent.session import FolderResolver, RootResolver, SessionActor, SessionManager, now_iso
 from viki_agent.state import Prefs
-from viki_agent.storage import CodexSessionRow, StateError, decode_codex_effort, patiently
+from viki_agent.storage import (
+    CodexSessionRow,
+    StateError,
+    decode_codex_effort,
+    patiently,
+    patiently_on_loop,
+)
 from viki_agent.workspaces import WorkspaceError, WorkspaceService
 
 MAX_CODEX_BINDINGS = 4096
@@ -176,6 +184,67 @@ class CodexChats:
                 read_models, save, expected_generation=expected_generation, current=current
             )
         return ("rejected", reason) if reason else ("applied", "")
+
+    def attach(
+        self, session_id: str, *, profile: bool | None = None, exists: bool = True
+    ) -> SessionActor:
+        binding = self._store.codex_session(session_id)
+        if binding is None:
+            raise SessionTargetUnavailable
+        return self.attach_row(binding)
+
+    async def create(
+        self, session_id: str, *, model: object, effort: str | None, start: bool
+    ) -> SessionActor:
+        model = model if isinstance(model, str) else None
+        if model and model.startswith(PREFIX):
+            raise SessionTargetUnavailable
+        mode = DEFAULT_CODEX_MODE
+        if self._settings is not None:
+            # In a thread, since it answers "ask" for a store that is busy too.
+            mode = await run_sync(self._settings.codex_mode)
+        store = self._store
+        try:
+            binding = await patiently(
+                store.create_codex_session,
+                session_id,
+                self._scope,
+                model,
+                now_iso(),
+                effort=effort,
+                mode=mode,
+            )
+        except StateError as exc:
+            # Another window can have made this chat while this one waited.
+            binding = (
+                await run_sync(store.codex_session, session_id) if exc.code == "conflict" else None
+            )
+            if binding is None:
+                raise
+        return await patiently_on_loop(store, functools.partial(self.attach_row, binding))
+
+    def sync_data(self, chat: SessionActor) -> dict[str, Any]:
+        model, effort = self._store.codex_preferences(chat.session_id)
+        data: dict[str, Any] = {"provider": "codex", "model": model}
+        if chat.opened_as_worker:
+            data["worker"] = True
+        if effort is not None:
+            data["effort"] = effort
+        return data
+
+    async def skills(
+        self,
+        session_id: str,
+        query: SkillQuery,
+        folder: CanonicalRoot,
+        *,
+        rooted: bool,
+        chat: SessionActor | None,
+    ) -> dict[str, object] | None:
+        binding = await run_sync(self._store.codex_session, session_id)
+        if binding is not None and (binding["scope"] != self._scope or binding["rooted"] != rooted):
+            return None
+        return await self._history.preview_skills(Path(folder.display))
 
     def attach_row(self, binding: CodexSessionRow) -> SessionActor:
         """Hold a stored chat without starting it. Each start and turn asks again for the folders
