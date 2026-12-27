@@ -395,7 +395,8 @@ const checker: BotRow = {
   ],
 };
 
-function mount(withTask = false, otherRuns: BotCardRun[] = [], review = false) {
+function mount(withTask = false, otherRuns: BotCardRun[] = [], review = false, codex = false) {
+  const preview = codex ? { ...prepared, runtime: "codex", started: true } : prepared;
   const worked: BotCardRun = review ? { ...liveRun, state: "ended", ended_at: STAMP } : liveRun;
   const row: BotRow = { ...bot, card_runs: [worked, ...otherRuns] };
   const bots = {
@@ -411,7 +412,7 @@ function mount(withTask = false, otherRuns: BotCardRun[] = [], review = false) {
       chat_status: { state: "prepared", blockers: [] },
     }),
     create: vi.fn(),
-    chat: vi.fn().mockResolvedValue({ bot_id: BOT, state_revision: 1, preview: prepared }),
+    chat: vi.fn().mockResolvedValue({ bot_id: BOT, state_revision: 1, preview }),
     newChat: vi.fn(),
     setDelivery: vi.fn(),
     remove: vi.fn(),
@@ -430,7 +431,7 @@ function mount(withTask = false, otherRuns: BotCardRun[] = [], review = false) {
     capabilities: vi.fn(),
     models: vi.fn().mockResolvedValue({ models: [] }),
     prepare: vi.fn(),
-    inspect: vi.fn().mockResolvedValue(prepared),
+    inspect: vi.fn().mockResolvedValue(preview),
   };
   const vault = cardVault(review);
   if (withTask) {
@@ -462,6 +463,18 @@ function mount(withTask = false, otherRuns: BotCardRun[] = [], review = false) {
     rest: fakeRest({
       sessions: [
         sessionRow({ session_id: PLAIN, title: "Plain chat" }),
+        ...(codex
+          ? [
+              sessionRow({
+                session_id: SESSION,
+                title: "Research",
+                bot: true,
+                bot_id: BOT,
+                bot_role: "chat",
+                provider: "codex",
+              }),
+            ]
+          : []),
         ...(withTask
           ? [
               sessionRow({
@@ -647,6 +660,17 @@ test("Work and Home poll a visible sibling PR once per minute when the task has 
   } finally {
     vi.useRealTimers();
   }
+});
+
+test("a Codex Bot's Home shows no usage line and asks for no Claude plan reading", async () => {
+  const app = mount(false, [], false, true);
+  await settled();
+  // The initial ordinary chat can read Claude usage before opening the Bot.
+  app.limits.limits.mockClear();
+  await openBotChat();
+  expect(home().getByRole("button", { name: /^fix-login/ })).toBeTruthy();
+  expect(home().queryByRole("region", { name: "Usage" })).toBeNull();
+  expect(app.limits.limits).not.toHaveBeenCalled();
 });
 
 test("a Bot's Home shows a chip with facts, the usage line, a lesson with Apply and a closed result", async () => {
