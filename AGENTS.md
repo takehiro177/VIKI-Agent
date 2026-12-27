@@ -57,7 +57,8 @@ steps in `CONTRIBUTING.md`. The Project Owner can merge by hand.
   React in function components and plain CSS with `frontend/src/styles/tokens.css`.
   Use Python dataclasses for app models, including in modules exempt from Ruff import checks.
 - Design chat features for every provider. Use `drivers/provider.py` and
-  `frontend/src/state/chatAgents.ts` for capabilities. Keep provider-specific decisions
+  `frontend/src/state/chatAgents.ts` for capabilities. The server asks
+  `ChatProvider` in that provider's `chats.py` for the rest. Keep provider-specific decisions
   inside that provider's folder. A control can claim success only for implemented behavior.
 - Test with injected time. Sleep only to poll real OS state in process tests. Guard an expected
   event with at least 30 seconds (`HANG_GUARD_S` or `HANG_GUARD_MS`) and no shorter timeout.

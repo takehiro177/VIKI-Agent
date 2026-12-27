@@ -22,9 +22,9 @@ from tests.test_codex_driver import (
     _start_result,
     _worker,
 )
-from viki_agent import session
 from viki_agent.conversations.drafts import draft_scope
 from viki_agent.drivers.base import SendError, StartError, SteerRefused, WorktreesMoved
+from viki_agent.drivers.codex import chats
 from viki_agent.drivers.codex.driver import CodexDriver, WorkerSendStopped, history_events
 from viki_agent.drivers.codex.transport import CodexRPC, CodexRPCError
 from viki_agent.events import Event, TurnDone, UserMessage
@@ -45,7 +45,7 @@ async def test_only_codex_receives_mentions_on_send_and_steer(
     rig = Rig(tmp_path)
     extra = tmp_path / "extra"
     extra.mkdir()
-    monkeypatch.setattr(session, "find_codex_cli", lambda: tmp_path / "codex.exe")
+    monkeypatch.setattr(chats, "find_codex_cli", lambda: tmp_path / "codex.exe")
     spawner = _spawn(
         monkeypatch,
         [
@@ -65,7 +65,8 @@ async def test_only_codex_receives_mentions_on_send_and_steer(
         tmp_path,
     )
     binding = rig.state.store.create_codex_session(ident(), draft_scope(rig.vault), None, "2000")
-    actor = rig.manager().open_codex(
+    actor = chats.open_codex(
+        rig.manager(),
         binding,
         root=AsyncMock(return_value=rig.vault),
         folders=AsyncMock(return_value=(extra,)),
@@ -110,7 +111,7 @@ async def test_worker_resolves_window_skills_but_keeps_parent_follow_ups_literal
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, websocket: bool
 ) -> None:
     rig = Rig(tmp_path)
-    monkeypatch.setattr(session, "find_codex_cli", lambda: tmp_path / "codex.exe")
+    monkeypatch.setattr(chats, "find_codex_cli", lambda: tmp_path / "codex.exe")
     spawner = _spawn(
         monkeypatch,
         [
@@ -136,7 +137,8 @@ async def test_worker_resolves_window_skills_but_keeps_parent_follow_ups_literal
     binding = rig.state.store.create_codex_session(
         ident(), draft_scope(rig.vault), None, "2000", mode="ask"
     )
-    actor = rig.manager().open_codex(
+    actor = chats.open_codex(
+        rig.manager(),
         binding,
         root=AsyncMock(return_value=rig.vault),
         home=rig.data / "codex",
@@ -192,7 +194,7 @@ async def test_disconnect_during_discovery_closes_the_visible_turn(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     rig = Rig(tmp_path)
-    monkeypatch.setattr(session, "find_codex_cli", lambda: tmp_path / "codex.exe")
+    monkeypatch.setattr(chats, "find_codex_cli", lambda: tmp_path / "codex.exe")
     spawner = _spawn(
         monkeypatch,
         [
@@ -205,8 +207,8 @@ async def test_disconnect_during_discovery_closes_the_visible_turn(
         tmp_path,
     )
     binding = rig.state.store.create_codex_session(ident(), draft_scope(rig.vault), None, "2000")
-    actor = rig.manager().open_codex(
-        binding, root=AsyncMock(return_value=rig.vault), home=rig.data / "codex"
+    actor = chats.open_codex(
+        rig.manager(), binding, root=AsyncMock(return_value=rig.vault), home=rig.data / "codex"
     )
     events = watch(actor)
     try:

@@ -1,7 +1,8 @@
 """The chat providers: one static table in the source, never read from disk or settings.
 
 To add one, add its id to `provider.AgentProvider` and to `AgentProvider` in the window's
-`protocol.ts`. The type checkers then name what is missing.
+`protocol.ts`. The type checkers then name what is missing, including `chats_of` in
+`server.py`.
 """
 
 from __future__ import annotations

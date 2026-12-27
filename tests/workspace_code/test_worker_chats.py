@@ -491,6 +491,18 @@ async def test_worker_rechecks_permissions_after_waiting_for_the_lock(
     assert len(rows(rig.store)) == int(reopen)
 
 
+async def test_worker_without_a_launch_branch_is_refused(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    agent: Any = "antigravity"
+    record = replace(CLAUDE, id=agent)
+    monkeypatch.setattr(module, "PROVIDERS", (*module.PROVIDERS, record))
+    monkeypatch.setattr(module, "provider", lambda agent: record)
+    rig.settings.worker_agent = agent
+    assert (await rig.refused(rig.start())).code == "worker_unsupported"
+    assert not rows(rig.store) and not rig.host.calls
+
+
 async def test_codex_unavailable_does_not_claim_a_tree_or_fall_back_to_claude(rig: Rig) -> None:
     rig.settings.worker_agent = "codex"
     assert (await rig.refused(rig.start())).code == "codex_unavailable"

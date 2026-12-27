@@ -649,6 +649,7 @@ _CHAT_MESSAGES = {
     "worktree_taken": "That worktree already had a worker chat. Make a new worktree.",
     "workers_used_up": f"This chat has started its {MAX_WORKERS_PER_CHAT} worker chats.",
     "codex_unavailable": "Codex workers are unavailable. Check Settings › Providers.",
+    "worker_unsupported": "The selected agent can't start worker chats.",
     "not_sent": "The worker chat didn't get the message.",
     "chat_ended": "That worker chat has ended.",
     "chat_busy": "That worker chat is still working. Send again once it's idle.",

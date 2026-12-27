@@ -14,4 +14,7 @@ CODEX = Provider(
     app_tools=True,
     plan_pause=False,
     watches_bot_chats=False,
+    pins_folders=True,
+    steers_by_turn=True,
+    forks=False,
 )

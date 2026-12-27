@@ -427,7 +427,7 @@ def test_codex_works_asks_and_its_result_is_in_the_same_reply(stage: Stage, plac
         assert (waiting["call_id"], waiting["done_at"]) == ("toolu_1", None)
         assert app.read(child) == {"handovers": [], "asked_by": ASKING, "role": "work"}
         assert app.actor(child).started is not None
-        assert app.actor(child).codex_mode == "ask"
+        assert app.actor(child).kept_mode == "ask"
         assert "turn.done" not in app.seen[ASKING].types
 
         app.answer(child, allow=True)
@@ -913,7 +913,7 @@ def test_under_auto_a_chat_in_manual_still_asks(stage: Stage) -> None:
         app.ask(FULL_TURN)
         app.allow_start()
         child = app.until("needs_user")["session_id"]
-        assert app.actor(child).codex_mode == "ask"
+        assert app.actor(child).kept_mode == "ask"
         app.answer(child, allow=True)
         app.event("turn.done")
 

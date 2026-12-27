@@ -18,7 +18,7 @@ from tests.conversations.test_session import SID, Drivers, gated, watch
 from tests.profiles.test_profile_launch_api import Rig, authed, ident
 from tests.test_server import BASE, NEW, EchoDriver, recv, running
 from tests.test_server import authed as authed_window
-from viki_agent import session
+from viki_agent.drivers.codex import chats
 from viki_agent.events import Status
 from viki_agent.state import AppState, Prefs
 from viki_agent.storage import SessionStore, StateError
@@ -184,8 +184,8 @@ def test_a_codex_chat_opens_and_takes_picks_while_the_app_saves(
             params["model"], params["thread_id"], params["save_thread"], params["emit"]
         )
 
-    monkeypatch.setattr(session, "find_codex_cli", lambda: tmp_path / "codex.exe")
-    monkeypatch.setattr(session, "CodexDriver", factory)
+    monkeypatch.setattr(chats, "find_codex_cli", lambda: tmp_path / "codex.exe")
+    monkeypatch.setattr(chats, "CodexDriver", factory)
     hold(
         monkeypatch,
         rig.state.store,
@@ -224,18 +224,18 @@ async def test_a_busy_store_keeps_no_thread_id(
             params["model"], params["thread_id"], params["save_thread"], params["emit"]
         )
 
-    monkeypatch.setattr(session, "find_codex_cli", lambda: tmp_path / "codex.exe")
-    monkeypatch.setattr(session, "CodexDriver", factory)
-    actor = manager.open_codex(binding, root=root, home=rig.data / "codex")
+    monkeypatch.setattr(chats, "find_codex_cli", lambda: tmp_path / "codex.exe")
+    monkeypatch.setattr(chats, "CodexDriver", factory)
+    actor = chats.open_codex(manager, binding, root=root, home=rig.data / "codex")
     try:
         assert await actor.start()
         [save] = saves
         with monkeypatch.context() as patch:
             hold(patch, store, "bind_codex_thread")
             assert save(NATIVE_ID) is False
-        assert actor.codex_history_thread is None and stored() is None
+        assert actor.native_id is None and stored() is None
         assert save(NATIVE_ID) is True
-        assert actor.codex_history_thread == stored() == NATIVE_ID
+        assert actor.native_id == stored() == NATIVE_ID
     finally:
         await actor.close()
 
@@ -383,8 +383,8 @@ def test_two_windows_open_one_new_codex_chat_while_the_app_saves(
             params["model"], params["thread_id"], params["save_thread"], params["emit"]
         )
 
-    monkeypatch.setattr(session, "find_codex_cli", lambda: tmp_path / "codex.exe")
-    monkeypatch.setattr(session, "CodexDriver", factory)
+    monkeypatch.setattr(chats, "find_codex_cli", lambda: tmp_path / "codex.exe")
+    monkeypatch.setattr(chats, "CodexDriver", factory)
     held = Held(rig.state.store.create_codex_session)
     monkeypatch.setattr(rig.state.store, "create_codex_session", held)
     sid = ident()
@@ -404,7 +404,7 @@ def test_a_codex_chat_comes_back_while_the_app_saves(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, held: bool
 ) -> None:
     rig = Rig(tmp_path)
-    monkeypatch.setattr(session, "find_codex_cli", lambda: tmp_path / "codex.exe")
+    monkeypatch.setattr(chats, "find_codex_cli", lambda: tmp_path / "codex.exe")
     sid = ident()
 
     def comes_back(client: TestClient) -> None:
@@ -452,7 +452,7 @@ def test_a_new_codex_chat_keeps_the_owners_default_mode_while_the_app_saves(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     rig = Rig(tmp_path)
-    monkeypatch.setattr(session, "find_codex_cli", lambda: tmp_path / "codex.exe")
+    monkeypatch.setattr(chats, "find_codex_cli", lambda: tmp_path / "codex.exe")
     assert rig.settings.codex_mode() == "full_access"
     sid = ident()
     with _client(rig) as client, authed(client) as ws:

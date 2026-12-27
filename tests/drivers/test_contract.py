@@ -36,6 +36,7 @@ from tests.drivers.agents import (
 from viki_agent.drivers import base
 from viki_agent.drivers.base import (
     AgentDriver,
+    ChatProvider,
     PermissionAnswer,
     SendError,
     StartError,
@@ -58,7 +59,9 @@ from viki_agent.events import (
 from viki_agent.turn_input import TurnInput
 
 HANG_GUARD_S = 30  # ends a test that hangs; no test waits this long for real work
-OPTIONAL = {p for p in vars(base).values() if is_protocol(p) and p is not AgentDriver}
+OPTIONAL = {
+    p for p in vars(base).values() if is_protocol(p) and p not in (AgentDriver, ChatProvider)
+}
 
 
 @pytest.fixture(params=KINDS, ids=lambda agent: agent.__name__)

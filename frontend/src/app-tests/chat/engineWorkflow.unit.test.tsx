@@ -359,7 +359,7 @@ test(
   "a Codex default opens with its own model, effort and permissions in a protected vault",
   async () => {
     const durable = fakeDurable();
-    const { socket } = mount(
+    const { socket, viki } = mount(
       durable,
       [],
       undefined,
@@ -373,6 +373,7 @@ test(
         "chat.codex_mode": "auto_review",
       },
     );
+    const start = vi.spyOn(viki.actions, "newSession");
     nextChatMode(socket, "auto_review");
     fireEvent.click(await screen.findByText("New session", {}, WAIT));
     await screen.findByRole("button", { name: "Agent: Codex" }, WAIT);
@@ -380,6 +381,9 @@ test(
     fireEvent.change(message(), { target: { value: PROMPT } });
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
     await waitFor(() => expect(durable.submissions).toHaveLength(1), WAIT);
+    expect(start.mock.calls).toEqual([
+      [durable.submissions[0]?.session_id, "gpt-b", "codex", "high"],
+    ]);
     expect(socket.sent.find((x) => x.type === "session.open")).toMatchObject({
       provider: "codex",
       expected_model: "gpt-b",
@@ -787,9 +791,13 @@ test.each(ENGINES)(
       expect(save).not.toHaveBeenCalled();
     }
     nextChatMode(second.socket, codex ? "default" : "full_access");
+    const start = vi.spyOn(second.viki.actions, "newSession");
     const submit = vi.spyOn(durable, "submitCommand");
     const handoff = await send(durable, "Continue with the revised meeting note", 3);
     expect(handoff.session_id).not.toBe(sessionId);
+    expect(start.mock.calls).toEqual([
+      codex ? [handoff.session_id, null] : [handoff.session_id, "gpt-b", "codex", "high"],
+    ]);
     expect(handoff.continued).toBe(true);
     if (codex)
       expect(save).toHaveBeenCalledExactlyOnceWith(handoff.session_id, {

@@ -33,6 +33,7 @@ from viki_agent.drivers.base import (
     SendError,
     StartError,
     SteerRefused,
+    WorkerSendStopped,
     WorktreesMoved,
 )
 from viki_agent.drivers.codex import CODEX_MODES, DEFAULT_CODEX_MODE
@@ -558,10 +559,6 @@ def _take_unread(turn: _Turn | None) -> bool:
     return True
 
 
-class WorkerSendStopped(Exception):
-    """Stop cancelled a worker turn before dispatch. Its terminal event was already emitted."""
-
-
 class CodexDriver:
     def __init__(
         self,
@@ -921,6 +918,12 @@ class CodexDriver:
             "excludeSlashTmp": True,
             "networkAccess": False,
         }
+
+    async def skills(self) -> dict[str, object]:
+        return await self.inventory(skills_only=True)
+
+    async def send_task(self, text: str, /) -> None:
+        await self.send(text, resolve_skills=False)
 
     async def inventory(self, *, skills_only: bool = False) -> dict[str, object]:
         # A resumed thread already has an ID during initialization. Wait for the
