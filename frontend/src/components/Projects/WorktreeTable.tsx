@@ -667,9 +667,9 @@ export function WorktreeTable({
                   base={group.base ?? ""}
                   onRetry={onRetry}
                 />
-              ) : (
+              ) : why !== null ? (
                 <span className="wtable-reason">{why}</span>
-              )}
+              ) : null}
               {wt && <span className="wtable-path">{wt.path}</span>}
             </div>
           </td>

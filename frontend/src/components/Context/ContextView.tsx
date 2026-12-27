@@ -244,12 +244,14 @@ export function ContextView({
           Back to chat
         </button>
       )}
-      <h1 ref={headingRef} tabIndex={-1}>
-        Context & loadout
-      </h1>
+      <header className="page-head">
+        <h1 className="page-title" ref={headingRef} tabIndex={-1}>
+          Context & loadout
+        </h1>
+      </header>
       {chat !== null ? <p className="context-view-chat-title">{chat.title}</p> : null}
       {showTabs ? (
-        <div className="context-view-tabs" role="tablist" aria-label="Context & loadout">
+        <div className="page-tabs" role="tablist" aria-label="Context & loadout">
           {TABS.map((item) => (
             <button
               key={item.id}

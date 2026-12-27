@@ -12,6 +12,7 @@ import type {
   CapturesApi,
   SuggestionRun,
 } from "../../clients/vaults/capturesApi";
+import { counted, formatCount } from "../../i18n/t";
 import { useModalFocus } from "../Dialog/useModalFocus";
 import { Loading } from "../Loading/Loading";
 import { CaptureCard } from "./CaptureCard";
@@ -70,10 +71,9 @@ function listingStatusText(listing: CaptureListing): string {
   const partial = listing.partial ? " · some files were not read" : "";
   const projects =
     listing.omitted_projects > 0
-      ? ` · ${listing.omitted_projects} more ${listing.omitted_projects === 1 ? "project" : "projects"} not listed`
+      ? ` · ${counted(listing.omitted_projects, "more project")} not listed`
       : "";
-  const count =
-    n === 0 ? "No notes listed in 00-inbox/" : `${n} ${n === 1 ? "note" : "notes"} in 00-inbox/`;
+  const count = n === 0 ? "No notes listed in 00-inbox/" : `${counted(n, "note")} in 00-inbox/`;
   return `${count}${omitted}${partial}${projects}`;
 }
 
@@ -309,7 +309,7 @@ export function CaptureTriage({
                   >
                     {suggestable.length === 1
                       ? "Accept 1 suggestion"
-                      : `Accept all ${suggestable.length} suggestions`}
+                      : `Accept all ${formatCount(suggestable.length)} suggestions`}
                   </button>
                 </div>
               ) : null}

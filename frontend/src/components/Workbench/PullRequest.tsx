@@ -374,6 +374,7 @@ export function PullRequest({
               type="button"
               className="btn alt sm"
               disabled={sending.phase !== "idle"}
+              title={sending.phase === "placing" ? t("pulls.placing") : undefined}
               onClick={() => void send()}
             >
               {sending.phase === "reading" ? t("pulls.sending") : t("pulls.send")}

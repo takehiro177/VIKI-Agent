@@ -3,13 +3,8 @@
   color: var(--t1);
   font-size: 13px;
   line-height: 1.5;
-  padding: clamp(16px, 3vw, 40px);
   overflow-wrap: anywhere;
   container-type: inline-size;
-}
-
-.page-back:has(~ .capabilities-view) {
-  padding-inline: clamp(16px, 3vw, 40px);
 }
 
 .capabilities-tabs,
@@ -187,6 +182,7 @@
   text-align: start;
   border: 1px solid transparent;
   border-bottom-color: var(--line);
+  border-radius: 0;
   color: var(--t1);
   background: transparent;
   font: inherit;

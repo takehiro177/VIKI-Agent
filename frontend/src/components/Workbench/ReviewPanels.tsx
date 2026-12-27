@@ -115,6 +115,7 @@ const copy = {
   unknown: (branch: string, remote: string) =>
     `VIKI couldn't tell whether the push of ${branch} to ${remote} finished.`,
   check: "Check again",
+  checking: "Wait until the check ends.",
   notPushed: (branch: string, remote: string) =>
     `${branch} on ${remote} is not at the commit that was pushed: the push did not land.`,
   page: "Open pull request page",
@@ -409,6 +410,7 @@ export function PushPanel({
           type="button"
           className="btn txt sm"
           disabled={phase === "checking"}
+          title={phase === "checking" ? copy.checking : undefined}
           onClick={() => void check()}
         >
           {copy.check}

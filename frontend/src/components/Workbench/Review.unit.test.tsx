@@ -1620,3 +1620,23 @@ test.each([
 
   expect(onChanged).toHaveBeenCalledTimes(1);
 });
+
+describe("a button that is off says why", () => {
+  const title = (name: string) => screen.getByRole("button", { name }).getAttribute("title");
+
+  test("Clear with nothing selected, and Select all once all are", async () => {
+    await setup(stub());
+    expect(title("Clear")).toBe("Select a file first.");
+    expect(title("Select all")).toBeNull();
+    await click("Select all");
+    expect(title("Select all")).toBe("All files are already selected.");
+    expect(title("Clear")).toBeNull();
+  });
+
+  test("Select all when no listed file can be committed here", async () => {
+    await setup(
+      stub({ review: vi.fn().mockResolvedValue(review({ entries: [other("a.png", "binary")] })) }),
+    );
+    expect(title("Select all")).toBe("No file here can be committed from VIKI.");
+  });
+});

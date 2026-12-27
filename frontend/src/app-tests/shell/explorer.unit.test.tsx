@@ -898,7 +898,7 @@ test("with no room for a tab a vault note opens in the Vault view, by click (AC-
   expect(viewButton("Vault").getAttribute("aria-pressed")).toBe("true");
   await click(within(explorer()).getByRole("button", { name: NOTE }));
   // The Vault page is in front (the Explorer's sidebar is not part of it) and starts reading.
-  expect(screen.getByText("Browse your notes and their context.")).toBeTruthy();
+  expect(screen.getByRole("heading", { level: 1, name: "Vault" })).toBeTruthy();
   expect(screen.queryByRole("region", { name: "Explorer" })).toBeNull();
 });
 
@@ -917,12 +917,12 @@ test("a vault note opens as a tab with its title and body, and Edit opens it in 
   expect(tabLabels()).toContain("idea.md (preview)");
   expectNoteTab();
   expect(vault.note).toHaveBeenCalledWith(FAKE_WORKSPACE_ID, NOTE, expect.any(AbortSignal));
-  expect(screen.queryByText("Browse your notes and their context.")).toBeNull();
+  expect(screen.queryByRole("heading", { level: 1, name: "Vault" })).toBeNull();
   // The note's own first heading is the title, shown once.
   expect(screen.getAllByText("Idea")).toHaveLength(1);
 
   await click(screen.getByRole("button", { name: "Edit" }));
-  expect(screen.getByText("Browse your notes and their context.")).toBeTruthy();
+  expect(screen.getByRole("heading", { level: 1, name: "Vault" })).toBeTruthy();
 });
 
 test("returning from a Vault save shows the updated text in the open note tab", async () => {

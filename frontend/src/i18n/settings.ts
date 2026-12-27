@@ -146,12 +146,6 @@ export const catalog = defineCatalog({
     "settings.key.code_storage_budget_gb.label": "Work home budget (GB)",
     "settings.key.code_storage_budget_gb.desc":
       "Whole gigabytes, from 1 to 10000. There is no budget by default (Reset clears it). With one set, the Storage panel warns when the work home is over it.",
-    "settings.key.layout_left_rail_width.label": "Left sidebar width",
-    "settings.key.layout_left_rail_width.desc":
-      "Preferred width in pixels, from 220 to 480. Reset uses 272.",
-    "settings.key.layout_right_rail_width.label": "Right sidebar width",
-    "settings.key.layout_right_rail_width.desc":
-      "Preferred width in pixels, from 240 to 560. Reset uses 320.",
 
     "settings.key.chat_default_agent.label": "Default chat agent",
     "settings.key.chat_default_agent.desc":

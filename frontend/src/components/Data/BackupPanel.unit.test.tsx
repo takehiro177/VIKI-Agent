@@ -465,12 +465,12 @@ test("backup coverage reports omitted instruction and skipped rows separately, i
   await mount(api);
   await previewBackup();
   expect(screen.getByText("Showing 0 of 30; 30 omitted.")).toBeTruthy();
-  expect(screen.getByText("Showing 0 of 2001; 2001 omitted.")).toBeTruthy();
+  expect(screen.getByText("Showing 0 of 2,001; 2,001 omitted.")).toBeTruthy();
   expect(screen.queryByText("None")).toBeNull();
   await click("Back up");
   await click("Confirm backup");
   expect(screen.getByText("Backup written.")).toBeTruthy();
-  expect(screen.getByText("Showing 1 of 2001; 2000 omitted.")).toBeTruthy();
+  expect(screen.getByText("Showing 1 of 2,001; 2,000 omitted.")).toBeTruthy();
 });
 
 test.each([
@@ -519,7 +519,7 @@ test("omitted restore problems preserve confirmation and the unverified outcome"
   await mount(api);
   await previewRestore();
   expect(screen.getByText("Showing 0 of 30; 30 omitted.")).toBeTruthy();
-  expect(screen.getByText("Showing 0 of 2000; 2000 omitted.")).toBeTruthy();
+  expect(screen.getByText("Showing 0 of 2,000; 2,000 omitted.")).toBeTruthy();
   expect(screen.queryByText("None")).toBeNull();
   type("Parent folder for the copy", "D:\\restores");
   type("New folder name", "copy");
@@ -528,7 +528,7 @@ test("omitted restore problems preserve confirmation and the unverified outcome"
   await click("Confirm restore");
   expect(screen.getByText("The copy could not be fully verified.")).toBeTruthy();
   expect(screen.queryByText("Every file was verified against the backup's manifest.")).toBeNull();
-  expect(screen.getByText("Showing 0 of 1999; 1999 omitted.")).toBeTruthy();
+  expect(screen.getByText("Showing 0 of 1,999; 1,999 omitted.")).toBeTruthy();
   expect(screen.getByText("Restored. The copy opened read-only.")).toBeTruthy();
 });
 

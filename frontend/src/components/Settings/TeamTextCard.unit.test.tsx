@@ -120,6 +120,7 @@ test("another error says it could not update that Bot; Compare opens the profile
   render(<TeamTextCard bots={[bot(chief)]} profileApi={api} onOpenProfile={onOpenProfile} />);
   fireEvent.click(await screen.findByRole("button", { name: "Compare" }));
   expect(onOpenProfile).toHaveBeenCalledWith(chief.profileId);
+  expect(screen.getByText("New team text is ready for 1 Bot.")).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Update all" }));
   expect(await screen.findByText(`Couldn't update ${chief.name}.`)).toBeTruthy();
   expect(screen.getByText("Updated 0 Bots.")).toBeTruthy();

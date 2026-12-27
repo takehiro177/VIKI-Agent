@@ -1421,14 +1421,14 @@ test("a double click on a preview tab keeps it; a kept tab ignores it", () => {
 test("a tab's hint is its title; a preview tab keeps the preview words", () => {
   render(
     <SessionTabs
-      sessions={[{ ...session, hint: "VIKI · Powered by Claude · Sonnet · low" }, second]}
+      sessions={[{ ...session, hint: "VIKI · Sonnet · low" }, second]}
       selectedId={session.session_id}
       onSelect={vi.fn()}
       onClose={vi.fn()}
     />,
   );
   const [first, other] = screen.getAllByRole("tab");
-  expect(first?.getAttribute("title")).toBe("VIKI · Powered by Claude · Sonnet · low");
+  expect(first?.getAttribute("title")).toBe("VIKI · Sonnet · low");
   expect(other?.getAttribute("title")).toBeNull();
 });
 

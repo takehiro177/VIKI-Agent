@@ -1,10 +1,6 @@
 /* RecoveryView: one column, no rail, no composer. `.app-view`'s own scroll and
    padding are Shell.css's; this file only shapes what the view adds inside that region. */
 
-.recovery-view h1 {
-  margin: 0 0 12px;
-}
-
 .recovery-view > p {
   max-width: 640px;
   color: var(--t1);

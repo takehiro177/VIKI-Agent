@@ -78,6 +78,7 @@ test("each kind renders its control, and the row meta follows source and applies
   const { onChange } = renderRow("accessibility.font_scale", { value: 1 });
   const scale = screen.getByLabelText("Display size") as HTMLSelectElement;
   expect([...scale.options].map((option) => option.value)).toEqual([
+    "0.75",
     "0.85",
     "1",
     "1.15",

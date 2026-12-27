@@ -700,3 +700,17 @@ test("a second read says it is loading beside what the last one said", async () 
   expect(screen.getByText("Loading…")).toBeTruthy();
   expect(block().getByRole("button", { name: /Add the thing/ })).toBeTruthy();
 });
+
+describe("Send to chat that is off says why", () => {
+  test("while the text is being put in the chat", async () => {
+    const pulls = reviewPulls(
+      pullsApi(),
+      [],
+      vi.fn(() => new Promise<never>(() => {})),
+    );
+    await mount(pulls);
+    await send();
+    const button = screen.getByRole("button", { name: "Send to chat" });
+    expect(button.getAttribute("title")).toBe("Wait until the text is in the chat.");
+  });
+});

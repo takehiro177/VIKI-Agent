@@ -351,6 +351,19 @@ test("ModelRow's today line adds the comparison share while comparison requests 
   ).toBeTruthy();
 });
 
+test("ModelRow's today line names one decision and one request in the singular", () => {
+  render(
+    <ModelRow
+      {...baseProps({
+        page: pageWith({
+          today: { decisions: 1, model_calls: 1, shadow_calls: 0, cost_usd: 0.02 },
+        }),
+      })}
+    />,
+  );
+  expect(screen.getByText("Today: 1 decision · 1 model request · $0.02")).toBeTruthy();
+});
+
 test("ModelRow's today line has no comparison share without comparison requests", () => {
   render(
     <ModelRow

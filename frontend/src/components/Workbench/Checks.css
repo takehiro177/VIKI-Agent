@@ -41,7 +41,6 @@
 
 .checks-bar select,
 .checks-form input {
-  box-sizing: border-box;
   max-width: 100%;
 }
 

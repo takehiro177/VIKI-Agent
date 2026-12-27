@@ -200,3 +200,9 @@ test("a list that gets shorter keeps a row highlighted, so Enter still picks", (
   fireEvent.keyDown(window, { key: "Enter" });
   expect(onPick).toHaveBeenCalledExactlyOnceWith(skill);
 });
+
+test("the footer counts several commands in the plural", () => {
+  const two = [skill, { ...skill, id: "second", skill: false }];
+  render(<SlashMenu commands={two} query="" onPick={vi.fn()} onClose={vi.fn()} />);
+  expect(screen.getByText("2 commands · 1 vault skill")).toBeTruthy();
+});

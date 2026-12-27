@@ -76,6 +76,11 @@
   /* Radix's Item is a <div>, not a button, so no UA chrome to reset — unlike SlashMenu's rows. */
 }
 
+.chip-menu .mi[data-disabled] {
+  color: var(--t3);
+  cursor: default;
+}
+
 .chip-check {
   flex: none;
   width: 14px;

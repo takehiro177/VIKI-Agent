@@ -156,7 +156,7 @@ export function BotRoutines({
       >
         <details className="bots-routines-settings">
           <summary>Scheduling and notifications</summary>
-          <p>These scheduling and notification settings apply to all routines.</p>
+          <p>These settings apply to every Bot's routines.</p>
           <RoutineControls
             controls={controls}
             onSettings={(changes) =>

@@ -8,6 +8,16 @@ const FORCED = "@media (forced-colors: active) {";
 const IDLE = '[aria-disabled="true"]';
 const STATE = `:where(.btn:not(:disabled, ${IDLE}))`;
 
+// Every field: the zero-specificity rule, as Biome breaks it over lines.
+const FIELDS = `:where(
+  select,
+  textarea,
+  input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"], [type="file"])
+)`;
+
+// Every button without a class; tabs and options carry a role and their own rules.
+const PLAIN = ":where(button:not([class], [role]))";
+
 const RULES: [string, RegExp[]][] = [
   [".btn:has(> .ico)", [/gap:\s*6px/]],
   [`${STATE}.go:hover`, [/background:\s*color-mix\(in srgb, var\(--or\) 86%, var\(--g0\)\)/]],
@@ -18,6 +28,8 @@ const RULES: [string, RegExp[]][] = [
   [`${STATE}.txt:active`, [/color:\s*var\(--t1\)/]],
   [".page-back", [/display:\s*flex/, /flex-wrap:\s*wrap/, /align-items:\s*center/, /gap:\s*8px/]],
   [".page-back > .btn", [/padding-inline-start:\s*0;/]],
+  [".app-view .page-back", [/position:\s*absolute/]],
+  [".app-view .page-back > .btn", [/width:\s*32px/, /margin-inline-start:\s*-8px/]],
   ["summary", [/list-style:\s*none/, /cursor:\s*pointer/]],
   ["summary::-webkit-details-marker", [/display:\s*none/]],
   [
@@ -34,13 +46,52 @@ const RULES: [string, RegExp[]][] = [
   ["details[open] > summary::before", [/transform:\s*rotate\(90deg\)/]],
   ["summary:focus-visible", [/outline:\s*2px solid var\(--or\)/, /outline-offset:\s*2px/]],
   [":root", [/accent-color:\s*var\(--or\)/]],
+  [":where(thead th)", [/overflow-wrap:\s*normal/]],
   ["::selection", [/background:\s*var\(--or\)/, /color:\s*var\(--on-or\)/]],
   ['.btn[aria-disabled="true"]', [/cursor:\s*default/, /opacity:\s*0\.5/]],
+  [
+    FIELDS,
+    [
+      /box-sizing:\s*border-box/,
+      /min-height:\s*32px/,
+      /padding:\s*4px 8px/,
+      /border:\s*1px solid var\(--b-alt\)/,
+      /border-radius:\s*6px/,
+      /background:\s*var\(--s0\)/,
+      /color:\s*var\(--t0\)/,
+      /font:\s*inherit/,
+      /font-size:\s*13px/,
+    ],
+  ],
+  [
+    PLAIN,
+    [
+      /padding:\s*6px 12px/,
+      /border:\s*1px solid var\(--b-alt\)/,
+      /border-radius:\s*6px/,
+      /background:\s*none/,
+      /color:\s*var\(--t0\)/,
+      /font:\s*inherit/,
+      /font-size:\s*13px/,
+    ],
+  ],
+  [`${PLAIN}:where(:hover)`, [/background:\s*var\(--fill-hi\)/]],
+  [`${PLAIN}:where(:disabled, ${IDLE})`, [/background:\s*none/, /opacity:\s*0\.5/]],
+  [
+    '.btn.go:disabled,\n.btn.go[aria-disabled="true"]',
+    [
+      /border:\s*1px solid var\(--line\)/,
+      /background:\s*transparent/,
+      /color:\s*var\(--t3\)/,
+      /opacity:\s*1;/,
+    ],
+  ],
   [".btn:focus-visible", [/outline:\s*2px solid var\(--or\)/, /outline-offset:\s*2px/]],
   [
     ".page-head",
     [
       /display:\s*grid/,
+      /align-items:\s*start/,
       /grid-template-columns:\s*minmax\(min\(10rem, 100%\), 1fr\) auto/,
       /gap:\s*4px 16px/,
       /margin:\s*0 0 16px/,
@@ -50,7 +101,14 @@ const RULES: [string, RegExp[]][] = [
   [".page-head > .page-actions", [/grid-row:\s*1/, /grid-column:\s*2/]],
   [
     ".page-title",
-    [/font-size:\s*24px/, /font-weight:\s*600/, /color:\s*var\(--t0\)/, /text-wrap:\s*balance/],
+    [
+      /margin:\s*0 0 0 32px/,
+      /font-size:\s*24px/,
+      /font-weight:\s*600/,
+      /line-height:\s*32px/,
+      /color:\s*var\(--t0\)/,
+      /text-wrap:\s*balance/,
+    ],
   ],
   [
     ".page-intro",

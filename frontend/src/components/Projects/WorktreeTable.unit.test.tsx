@@ -1007,7 +1007,7 @@ test("an adopt refused because the worktree changed says to look again", async (
 });
 
 test("a draft project that was changed since the pick reads as the picker's line", () => {
-  expect(refusalText("untrusted")).toBe("Project changed — choose again");
+  expect(refusalText("untrusted")).toBe("Project changed. Choose again.");
 });
 
 const REFUSALS: [string, string][] = [

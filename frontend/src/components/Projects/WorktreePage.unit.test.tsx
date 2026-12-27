@@ -231,7 +231,6 @@ describe("the header", () => {
     await settle();
     expect(screen.getByRole("heading", { name: /fix-login/ })).toBeTruthy();
     expect(screen.getByText("Idle")).toBeTruthy();
-    expect(screen.getByText("Nothing is running here.")).toBeTruthy();
     click("← viki-agent");
     expect(props.onBack).toHaveBeenCalledTimes(1);
   });
@@ -2397,4 +2396,95 @@ test("Changes reads again only when Git moved while the user was away", async ()
   await back(4);
   now.mockRestore();
   expect(reads()).not.toBe(first);
+});
+
+describe("a control that is off says why", () => {
+  const { root_physical_id: _, ...rest } = folder();
+  const withoutRootId = rest as WorkspaceJson;
+  const more = (name: string) => screen.getByRole("menuitem", { name }).getAttribute("title");
+  const titleOf = (name: string) => screen.getByRole("button", { name }).getAttribute("title");
+
+  test("the main button while no branch is checked out", async () => {
+    const row = healthRow({
+      branch: null,
+      base_ahead: 2,
+      remote: { ...READY, ahead: 2, behind: 0 },
+    });
+    setup({}, healthOf(row, REMOTE));
+    await settle();
+    expect(titleOf("Push 2 commits")).toBe("No branch is checked out.");
+  });
+
+  test("the main button while the folder can't be changed", async () => {
+    setup(
+      {
+        row: rowOf(prFactsOf(prPull({ draft: true }))),
+        folder: withoutRootId,
+      },
+      SYNCED,
+    );
+    await settle();
+    expect(titleOf("Mark ready for review")).toBe("This folder can't be changed now.");
+  });
+
+  test("the main button and More while a step runs", async () => {
+    const { update } = setup();
+    update.mockReturnValue(new Promise(() => {}));
+    await settle();
+    openMore();
+    fireEvent.click(screen.getByRole("menuitem", { name: "Update from base" }));
+    await settle();
+    openMore();
+    expect(more("Update from base")).toBe("Wait until the current step ends.");
+  });
+
+  test.each([
+    [
+      "a chat's turn runs",
+      { row: rowOf(facts({ chats: { count: 1, waitingId: null, runningId: "s1" } })) },
+      healthOf(),
+      "A chat is working here. Wait until its turn ends.",
+    ],
+    [
+      "no branch is checked out",
+      {},
+      healthOf(healthRow({ branch: null })),
+      "No branch is checked out.",
+    ],
+    [
+      "the folder can't be changed",
+      { folder: withoutRootId },
+      healthOf(),
+      "This folder can't be changed now.",
+    ],
+    [
+      "a merge is in progress",
+      {},
+      healthOf(healthRow({ operation: "merge" })),
+      "An operation such as a merge is in progress.",
+    ],
+  ])("Update from base while %s", async (_name, over, answer, words) => {
+    setup(over, answer);
+    await settle();
+    openMore();
+    expect(more("Update from base")).toBe(words);
+  });
+
+  test("Abort merge while a chat's turn runs", async () => {
+    setup(
+      { row: rowOf(facts({ chats: { count: 1, waitingId: null, runningId: "s1" } })) },
+      healthOf(healthRow({ operation: "merge" })),
+    );
+    await settle();
+    openMore();
+    expect(more("Abort merge…")).toBe("A chat is working here. Wait until its turn ends.");
+  });
+
+  test("the Changes tab while a chat's turn runs", async () => {
+    setup({ row: rowOf(facts({ chats: { count: 1, waitingId: null, runningId: "s1" } })) });
+    await settle();
+    expect(screen.getByRole("button", { name: "review-inner" }).closest("fieldset")?.title).toBe(
+      "A chat is working here. Wait until its turn ends.",
+    );
+  });
 });

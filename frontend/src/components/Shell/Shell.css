@@ -192,7 +192,9 @@
   min-height: 0;
   overflow-x: hidden;
   overflow-y: auto;
-  padding: 24px;
+  padding: 24px clamp(16px, 3vw, 40px) 40px;
+  /* Back (base.css) stands on this region, over the title's start. */
+  position: relative;
 }
 
 .app-view-with-sidebar {

@@ -47,11 +47,6 @@
   color: var(--t0);
 }
 
-.voice-menu .mi[data-disabled] {
-  color: var(--t3);
-  cursor: default;
-}
-
 .voice-menu-status {
   margin: 0;
   padding: 8px 12px;

@@ -10,6 +10,7 @@ import { defineCatalog } from "./defineCatalog";
 export const catalog = defineCatalog({
   en: {
     "settings.key.appearance_theme.label": "Theme",
+    // Only the settings search reads this one.
     "settings.key.appearance_theme.desc": "The colour scheme this app's own screens use.",
     "settings.key.appearance_density.label": "Spacing",
     "settings.key.appearance_density.desc": "The space between rows and chat messages.",
@@ -28,9 +29,10 @@ export const catalog = defineCatalog({
     "settings.value.appearance_density.comfortable": "Comfortable",
     "settings.value.appearance_density.compact": "Compact",
 
-    // src/viki_agent/app/settings.py's `accessibility.font_scale` allowed list (0.85, 1, 1.15, 1.3, 1.5); the key
+    // src/viki_agent/app/settings.py's `accessibility.font_scale` allowed list (0.75 to 1.5); the key
     // suffix is `String(value)` (components/Settings/pages.ts's `valueLabel` convention), so
     // "1" has no decimal point but "1.15"/"1.3"/"1.5" do.
+    "settings.value.accessibility_font_scale.0.75": "75%",
     "settings.value.accessibility_font_scale.0.85": "85%",
     "settings.value.accessibility_font_scale.1": "100%",
     "settings.value.accessibility_font_scale.1.15": "115%",

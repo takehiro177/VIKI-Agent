@@ -13,7 +13,11 @@
   min-width: 0;
 }
 
-.code-sidebar-folder,
+/* On the project's page it stands under the file finder. */
+.workbench-quickopen + .code-sidebar {
+  margin-top: 8px;
+}
+
 .code-sidebar-tools,
 .code-sidebar [role="tablist"] {
   display: flex;

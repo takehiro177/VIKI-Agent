@@ -7,6 +7,11 @@
   gap: 12px;
 }
 
+/* The column's gap already spaces the head. */
+.context-view > .page-head {
+  margin-bottom: 0;
+}
+
 .context-view-chat-title {
   margin: 0;
   color: var(--t2);

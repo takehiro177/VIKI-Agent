@@ -18,7 +18,7 @@ import {
 } from "react";
 import type { CodeApi } from "../../clients/code/codeApi";
 import type { NativeAssetsApi } from "../../clients/profiles/nativeAssetsApi";
-import { t, tf, tn } from "../../i18n/t";
+import { formatCount, t, tf, tn } from "../../i18n/t";
 import { dirtyRefs, useCodeBuffers } from "../../state/codeBuffers";
 import { useExplorerReads } from "../../state/explorerReads";
 import {
@@ -750,8 +750,11 @@ const VaultBody = memo(function VaultBody({
         message(
           "partial",
           omitted > 0
-            ? tn("explorer.vault.partial_more", paths.length, { count: paths.length, omitted })
-            : tn("explorer.vault.partial", paths.length, { count: paths.length }),
+            ? tn("explorer.vault.partial_more", paths.length, {
+                count: formatCount(paths.length),
+                omitted: formatCount(omitted),
+              })
+            : tn("explorer.vault.partial", paths.length, { count: formatCount(paths.length) }),
         ),
       );
     return out;
@@ -866,10 +869,12 @@ const BotBody = memo(function BotBody({
           "memory-partial",
           mem.omitted > 0
             ? tn("explorer.vault.partial_more", mem.rows.length, {
-                count: mem.rows.length,
-                omitted: mem.omitted,
+                count: formatCount(mem.rows.length),
+                omitted: formatCount(mem.omitted),
               })
-            : tn("explorer.vault.partial", mem.rows.length, { count: mem.rows.length }),
+            : tn("explorer.vault.partial", mem.rows.length, {
+                count: formatCount(mem.rows.length),
+              }),
           null,
           1,
         ),

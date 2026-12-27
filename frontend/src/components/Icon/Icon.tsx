@@ -5,6 +5,7 @@ import type { ReactElement } from "react";
 const PIN_PATH = "M6 2h4 M7 2v4L5 9h6L9 6V2 M8 9v5";
 
 export const ICONS = {
+  back: "M13.5 8h-11 M7 3.5 2.5 8 7 12.5",
   newWindow: "M2 3h12v10H2z M2 6h12",
   terminal: "M2 3h12v10H2z M5 7l2 1.5L5 10 M8.5 10h2.5",
   rename: "M10.5 2.5l3 3L6 13H3v-3z M9 4l3 3",

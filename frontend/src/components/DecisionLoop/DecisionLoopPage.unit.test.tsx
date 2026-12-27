@@ -258,7 +258,7 @@ test("Delete all decision history names the exact stored count", async () => {
   await click(screen.getByRole("button", { name: "Data" }));
   await screen.findByText("Decision history");
   await click(screen.getByRole("button", { name: "Delete all decision history" }));
-  expect(screen.getByRole("alertdialog").textContent).toContain("All 1284 decisions and reports.");
+  expect(screen.getByRole("alertdialog").textContent).toContain("All 1,284 decisions and reports.");
 });
 
 test("See every decision in Data opens Data and focuses its heading", async () => {
