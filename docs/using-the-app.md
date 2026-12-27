@@ -395,7 +395,8 @@ gets it. **Allow once** sends it, and that chat starts on it as on a message you
 sends nothing. The card comes every time, in every mode and whatever **Hand work to other agents** says.
 
 - **Which chat:** use its title or a part of it. A chat that is open now comes before a closed one.
-  When several fit, the agent asks you which one you mean.
+  When several fit, the agent asks you which one you mean. For two chats with the same title, the
+  card also says when the one that gets the message was last used.
 - **When that chat is at work:** the message joins its running reply.
 - **When it is closed:** your click opens it.
 - **Open:** the line in your chat says where the message went. **Open** there shows that chat.

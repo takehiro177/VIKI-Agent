@@ -638,6 +638,8 @@ class PermissionRequested(Event):
     plan: str = ""  # markdown, for kind == "plan"
     host_command: str | None = None
     file_change: str | None = None
+    # The app's own card for one of its tools: `summary` is what one agent wrote for another.
+    from_app: bool = False
 
     def data(self) -> dict[str, Any]:
         data = super().data()
@@ -645,6 +647,8 @@ class PermissionRequested(Event):
             del data["host_command"]
         if self.file_change is None:
             del data["file_change"]
+        if not self.from_app:
+            del data["from_app"]
         return data
 
 

@@ -1627,14 +1627,15 @@ reopening and **Stop all** hold for it. This section says what differs.
 The agent of an ordinary chat can write a [message to another of your
 chats](using-the-app.md#send-another-chat-a-message). It goes out only when you allow it.
 
-- **Your click, every time:** a card shows the whole message and names the chat. No mode, setting or
+- **Your click, every time:** a card shows the whole message and names the chat. When another chat
+  has the same title, the card also says when this one was last used. No mode, setting or
   rule skips it, also not **Full access** or **Auto**. One click sends one message, once. **Stop**
   in the asking chat while the card is open sends nothing.
 - **What goes out:** exactly the text on the card, to exactly the chat it names. VIKI Agent adds a
   note under it that says which agent wrote it, in which chat, and that you sent it. The window
   shows that note as a line over the message.
 - **What is refused before the card:** a message that is empty or too long, starts like a command,
-  or has characters that a card would not show.
+  or has characters that a screen may not show.
 - **What the other agent may do with it:** what it may do with a message you type, in its own mode
   and folders. Read the message as you would read your own before you send it.
 - **It is your own act:** **Stop all**, the plan usage pause and quiet hours don't hold it.
@@ -1643,7 +1644,7 @@ chats](using-the-app.md#send-another-chat-a-message). It goes out only when you 
 - **What the asking agent learns:** when a name fits no chat or several, it gets the titles of up to
   10 chats with their agent, state and time of last use. It never gets the other chat's answer.
 - **What is kept:** the message is in the history of both chats, as each agent keeps it. VIKI Agent's
-  own store and logs hold none of its text.
+  own store and logs hold none of its text. The record of your click names the chat only.
 - **What leaves this computer:** the message goes to the other agent's provider, as one you type
   there does. The titles above go to the asking agent's provider.
 - **Claude Code's own messages between sessions** are separate, and its own checks for them are as

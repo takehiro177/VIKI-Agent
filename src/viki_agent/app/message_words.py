@@ -100,10 +100,11 @@ def refusal(code: RefusalCode, *, why: str = "", chats: str = "") -> str:
     return f"Not sent ({code}): {text}" + (f"\n{chats}" if chats else "")
 
 
-def card(title: str, agent: str, state: str, message: str) -> AppToolCard:
-    """What the user reads before the message goes out: `message` whole, and who gets it."""
+def card(title: str, agent: str, state: str, message: str, which: str = "") -> AppToolCard:
+    """What the user reads before the message goes out: `message` whole, and who gets it. `which`
+    tells that chat from another one with the same title."""
     return AppToolCard(
         question=f'May I send this to "{title}"?',
         label="Send a message",
-        text=f"To: {title} ({agent}, {state})\n\n{message}",
+        text=f"To: {title} ({agent}, {state})" + (f", {which}" if which else "") + f"\n\n{message}",
     )

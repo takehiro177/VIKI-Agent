@@ -445,6 +445,8 @@ export interface PermissionRequestedData {
   plan: string;
   host_command?: string;
   file_change?: string;
+  /** Only on the app's own card for one of its tools: its text is not kept with the answer. */
+  from_app?: boolean;
 }
 export interface RequestCancelledData {
   tool_use_id: string;

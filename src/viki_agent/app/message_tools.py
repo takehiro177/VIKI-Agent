@@ -9,15 +9,18 @@ goes out is the text the card showed, once, to the chat the card named. The word
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import logging
 import unicodedata
 from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence, Set
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Literal
 
 from viki_agent.app import message_words as words
 from viki_agent.conversations.chat_messages import JOINED, from_chat, title_line
+from viki_agent.decision_loop.playbook import _HIDDEN, _IGNORABLE
 from viki_agent.drivers.app_tools import (
     MSG_NOT_OFFERED,
     AppTool,
@@ -38,7 +41,7 @@ log = logging.getLogger(__name__)
 MAX_MESSAGE_CHARS = 15_000
 MAX_LISTED = 10
 _SHORT_ID = 8
-_JOINERS = "\u200c\u200d"  # emoji and some scripts are written with them
+_JOINERS = "\u200c\u200d\ufe0e\ufe0f"  # emoji and some scripts are written with them
 
 
 ChatState = Literal["at work", "idle", "closed"]
@@ -137,10 +140,11 @@ def find(named: str, chats: Sequence[Chat], own: str) -> Chat:
 
 
 def _hidden(char: str) -> bool:
-    """Whether a card would draw nothing for it, so that the user could not read it there."""
-    return (
-        unicodedata.category(char) in ("Cc", "Cf", "Cs", "Zl", "Zp") and char not in _JOINERS
-    ) or 0xE0000 <= ord(char) <= 0xE0FFF
+    """Whether a card may draw nothing for it, so that the user could not read it there."""
+    return char not in _JOINERS and (
+        unicodedata.category(char) in _HIDDEN
+        or any(low <= ord(char) <= high for low, high in _IGNORABLE)
+    )
 
 
 def checked(message: object) -> str:
@@ -160,15 +164,18 @@ def checked(message: object) -> str:
 
 class MessageTools:
     """`chats` reads the window's list and raises when it can't tell which chats a message may go
-    to; `open_chat` opens the chat of that id as the window does, and raises when it can't."""
+    to; `open_chat` opens the chat of that id as the window does, and raises when it can't; `left`
+    says whether that chat has gone on in another agent's session."""
 
     def __init__(
         self,
         chats: Callable[[], Awaitable[Sequence[Chat]]],
         open_chat: Callable[[Chat], Awaitable[SessionActor]],
+        left: Callable[[Chat], Awaitable[bool]],
     ) -> None:
         self._chats = chats
         self._open = open_chat
+        self._left = left
         self._sends: set[asyncio.Task[bool]] = set()
 
     def for_chat(self, session_id: str, agent: AgentProvider) -> ChatMessenger | None:
@@ -209,6 +216,9 @@ class MessageTools:
         joined: bool | None = None  # None until the moment before the write
 
         async def accept() -> TurnInput:
+            # Under the chat's lock, as for a typed message: the user may have gone on elsewhere.
+            if await self._left(chat):
+                raise CommandDispatchRejected("stale_generation")
             return TurnInput(text)
 
         async def dispatch_intent() -> None:
@@ -249,7 +259,9 @@ class ChatMessenger:
             named = call.arguments.get("chat")
             chats = await self._app.list()
             chat = find(named if isinstance(named, str) else "", chats, self._session_id)
-            card = words.card(chat.title, provider(chat.agent).name, chat.state, message)
+            twins = sum(_fold(one.title) == _fold(chat.title) for one in chats) > 1
+            which = _which(chat) if twins else ""
+            card = words.card(chat.title, provider(chat.agent).name, chat.state, message, which)
             if not await ask(card):
                 raise Refused("declined")
             own = next((chat.title for chat in chats if self._session_id in chat.sessions), "")
@@ -266,10 +278,18 @@ class ChatMessenger:
         return AppToolAnswer(json.dumps(answer, ensure_ascii=False, separators=(",", ":")))
 
 
+def _which(chat: Chat) -> str:
+    """What tells it from a chat with the same title: the user knows the time, in their own zone."""
+    when = ""
+    with contextlib.suppress(ValueError, OverflowError, OSError):  # a time only a transcript names
+        when = f"last used {datetime.fromisoformat(chat.used).astimezone():%Y-%m-%d %H:%M}, "
+    return f"{when}id {chat.session_id[:_SHORT_ID]}"
+
+
 def _lines(chats: Iterable[Chat]) -> str:
     return "\n".join(
         f"- {json.dumps(chat.title, ensure_ascii=False)} ({provider(chat.agent).name}, "
-        f"{chat.state}), id {chat.session_id[:_SHORT_ID]}, last used {chat.used[:16]}Z"
+        f"{chat.state}), {_which(chat)}"
         for chat in chats
     )
 

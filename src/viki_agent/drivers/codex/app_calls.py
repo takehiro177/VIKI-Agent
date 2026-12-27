@@ -87,6 +87,7 @@ class AppCalls:
                     tool=card.label,
                     summary=card.text,
                     question=card.question,
+                    from_app=True,
                 )
             )
             allow = await answer

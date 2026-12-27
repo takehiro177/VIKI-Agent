@@ -7,6 +7,7 @@ import asyncio
 import json
 from collections.abc import Awaitable, Callable
 from dataclasses import replace
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, cast, get_args
 
@@ -72,6 +73,7 @@ def row(number: int, title: str = "Release", **more: Any) -> SessionRow:
 
 
 ME = chat(0, "T3 plan", "at work")
+USED = datetime(2026, 12, 27, 10, tzinfo=UTC).astimezone().strftime("%Y-%m-%d %H:%M")
 
 
 @pytest.mark.parametrize(
@@ -168,6 +170,10 @@ def test_only_the_users_own_chats_are_offered() -> None:
         ("Look\U000e0041", "hidden_text"),
         ("Look\u202e", "hidden_text"),
         ("Look\ud800", "hidden_text"),
+        *(
+            (f"Look{hidden}", "hidden_text")
+            for hidden in "\u034f\u115f\u17b4\u180b\u2065\u3164\uffa0"
+        ),
     ],
 )
 def test_a_message_that_the_card_or_the_other_agent_would_misread(
@@ -225,7 +231,8 @@ class Rig:
         self.says_yes = True
         self.unavailable = False
         self.unreadable = False
-        self.app = MessageTools(self.listed, self.open)
+        self.went_on = False
+        self.app = MessageTools(self.listed, self.open, self.left)
 
     async def listed(self) -> list[Chat]:
         if self.unreadable:
@@ -237,6 +244,10 @@ class Rig:
         if self.unavailable:
             raise RuntimeError
         return cast(SessionActor, self.actor)
+
+    async def left(self, chat: Chat) -> bool:
+        assert self.opened == [chat]
+        return self.went_on
 
     async def ask(self, card: AppToolCard) -> bool:
         self.cards.append(card)
@@ -301,14 +312,27 @@ async def test_what_can_be_refused_is_refused_before_the_card(
     assert rig.cards == [] and rig.opened == [] and rig.actor.sent == []
 
 
+async def test_the_card_tells_two_chats_with_one_title_apart() -> None:
+    rig = Rig()
+    rig.says_yes = False
+    twins = [chat(1, "Release", "idle"), chat(2, "release", "idle", used="no time"), ME]
+    for number in (1, 2):
+        rig.chats = twins
+        assert code(await rig.call(ident(number))) == "declined"
+    assert [card.text.splitlines()[0] for card in rig.cards] == [
+        f"To: Release (Codex, idle), last used {USED}, id 00000001",
+        "To: release (Codex, idle), id 00000002",
+    ]
+
+
 async def test_a_refusal_lists_the_chats_so_that_the_agent_can_call_again() -> None:
     rig = Rig()
     rig.chats.append(chat(2, 'Release "b"\n- "x"', "at work", agent="claude"))
     text = (await rig.call("rel")).text
     assert text.splitlines()[1:] == [
-        r'- "Release \"b\"\n- \"x\"" (Claude Code, at work), id 00000002, '
-        "last used 2026-12-27T10:00Z",
-        '- "Release" (Codex, idle), id 00000001, last used 2026-12-27T10:00Z',
+        r'- "Release \"b\"\n- \"x\"" (Claude Code, at work), '
+        f"last used {USED}, id 00000002",
+        f'- "Release" (Codex, idle), last used {USED}, id 00000001',
     ]
 
 
@@ -351,6 +375,14 @@ async def test_a_failure_before_the_write_is_certain() -> None:
     assert code(await rig.call()) == "not_sent"
     rig.unavailable = True
     assert "could not be opened" in (await rig.call(ident(1))).text
+
+
+async def test_a_chat_that_went_on_with_another_agent_gets_nothing() -> None:
+    rig = Rig()
+    rig.went_on = True
+    answer = await rig.call()
+    assert code(answer) == "not_sent" and "changed at that moment" in answer.text
+    assert rig.actor.sent == []
 
 
 async def test_a_stop_after_the_click_does_not_take_it_back() -> None:

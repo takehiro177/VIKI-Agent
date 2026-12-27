@@ -4800,16 +4800,12 @@ def create_app(
                 return chats_of(listing.sessions, labels, workers, state)
 
             async def chat_to_message(chat: Chat) -> SessionActor:
-                if await run_sync(chat_parts.left, chat.session_id):
-                    raise SessionTargetUnavailable  # it went on with another agent meanwhile
-                return await _actor_for(
-                    chat.session_id,
-                    start_if_new=False,
-                    existing_only=True,
-                    provider=chat.agent,
-                )
+                return await _actor_for(chat.session_id, start_if_new=False, existing_only=True)
 
-            message_tools = MessageTools(chats_to_message, chat_to_message)
+            async def went_on(chat: Chat) -> bool:
+                return await run_sync(chat_parts.left, chat.session_id)
+
+            message_tools = MessageTools(chats_to_message, chat_to_message, went_on)
             manager.bind_app_tools(
                 JoinedTools(HandoverTools(handovers, agents, hand_over_setting), message_tools)
             )

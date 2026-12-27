@@ -1024,6 +1024,20 @@ class Mapper:
                 content = "[image]"
         else:
             attachments, unavailable = (), ()
+        # Before any look at how it opens: what another chat's agent wrote is shown whole, also when
+        # it starts like a notice or a command.
+        text, sent_from = chat_messages.split(content) if isinstance(content, str) else ("", None)
+        if sent_from is not None:
+            self._pending_reasons.clear()
+            return [
+                UserMessage(
+                    text=text[: self._text_limit],
+                    at=str(entry.get("timestamp", "")),
+                    attachments=attachments,
+                    unavailable_attachments=unavailable,
+                    sent_from=sent_from,
+                )
+            ]
         if isinstance(content, str) and content.lstrip().startswith("<task-notification>"):
             return self._history_task_notification(content)
         has_entries = bool(attachments or unavailable)
@@ -1064,18 +1078,13 @@ class Mapper:
         if not has_entries and (back := returned(content)):
             return [replace(back, at=at)]
         # Before the cut, which would take the tail that names the asking agent or quotes the chat.
-        content, sent_from = chat_messages.split(content)
-        from_agent, from_title, earlier = None, "", None
-        if sent_from is None:
-            content, from_agent, from_title = split(content)
-            if not from_agent:
-                content, earlier = continuation.split(content)
+        content, from_agent, from_title = split(content)
+        content, earlier = (content, None) if from_agent else continuation.split(content)
         return [
             UserMessage(
                 from_agent=from_agent or "",
                 from_title=from_title,
                 earlier=earlier,
-                sent_from=sent_from,
                 text=content[: self._text_limit],
                 command="",
                 at=at,

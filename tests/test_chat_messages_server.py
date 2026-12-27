@@ -4,6 +4,7 @@ scripted Claude Code and Codex of `test_handovers_server.py`, on either side."""
 from __future__ import annotations
 
 import json
+import uuid
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
@@ -31,8 +32,10 @@ from tests.test_handovers_server import (
     tool_call,
 )
 from tests.test_server import authed
+from viki_agent.app.message_tools import MessageTools
 from viki_agent.conversations.chat_messages import from_chat
 from viki_agent.drivers.provider import AgentProvider
+from viki_agent.session import SessionManager
 from viki_agent.storage import StateError
 
 from replay import Entry, init_frame, out, result_frame, user_in
@@ -168,7 +171,8 @@ def test_codex_sends_a_closed_claude_code_chat_a_message_that_opens_it(stage: St
         title(app, ASKING, "T3 plan")
         chat.write(call("message_chat", chat="the RELEASE", message=TEXT))
         assert chat.reply().startswith("Not sent (no_such_chat): ")
-        assert '- "Release 0.3" (Claude Code, closed), id 33333333, last used ' in chat.reply()
+        assert '- "Release 0.3" (Claude Code, closed), last used ' in chat.reply()
+        assert chat.reply().endswith(", id 33333333")
         assert "permission.requested" not in app.seen[ASKING].types
         chat.write(call("message_chat", chat="33333333", message=TEXT))
         assert app.manager.get(OTHER) is None  # nothing opens before the click
@@ -219,6 +223,45 @@ def test_a_claude_code_chat_at_work_takes_it_into_its_reply(stage: Stage) -> Non
         assert shown(pending) == (TEXT, {"agent": "codex", "title": "T3 plan"})
         event(app, OTHER, "turn.done")
         assert users_text(stage, OTHER) == ["hello", from_chat(TEXT, "codex", "T3 plan")]
+
+
+@pytest.mark.parametrize("asking", ["claude", "codex"])
+def test_the_record_of_the_click_names_the_chat_and_holds_no_text(
+    stage: Stage, asking: AgentProvider
+) -> None:
+    """The window's own way to answer a card, which records each answer."""
+    keep_transcript(stage, OTHER, "Release 0.3")
+
+    def click(app: App) -> dict[str, Any]:
+        app.event("permission.requested")
+        [card] = app.on_loop(app.actor(ASKING).pending_cards)
+        body = {
+            "choice_id": str(uuid.uuid4()),
+            "session_id": ASKING,
+            "generation": app.actor(ASKING).generation,
+            "tool_use_id": card["data"]["tool_use_id"],
+            "native_request": card["native_request"],
+            "choice": {"kind": "permission", "allow": True},
+        }
+        assert TEXT in card["data"]["summary"]
+        done = app.client.post("/api/v2/approvals", headers=WINDOW, json=body)
+        assert done.status_code == 202, done.text
+        path = f"/api/v2/approvals/{body['choice_id']}/choice"
+        return app.client.get(path, headers=WINDOW).json()["request"]["data"]
+
+    with stage.launch() as app:
+        if asking == "claude":
+            app.ask(TURN)
+            kept = click(app)
+            sent = app.tool_answer(1)
+        else:
+            with codex_chat(app) as chat:
+                chat.write(call("message_chat", chat="release", message=TEXT))
+                kept = click(app)
+                sent = chat.reply()
+        assert json.loads(sent)["state"] == "started"
+        assert kept["question"] == 'May I send this to "Release 0.3"?'
+        assert "Rebase on main" not in json.dumps(kept)
 
 
 @pytest.mark.parametrize("asking", ["claude", "codex"])
@@ -341,8 +384,29 @@ def test_a_chat_that_goes_on_with_another_agent_meanwhile_gets_nothing(
             "viki_agent.conversations.chat_parts.ChatParts.left", lambda _self, _id: True
         )
         app.answer(ASKING, allow=True)
-        assert app.tool_answer(1).startswith("Not sent (not_sent): that chat could not be opened")
-        assert app.manager.get(OTHER) is None
+        assert app.tool_answer(1).startswith("Not sent (not_sent): that chat was stopped, closed")
+        assert [session_id for session_id, *_ in stage.children] == [ASKING]
+
+
+def test_a_message_on_its_way_ends_before_the_chats_close(
+    stage: Stage, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    order: list[str] = []
+
+    def noted(owner: type, name: str) -> None:
+        real = getattr(owner, name)
+
+        async def call_it(self: Any) -> None:
+            order.append(name)
+            await real(self)
+
+        monkeypatch.setattr(owner, name, call_it)
+
+    noted(MessageTools, "close")
+    noted(SessionManager, "close_all")
+    with stage.launch():
+        pass
+    assert order == ["close", "close_all"]
 
 
 def test_a_codex_chat_with_this_tool_alone_cannot_read_results(stage: Stage) -> None:
