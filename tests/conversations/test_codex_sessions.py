@@ -44,6 +44,7 @@ from viki_agent.app.codex_login import CodexLogin
 from viki_agent.code.projects import ProjectService
 from viki_agent.conversations import codex
 from viki_agent.conversations.codex import CodexConversations
+from viki_agent.conversations.continuation import Exchange, quote
 from viki_agent.conversations.drafts import draft_scope
 from viki_agent.conversations.turn_parts import render_excerpt_block
 from viki_agent.drivers.base import Answer, StartError
@@ -945,10 +946,11 @@ def test_window_selects_codex_and_reopens_the_same_thread(
         additional_roots: tuple[str, ...],
         check_roots: object,
         worker: bool,
+        reader: bool,
         bot_prompt: str | None,
         app_tools: object,
     ) -> FakeCodex:
-        assert not worker and bot_prompt is None and app_tools is not None
+        assert not worker and not reader and bot_prompt is None and app_tools is not None
         assert exe == tmp_path / "codex.exe"
         assert cwd == rig.vault and home == rig.data / "codex"
         assert mode == "full_access"
@@ -1038,6 +1040,10 @@ async def test_codex_titles_use_bound_native_previews_and_keep_them_on_a_miss(
         ]
     )
     monkeypatch.setattr(service, "_read", read)
+    # A flat preview, and one that the CLI cut inside the quote.
+    quoted = "Review the report" + quote([Exchange("claude", "Hidden question", "Hidden answer")])
+    for preview in (quoted, " ".join(quoted.split()), quoted[:60]):
+        assert codex._preview(preview) == "Review the report"
     for title in ("Review the report", "Review the report", "Quarterly review", "Quarterly review"):
         rows = await service.listing(bindings)
         assert [(row.session_id, row.title, row.first_prompt) for row in rows] == [
@@ -1061,6 +1067,7 @@ async def test_codex_titles_survive_more_than_one_native_page(
             rooted=False,
             created_at="2000-01-01",
             thread_id=thread["id"],
+            app_tools=False,
         )
         for thread in threads
     ]
@@ -1092,7 +1099,12 @@ async def test_codex_keeps_titles_read_before_the_page_or_time_limit(
     service = CodexConversations(tmp_path)
     bindings = [
         CodexSessionRow(
-            session_id=ident(), scope="scope", rooted=False, created_at="2000-01-01", thread_id=key
+            session_id=ident(),
+            scope="scope",
+            rooted=False,
+            created_at="2000-01-01",
+            thread_id=key,
+            app_tools=False,
         )
         for key in (NATIVE_ID, ident())
     ]

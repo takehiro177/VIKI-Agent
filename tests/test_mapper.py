@@ -21,6 +21,7 @@ from typing import Any
 
 import pytest
 
+from viki_agent.conversations.continuation import Exchange, quote
 from viki_agent.conversations.stream_state import MAX_TEXT_CHARS
 from viki_agent.drivers.claude.mapper import (
     _ROUTING_RE,
@@ -32,6 +33,7 @@ from viki_agent.drivers.claude.mapper import (
     Mapper,
     _parse_command,
     _parse_task_notification,
+    reply_stopped,
     tool_question,
     tool_row,
 )
@@ -1653,3 +1655,36 @@ def test_long_marker_line_streams_as_text_and_resumes_routing(split: int) -> Non
 
 def test_multi_edit_row_shows_the_workspace_relative_path() -> None:
     assert tool_row("MultiEdit", {"file_path": VAULT + "/notes/a.md"}, VAULT).rest == "notes/a.md"
+
+
+def test_a_quote_comes_off_before_a_long_message_is_cut() -> None:
+    chat = (Exchange("codex", "Hidden question", "Hidden answer. " * 2000),)
+    typed = "x" * (MAX_TEXT_CHARS - 10)
+
+    message = _only(make_mapper().entry(history_user(typed + quote(chat))), UserMessage)
+    assert (message.text, message.earlier) == (typed, chat)
+    message = _only(make_mapper().entry(history_user(typed * 2 + quote(chat))), UserMessage)
+    assert (message.text, message.earlier) == ((typed * 2)[:MAX_TEXT_CHARS], chat)
+
+
+def test_the_providers_own_words_for_a_failed_reply_are_marked() -> None:
+    words = assistant("m1", text("You have reached your usage limit."))
+    live = _only(make_mapper().frame({**words, "error": "rate_limit"}), TextDone)
+    stored = _only(make_mapper().entry({**words, "isApiErrorMessage": True}), TextDone)
+
+    assert live.failure and stored.failure
+    assert live.data()["failure"] is True
+    # Any other text stays as it was on the wire.
+    said = _only(make_mapper().frame(words), TextDone)
+    assert said.data() == {"block_id": said.block_id, "text": "You have reached your usage limit."}
+
+
+def test_where_a_reply_was_stopped_is_known_from_the_transcript() -> None:
+    blocks = history_user([{"type": "text", "text": "[Request interrupted by user]"}])
+
+    assert reply_stopped(blocks)
+    assert reply_stopped(history_user("[Request interrupted by user for tool use]"))
+    assert not reply_stopped(history_user("Why was the [Request interrupted by user]?"))
+    assert not reply_stopped(history_user([{"type": "tool_result", "content": "[Request"}]))
+    assert not reply_stopped({**blocks, "type": "assistant"})
+    assert not reply_stopped({"type": "user", "message": "[Request interrupted"})

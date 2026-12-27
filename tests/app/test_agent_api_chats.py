@@ -138,7 +138,7 @@ def w(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[World]:
 
 
 def worker(session_id: str, parent: str, worktree_id: str) -> WorkerChatRow:
-    return WorkerChatRow(session_id, parent, worktree_id, ident(), CREATED, None, None)
+    return WorkerChatRow(session_id, parent, worktree_id, ident(), CREATED, None, None, "work")
 
 
 def view(row: WorkerChatRow, state: str, name: str | None = "fix-1") -> dict[str, Any]:

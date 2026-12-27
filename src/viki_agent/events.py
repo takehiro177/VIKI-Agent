@@ -13,6 +13,7 @@ from __future__ import annotations
 from dataclasses import asdict, dataclass, field
 from typing import Any, ClassVar, Literal
 
+from viki_agent.conversations import continuation
 from viki_agent.conversations.artifacts import ArtifactResult, ArtifactStart
 from viki_agent.drivers.provider import AgentProvider
 from viki_agent.turn_input import Attachment
@@ -129,10 +130,11 @@ class HandoverStart:
     """A call of the app's handover tools (conversations/handovers.py reads it)."""
 
     tool: HandoverTool
-    agent: str = ""  # hand_over only, like the three below
+    agent: str = ""  # hand_over only, like the four below
     title: str = ""
     model: str = ""
     follow_up_to: str = ""
+    role: str = ""  # "review" for a check that reads a copy
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -162,12 +164,22 @@ class OtherSession:
 
 
 @dataclass(frozen=True, kw_only=True)
+class ChatPart:
+    """A stretch of a chat that one agent wrote, in a session of its own. The session comes back
+    in a later part when the chat went back to that agent."""
+
+    session_id: str
+    provider: AgentProvider
+    model: str | None  # what the agent ran when the part began; None when the app was not told
+
+
+@dataclass(frozen=True, kw_only=True)
 class SessionRow:
     """One transcript in the sessions list. Live state (streaming, needs you, VS Code, uncommitted)
     is not here: it comes from the running app, not the file."""
 
     session_id: str
-    title: str  # custom title, else AI title, else the first prompt; one line
+    title: str  # custom title, else a handed-over one, else AI title, else first prompt; one line
     first_prompt: str  # one line
     entrypoint: str  # of the first entry: claude-vscode, cli, viki-agent, sdk-py, ...
     modified: str  # ISO 8601 UTC of the newest entry (the client groups Today/Yesterday/Earlier)
@@ -177,6 +189,9 @@ class SessionRow:
     bot_id: str | None = None  # the owning Bot; the sessions route sets it with bot_role
     bot_role: BotRole | None = None
     provider: AgentProvider = "claude"
+    # The parts of a chat whose agent changed, oldest first; the last one is this session.
+    parts: list[ChatPart] = field(default_factory=list)
+    asked_by: str | None = None  # the chat that handed this work over; the sessions route adds it
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -365,16 +380,24 @@ class UserMessage(Event):
     attachments: tuple[Attachment, ...] = ()
     unavailable_attachments: tuple[UnavailableAttachment, ...] = ()
     from_agent: str = ""  # the agent that handed this task over, "" when a person wrote it
+    # The chat's messages that its agent had not seen; None when the message quotes none.
+    earlier: tuple[continuation.Entry, ...] | None = None
+    from_title: str = ""  # the title that agent gave the work
 
     def __post_init__(self) -> None:
-        # Here, so that every producer (the live echo, both histories) shows the task alone.
+        # Here, so that every producer (the live echo, both histories) shows the message alone.
         from viki_agent.conversations.handovers import split  # it imports this module
 
         if not self.from_agent:
-            task, agent = split(self.text)
+            task, agent, title = split(self.text)
             if agent:
                 object.__setattr__(self, "text", task)
                 object.__setattr__(self, "from_agent", agent)
+                object.__setattr__(self, "from_title", title)
+        if not self.from_agent and self.earlier is None:
+            message, earlier = continuation.split(self.text)
+            object.__setattr__(self, "text", message)
+            object.__setattr__(self, "earlier", earlier)
 
     def data(self) -> dict[str, Any]:
         result: dict[str, Any] = {"text": self.text, "command": self.command, "at": self.at}
@@ -382,6 +405,10 @@ class UserMessage(Event):
             result["attachments"] = [attachment.data() for attachment in self.attachments]
         if self.from_agent:
             result["from_agent"] = self.from_agent
+        if self.earlier is not None:
+            result["earlier"] = continuation.shown(self.earlier)
+        if self.from_title:
+            result["from_title"] = self.from_title
         if self.unavailable_attachments:
             result["unavailable_attachments"] = [
                 asdict(value) for value in self.unavailable_attachments
@@ -418,6 +445,13 @@ class TextDone(Event):
     TYPE: ClassVar[str] = "text.done"
     block_id: str
     text: str
+    failure: bool = False  # the provider's own words for why the reply failed
+
+    def data(self) -> dict[str, Any]:
+        data = asdict(self)
+        if not self.failure:
+            del data["failure"]
+        return data
 
 
 @dataclass(frozen=True, kw_only=True)

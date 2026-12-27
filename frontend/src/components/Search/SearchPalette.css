@@ -140,6 +140,29 @@
   display: none;
 }
 
+.hit-handed {
+  display: flex;
+}
+
+.hit-words,
+.hit-for {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Who asked keeps its words; past its share it is cut, and what stands before it takes the rest. */
+.hit-for {
+  flex: none;
+  max-width: 50%;
+}
+
+/* A flex item's own edge spaces would collapse. */
+.hit-sep {
+  flex: none;
+  white-space: pre;
+}
+
 .hit-at {
   flex: none;
   font-size: 11px;
@@ -160,6 +183,16 @@
 
 .hit-chat > .hit-snippet {
   grid-column: 2 / -1;
+}
+
+/* A chat two agents wrote: its logos stand between the state mark and the title. */
+.hit-chat:has(> .hit-agents) {
+  grid-template-columns: 16px auto minmax(0, 1fr) auto;
+}
+
+.hit-agents {
+  flex: none;
+  display: inline-flex;
 }
 
 @media (forced-colors: active) {

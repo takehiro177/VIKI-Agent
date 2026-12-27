@@ -225,6 +225,8 @@ export interface SessionTabSlots {
   state?: LiveNowState;
   /** When the row entered `state`, as an ISO time. */
   since?: string;
+  /** The name of the chat that handed this one its work, for the list of all tabs. */
+  asker?: string;
 }
 
 export interface SessionTabsProps {

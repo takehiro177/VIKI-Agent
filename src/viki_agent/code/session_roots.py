@@ -7,7 +7,8 @@ each session's transcripts. `folders` names the ticked projects a spawn without 
 each with its project's work-home folder when that is admitted (ADR-050). A task across folders
 (`code/task_roots.py`) records a worktree as the root and, as each additional entry, a worktree
 of another folder: each turn's folder text names those worktrees' paths, and a spawn or turn
-refuses once one of them is no longer ready.
+refuses once one of them is no longer ready. A chat that reads a frozen copy has no row: only the
+catalog's lookup knows its folder (`copies`), also when that folder is gone.
 """
 
 from __future__ import annotations
@@ -114,6 +115,7 @@ class SessionRoots:
         actor: Callable[[str], LiveActor | None],
         ticked: Callable[[], tuple[str, ...]] = tuple,
         shared_folder: Callable[[str], Path | None] = lambda _workspace_id: None,
+        copies: Callable[[str], Path] | None = None,
     ) -> None:
         self._store = store
         self._workspaces = workspaces
@@ -123,6 +125,8 @@ class SessionRoots:
         # A ticked project's work-home folder (`ProjectService.shared_folder`), asked in the same
         # worker after its root was admitted; it reads and creates nothing.
         self._shared_folder = shared_folder
+        # Where a chat that only reads runs (`ReviewFolders.folder`); None: there is none.
+        self._copies = copies
         self._blocked: set[str] = set()  # worktree ids a removal holds; touched only on the loop
 
     async def prepare(
@@ -313,29 +317,40 @@ class SessionRoots:
         """The recorded cwd of a session's spawns, so its transcripts' project folder follows."""
         try:
             row = self._store.get_session_root(session_id)
+            if row is not None:
+                return Path(row["display_root"])
+            if self._copies is not None and self._store.review_sessions([session_id]):
+                return self._copies(session_id)
         except StateError as exc:
             logger.warning("session root unreadable: %s", exc.code)
-            return None
-        return Path(row["display_root"]) if row is not None else None
+        return None
 
     def roots_for(self, session_ids: list[str]) -> dict[str, Path]:
         """Those of `session_ids` with a recorded root, to its cwd, read in chunked bulk
         statements rather than one read per id. Raises StateError on an unreadable store, as
         `transcript_roots` does."""
         rows = self._store.session_root_paths(session_ids)
-        return {session_id: Path(root) for session_id, root in rows.items()}
+        found = {session_id: Path(root) for session_id, root in rows.items()}
+        if self._copies is not None:
+            rest = [session_id for session_id in session_ids if session_id not in found]
+            found |= {chat: self._copies(chat) for chat in self._store.review_sessions(rest)}
+        return found
 
     def transcript_roots_page(self) -> tuple[dict[str, Path], bool]:
         """`transcript_roots` and whether the cap left recorded sessions out."""
         rows, truncated = self._store.list_session_roots(MAX_ROOT_ROWS)
-        return {row["session_id"]: Path(row["display_root"]) for row in rows}, truncated
+        found = {row["session_id"]: Path(row["display_root"]) for row in rows}
+        if self._copies is not None:
+            chats, more = self._store.list_review_sessions(MAX_ROOT_ROWS)
+            found |= {chat: self._copies(chat) for chat in chats}
+            truncated = truncated or more
+        return found, truncated
 
     def transcript_roots(self) -> dict[str, Path]:
         """Every recorded session's id to its cwd, for the catalog's listing and search.
         Raises StateError on an unreadable store: the catalog is what decides what that means
         for a listing, and logs about it; this layer does not."""
-        rows, _ = self._store.list_session_roots(MAX_ROOT_ROWS)
-        return {row["session_id"]: Path(row["display_root"]) for row in rows}
+        return self.transcript_roots_page()[0]
 
     def block(self, worktree_id: str) -> None:
         self._blocked.add(worktree_id)

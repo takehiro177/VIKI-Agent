@@ -160,6 +160,12 @@ import { commandState, DraftRecovery, excerptRefusal } from "./components/Compos
 import { withExcerpt } from "./components/Composer/ExcerptChips";
 import { McpServersButton } from "./components/Composer/McpServers";
 import { MediaComposer, type MediaComposerProps } from "./components/Composer/MediaComposer";
+import {
+  claudeBlockedReason,
+  codexBlockedReason,
+  handOverAgents,
+  offersHandOver,
+} from "./components/Composer/mention";
 import { useModelChoice } from "./components/Composer/modelChoice";
 import { NewChatAccount } from "./components/Composer/NewChatAccount";
 import { type Held, type PrestartChip, usePrestartChip } from "./components/Composer/prestartChip";
@@ -209,7 +215,12 @@ import { ProposalInspector } from "./components/Decisions/ProposalInspector";
 import { QuestionProposalInspector } from "./components/Decisions/QuestionProposalInspector";
 import { SkillProposalInspector } from "./components/Decisions/SkillProposalInspector";
 import { ConfirmDialog } from "./components/Dialog/ConfirmDialog";
-import { HeaderTrail, type ModeChoice, type ToolsToggle } from "./components/Header/HeaderTrail";
+import {
+  HeaderTrail,
+  type ModeChoice,
+  modeName,
+  type ToolsToggle,
+} from "./components/Header/HeaderTrail";
 import { VaultBanner } from "./components/Header/VaultBanner";
 import { HelpCenter } from "./components/Help/HelpCenter";
 import { Icon } from "./components/Icon/Icon";
@@ -247,6 +258,7 @@ import type { WakeResult } from "./components/Kanban/useCardAnswer";
 import { AgentsSection } from "./components/LeftRail/AgentsSection";
 import { ArchiveBar } from "./components/LeftRail/ArchiveBar";
 import { BotsSection, type ThreadRow } from "./components/LeftRail/BotsSection";
+import { HandedOver } from "./components/LeftRail/HandedOver";
 import { LeftRail, type RailDestination } from "./components/LeftRail/LeftRail";
 import { LiveNow } from "./components/LeftRail/LiveNow";
 import { elsewhereMap, rowState } from "./components/LeftRail/rowState";
@@ -410,6 +422,7 @@ import {
 import { en } from "./i18n";
 import { t, tf } from "./i18n/t";
 import { isMac, platformKind } from "./platform";
+import type { SessionRow } from "./protocol";
 import type { SessionHandoff } from "./sessionHandoff";
 import { claudeLimitedUntil, codexLimitedUntil } from "./state/agentLimit";
 import { createAnswerDrafts } from "./state/answerDrafts";
@@ -439,6 +452,7 @@ import {
   CHAT_AGENTS,
   CHAT_CAPABILITIES,
   type ChatAgent,
+  type ContinuationPlace,
   codexChoices,
   codexModelOption,
   continuationPlace,
@@ -483,7 +497,15 @@ import {
 } from "./state/explorerViews";
 import * as forkDrafts from "./state/forkDrafts";
 import { observeGit } from "./state/git";
-import { createHandoversStore, handoverBlocks, useHandoverSync } from "./state/handovers";
+import { askingChats, handedFacts, placeHandedOver, withHandedOver } from "./state/handedOver";
+import {
+  createHandoversStore,
+  handoverBlocks,
+  isOpenEntry,
+  movedRecords,
+  NO_RECORDS,
+  useHandoverSync,
+} from "./state/handovers";
 import {
   createLauncherItems,
   type LauncherItemsStore,
@@ -497,6 +519,7 @@ import {
   type LiveNowLookups,
   type LiveNowPlaces,
   type LiveNowRow,
+  type LiveNowSession,
   type LiveNowState,
   type LiveNowWho,
   liveNowOf,
@@ -566,6 +589,7 @@ import { pullSummary } from "./state/pullSummary";
 import { createRestStore } from "./state/rest";
 import { browserNotifier, useRoutineNotifications } from "./state/routineNotifications";
 import { createRoutinesStore, type RoutinesSnapshot } from "./state/routines";
+import { rowAgents } from "./state/rowAgents";
 import {
   groupSessions,
   hereNowLabel,
@@ -586,6 +610,7 @@ import {
   missingRecords,
   sessionLabel as nativeSessionLabel,
   organizedSessions,
+  taskTitle,
 } from "./state/sessionOrganization";
 import {
   codeFolderOf,
@@ -621,6 +646,7 @@ import { useTreeRefresh } from "./state/treeRefresh";
 import { turnCues } from "./state/turnCues";
 import { unsavedWork } from "./state/unload";
 import { hasUnsavedWork, useHasUnsavedWork } from "./state/unsavedWork";
+import { useChatParts } from "./state/useChatParts";
 import { LAYOUT_SETTING, usePanes } from "./state/usePanes";
 import type { VaultApi } from "./state/vaultApi";
 import type { VaultKnowledgeApi } from "./state/vaultKnowledgeApi";
@@ -1790,6 +1816,8 @@ function runReviewIdentities(sessions: Readonly<Record<string, SessionView>>) {
   for (const [sessionId, view] of Object.entries(sessions)) {
     for (const turn of view.turns) {
       for (const block of turn.blocks) {
+        // Its chat may go on in another session.
+        if (block.kind === "handover") identities.set(block.id, block.id);
         if (block.kind !== "routing" || block.status === "running") continue;
         identities.set(
           runKey(sessionId, block.id),
@@ -1913,6 +1941,10 @@ function SessionMediaComposer({
           }
         : {})}
       destinationLabel={destinationLabel(connections.labels)}
+      // A chat on a saved model connection sends its work nowhere else.
+      {...(isConnectionModel(info?.model ?? prestart.chip?.model ?? "")
+        ? { handOver: undefined }
+        : {})}
       {...(codex && profile
         ? {}
         : codex
@@ -2075,23 +2107,22 @@ export function App({
   const [reviewedResults, setReviewedResults] = useState<
     ReadonlyMap<string, string | RoutingBlock>
   >(new Map());
+  /** `chats.views` of the last render. */
+  const drawnChats = useRef<Readonly<Record<string, SessionView>>>({});
   // Stable, and unchanged when every result is already marked: AgentRuns calls this from an
   // effect that lists it as a dependency.
-  const markReviewed = useCallback(
-    (keys: readonly string[]) => {
-      const current = runReviewIdentities(viki.store.getSnapshot().sessions);
-      const marks = keys.flatMap((key) => {
-        const identity = current.get(key);
-        return identity === undefined ? [] : [[key, identity] as const];
-      });
-      setReviewedResults((prev) =>
-        marks.every(([key, identity]) => prev.get(key) === identity)
-          ? prev
-          : new Map([...prev, ...marks]),
-      );
-    },
-    [viki.store],
-  );
+  const markReviewed = useCallback((keys: readonly string[]) => {
+    const current = runReviewIdentities(drawnChats.current);
+    const marks = keys.flatMap((key) => {
+      const identity = current.get(key);
+      return identity === undefined ? [] : [[key, identity] as const];
+    });
+    setReviewedResults((prev) =>
+      marks.every(([key, identity]) => prev.get(key) === identity)
+        ? prev
+        : new Map([...prev, ...marks]),
+    );
+  }, []);
   const [showArchived, setShowArchived] = useState(false);
   const [restStore] = useState(() => createRestStore(rest, viki.store));
   const [shellStore] = useState(() => createShellStore(shell ?? null, viki.store));
@@ -2325,7 +2356,9 @@ export function App({
   // Optional normal-mode clients wait for observed capabilities; an unread mode is unknown.
   // The shell-absent harness keeps its existing startup behavior.
   const normalMode = shell === undefined || shellSnapshot.capabilities?.app.mode === "normal";
-  const metadata = useSessionMetadata(normalMode ? organization : undefined);
+  const chats = useChatParts(viki, restStore, durable);
+  drawnChats.current = chats.views;
+  const metadata = chats.labelled(useSessionMetadata(normalMode ? organization : undefined));
   const archiveMetadataReady =
     !organization || (normalMode && !metadata.loading && metadata.error === null);
   const archivedIds = useMemo(
@@ -2512,22 +2545,17 @@ export function App({
   const appSnapshot = useSnapshot(viki.store);
   const testWaitOf = useTestWaits(appSnapshot);
   const reviewedRuns = useMemo(() => {
-    const current = runReviewIdentities(appSnapshot.sessions);
+    const current = runReviewIdentities(chats.views);
     return new Set(
       [...reviewedResults]
         .filter(([key, identity]) => current.get(key) === identity)
         .map(([key]) => key),
     );
-  }, [appSnapshot.sessions, reviewedResults]);
+  }, [chats.views, reviewedResults]);
   const requests = useRunRequests(runsApi, appSnapshot.sessions);
   const handovers = useMemo(
     () => (handoversApi ? createHandoversStore(handoversApi) : null),
     [handoversApi],
-  );
-  const handingOf = useHandoverSync(
-    handovers,
-    viki.actions.observeHistorySession,
-    appSnapshot.sessions,
   );
   const runGroups = useMemo(
     () => groupRuns(appSnapshot.sessions, reviewedRuns, requests),
@@ -2557,27 +2585,33 @@ export function App({
     if (!normalMode) return;
     routinesStore?.refresh();
   }, [liveKey, routinesStore, normalMode]);
-  // Native histories remain independently resumable. Keep the same display title while
-  // the first turn is starting, including before the new native transcript has been listed.
-  const chatSwitch = useChatSwitch(viki, editors, durable);
-  const { continuations, nextAgents, switching } = chatSwitch;
-  const nativeSnapshot = useSnapshot(restStore);
-  const restSnapshot = useMemo(() => {
-    if (!continuations.size) return nativeSnapshot;
-    const sessions = nativeSnapshot.sessions.map((row) => {
-      const link = continuations.get(row.session_id);
-      return link ? { ...row, title: link.title } : row;
-    });
-    return { ...nativeSnapshot, sessions };
-  }, [nativeSnapshot, continuations]);
-  const sessionLabel = useCallback<typeof nativeSessionLabel>(
-    (id, rows, labels) => {
-      const title = continuations.get(id)?.title;
-      return title && !labels.some((item) => item.session_id === id && item.title)
-        ? title
-        : nativeSessionLabel(id, rows, labels, appSnapshot.sessions[id]);
-    },
-    [continuations, appSnapshot.sessions],
+  const chatSwitch = useChatSwitch(viki, editors, durable, chats);
+  const { nextAgents, switching, delivered } = chatSwitch;
+  // A chat whose agent changed is one row and has one label, its newest session's.
+  const { listing: restSnapshot, views: chatViews, newestOf } = chats;
+  /** A chat's row stays the same row, in its place, when its agent changes. */
+  const rowKeyOf = (id: string) => chatRowKey(chats.keyOf(id));
+  const readRecords = handovers?.snapshot() ?? NO_RECORDS;
+  const handoverRecords = useMemo(
+    () => movedRecords(readRecords, newestOf),
+    [readRecords, newestOf],
+  );
+  // The work it handed over stays with it too: the server moves it there, and the list says so
+  // at the next read.
+  const askers = useMemo(() => {
+    const found = askingChats(restSnapshot.sessions, handoverRecords);
+    return new Map([...found].map(([id, asker]) => [id, newestOf(asker)]));
+  }, [restSnapshot.sessions, handoverRecords, newestOf]);
+  useHandoverSync(handovers, viki.actions.observeHistorySession, chatViews, askers);
+  const handingOf = (id: string) => handoverRecords.get(id)?.some(isOpenEntry) ?? false;
+  const sessionLabel = useCallback(
+    (
+      id: string,
+      rows: readonly SessionRow[],
+      labels: readonly SessionMetadata[],
+      unnamed?: string,
+    ) => nativeSessionLabel(newestOf(id), rows, labels, chatViews[newestOf(id)], unnamed),
+    [newestOf, chatViews],
   );
   const rails = restSnapshot.rails;
 
@@ -3457,6 +3491,8 @@ export function App({
             block.kind === "notice" && block.tone === "error" && block.subject === "not_logged_in",
         ) ?? (selectedView?.error?.code === "not_logged_in" ? selectedView.error : undefined))
     : undefined;
+  // The `@` menu says whether Codex is signed in, so the account is read while it is up.
+  const [mentioning, setMentioning] = useState(false);
   const codexAccount = useCodexProvider(
     codexEnabled ? codexProviderApi : undefined,
     (nav.view === "settings" && (nav.page === "providers" || nav.page === "chat")) ||
@@ -3464,6 +3500,7 @@ export function App({
         (nav.view === "bots" && botsSection === "profiles")) &&
         shellSnapshot.settings?.effective["bots.codex"] !== "[]" &&
         !!shellSnapshot.settings?.keys["bots.codex"]) ||
+      (nav.view === "chat" && mentioning) ||
       (nav.view === "chat" &&
         (selectedCodex ||
           (selectedId !== null && nextAgents.get(selectedId)?.agent === "codex") ||
@@ -3515,7 +3552,8 @@ export function App({
   };
   const chatWho = (id: string): LiveNowWho => {
     const { model, connection, provider } = chatRunsOn(id);
-    return { kind: "chat", model, connection, provider };
+    const before = rowAgents(provider, chats.partsOf(id)).slice(1);
+    return { kind: "chat", model, connection, provider, ...(before.length ? { before } : {}) };
   };
   const [cardTarget, setCardTarget] = useState<{
     sessionId: string;
@@ -3942,6 +3980,27 @@ export function App({
       }
     }
   }, [appSnapshot.sessions]);
+  // A chat whose agent changed, here or in another window, or whose tab was saved before that:
+  // the tab stays where it is and shows the chat at its newest part.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `select` reads the newest refs.
+  useLayoutEffect(() => {
+    const { sessions } = viki.store.getSnapshot();
+    for (const group of paneGroups(panes.layout))
+      for (const id of group.tabs) {
+        const newest = newestOf(id);
+        if (newest === id) continue;
+        if (group.active === id && !sessions[newest]) viki.actions.openExistingSession(newest);
+        void chatSwitch.follow(id, newest);
+        updatePanes((l) => (groupOf(l, newest) ? closeTab(l, id) : replaceChatTab(l, id, newest)));
+      }
+    if (restoreRef.current) restoreRef.current = newestOf(restoreRef.current);
+    if (selectedIdState !== null && newestOf(selectedIdState) !== selectedIdState) {
+      if (!sessions[newestOf(selectedIdState)])
+        viki.actions.openExistingSession(newestOf(selectedIdState));
+      select(newestOf(selectedIdState));
+    }
+  }, [newestOf, panes.layout, selectedIdState, viki, updatePanes]);
+
   // A tab drops silently once a complete listing shows its chat is gone: not held here, not
   // listed and not live. A partial or failed listing proves nothing, so nothing drops then.
   // Only a drop touches the layout, so a pane left with no active tab keeps none. Keep drafts,
@@ -4048,22 +4107,22 @@ export function App({
     .filter((row) => !botChatIds.has(row.session_id))
     .map((row) => {
       unlisted.delete(row.session_id);
-      // A continuation keeps its source title, even if it looks like a placeholder.
-      if (continuations.has(row.session_id)) return row;
-      const title = codexTaskTitle(row, appSnapshot.sessions[row.session_id]);
+      // A chat keeps its title when its agent changes, even if it looks like a placeholder.
+      if (row.parts?.length) return row;
+      const title = taskTitle(row, appSnapshot.sessions[row.session_id]);
       return title ? { ...row, title } : row;
     });
   // A sent Codex chat can precede its first catalog row. Keep this display-only row
   // out of the native listing used for restore, presence and transcript operations.
   for (const id of unlisted) {
     const held = appSnapshot.sessions[id];
-    if (!held || held.closed || botChatIds.has(id)) continue;
-    const title = codexTaskTitle(undefined, held);
+    if (!held || held.closed || botChatIds.has(id) || chats.earlier.has(id)) continue;
+    const title = codexTaskTitle(undefined, chatViews[id]);
     if (!title) continue;
     sidebarSessions.push({
       session_id: id,
       provider: "codex",
-      title: continuations.get(id)?.title || title,
+      title: taskTitle(undefined, chatViews[id]),
       first_prompt: title,
       modified: firstUserAt(held),
       entrypoint: "viki-agent",
@@ -4240,7 +4299,7 @@ export function App({
   // they still show sessionLabel's effective title either way.
   const presenceChatTitle =
     sessionMetadata?.title ||
-    (selectedRow && !continuations.has(selectedRow.session_id) && !titleIsPrompt(selectedRow)
+    (selectedRow && !selectedRow.parts?.length && !titleIsPrompt(selectedRow)
       ? selectedRow.title
       : null);
   const renameSession = renameSessionId
@@ -4339,12 +4398,14 @@ export function App({
       const node = botNodeOf(id);
       // A file tab shares this branch (it has no chat); it keeps the plain row it always had.
       if (fileOf(panes.layout.files, id)) {
-        return { ...row, title, ...stateMark(state, chatRowKey(id)) };
+        return { ...row, title, ...stateMark(state, rowKeyOf(id)) };
       }
       const chat = chatRunsOn(id);
+      const asker = askerOf(id);
       return {
         ...row,
         title,
+        ...(asker ? { asker } : {}),
         lead: node ? (
           <BotFace
             profileId={node.bot.profile_id}
@@ -4363,7 +4424,7 @@ export function App({
           />
         ),
         ...(chat.runsOn ? { hint: `${node?.name ?? "VIKI"} · ${chat.runsOn}` } : {}),
-        ...stateMark(state, chatRowKey(id)),
+        ...stateMark(state, rowKeyOf(id)),
       };
     }
     const terminal = terminalRowOf(id);
@@ -5037,7 +5098,8 @@ export function App({
   // neither does not rescan every turn.
   const sourcesEnv = useSourcesEnv();
   const selectedInVault = Boolean(selectedView && sourcesEnv?.inVault(selectedView.sessionId));
-  const selectedViewTurns = selectedView?.turns;
+  const wholeView = selectedId ? chatViews[selectedId] : undefined;
+  const selectedViewTurns = wholeView?.turns;
   const selectedDigest = useMemo(
     () => (selectedViewTurns ? chatDigest(selectedViewTurns, selectedInVault) : null),
     [selectedViewTurns, selectedInVault],
@@ -5294,12 +5356,12 @@ export function App({
         ? paneGroups(panes.layout)
         : [focusedGroup(panes.layout)]
       : null;
-  const chatOnScreen =
-    nav.view === "chat" &&
-    !shellSnapshot.recovery &&
-    (panesOnScreen === null || panesOnScreen.some((group) => group.active === selectedId))
-      ? selectedId
-      : null;
+  const onScreen = new Set(
+    nav.view !== "chat" || shellSnapshot.recovery
+      ? []
+      : (panesOnScreen?.map((group) => group.active) ?? [selectedId]),
+  );
+  const chatOnScreen = onScreen.has(selectedId) ? selectedId : null;
   const lastShown = useRef<Map<string, number>>(new Map());
   // biome-ignore lint/correctness/useExhaustiveDependencies: selectedView is the trigger; every change to the chat on screen restamps it.
   useEffect(() => {
@@ -5327,37 +5389,13 @@ export function App({
     () => new Set([...chatActivity].filter(([, state]) => state === "needs").map(([id]) => id)),
     [chatActivity],
   );
-  // Keep the single conversation in the list while its earlier messages are visible.
-  // A change in another window or a draft makes that earlier session a separate row again.
-  const earlierRows = new Set<string>();
-  let segment = chatOnScreen;
-  while (segment && !earlierRows.has(segment)) {
-    const link = continuations.get(segment);
-    if (!link || !appSnapshot.sessions[segment]?.turns.some((turn) => turn.earlier)) break;
-    const before = appSnapshot.sessions[link.parent];
-    const draft = editorSnapshot.editors[link.parent];
-    if (
-      !before ||
-      before.generation !== link.generation ||
-      before.seq !== link.seq ||
-      before.cards.length ||
-      before.background ||
-      before.error ||
-      before.turns.at(-1)?.status === "running" ||
-      draft?.text ||
-      draft?.attachments.length ||
-      draft?.pendingCommand ||
-      archivedIds.has(link.parent)
-    )
-      break;
-    earlierRows.add(link.parent);
-    segment = link.parent;
-  }
   const sharedSetting = shellSnapshot.settings?.effective["chat.workspace_ids"];
   const sharedWorkspaceIds = useMemo(() => [...new Set(sharedIds(sharedSetting))], [sharedSetting]);
-  const inheritedWork = earlierRows.size
-    ? { sessions: earlierRows, sharedWorkspaceIds }
-    : undefined;
+  const ownParts = chatOnScreen === null ? undefined : chats.partsOf(chatOnScreen);
+  const inheritedWork = ownParts && {
+    sessions: new Set(ownParts.map((part) => part.session_id)),
+    sharedWorkspaceIds,
+  };
   // A turn that ends in a worktree may have changed its git state: the projects it works in read
   // their health again (the store skips one read less than its gap ago).
   const workingChats = useRef<ReadonlySet<string>>(new Set());
@@ -5415,6 +5453,11 @@ export function App({
     const row = projectRowOf(tree?.worktreeId ?? null);
     return row ? `${row.name} · ${stageLabel(row.stage)}` : null;
   };
+  /** The name of the chat that handed this one its work, null when it is not known here. */
+  const askerOf = (id: string): string | null => {
+    const asker = askers.get(id);
+    return (asker && sessionLabel(asker, restSnapshot.sessions, metadata.sessions, "")) || null;
+  };
   const lookups: LiveNowLookups = {
     titleOf: (id) => sessionLabel(id, restSnapshot.sessions, metadata.sessions),
     botOf: (id) => {
@@ -5434,6 +5477,19 @@ export function App({
     // A chat in a worktree is captioned with that worktree and its stage (text, not a link).
     ...(folderOf ? { folderOf: (id: string) => worktreeCaption(id) ?? folderOf(id) } : {}),
     ...seenLookups,
+    askerOf,
+    workOf: (id) =>
+      (handoverRecords.get(id) ?? []).filter(isOpenEntry).map((entry) => {
+        const { agent, sessionId, callId } = entry;
+        const held = chatViews[id];
+        const card = held && handoverBlocks(held).find((block) => block.id === callId);
+        const { state } = handedFacts(entry, appSnapshot.sessions[sessionId], undefined);
+        return {
+          needs: state === "needs",
+          agent,
+          title: sessionLabel(sessionId, restSnapshot.sessions, metadata.sessions, card?.title),
+        };
+      }),
     requests,
   };
   // The left rail's Bots section. Folds live in this window's memory only; a Bot's default
@@ -5703,8 +5759,13 @@ export function App({
   const livePlaces = useRef<LiveNowPlaces>(new Map());
   const lastLiveNowIds = useRef<ReadonlySet<string>>(new Set());
   if (chatOnScreen === null) livePin.current = null;
-  else if (livePin.current?.sessionId !== chatOnScreen || !livePin.current.live)
-    livePin.current = { sessionId: chatOnScreen, live: lastLiveNowIds.current.has(chatOnScreen) };
+  else if (livePin.current?.sessionId !== chatOnScreen || !livePin.current.live) {
+    const before = livePin.current;
+    // The same chat with another agent stays where it is.
+    const same = before && chats.keyOf(before.sessionId) === chats.keyOf(chatOnScreen);
+    const live = (same && before.live) || lastLiveNowIds.current.has(chatOnScreen);
+    livePin.current = { sessionId: chatOnScreen, live };
+  }
   const rowContext = { app: appSnapshot, elsewhere: elsewhereMap(appSnapshot) };
   /** The test wait of a chat in Live now that has finished, by the dated list's rule for its rows. */
   const liveTestWait = ({
@@ -5721,48 +5782,37 @@ export function App({
       : undefined;
   // A chat marked as waiting for tests stands in the dated list, which shows the mark.
   const liveNowSessions = liveNowOf(appSnapshot, lookups, livePin.current).filter(
-    (row) => !earlierRows.has(row.sessionId) && !liveTestWait(row)?.marked,
+    (row) => !chats.earlier.has(row.sessionId) && !liveTestWait(row)?.marked,
   );
   const liveNowIds = new Set(liveNowSessions.map((session) => session.sessionId));
   lastLiveNowIds.current = liveNowIds;
   // What SessionList's own colour bar reads (`organization.colorOf`): none without organization.
   const colorOf = (sessionId: string) =>
     metadata.sessions.find((row) => row.session_id === sessionId)?.color ?? null;
+  const chatRow = (session: LiveNowSession): LiveNowRow => ({
+    key: rowKeyOf(session.sessionId),
+    sessionId: session.sessionId,
+    kind: session.kind,
+    state: session.state,
+    title: session.title,
+    caption: session.caption,
+    line: session.line,
+    ...(session.kind === "chat" ? { who: chatWho(session.sessionId) } : {}),
+    ...(session.since ? { since: session.since } : {}),
+    color: organization ? colorOf(session.sessionId) : null,
+    selected: session.sessionId === selectedId,
+    onOpen: () => openSidebarSession(session.sessionId),
+    ...(session.stoppable ? { onStop: () => void viki.actions.interrupt(session.sessionId) } : {}),
+    onClose: () => requestClose(session.sessionId),
+  });
   // The chats' rows; the terminals' and what else waits join them in `liveNow`.
-  const chatLiveRows = liveNowSessions.map(
-    (session): LiveNowRow => ({
-      key: chatRowKey(session.sessionId),
-      sessionId: session.sessionId,
-      kind: session.kind,
-      state: session.state,
-      title: session.title,
-      caption: session.caption,
-      line: session.line,
-      ...(session.kind === "chat" ? { who: chatWho(session.sessionId) } : {}),
-      ...(session.since ? { since: session.since } : {}),
-      color: organization ? colorOf(session.sessionId) : null,
-      selected: session.sessionId === selectedId,
-      onOpen: () => openSidebarSession(session.sessionId),
-      ...(session.stoppable
-        ? { onStop: () => void viki.actions.interrupt(session.sessionId) }
-        : {}),
-      onClose: () => requestClose(session.sessionId),
-    }),
-  );
+  const chatLiveRows = liveNowSessions.map(chatRow);
   // The landing reads every listed chat; only the list itself leaves out Live now's sessions.
   const grouping = (rows: typeof sidebarSessions) =>
     organization
       ? organizedSessions(rows, metadata.sessions, now, showArchived)
       : groupSessions(rows, now);
   const allGrouped = grouping(sidebarSessions);
-  const listGrouped =
-    liveNowIds.size === 0 && earlierRows.size === 0
-      ? allGrouped
-      : grouping(
-          sidebarSessions.filter(
-            (row) => !liveNowIds.has(row.session_id) && !earlierRows.has(row.session_id),
-          ),
-        );
   // One object identity for as long as both clients live: `VaultBrowser` keys its listing,
   // bookmark and note reads on `api`, so a fresh object per render would re-read on every render.
   const vaultBrowserApi = useMemo(
@@ -6297,7 +6347,8 @@ export function App({
   // The transcript has been resumed once this window has a turn of its own in it: the note's
   // invitation is spent, while its caveat about the rows above still holds.
 
-  function openSession(sessionId: string, existingOnly = false): void {
+  function openSession(id: string, existingOnly = false): void {
+    const sessionId = newestOf(id);
     if (archivingNow.current.has(sessionId) || !chatSinkAllowed(sessionId)) return;
     setDrawer(null);
     if (!allowEditor(sessionId)) return;
@@ -6316,13 +6367,13 @@ export function App({
     const turn =
       blockId === null
         ? undefined
-        : appSnapshot.sessions[sessionId]?.turns.find((candidate) =>
+        : chatViews[newestOf(sessionId)]?.turns.find((candidate) =>
             candidate.blocks.some((block) => block.kind === "routing" && block.id === blockId),
           );
-    if (sessionId !== selectedId) {
+    if (newestOf(sessionId) !== selectedId) {
       openSession(sessionId);
       // A refused selection (the editor cap) keeps the chat on screen: nothing to jump to there.
-      if (selectionRef.current !== sessionId) return false;
+      if (selectionRef.current !== newestOf(sessionId)) return false;
     }
     // Set after openSession: select() clears turnJump on a selection change, and the later
     // update in this same batch is the one that lands.
@@ -6588,9 +6639,12 @@ export function App({
     selectedView && selectedTurns.size
       ? selectedArchive(selectedView, selectedTurns, headerTitle)
       : undefined;
+  /** The replies that have a box. An earlier part's have none, also where the same session is the
+   * newest part again. */
   function selectAllTurns(): void {
-    const finished = selectedView?.turns.filter((turn) => turn.status !== "running") ?? [];
-    setSelectedTurns(new Set(finished.map((turn) => turn.id)));
+    const turns = selectedId ? (chatViews[selectedId]?.turns ?? []) : [];
+    const own = turns.filter((turn) => !turn.part && turn.status !== "running");
+    setSelectedTurns(new Set(own.map((turn) => turn.id)));
   }
   function exitSelection(): void {
     clearSelection();
@@ -7765,10 +7819,15 @@ export function App({
     }
   }
 
+  /** Nothing starts from a chat that was asked for a check: it only reads. */
+  function canFork(id: string): boolean {
+    return CHAT_CAPABILITIES[chatAgentOf(id)].fork && !handovers?.reads(id);
+  }
+
   /** The row menu's Fork and BlockedCard's onFork both land here: select the source (so the
    * user types the fork's opening message into a conversation they can see) and arm the send. */
   function armFork(sourceId: string): void {
-    if (!CHAT_CAPABILITIES[chatAgentOf(sourceId)].fork) return;
+    if (!canFork(sourceId)) return;
     setDrawer(null);
     const existing = forks.editors.get(sourceId);
     const kept = forkDrafts.prune(forks, (id) => id === existing || hasForkContent(id));
@@ -7865,7 +7924,16 @@ export function App({
     setSendRefusals((current) => ({ ...current, [key]: null }));
   }
 
-  function switchPlace(source: SessionView) {
+  /** Another chat handed this one its work. */
+  function wasHanded({ sessionId, codexWorker, turns }: SessionView): boolean {
+    if (codexWorker || askers.has(sessionId)) return true;
+    // A fork of such a chat has its messages too, but is a chat of its own: ask the record first.
+    const asker = handovers?.askedBy(sessionId);
+    return asker === undefined ? turns.some((turn) => turn.user?.fromAgent) : asker !== null;
+  }
+
+  function switchPlace(source: SessionView): ContinuationPlace {
+    if (wasHanded(source)) return { kind: "handed" };
     return continuationPlace(source, roots, Boolean(rootsApi));
   }
 
@@ -7886,8 +7954,8 @@ export function App({
       agentDrafts.forget(previous.key);
       picks.delete(previous.key);
     }
-    const draft = cancel ? null : { agent, key: crypto.randomUUID() };
-    if (draft) agentDrafts.choose(draft.key, agent);
+    const draft = cancel ? null : chatSwitch.draftFor(id, agent);
+    if (draft && !draft.back) agentDrafts.choose(draft.key, agent);
     chatSwitch.choose(id, draft);
     setSendRefusals((current) => ({ ...current, [id]: null }));
     return true;
@@ -7985,7 +8053,8 @@ export function App({
       (bindings.get(id) !== "unbound" && !chatUsesCodex(id))
     )
       return refused(t("chat.agent.wait"));
-    if (modePending.has(id)) return refused(t("codex.access.change_pending"));
+    if (modePending.has(id) || modePending.has(key))
+      return refused(t("codex.access.change_pending"));
     const place = switchPlace(source);
     const blocked = switchBlocked(source, place);
     if (blocked) return refused(blocked);
@@ -7994,9 +8063,14 @@ export function App({
       return false;
     if (existing?.attachments.length || excerptsByEditor[id]?.length || text.startsWith("/"))
       return refused(t("chat.agent.text_only"));
+    const prestart = prestarts.current.get(key);
+    const preview = prestart?.preview(key);
+    const own = draft.back ? viki.store.getSnapshot().sessions[key] : undefined;
+    let model = own?.info?.model ?? preview?.model ?? null;
     if (agent === "codex") {
       const block = codexSendBlocked(key, false);
       if (block) return refused(block);
+      model = own ? (own.info?.model ?? own.codexModel ?? null) : agentDrafts.codexPick(key).model;
     } else if (sessionsBlocked) return refused(readinessSentence());
     if (liveIds.size >= maxLiveSessions) {
       setToastOpen(true);
@@ -8004,13 +8078,13 @@ export function App({
     }
     sendingKeys.current.add(id);
     setSendRefusals((current) => ({ ...current, [id]: null }));
+    outgoing.show(id, outgoingOf(text, 0, source));
     try {
-      const prestart = prestarts.current.get(key);
-      const preview = prestart?.preview(key);
+      if ((await modePicks.wait(key)) === false) return refused(t("chat.agent.mode_failed"));
       const result = await chatSwitch.send({
         source,
-        sourceAgent: chatAgentOf(id),
-        title: sessionLabel(id, restSnapshot.sessions, metadata.sessions),
+        draft,
+        change: { from: chatAgentOf(id), to: agent, model },
         text,
         place,
         rootsApi,
@@ -8023,16 +8097,25 @@ export function App({
           handleUnboundSession(targetId);
           startChat(agent, targetId, key, preview);
         },
+        onSent: (targetId) => {
+          handleUnboundSession(targetId);
+          agentDrafts.forget(key);
+          picks.delete(key);
+          startedHereRef.current.add(targetId);
+          const typing = document.activeElement === focusedMessageBox();
+          updatePanes((layout) => replaceChatTab(layout, id, targetId));
+          if (selectionRef.current === id) select(targetId);
+          if (typing) messageBoxWish.current = newestPanes.current;
+          void metadata.reload();
+          void restStore.refreshSessions();
+        },
       });
-      if ("note" in result) return refused(result.note);
-      agentDrafts.forget(key);
-      picks.delete(key);
-      startedHereRef.current.add(result.targetId);
-      updatePanes((layout) => replaceChatTab(layout, id, result.targetId));
-      if (selectionRef.current === id) select(result.targetId);
-      return result.accepted;
+      if (!("note" in result)) return true;
+      void restStore.refreshSessions(); // another window may have changed the agent
+      return refused(result.note);
     } finally {
       sendingKeys.current.delete(id);
+      outgoing.drop(id);
     }
   }
 
@@ -8786,6 +8869,18 @@ export function App({
     );
   }
 
+  /** A model by the name that an agent's list has for it. */
+  function modelName(model: string): string {
+    const listed = [
+      ...(codexAccount.status?.models ?? []),
+      ...Object.values(appSnapshot.sessions).flatMap((view) => view.info?.models ?? []),
+    ];
+    return (
+      listed.find((item) => item.value === model)?.label ??
+      modelLabel(model, null, connectionLabels.labels, t("profiles.model.connected"))
+    );
+  }
+
   /** `messages`: <StaleWindow/> before anything else once the token is dead (nothing below can
    * work either way); else EmptyState with nothing selected or a selection with no turn, card,
    * or blocked/rate-limit/error state at all; else the transcript, its open cards in arrival
@@ -8797,9 +8892,15 @@ export function App({
    * main-only state: turn selection and its quote, branch and reuse actions, the search jump, the
    * history gap and Retry… (it fills the main composer). With tabs, every chat is its tab's
    * panel and every chat keeps its own saved scroll. */
-  function renderMessagesFor(sid: string | null, view: SessionView | undefined): ReactNode {
+  function renderMessagesFor(sid: string | null, own: SessionView | undefined): ReactNode {
     if (staleWindow) return <StaleWindow />;
     const main = sid === selectedId;
+    const gap = Boolean(
+      main && own && historyGap?.session === sid && historyGap.generation === own.generation,
+    );
+    // The chat's earlier parts too, except above a search result that shows on its own.
+    const chat = sid === null || gap ? undefined : chats.chat(sid);
+    const view = chat?.view ?? own;
     if (
       main &&
       (handoffBlocked || (view?.openRefused && view.openRefused !== "model_review_required"))
@@ -8839,7 +8940,6 @@ export function App({
         </div>
       );
     const codex = sid !== null && chatUsesCodex(sid);
-    const previous = sid && continuations.get(sid)?.parent;
     const root = sid === null ? undefined : roots.roots.get(sid);
     const canDraftMarkdown =
       main &&
@@ -8858,7 +8958,6 @@ export function App({
       view !== undefined &&
       (view.turns.length > 0 ||
         outgoingHere !== undefined ||
-        previous ||
         view.cards.length > 0 ||
         view.blocked !== null ||
         view.rateLimit !== null ||
@@ -8896,38 +8995,32 @@ export function App({
     if (!view || !sid || !hasContent)
       return <EmptyState tabId={organization ? (sid ?? selectedTab) : null} {...landingActions} />;
     const omitted = omittedStepsCopy(view.turns);
+    const oldest = chat?.top ?? sid;
     // The question before a handover is asked on that handover's own card.
     const startCards = new Set(
       handovers && view.cards.length > 0 ? handoverBlocks(view).map((block) => block.id) : [],
     );
-    const asker = handovers?.askedBy(sid) ?? null;
-    const handedFrom =
-      view.turns.find((turn) => turn.user?.fromAgent)?.user?.fromAgent ??
-      (asker === null ? null : chatAgentOf(asker));
+    const asker = askers.get(sid) ?? handovers?.askedBy(sid) ?? null;
+    const handedFrom = wasHanded(view)
+      ? (view.turns.find((turn) => turn.user?.fromAgent)?.user?.fromAgent ??
+        (asker === null ? null : chatAgentOf(asker)))
+      : null;
     return (
       <>
-        {/* Keyed by session: the scroll box is Shell's and outlives any one conversation, so
-            without this React reuses one Conversation across a switch and the incoming session
-            inherits the outgoing one's scroll offset and auto-follow state — land mid-transcript
-            with follow off and a streaming reply arrives below the fold. BlockedCard's one-shot
-            latch leaks the same way, leaving its buttons dead on the next session's card. */}
-        {previous && !view.turns.some((turn) => turn.earlier) && (
-          <button
-            type="button"
-            className="earlier-open"
-            onClick={() => openSidebarSession(previous)}
-          >
-            {t("chat.agent.full_history")}
-          </button>
-        )}
+        {/* Keyed by the chat's first session, which stays when its agent changes: the scroll box is
+            Shell's and outlives any one conversation, so without this React reuses one Conversation
+            across a switch and the incoming session inherits the outgoing one's scroll offset and
+            auto-follow state — land mid-transcript with follow off and a streaming reply arrives
+            below the fold. BlockedCard's one-shot latch leaks the same way, leaving its buttons
+            dead on the next session's card. */}
         {view.historyError ? (
           <div className="history-note jp" role="status">
-            {historyErrorCopy(view.historyError, chatAgentOf(sid))}
+            {historyErrorCopy(view.historyError, chatAgentOf(oldest))}
             {view.historyError === "busy" ? (
               <button
                 type="button"
                 className="btn txt sm"
-                onClick={() => viki.actions.reloadHistory(sid)}
+                onClick={() => viki.actions.reloadHistory(oldest)}
               >
                 Reload
               </button>
@@ -8938,11 +9031,11 @@ export function App({
                 className="btn txt sm"
                 onClick={() => {
                   // historyCursor is null after this error, and reloadHistory skips a null one.
-                  viki.store.update(sid, (current) => ({
+                  viki.store.update(oldest, (current) => ({
                     ...current,
                     historyCursor: current.historyRetryCursor,
                   }));
-                  viki.actions.reloadHistory(sid);
+                  viki.actions.reloadHistory(oldest);
                 }}
               >
                 Try again
@@ -8990,12 +9083,15 @@ export function App({
         ) : null}
         <ReplyContexts
           artifacts={
-            !codex && conversationSearch ? { api: conversationSearch, sessionId: sid } : null
+            (chat || !codex) && conversationSearch
+              ? { api: conversationSearch, sessionId: sid }
+              : null
           }
           handovers={
             handovers
               ? {
                   parentId: sid,
+                  ...(chat ? { chat: view } : {}),
                   services: {
                     store: viki.store,
                     observe: viki.actions.observeHistorySession,
@@ -9021,12 +9117,13 @@ export function App({
         >
           <Conversation
             renderHandovers={renderLiveHandovers}
-            key={view.sessionId}
+            key={chats.keyOf(sid)}
             view={view}
-            onOpenPrevious={previous ? () => openSidebarSession(previous) : undefined}
-            historyGap={
-              main && historyGap?.session === sid && historyGap.generation === view.generation
-            }
+            chat={chat}
+            changing={switching.get(sid)}
+            asking={chats.asking(sid) || (gap && chats.partsOf(sid) !== undefined)}
+            modelName={modelName}
+            historyGap={gap}
             jumpTo={main ? turnJump : undefined}
             tabPanel={Boolean(organization)}
             initialScroll={scrollBySession.current.get(view.sessionId)}
@@ -9037,7 +9134,7 @@ export function App({
             // An empty display name is `undefined` here, so the component's own "You" stands.
             {...(displayName ? { userLabel: displayName } : {})}
             onOpenUrl={viki.actions.openUrl}
-            onLoadOlder={() => viki.actions.loadOlder(sid)}
+            onLoadOlder={() => (gap ? viki.actions : chats).loadOlder(sid)}
             outgoing={outgoingHere}
             {...(canDraftMarkdown ? { onDraftMarkdown: draftMarkdownInVault } : {})}
             {...(main
@@ -9141,7 +9238,7 @@ export function App({
           <BlockedCard
             key={view.sessionId}
             data={view.blocked}
-            onFork={() => armFork(sid)}
+            {...(canFork(sid) ? { onFork: () => armFork(sid) } : {})}
             onClose={() => requestClose(sid)}
           />
         ) : null}
@@ -10977,8 +11074,8 @@ export function App({
               return session?.cards.map((card) => renderCard(card, sessionId, session, { onSend }));
             }}
             messageOf={(sessionId) => {
-              const session = appSnapshot.sessions[sessionId];
-              return session ? lastMessage(session) : "";
+              const chat = chatViews[sessionId];
+              return chat ? lastMessage(chat) : "";
             }}
             onOpenApprovals={() => showDecisions(true)}
             onOpenUrl={viki.actions.openUrl}
@@ -11438,6 +11535,19 @@ export function App({
     Date.now(),
   );
   livePlaces.current = liveNow.places;
+  // Handed-over chats stand under the chat that asked, in either list. The places above stay
+  // those of every live row, so no row moves when one is taken out here or comes back.
+  const handedOver = placeHandedOver({
+    groups: liveNow.groups,
+    rows: sidebarSessions,
+    askers,
+    isPinned: (id) => metadata.sessions.some((row) => row.session_id === id && row.pinned),
+    isArchived: (id) => archivedIds.has(id),
+    archive: Boolean(organization) && showArchived,
+    onScreen: (id) => id === selectedId || onScreen.has(id),
+  });
+  const listGrouped =
+    handedOver.rows.length === sidebarSessions.length ? allGrouped : grouping(handedOver.rows);
   const needing = liveNow.groups.find((entry) => entry.group === "needs")?.rows ?? [];
   // What the launcher's own items would only repeat on the Decision page.
   const covered: Covered = {
@@ -11813,7 +11923,15 @@ export function App({
   const palette = paletteOpen ? (
     <SearchPalette
       open
-      search={(q, id) => rest.search(q, id)}
+      search={async (q, id) =>
+        withHandedOver(
+          await rest.search(q, id),
+          q,
+          sidebarSessions.flatMap(({ session_id }) =>
+            askers.has(session_id) ? { session_id, title: lookups.titleOf(session_id) } : [],
+          ),
+        )
+      }
       onOpen={(sessionId) => {
         if (navigate({ view: "chat" })) openSession(sessionId);
       }}
@@ -11827,6 +11945,15 @@ export function App({
             : [{ ...row, id: row.sessionId, group }],
         ),
       )}
+      askerOf={askerOf}
+      agentsOf={(id) => {
+        const parts = chats.partsOf(id);
+        const newest = parts?.at(-1);
+        return newest ? rowAgents(newest.provider, parts) : [];
+      }}
+      titleOf={(id, title) =>
+        askers.has(id) ? sessionLabel(id, restSnapshot.sessions, metadata.sessions, title) : title
+      }
       {...(terminalEntries
         ? {
             terminals: terminalsSnapshot.rows.map((row) => ({
@@ -12302,6 +12429,7 @@ export function App({
 
   // What a chat's row can do, the same in the dated list and in Live now.
   const sessionMenu = {
+    canFork,
     onFork: (sessionId: string) => {
       if (view === "chat" || navigate({ view: "chat" }, undefined, sidebarModalOrigin()))
         armFork(sessionId);
@@ -12393,6 +12521,69 @@ export function App({
         },
       }
     : null;
+  const handedRow = (askerId: string, id: string): LiveNowRow => {
+    const { onClose, ...row } = chatRow(
+      liveNowSessions.find((session) => session.sessionId === id) ?? {
+        sessionId: id,
+        kind: "chat",
+        state: "ready",
+        title: lookups.titleOf(id),
+        caption: "",
+        line: "",
+        stoppable: false,
+      },
+    );
+    const { state, ...at } = handedFacts(
+      handoverRecords.get(askerId)?.findLast((entry) => entry.sessionId === id),
+      appSnapshot.sessions[id],
+      sidebarSessions.find((listed) => listed.session_id === id)?.modified,
+    );
+    return {
+      ...row,
+      ...at,
+      caption: tf("handover.by_chat", { chat: lookups.titleOf(askerId) }),
+      ...(onClose && heldIds.has(id) ? { onClose } : {}),
+      handed: { askerId, state, unread: lookups.unreadOf(id) },
+    };
+  };
+  /** A chat's whole ⋯ menu; null in a window that does not organize its chats. */
+  const chatMenu = (row: LiveNowRow): ReactNode => {
+    const { sessionId, kind, onStop, onClose } = row;
+    if (sessionId === undefined || !sessionActions) return null;
+    // Handed-over work says itself when it ends. A mark set while it stood alone can still go.
+    const wait = row.handed ? testWaitOf(sessionId) : liveTestWait(row);
+    const testWait = row.handed && !wait?.marked ? undefined : wait;
+    return (
+      <SessionMenu
+        sessionId={sessionId}
+        {...sessionActions}
+        {...(testWait ? { testWait } : {})}
+        {...(onStop ? { onStop } : {})}
+        {...(onClose ? { onClose } : {})}
+        {...(kind === "chat" && onClose && canFork(sessionId)
+          ? { onFork: () => sessionMenu.onFork(sessionId) }
+          : {})}
+      />
+    );
+  };
+  /** What stands under a chat's row in either list: the chats it handed work to. */
+  const handedOverOf = (askerId: string): ReactNode => {
+    const ids = handedOver.under.get(askerId);
+    if (!ids) return null;
+    const key = `handed:${chats.keyOf(askerId)}`;
+    const open = foldOpen(folds, key, false);
+    return (
+      <HandedOver
+        askerId={askerId}
+        asker={lookups.titleOf(askerId)}
+        rows={ids.map((id) => handedRow(askerId, id))}
+        open={open || ids.some((id) => onScreen.has(id))}
+        nowMs={now}
+        onToggle={() => setFolds((previous) => new Map(previous).set(key, !open))}
+        menu={chatMenu}
+      />
+    );
+  };
   const leftRail = (
     <LeftRail
       utilities={standalone ? null : utilityMenu}
@@ -12429,25 +12620,10 @@ export function App({
             },
             live: (
               <LiveNow
-                groups={liveNow.groups}
+                groups={handedOver.groups}
                 nowMs={now}
-                chatMenu={(row) => {
-                  const { sessionId, kind, onStop, onClose } = row;
-                  if (sessionId === undefined || !sessionActions) return null;
-                  const testWait = liveTestWait(row);
-                  return (
-                    <SessionMenu
-                      sessionId={sessionId}
-                      {...sessionActions}
-                      {...(testWait ? { testWait } : {})}
-                      {...(onStop ? { onStop } : {})}
-                      {...(onClose ? { onClose } : {})}
-                      {...(kind === "chat" && CHAT_CAPABILITIES[chatRunsOn(sessionId).provider].fork
-                        ? { onFork: () => sessionMenu.onFork(sessionId) }
-                        : {})}
-                    />
-                  );
-                }}
+                chatMenu={chatMenu}
+                under={handedOverOf}
               />
             ),
             ...(railBotsOn
@@ -12559,6 +12735,7 @@ export function App({
         rowContext={rowContext}
         testWaitOf={testWaitOf}
         menu={sessionMenu}
+        under={handedOverOf}
         {...(sessionActions ?? {})}
       />
       {sessionActionNote ? (
@@ -13491,11 +13668,12 @@ export function App({
                 </p>
               ) : null
             }
-            {...(plainHome && selectedView
+            {...(plainHome && wholeView
               ? {
                   chat: (
                     <ChatHome
-                      view={selectedView}
+                      view={wholeView}
+                      work={selectedId ? lookups.workOf?.(selectedId) : undefined}
                       runsOn={selectedId ? chatRunsOn(selectedId).runsOn : null}
                       nowMs={now}
                       outlineOpen={foldOpen(folds, OUTLINE_FOLD, true)}
@@ -13536,6 +13714,18 @@ export function App({
                     stops={stops}
                     requests={requests}
                     onDecide={decideRequest}
+                    handedOver={
+                      handovers
+                        ? {
+                            chats: chats.each,
+                            records: handoverRecords,
+                            titleOf: (id, card) =>
+                              sessionLabel(id, restSnapshot.sessions, metadata.sessions, card),
+                            onOpen: openHandover,
+                            onStop: handovers.stop,
+                          }
+                        : undefined
+                    }
                   />
                   <details className="agents-library">
                     <summary className="lbl">
@@ -13787,11 +13977,11 @@ export function App({
           <FilesTab
             {...(railThreadId !== null
               ? { thread: true }
-              : selectedView && (contextPercent !== undefined || hasChatFiles)
+              : wholeView && (contextPercent !== undefined || hasChatFiles)
                 ? {
                     sources: (
                       <ChatSources
-                        view={selectedView}
+                        view={wholeView}
                         {...(chatCodeFolder ? { onOpenCode: openChatCode } : {})}
                       />
                     ),
@@ -14280,22 +14470,39 @@ export function App({
         buttonRef: toolsButton,
       }
     : undefined;
-  /** Keep each pane's controls mounted as it gains focus. */
-  function headerTrail(id: string | null, draftKey: string, tools?: ToolsToggle): ReactNode {
-    const binding = id === null ? undefined : bindings.get(id);
-    const trailView = id === null ? undefined : appSnapshot.sessions[id];
+  /** The agent and mode of a chat's next message, or of a new chat's first. `draft`: no session
+   * holds the mode yet. */
+  function nextMode(id: string | null, draftKey: string) {
     const handoff = id === null ? undefined : nextAgents.get(id);
     const key = handoff?.key ?? id ?? draftKey;
+    const modeId = handoff?.back ? key : id;
+    const trailView = modeId === null ? undefined : appSnapshot.sessions[modeId];
     const agent = handoff?.agent ?? (id === null ? agentDrafts.agent(key) : chatAgentOf(id));
     const codex = agent === "codex";
-    const place = chatPlace(id ?? draftKey);
     const draft =
-      !!handoff || (id === null && mintedRef.current.has(key) && (!codex || codexWorkspaceReady));
+      handoff?.back === false ||
+      (id === null && mintedRef.current.has(key) && (!codex || codexWorkspaceReady));
     const preference = codex ? agentDrafts.codexMode : effectiveSettings?.["chat.default_mode"];
     const mode = draft
       ? (agentDrafts.modes.get(key)?.[agent] ??
         (typeof preference === "string" ? preference : "default"))
       : (trailView?.mode ?? "");
+    return { key, modeId, trailView, agent, codex, draft, mode };
+  }
+  /** What another agent's name in the message box means for the next message. */
+  function switchNote(source: SessionView, draftKey: string): string {
+    const { agent, codex, mode } = nextMode(source.sessionId, draftKey);
+    const words = { agent: agentLabel(agent), mode: modeName(mode, codex) };
+    const goes = tf(mode ? "chat.agent.next_mode" : "chat.agent.next", words);
+    if (!source.backgroundShells?.length) return goes;
+    const from = agentLabel(chatAgentOf(source.sessionId));
+    return `${goes} ${tf("chat.agent.commands_end", { agent: from })}`;
+  }
+  /** Keep each pane's controls mounted as it gains focus. */
+  function headerTrail(id: string | null, draftKey: string, tools?: ToolsToggle): ReactNode {
+    const binding = id === null ? undefined : bindings.get(id);
+    const { key, modeId, trailView, agent, codex, draft, mode } = nextMode(id, draftKey);
+    const place = chatPlace(id ?? draftKey);
     const offline =
       appSnapshot.status !== "open" || (id !== null && (!trailView?.synced || trailView.closed));
     const running = trailView?.turns.at(-1)?.status === "running";
@@ -14307,23 +14514,27 @@ export function App({
         codex={codex}
         codexBot={!draft && isCodexBot(id)}
         codexWorker={!draft && codex && trailView?.codexWorker === true}
+        readOnly={id !== null && (handovers?.reads(id) ?? false)}
         confirmCurrentMode={firstModes.current.has(key)}
         modeLocked={
-          (!draft && !codex && binding !== undefined && binding !== "unbound") ||
-          (!draft && codex && (offline || running || modePending.has(key))) ||
-          (id !== null && switching.has(id))
+          // The session a chat goes back to may not be there yet, and a choice would be lost.
+          !draft && modeId !== id && offline
+            ? "loading"
+            : (!draft && !codex && binding !== undefined && binding !== "unbound") ||
+              (!draft && codex && (offline || running || modePending.has(key))) ||
+              (id !== null && switching.has(id))
         }
         onMode={(mode) => {
           if (draft) {
             if (sendingKeys.current.has(id ?? key)) return;
             agentDrafts.mode(key, agent, mode);
             setSendRefusals((current) => ({ ...current, [id ?? key]: null }));
-          } else if (id !== null && (codex || firstModes.current.has(id))) {
-            void changeChatPermission(id, mode);
-          } else if (id !== null) {
+          } else if (modeId !== null && (codex || firstModes.current.has(modeId))) {
+            void changeChatPermission(modeId, mode);
+          } else if (modeId !== null) {
             if (trailView?.synced && !trailView.closed)
-              modePicks.start(id, () => confirmMode(viki, id, mode));
-            else void viki.actions.setMode(id, mode);
+              modePicks.start(modeId, () => confirmMode(viki, modeId, mode));
+            else void viki.actions.setMode(modeId, mode);
           }
         }}
         {...(tools ? { tools } : {})}
@@ -14694,6 +14905,9 @@ export function App({
     const switchDraft = id && !forkArmed ? nextAgents.get(id) : undefined;
     const switchingTo = switchDraft?.agent;
     const preferenceKey = switchDraft?.key ?? key;
+    // Back to an agent of this chat: the box shows what that agent's own session runs on.
+    const boxId = switchDraft?.back ? switchDraft.key : switchingTo ? null : id;
+    const boxView = boxId === id ? selectedView : boxId ? appSnapshot.sessions[boxId] : undefined;
     const agent = switchingTo ?? (id ? chatAgentOf(id) : agentDrafts.agent(editorKey));
     const codex = agent === "codex";
     // The same bound/unbound/unknown read `headerTrail`'s `modeLocked` uses, and the value
@@ -14752,8 +14966,8 @@ export function App({
       efforts: codexEfforts,
       defaultEffort: codexDefaultEffort,
     } = codexChoices(
-      switchingTo ? undefined : selectedView,
-      switchingTo || !id ? agentDrafts.codexPick(preferenceKey) : undefined,
+      boxView,
+      boxId ? undefined : agentDrafts.codexPick(preferenceKey),
       codexAccount.status?.models ?? [],
     );
     const draftAgentChoice = id === null && mintedRef.current.has(editorKey) && !forkArmed;
@@ -14763,6 +14977,27 @@ export function App({
       (binding === "unbound" || (id !== null && chatUsesCodex(id))) &&
       !forkArmed &&
       (draftAgentChoice || (id !== null && selectedView?.synced && !selectedView.closed));
+    const handOver = offersHandOver({
+      settings: shellSnapshot.settings,
+      fork: forkArmed,
+      switching: Boolean(switchingTo),
+      ordinary: codex ? !codexBot : binding === "unbound",
+      taken: Boolean(
+        id &&
+          (botChatIds.has(id) ||
+            routineOfSession.has(id) ||
+            (selectedView && wasHanded(selectedView))),
+      ),
+    })
+      ? {
+          own: agent,
+          agents: handOverAgents(agent, {
+            claude: claudeBlockedReason(shellSnapshot.capabilities?.provider.claude),
+            ...(codexEnabled ? { codex: codexBlockedReason(codexAccount.status?.state) } : {}),
+          }),
+          onMenu: setMentioning,
+        }
+      : undefined;
     const paneRefusal = sendRefusals[key] ?? null;
     const owner = `${region}:${key}`;
     // Shell can mount its new slot before its measured-mode report reaches App.
@@ -14957,15 +15192,15 @@ export function App({
             onOpen={(sessionId) => openSession(sessionId, true)}
           />
         ) : null}
-        {switchingTo && (
+        {switchingTo && selectedView && !switching.has(editorKey) && (
           <div className="agent-switch-note" role="status">
-            {switchBlockedReason ?? tf("chat.agent.next", { agent: agentLabel(switchingTo) })}
+            {switchBlockedReason ?? switchNote(selectedView, editorKey)}
           </div>
         )}
         <SessionMediaComposer
-          sessionId={switchingTo ? null : selectedId}
+          sessionId={boxId}
           preferenceKey={preferenceKey}
-          sessionView={switchingTo ? undefined : selectedView}
+          sessionView={boxView}
           binding={switchingTo ? "unbound" : codexBot ? null : binding}
           newChat={Boolean(switchingTo) || mintedRef.current.has(editorKey)}
           prefsApi={sessionPrefsApi}
@@ -15013,7 +15248,7 @@ export function App({
                   efforts: codexEfforts,
                   defaultEffort: codexDefaultEffort,
                   models: [
-                    ...(id === null || switchingTo || !codexModel
+                    ...(boxId === null || !codexModel
                       ? [{ value: "", label: t("codex.model.default"), description: "" }]
                       : []),
                     ...codexModels,
@@ -15103,6 +15338,7 @@ export function App({
           lastPrompt={lastPrompt}
           commands={commands}
           skillSource={skillSource}
+          handOver={handOver}
           {...(excerpts && activeWorkspaceId
             ? {
                 excerpts: excerptParts,
@@ -15121,7 +15357,7 @@ export function App({
                     {...(focused ? { triggerRef: setMcpTrigger } : {})}
                     inventoryApi={inventoryApi}
                     api={mcpServersApi}
-                    sessionId={switchingTo ? null : selectedId}
+                    sessionId={boxId}
                     running={!switchingTo && runningComposer}
                     onChanged={() => setMcpRevision((n) => n + 1)}
                   />
@@ -15152,10 +15388,11 @@ export function App({
         (editor.dispatchRefusal ||
           editor.status === "conflict" ||
           editor.status === "unavailable" ||
-          editor.pendingCommand ||
+          (editor.pendingCommand && !delivered.has(editor.pendingCommand.command_id)) ||
           editor.conflictRevision != null ||
           editor.acceptedUncleared ||
-          editor.lastReceipt?.state === "unknown" ||
+          (editor.lastReceipt?.state === "unknown" &&
+            !delivered.has(editor.lastReceipt.command_id)) ||
           editor.lastReceipt?.state === "not_dispatched") ? (
           <div className="draft-status jp" role="status">
             {editor.dispatchRefusal
@@ -15464,17 +15701,23 @@ export function App({
                         view={selectedView}
                         onNativePage={(page, generation) => {
                           let target: string | null = null;
+                          // Another agent's messages come between the match and the newest ones.
+                          let changedAfter = false;
                           viki.store.update(selectedView.sessionId, (current) => {
                             if (current.generation !== generation) return current;
                             const result = applyHistoryAnchorPage(current, page);
                             if (!result) return current;
                             target = result.turnId;
+                            const at = result.view.turns.findIndex((turn) => turn.id === target);
+                            changedAfter =
+                              chats.partsOf(current.sessionId) !== undefined &&
+                              result.view.turns.slice(at + 1).some((turn) => turn.earlier);
                             return result.view;
                           });
                           if (!target) return false;
                           clearSelection();
                           setHistoryGap(
-                            page.newer_after_uuid
+                            page.newer_after_uuid || changedAfter
                               ? { session: selectedView.sessionId, generation }
                               : null,
                           );
@@ -15518,6 +15761,9 @@ export function App({
                     recordMissing={selectedView?.historyError === "transcript_missing"}
                   />
                 )}
+                {archives && selectedId && chats.partsOf(selectedId) ? (
+                  <p>{tf("chat.agent.export", { agent: agentLabel(chatAgentOf(selectedId)) })}</p>
+                ) : null}
               </section>
             ) : null}
             {selectionShown && assets ? (

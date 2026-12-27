@@ -11,7 +11,7 @@ from typing import Any
 
 import pytest
 
-from tests.workspace_code.test_handovers import HANG_GUARD_S, Chats
+from tests.workspace_code.test_handovers import HANG_GUARD_S, Chats, patient_store
 from tests.workspace_code.test_worker_chats import CALLER
 from viki_agent.code.handover_returns import JOIN_S, MAX_RETURNS, AskingChat
 from viki_agent.code.handovers import HandoverRefused
@@ -123,7 +123,8 @@ class Asker(Chats):
 
 
 @pytest.fixture
-def chat(tmp_path: Path) -> Asker:
+def chat(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Asker:
+    patient_store(monkeypatch)
     return Asker(tmp_path)
 
 

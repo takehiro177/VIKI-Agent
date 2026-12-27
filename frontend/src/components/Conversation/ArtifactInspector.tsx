@@ -1,5 +1,5 @@
 import { type ReactElement, useContext, useEffect, useRef, useState } from "react";
-import { ArtifactContext } from "../../context/artifactContext";
+import { ArtifactContext, PartSessionContext } from "../../context/artifactContext";
 import type { ToolRowView } from "../../state/view";
 import "./ArtifactInspector.css";
 
@@ -69,6 +69,7 @@ export interface ArtifactInspectorProps {
 export function ArtifactInspector({ row }: ArtifactInspectorProps): ReactElement {
   const artifact = artifactFromToolRow(row);
   const context = useContext(ArtifactContext);
+  const partSession = useContext(PartSessionContext);
   const [detail, setDetail] = useState("");
   const [cursor, setCursor] = useState<number | null>(0);
   const [busy, setBusy] = useState(false);
@@ -84,7 +85,7 @@ export function ArtifactInspector({ row }: ArtifactInspectorProps): ReactElement
     setReason("");
     try {
       const page = await context.api.artifactDetail(
-        context.sessionId,
+        partSession ?? context.sessionId,
         ref,
         cursor,
         crypto.randomUUID(),

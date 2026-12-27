@@ -36,6 +36,7 @@ NESTED = (
     events.Usage,
     events.OtherSession,
     events.BackgroundShell,
+    events.ChatPart,
     events.SessionRow,
     events.SearchHit,
     events.SessionsResult,

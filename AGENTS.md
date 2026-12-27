@@ -123,6 +123,14 @@ excerpts only to build the run's prompt.
 - Handovers run as workers in the asking folder under worker limits. Only eligible ordinary
   chats get app tools. Deny app tools to subagents. Preserve the once-only, capped return
   and stop, close, launch, window, failure, mode and plan checks in `code/handover_returns.py`.
+- A check (role `review` in `worker_chats.role`) is a handover that only reads. Run it in a
+  frozen copy of the asking folder, `<data>/review-runs/<session id>`, made before each ask
+  (`code/review_copy.py`, `code/review_folders.py`). Write nothing in the asking folder or its
+  `.git`. Let nothing there that an agent takes as settings or orders reach the copy as the
+  change left it.
+- An ordinary chat can go on with the other agent and back. Keep it one chat made of parts
+  (`conversations/chat_parts.py`). Send the conversation text that agent has not seen only with
+  the next explicit message.
 - No automatic process respawns or turn retries. Preserve WebSocket reconnection. A Kanban
   retry or Ops delivery is a fresh start and must respect an owner's Stop.
 - Never install Claude Code or Codex. Update them only on **Update all**, one at a time
@@ -213,8 +221,10 @@ Violations block review.
       fenced, MCP-gated Bot sessions in ordinary, existing read-only or protected vaults.
    2. `login_argv` only from the user's Sign in request in its own console.
    3. Restrict tools to Read, Glob and Grep with strict MCP isolation only for inbox suggestions,
-      Bot reflect or dream runs and Decision ideas. These are separate from Bot sessions.
-      Run ideas in a new empty private folder with a deny-all hook.
+      Bot reflect or dream runs, Decision ideas and chats asked for a check. These are separate
+      from Bot sessions. Run ideas in a new empty private folder with a deny-all hook. Run a
+      check in its frozen copy, always in `manual` and without hooks, and refuse every permission
+      it asks for (`Launch.reader`).
    4. Extra directories only for user-shared trusted projects in eligible ordinary chats or
       one app-created Bot code copy. Revalidate the registered persistent roots. Keep work
       homes private, disjoint from data and Bot copies, without links or top-level Claude
@@ -262,6 +272,10 @@ Violations block review.
    mode, never above auto. Show a card unless both allow auto. Recheck worker authority on
    spawn, resume and each turn, including the asking chat's current authority for handed-over
    auto or auto-review work.
+
+   A chat asked for a check has one mode, `Provider.reader_mode`, whatever the asking mode is.
+   Hold Codex to the `readOnly` sandbox and approval policy `never` on every turn. Read the role
+   from the store at every spawn. Refuse mode changes and forks.
 7. **Security.** Restrict hosts to loopback `127.0.0.1:8765` and `localhost:8765`. Check Origin
    before WebSocket acceptance and authenticate the first message within five seconds. Use
    window Bearer auth for REST except the static bundle and separate process surfaces.

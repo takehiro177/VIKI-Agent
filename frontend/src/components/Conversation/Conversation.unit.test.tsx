@@ -17,8 +17,11 @@ import {
   userMessage,
   view,
 } from "../../accept/m2b/fakes";
+import { ArtifactContext } from "../../context/artifactContext";
+import type { ChatPart } from "../../protocol";
+import { chatTurns } from "../../state/chatParts";
 import { applyHistoryPage } from "../../state/sessionReducer";
-import { emptyView, type SessionView, type Turn } from "../../state/view";
+import { emptyView, type SessionView, type ToolRowView, type Turn } from "../../state/view";
 import { readCss } from "../../testing/css";
 import { DEFAULT_IDENTITY, IdentityContext } from "../Avatar/identity";
 import { Conversation, Reply, UserTurn } from "./Conversation";
@@ -1174,6 +1177,297 @@ test("the announcer skips a turn whose running -> success flip is a steer fold (
   };
   rerender(<Conversation view={finished} nowMs={NOW} onOpenUrl={vi.fn()} />);
   expect(liveRegion()).toBe("Reply finished");
+});
+
+test("the quoted part of a chat names the agent of each reply and says how much is missing", () => {
+  const quoted = (left_out: number): Item => ({
+    type: "user.message",
+    data: {
+      text: "Go on",
+      command: "",
+      at: AT,
+      earlier: {
+        messages: [
+          { agent: "claude", user: "First question", assistant: "First answer" },
+          { agent: "codex", user: "", assistant: "Second answer" },
+        ],
+        left_out,
+      },
+    },
+  });
+  const shown = render(<Conversation view={view([quoted(24)])} onOpenUrl={() => {}} nowMs={NOW} />);
+  const block = shown.container.querySelector(".earlier-conversation");
+  expect(block?.querySelector("summary")?.textContent).toBe("Earlier messages in this chat");
+  expect(
+    [...(block?.querySelectorAll(".earlier-answer") ?? [])].map((answer) => answer.textContent),
+  ).toEqual(["Claude CodeFirst answer", "CodexSecond answer"]);
+  expect(block?.querySelectorAll(".earlier-user")).toHaveLength(1);
+  expect(block?.textContent).toContain("24 more messages are not shown here.");
+  shown.unmount();
+
+  const one = render(<Conversation view={view([quoted(1)])} onOpenUrl={() => {}} nowMs={NOW} />);
+  expect(one.container.textContent).toContain("1 more message is not shown here.");
+  one.unmount();
+  const whole = render(<Conversation view={view([quoted(0)])} onOpenUrl={() => {}} nowMs={NOW} />);
+  expect(whole.container.textContent).not.toContain("not shown here");
+});
+
+/** A chat that went from Claude Code to Codex, and back. */
+const CHANGED: readonly ChatPart[] = [
+  { session_id: "s", provider: "claude", model: null },
+  { session_id: "x", provider: "codex", model: "gpt" },
+  { session_id: "s", provider: "claude", model: null },
+];
+const quote = {
+  messages: [{ agent: "codex" as const, user: "Second", assistant: "Two" }],
+  left_out: 0,
+};
+function said(id: string, more: Partial<Turn> = {}): Turn {
+  return {
+    id,
+    user: { text: `ask ${id}`, command: "", at: AT },
+    blocks: [{ kind: "text", id: `${id}-text`, text: `answer ${id}`, done: true }],
+    status: "success",
+    usage: null,
+    durationMs: 0,
+    history: false,
+    ...more,
+  };
+}
+const claudeTurns = [said("a"), said("c", { earlier: quote })];
+const codexTurns = [said("b", { earlier: { messages: [], left_out: 0 }, status: "error" })];
+
+function changed(codex: Partial<SessionView> = {}) {
+  const claude = { ...emptyView("s"), historyCursor: null, turns: claudeTurns };
+  const other = { ...emptyView("x"), historyCursor: null, turns: codexTurns, ...codex };
+  const chat = chatTurns(CHANGED, { s: claude, x: other });
+  return { chat, view: { ...claude, provider: "claude" as const, turns: chat.turns } };
+}
+
+test("a chat whose agent changed says who took over, and names the agent of each reply", () => {
+  const { container } = render(
+    <Conversation
+      {...changed()}
+      nowMs={NOW}
+      onOpenUrl={vi.fn()}
+      modelName={(model) => (model === "gpt" ? "GPT-6.3 Astra" : model)}
+    />,
+  );
+  expect(
+    [...container.querySelectorAll(".agent-change .sr-only")].map((line) => line.textContent),
+  ).toEqual([
+    "Codex, with GPT-6.3 Astra, took over from Claude Code.",
+    "Claude Code took over from Codex.",
+  ]);
+  expect(
+    [...container.querySelectorAll(".agent-change-line")].map((line) => line.textContent),
+  ).toEqual(["Claude Code→Codex · GPT-6.3 Astra", "Codex→Claude Code"]);
+  expect([...container.querySelectorAll(".reply-agent")].map((agent) => agent.textContent)).toEqual(
+    ["Claude Code", "Codex", "Claude Code"],
+  );
+  // The messages themselves are there, so nothing is quoted.
+  expect(container.querySelector(".earlier-conversation")).toBeNull();
+  expect(
+    [...container.querySelectorAll(".user-turn")].map((message) => message.textContent),
+  ).toEqual(["ask a", "ask b", "ask c"]);
+});
+
+test("a message saved without a time has the name alone below it", () => {
+  const { container } = render(
+    <Conversation
+      view={{
+        ...emptyView("s"),
+        turns: [said("a", { user: { text: "hi", command: "", at: "" } })],
+      }}
+      nowMs={NOW}
+      onOpenUrl={vi.fn()}
+    />,
+  );
+  expect(container.querySelector(".user-at")?.textContent).toBe("You");
+});
+
+test("a chat of one agent names no agent beside its replies", () => {
+  const { container } = render(
+    <Conversation
+      view={view([userMessage("hi"), textDone("yes")])}
+      nowMs={NOW}
+      onOpenUrl={vi.fn()}
+    />,
+  );
+  expect(container.querySelector(".reply-name")).toBeTruthy();
+  expect(container.querySelector(".reply-agent, .agent-change")).toBeNull();
+});
+
+test("a part that is gone leaves its place, with what the next agent was told", () => {
+  const { container } = render(
+    <Conversation
+      {...changed({ turns: [], historyError: "transcript_missing" })}
+      nowMs={NOW}
+      onOpenUrl={vi.fn()}
+    />,
+  );
+  const last = container.querySelector('[data-turn-id="c"]');
+  const lines = [...(last?.children ?? [])].slice(0, 3);
+  expect(lines.map((line) => line.className)).toEqual([
+    "agent-change",
+    "earlier-conversation",
+    "agent-change",
+  ]);
+  expect(lines[1]?.textContent).toContain(
+    "The full messages can’t be read any more. This is what Claude Code was told of them.",
+  );
+  expect(lines[1]?.querySelector(".earlier-answer")?.textContent).toBe("CodexTwo");
+});
+
+test("a quote in a chat of its own says that the messages are in another one", () => {
+  const fork = {
+    ...emptyView("fork"),
+    provider: "claude" as const,
+    turns: [claudeTurns[1] as Turn],
+  };
+  const props = { view: fork, nowMs: NOW, onOpenUrl: vi.fn() };
+  const { container, rerender } = render(<Conversation {...props} asking />);
+  // Until it is known whether they are, nothing that would go away again shows.
+  expect(container.querySelector(".earlier-conversation")).toBeNull();
+  rerender(<Conversation {...props} />);
+  expect(container.querySelector(".earlier-conversation")?.textContent).toContain(
+    "The full messages are in another chat.",
+  );
+});
+
+test("an earlier part offers what works everywhere, and the newest one the rest", () => {
+  const props = {
+    ...changed(),
+    nowMs: NOW,
+    onOpenUrl: vi.fn(),
+    onRetryTurn: vi.fn(),
+    onQuoteTurn: vi.fn(),
+    onBranchTurn: vi.fn(),
+    onReusePrompt: vi.fn(),
+    onSelectTurn: vi.fn(),
+    renderTurnActions: (turn: Turn) => <i>{`skill ${turn.id}`}</i>,
+  };
+  const { container } = render(<Conversation {...props} />);
+  const offered = [...container.querySelectorAll<HTMLElement>(".turn")].map((turn) => {
+    fireEvent.click(turn.querySelector('[aria-label="More actions"]') as HTMLElement);
+    const items = [...document.querySelectorAll(".turn-menu .mi")].map((item) => item.textContent);
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
+    return [turn.querySelector(".turn-actions")?.textContent, ...items];
+  });
+  expect(offered).toEqual([
+    ["⋯", "Quote into draft"],
+    // Its reply failed, but the session that could try again is not this chat's any more.
+    ["⋯", "Quote into draft"],
+    [
+      "skill c⋯",
+      "Quote into draft",
+      "New chat with this turn",
+      "Edit in a new chat",
+      "Select for export",
+    ],
+  ]);
+  cleanup();
+  const { container: ticking } = render(<Conversation {...props} selecting />);
+  const boxes = [...ticking.querySelectorAll(".turn")].map(
+    (turn) => turn.querySelectorAll(".turn-select-box").length,
+  );
+  expect(boxes).toEqual([0, 0, 1]);
+});
+
+test("the change stands below the last turn while its message is on its way", () => {
+  const thought = { kind: "thinking", id: "t", text: "By use", done: true, durationMs: 1 } as const;
+  const before = {
+    ...emptyView("s"),
+    provider: "claude" as const,
+    turns: [said("a", { blocks: [thought, ...said("a").blocks] })],
+  };
+  const props = { nowMs: NOW, onOpenUrl: vi.fn() };
+  const { container, rerender } = render(<Conversation {...props} view={before} />);
+  const row = container.querySelector(".turn");
+  fireEvent.click(container.querySelector(".thought") as HTMLElement);
+  rerender(
+    <Conversation
+      {...props}
+      view={before}
+      changing={{ from: "claude", to: "codex", model: "gpt" }}
+      outgoing={{ text: "ask b", images: 0 }}
+    />,
+  );
+  const list = container.querySelector(".conversation-list") as HTMLElement;
+  expect([...list.children].slice(1).map((child) => child.className)).toEqual([
+    "turn",
+    "agent-change",
+    "outgoing-turn",
+  ]);
+
+  // The message is out: the chat goes on in the other session, and what was there stays.
+  const parts = CHANGED.slice(0, 2);
+  const codex = {
+    ...emptyView("x"),
+    provider: "codex" as const,
+    historyCursor: null,
+    turns: codexTurns,
+  };
+  const chat = chatTurns(parts, { x: codex }, [{ turns: before.turns, whole: true }]);
+  rerender(<Conversation {...props} view={{ ...codex, turns: chat.turns }} chat={chat} />);
+  expect(container.querySelectorAll(".agent-change")).toHaveLength(1);
+  expect(container.querySelectorAll(".turn")).toHaveLength(2);
+  expect(container.querySelector(".turn")).toBe(row);
+  // Also what the reader opened in it.
+  expect(container.querySelector('.thought[aria-expanded="true"]')).toBeTruthy();
+});
+
+test("a stored preview in an earlier part is asked for with that part's session", async () => {
+  const revision = "a".repeat(64);
+  const rows: ToolRowView[] = [
+    {
+      id: "read",
+      tool: "Read",
+      row: { head: "Read", rest: "notes.md", tail: "" },
+      done: true,
+      isError: false,
+      summary: "",
+      preview: "first lines",
+      artifactResult: {
+        artifact_id: "art",
+        observation: "result",
+        byte_size: 20,
+        sha256: "hash",
+        preview: "first lines",
+        truncated: true,
+        source_revision: revision,
+        detail_ref: { entry_uuid: "id", tool_use_id: "read", source_revision: revision },
+      },
+    },
+  ];
+  const claude = {
+    ...emptyView("s"),
+    historyCursor: null,
+    turns: [said("a", { blocks: [{ kind: "tools", id: "read", rows }] })],
+  };
+  const codex = { ...emptyView("x"), historyCursor: null, turns: codexTurns };
+  const chat = chatTurns(CHANGED.slice(0, 2), { s: claude, x: codex });
+  const artifactDetail = vi.fn(() => new Promise<never>(() => {}));
+  const api = { search: vi.fn(), anchor: vi.fn(), artifactDetail };
+  const { container } = render(
+    <ArtifactContext.Provider value={{ api, sessionId: "x" }}>
+      <Conversation
+        chat={chat}
+        view={{ ...codex, turns: chat.turns }}
+        nowMs={NOW}
+        onOpenUrl={vi.fn()}
+      />
+    </ArtifactContext.Provider>,
+  );
+  fireEvent.click(container.querySelector(".reply button") as HTMLElement);
+  fireEvent.click(await screen.findByRole("button", { name: "Load detail" }));
+  expect(artifactDetail).toHaveBeenCalledWith(
+    "s",
+    rows[0]?.artifactResult?.detail_ref,
+    0,
+    expect.any(String),
+    expect.anything(),
+  );
 });
 
 test("a message on its way shows below the turns until the chat has its own copy", () => {

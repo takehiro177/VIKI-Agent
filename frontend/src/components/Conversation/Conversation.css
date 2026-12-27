@@ -974,10 +974,53 @@ html[data-motion="reduce"] .thought--running .tool-icon {
   }
 }
 
+/* One agent took over from another: its line between two rules, across the column. */
+.agent-change {
+  display: grid;
+  grid-template-columns: minmax(12px, 1fr) auto minmax(12px, 1fr);
+  align-items: center;
+  gap: 12px;
+  margin-block: 6px 24px;
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--t2);
+}
+.agent-change::before,
+.agent-change::after {
+  content: "";
+  border-block-start: 1px solid var(--b2);
+}
+.agent-change-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 2px 6px;
+  min-width: 0;
+}
+/* Below the last turn, while the message that makes the change is on its way: with the list's gap
+   that message stands where its turn will. */
+.conversation-list > .agent-change {
+  margin-block-end: 8px;
+}
+.reply-agent {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 13px;
+  color: var(--t3);
+}
+
 .earlier-conversation {
   margin-block-end: 20px;
   border-bottom: 1px solid var(--b1);
   padding-block-end: 12px;
+}
+/* The change of agent below it has a rule and a space of its own. */
+.earlier-conversation:has(+ .agent-change) {
+  margin-block-end: 0;
+  border-bottom: 0;
+  padding-block-end: 0;
 }
 .earlier-conversation summary {
   cursor: pointer;
@@ -1008,19 +1051,4 @@ html[data-motion="reduce"] .thought--running .tool-icon {
   line-height: 1.45;
   padding: 4px 12px;
   text-align: center;
-}
-
-.earlier-open {
-  background: transparent;
-  color: var(--t2);
-  text-decoration: underline;
-  text-underline-offset: 3px;
-  margin-block-start: 6px;
-  font-size: 12px;
-  padding: 4px;
-  border: 0;
-  cursor: pointer;
-}
-.earlier-open:hover {
-  color: var(--t1);
 }

@@ -2005,8 +2005,9 @@ def git(
     the index and the files as they are), the worktree cleanup's `commit-tree` and
     `update-ref` of `refs/viki/archive/*` and of a swept branch, a restore's
     `worktree add --no-checkout`, `read-tree` and `checkout-index`, the merge proof's
-    `merge-tree --write-tree` (it writes objects, never a ref or the worktree), and, when
-    `index` is given, a `read-tree`, `write-tree` or `add -A` into that private temporary
+    `merge-tree --write-tree` (it writes objects, never a ref or the worktree), the review
+    copy's `diff --output` into its own private folder, and, when `index` is given, a
+    `read-tree`, `write-tree`, `add -A` or `update-index --refresh` into that private temporary
     index. `--no-optional-locks` keeps git from taking
     index.lock next to a live agent; `core.quotepath=off` keeps non-ASCII paths readable.
 

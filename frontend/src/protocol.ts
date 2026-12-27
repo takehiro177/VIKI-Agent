@@ -68,7 +68,18 @@ export interface OtherSession {
  * thread included), or a run (a routine run, a shared-thread member). */
 export type BotRole = "main" | "chat" | "run";
 
-/** One transcript in the sessions list (REST). Live state comes from the socket, not here. */
+/** A stretch of a chat that one agent wrote, in a session of its own. The session comes back in a
+ * later part when the chat went back to that agent. `model` is what the agent ran when the part
+ * began, null when the app was not told. */
+export interface ChatPart {
+  session_id: string;
+  provider: AgentProvider;
+  model: string | null;
+}
+
+/** One transcript in the sessions list (REST). Live state comes from the socket, not here. `parts`
+ * holds the parts of a chat whose agent changed, oldest first, and ends with this session; it is
+ * empty for any other chat. */
 export interface SessionRow {
   session_id: string;
   provider?: AgentProvider;
@@ -81,6 +92,9 @@ export interface SessionRow {
   bot?: boolean;
   bot_id?: string | null;
   bot_role?: BotRole | null;
+  parts?: readonly ChatPart[];
+  /** The chat that handed this work over; null for every other chat. */
+  asked_by?: string | null;
 }
 
 /** One search result (REST). `at` is "" for a title match. */
@@ -246,6 +260,18 @@ export interface SessionBlockedData {
 export interface SessionClosedData {
   reason: "requested" | "browser_gone";
 }
+export interface EarlierMessage {
+  agent: AgentProvider;
+  user: string;
+  assistant: string;
+}
+/** The chat's messages that a message quotes for an agent that had not seen them. */
+export interface EarlierMessages {
+  /** The newest of them, shortened. */
+  messages: readonly EarlierMessage[];
+  /** How many others there are, quoted or not. */
+  left_out: number;
+}
 export interface UserMessageData {
   attachments?: readonly Attachment[];
   unavailable_attachments?: readonly UnavailableAttachment[];
@@ -254,6 +280,9 @@ export interface UserMessageData {
   at: string;
   /** The agent that handed this task over; absent when a person wrote it. */
   from_agent?: string;
+  earlier?: EarlierMessages;
+  /** The title that agent gave the work; absent when it gave none. */
+  from_title?: string;
 }
 /** The app's own message that work handed over has ended; it takes user.message's place. */
 export interface HandoverReturnedData {
@@ -271,6 +300,8 @@ export interface TextDeltaData {
 export interface TextDoneData {
   block_id: string;
   text: string;
+  /** The provider's own words for why the reply failed. */
+  failure?: boolean;
 }
 export interface ThinkingDeltaData {
   block_id: string;
@@ -309,6 +340,7 @@ export interface HandoverStart {
   title: string;
   model: string;
   follow_up_to: string;
+  role: string;
 }
 export interface HandoverDone {
   handover: string;

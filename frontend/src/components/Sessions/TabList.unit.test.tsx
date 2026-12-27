@@ -90,6 +90,14 @@ test("a row with a time says how long, now under a minute, and marks the tab in 
   expect(byTitle("Zeta").hasAttribute("aria-current")).toBe(false);
 });
 
+test("a handed-over chat's row ends with the chat that asked", () => {
+  mount({ sessions: [...ROWS.slice(0, 6), row("g", "Eta", { asker: "Alpha" })] });
+  open(7);
+  const words = items().map((item) => item.querySelector(".tab-list-for")?.textContent);
+  expect(words.filter(Boolean)).toEqual(["for Alpha"]);
+  expect(items().find((item) => titleOf(item) === "Eta")?.textContent).toBe("Etafor Alpha");
+});
+
 test("choosing a row selects that tab", () => {
   const { onSelect } = mount();
   open(7);

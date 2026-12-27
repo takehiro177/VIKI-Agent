@@ -50,8 +50,9 @@ sessions() → list[SessionRow], newest `modified` first:
 - first_prompt: the first entry that maps to a user.message (mapper.entry rules), as typed:
   "/cmd args" for a command, else its text; whitespace runs collapsed to one space, cut to
   PROMPT_LEN characters ("…" last if cut).
-- title: the last `custom-title` entry's customTitle, else the last `ai-title` entry's aiTitle,
-  else first_prompt; collapsed and cut the same way to TITLE_LEN.
+- title: the last `custom-title` entry's customTitle, else the title a handed-over first prompt
+  came with, else the last `ai-title` entry's aiTitle, else first_prompt; collapsed and cut the
+  same way to TITLE_LEN.
 - entrypoint: the first user or assistant entry's `entrypoint`, "" if none; other: entrypoint
   not in MAIN_ENTRYPOINTS.
 - modified: the newest `timestamp` in the file, else the file's mtime, as ISO 8601 UTC with
@@ -168,7 +169,13 @@ from typing import Any, Literal, Protocol
 
 from viki_agent import osfs
 from viki_agent.conversations.artifacts import MAX_ARTIFACT_PATH_BYTES, MAX_ARTIFACT_PATH_CHARS
-from viki_agent.drivers.claude.mapper import _SUBAGENT_TOOLS, HistoryMedia, Mapper
+from viki_agent.conversations.continuation import Gap
+from viki_agent.drivers.claude.mapper import (
+    _SUBAGENT_TOOLS,
+    HistoryMedia,
+    Mapper,
+    reply_stopped,
+)
 from viki_agent.events import (
     Event,
     HandoverReturned,
@@ -182,6 +189,8 @@ from viki_agent.events import (
     ThinkingDone,
     ToolDone,
     ToolStarted,
+    TurnDone,
+    Usage,
     UserMessage,
     history_item,
 )
@@ -309,6 +318,10 @@ HISTORY_PAGE_BYTES = 2 << 20
 _PAGE_WRAPPER_BYTES = 512
 
 
+# Stands in a `whole_history` where messages are missing that nobody counted.
+UNREAD = UserMessage(text="", earlier=(Gap(1),))
+
+
 def history_page_bytes(events: Sequence[Event]) -> int:
     """The encoded size of `events` as the array a history page carries. Less one bracket, it
     counts each event with its comma, so the sizes of parts add up."""
@@ -373,12 +386,14 @@ def _simple_hash(text: str) -> str:
     return out or "0"
 
 
-_CWD_PEEK_BYTES = 64 * 1024
+# How much of a transcript's start is read to find its `cwd`, which its first message can come
+# before: up to 128 KiB of quoted chat, and more once its JSON is escaped.
+_CWD_PEEK_BYTES = 512 * 1024
 _CWD_PEEK_FILES = 3
 
 
 def _first_cwd(path: str) -> str | None:
-    """The `cwd` of the first record of a transcript that has one, from its first 64 KiB."""
+    """The `cwd` of the first record of a transcript that has one, from its first 512 KiB."""
     try:
         with open(path, "rb") as handle:
             head = handle.read(_CWD_PEEK_BYTES)
@@ -800,6 +815,7 @@ class _RowState:
     sidechain: bool = False
     first_prompt_raw: str = ""
     custom_title: str | None = None
+    handed_title: str = ""  # of a first prompt that another chat handed over
     ai_title: str | None = None
     entrypoint: str = ""
     entrypoint_seen: bool = False
@@ -815,6 +831,7 @@ def _fold_row_lines(state: _RowState, lines: Iterator[bytes], vault: Path) -> _R
     first_entry_seen = state.first_entry_seen
     first_prompt_raw = state.first_prompt_raw
     custom_title = state.custom_title
+    handed_title = state.handed_title
     ai_title = state.ai_title
     entrypoint, entrypoint_seen = state.entrypoint, state.entrypoint_seen
     version = state.version
@@ -835,6 +852,7 @@ def _fold_row_lines(state: _RowState, lines: Iterator[bytes], vault: Path) -> _R
             for event in _map_entry(mapper, entry):
                 if isinstance(event, UserMessage):
                     first_prompt_raw = f"{event.command} {event.text}".strip()
+                    handed_title = event.from_title
                     break
         elif etype == "custom-title" and isinstance(entry.get("customTitle"), str):
             custom_title = entry["customTitle"]
@@ -854,6 +872,7 @@ def _fold_row_lines(state: _RowState, lines: Iterator[bytes], vault: Path) -> _R
         first_entry_seen=first_entry_seen,
         first_prompt_raw=first_prompt_raw,
         custom_title=custom_title,
+        handed_title=handed_title,
         ai_title=ai_title,
         entrypoint=entrypoint,
         entrypoint_seen=entrypoint_seen,
@@ -924,7 +943,10 @@ def _row_from_state(state: _RowState, session_id: str, stat: os.stat_result) -> 
     nothing to title it by)."""
     if state.sidechain or not state.first_entry_seen:
         return None
-    title = _clip(state.custom_title or state.ai_title or state.first_prompt_raw, TITLE_LEN)
+    title = _clip(
+        state.custom_title or state.handed_title or state.ai_title or state.first_prompt_raw,
+        TITLE_LEN,
+    )
     if not title:
         return None
     return SessionRow(
@@ -1616,6 +1638,22 @@ class Catalog:
             omitted_steps=omitted_steps,
         )
 
+    def whole_history(self, session_id: str, *, until: str | None = None) -> HistoryPage:
+        """A session's whole conversation as one page, for a quote of its messages: one pass over
+        the chain, with no text cut, and a `turn.done` where the user stopped a reply."""
+        status, chain = self._chain_for(session_id, lambda: False)
+        events: list[Event] = [UNREAD] if status == "partial" else []
+        if chain:
+            mapper = Mapper(vault=str(self.root_for(session_id)), mode="default", text_limit=None)
+            for entry in chain:
+                if entry.get("isSidechain") or _at_or_after(entry, until):
+                    continue
+                if reply_stopped(entry):
+                    events.append(TurnDone(status="cancelled", usage=Usage()))
+                else:
+                    events += _map_entry(mapper, entry)
+        return HistoryPage(events=events, next_before_uuid=None, status=status)
+
     def _cached_row(self, session_id: str, stat: os.stat_result) -> SessionRow | None:
         cached = self._row_cache.get(session_id)
         if cached is not None and cached[:2] == (stat.st_size, stat.st_mtime_ns):
@@ -1834,11 +1872,13 @@ class Catalog:
         self,
         query: str,
         *,
+        chats: Callable[[list[SessionRow]], Mapping[str, tuple[str, str]]] | None = None,
         cancelled: Callable[[], bool] | None = None,
         clock: Callable[[], float] = time.monotonic,
     ) -> SearchResult:
         """Search as a typed observation: the hits, how much of the vault they came
-        from, and which budget stopped the scan.
+        from, and which budget stopped the scan. `chats` answers, for a session that is a part
+        of a chat, the chat's id and title: its hits are that chat's.
 
         The budgets are checked between sessions, in this order: cancelled() first,
         so a query the user has already typed past costs no further file; then the deadline,
@@ -1883,6 +1923,8 @@ class Catalog:
         eligible = [row for row in listing.sessions if not row.other]
         # One snapshot for every row: a listed session that is not in it is the vault's own.
         roots = self._recorded_roots() or {}
+        named = chats(listing.sessions) if chats is not None else {}
+        titled: set[str] = set()
 
         hits: list[SearchHit] = []
         scanned = 0
@@ -1914,7 +1956,13 @@ class Catalog:
             # costs the session its body hits and not its title match — the module rule says a
             # title containing the query is a hit, with no condition about the file.
             session_hits: list[SearchHit] = []
-            if needle in row.title.encode("utf-8", "replace").lower():
+            if row.session_id in named:
+                chat_id, title = named[row.session_id]
+                row = replace(row, session_id=chat_id, title=title)
+            if row.session_id not in titled and (
+                needle in row.title.encode("utf-8", "replace").lower()
+            ):
+                titled.add(row.session_id)
                 session_hits.append(
                     SearchHit(
                         session_id=row.session_id,

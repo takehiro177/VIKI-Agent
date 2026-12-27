@@ -1,6 +1,7 @@
 /** Authenticated, bounded access to the durable draft, turn-command and approval services. */
 
-import type { NativeRequest, SnapshotItem } from "../../protocol";
+import type { ChatPart, NativeRequest, SnapshotItem } from "../../protocol";
+import { isChatAgent } from "../../state/chatAgents";
 import type { ChatContinuation } from "../../state/chatHandoff";
 import type { VaultExcerptPart } from "../../state/excerptApi";
 import { type Attachment, parseAttachments } from "../../turnInput";
@@ -100,6 +101,8 @@ export interface CommandReceipt extends CommandInput {
   created_at: string;
   updated_at: string;
   bytes: number;
+  /** After a message that changes the agent: the parts of the chat it leaves, oldest first. */
+  chat?: readonly ChatPart[];
 }
 
 export interface CommandSubmission extends CommandReceipt {
@@ -178,6 +181,8 @@ export interface DurableApi {
   ): Promise<Draft>;
   clearDraft(key: string, expectedRevision: number): Promise<Draft>;
   getTarget(sessionId: string): Promise<TargetDescriptor>;
+  /** The parts of the chat that has this session, oldest first. */
+  getChatParts(sessionId: string): Promise<readonly ChatPart[]>;
   /** Read-only exact draft-revision recovery after browser command metadata is lost. */
   getDraftCommand(sessionId: string, revision: number): Promise<CommandReceipt | null>;
   submitCommand(input: CommandInput, continuation?: ChatContinuation): Promise<CommandReceipt>;
@@ -347,6 +352,20 @@ function parseReceipt(value: unknown, commandId?: string, withText = false): Com
   return row as unknown as CommandReceipt;
 }
 
+function parseChatParts(value: unknown): readonly ChatPart[] {
+  if (!Array.isArray(value) || value.length === 0) invalidResponse();
+  return value.map((item) => {
+    const { session_id, provider, model } = object(item);
+    if (
+      !uuid(session_id) ||
+      !isChatAgent(provider) ||
+      !(model === null || typeof model === "string")
+    )
+      return invalidResponse();
+    return { session_id, provider, model };
+  });
+}
+
 /** Bounded only, exactly like the DDL's `length(tool_use_id) <= 256`. "" is a real card: the
  * driver builds one with `ctx.tool_use_id or ""`, and refusing it here would leave that card
  * answerable-looking and unanswerable, with no socket path left to answer it by. */
@@ -457,6 +476,7 @@ const SERVER_CODES: Record<number, ReadonlySet<string>> = {
     "busy",
     "turn_running",
     "attachment_unavailable",
+    "context_unavailable",
   ]),
   413: new Set(["too_large"]),
   415: new Set(["invalid_representation"]),
@@ -640,23 +660,23 @@ export function createDurableApi(token: string, options: DurableApiOptions = {})
         draft_revision: input.draft_revision,
         ...(continuation ? { continuation } : {}),
       });
-      if (encoder.encode(body).byteLength > (continuation ? 65536 : MAX_COMMAND_BODY_BYTES))
+      if (encoder.encode(body).byteLength > MAX_COMMAND_BODY_BYTES)
         throw new DurableApiError(0, "too_large");
-      const receipt = parseReceipt(
-        await request(
-          continuation ? "/api/v2/commands?continue=1" : "/api/v2/commands",
-          "POST",
-          body,
-        ),
-        input.command_id,
-      );
+      const { parts, ...answer } = object(await request("/api/v2/commands", "POST", body));
+      const receipt = parseReceipt(answer, input.command_id);
       if (
         receipt.session_id !== input.session_id ||
         receipt.generation !== input.generation ||
         receipt.draft_revision !== input.draft_revision
       )
         invalidResponse();
-      return receipt;
+      return parts === undefined ? receipt : { ...receipt, chat: parseChatParts(parts) };
+    },
+    async getChatParts(sessionId) {
+      if (!uuid(sessionId)) invalidInput();
+      return parseChatParts(
+        object(await request(`/api/v2/sessions/${sessionId}/parts`, "GET")).parts,
+      );
     },
     async getCommand(commandId) {
       if (!uuid(commandId)) invalidInput();

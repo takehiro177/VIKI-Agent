@@ -67,6 +67,7 @@ function fakeApi(overrides: Partial<DurableApi> = {}): DurableApi {
     saveDraft: vi.fn(async (key, revision, text) => draft(key, revision + 1, text)),
     clearDraft: vi.fn(async (key, revision) => draft(key, revision + 1, "")),
     getTarget: vi.fn(),
+    getChatParts: vi.fn(),
     getDraftCommand: vi.fn(async () => null),
     submitCommand: vi.fn(async (input) => receipt(input)),
     getCommand: vi.fn(),
@@ -898,7 +899,7 @@ test("ambiguous POST inspects only its ID and blocks a new ID through reload", a
   expect(inputs[1]).toEqual(inputs[0]);
 });
 
-test("an uncertain provider switch retries its original command with the same in-memory context", async () => {
+test("an uncertain provider switch retries its original command for the same chat", async () => {
   const storage = memoryStorage();
   const save = vi.spyOn(storage, "setItem");
   const api = fakeApi({
@@ -912,19 +913,14 @@ test("an uncertain provider switch retries its original command with the same in
   });
   const store = createEditorStore(api, { storage });
   await store.ensure(A);
-  const continuation = {
-    session_id: B,
-    generation: G,
-    provider: "codex" as const,
-    messages: [{ user: "private question", assistant: "private answer" }],
-  };
+  const continuation = { session_id: B, generation: G };
   expect(await store.submit(A, G, "next", [], [], undefined, { continuation })).toBeNull();
   const input = store.getSnapshot().editors[A]?.pendingCommand;
   expect(input?.continued).toBe(true);
   await store.retryPending(A);
   expect(api.submitCommand).toHaveBeenCalledTimes(2);
   expect(api.submitCommand).toHaveBeenNthCalledWith(2, input, continuation);
-  expect(JSON.stringify(save.mock.calls)).not.toContain("private");
+  expect(JSON.stringify(save.mock.calls)).not.toContain(B);
 });
 
 test("a stale_generation retry after the buffer moved on does not claim the draft is saved", async () => {

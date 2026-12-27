@@ -14,7 +14,6 @@ import type {
   ToolStartedData,
   UserMessageData,
 } from "../protocol";
-import { splitContinuation } from "./chatHandoff";
 import type {
   Block,
   Card,
@@ -437,16 +436,16 @@ export function answerCard(view: SessionView, toolUseId: string): SessionView {
 }
 
 function newTurn(id: string, user: UserMessageData | null): Turn {
-  const content = splitContinuation(user?.text ?? "");
   return {
-    ...(content.earlier ? { earlier: content.earlier } : {}),
+    ...(user?.earlier ? { earlier: user.earlier } : {}),
     id,
     user: user
       ? {
-          text: content.text,
+          text: user.text,
           command: user.command,
           at: user.at,
           ...(user.from_agent ? { fromAgent: user.from_agent as AgentProvider } : {}),
+          ...(user.from_title ? { fromTitle: user.from_title } : {}),
           ...(user.attachments?.length
             ? { attachments: user.attachments.map((item) => ({ ...item })) }
             : {}),
@@ -715,6 +714,7 @@ function handoverBlock({ block_id: id, handover }: ToolStartedData): Block | nul
     title: handover.title,
     model: handover.model,
     followUpTo: handover.follow_up_to,
+    ...(handover.role === "review" ? { review: true } : {}),
     handover: "",
     childId: "",
     status: "starting",

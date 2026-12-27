@@ -19,6 +19,7 @@ from __future__ import annotations
 import heapq
 import json
 import re
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, TypedDict
@@ -208,15 +209,17 @@ def _resolve_sender(
     return session_id if _UUID_RE.fullmatch(session_id) else None
 
 
-def between_chats(catalog: Catalog) -> dict[str, object]:
+def between_chats(catalog: Catalog, newest: Mapping[str, str] | None = None) -> dict[str, object]:
     """The newest messages the vault's listed chats received from other Claude Code sessions: at
     most MAX_MESSAGES, newest first, read from the newest SCAN_SESSIONS listed non-other
     sessions' newest SCAN_BYTES of whole lines. Messages are not deduped across sessions, so one
-    message sent to several chats is one row per chat it reached.
+    message sent to several chats is one row per chat it reached. `newest` names, for a session
+    that is an earlier part of a chat, the one that stands for the chat now.
 
     `partial` when the listing itself is not ready, or a scanned transcript could not be read; a
     transcript that simply vanished, or holds nothing of the shape sought, is not a failure."""
     global _TAILS
+    newest = newest or {}
     listing = catalog.list_sessions()
     # Only a lowercase-UUID session id can ever pass the client's `to_session_id`/
     # `from_session_id` checks, so a listed row shaped otherwise is skipped outright.
@@ -244,7 +247,7 @@ def between_chats(catalog: Catalog) -> dict[str, object]:
         key = (stat.st_size, stat.st_mtime_ns)
         known = tails.get(path)
         if known is not None and known[:2] == key:
-            newest = known[2]
+            tail = known[2]
         else:
             try:
                 raw = _tail_window(path, stat.st_size, window=SCAN_BYTES)
@@ -256,19 +259,20 @@ def between_chats(catalog: Catalog) -> dict[str, object]:
             # Keep only each tail's own newest MAX_MESSAGES before adding to the request's list:
             # the global cap below can never keep more than MAX_MESSAGES from any one tail anyway,
             # so this bounds the cost of a tail holding far more distinct elements than that.
-            newest = (
+            tail = (
                 tuple(heapq.nlargest(MAX_MESSAGES, received_messages(raw), key=lambda r: r.at))
                 if _MARKER in raw
                 else ()
             )
-        fresh[path] = (*key, newest)
-        for received in newest:
+        fresh[path] = (*key, tail)
+        for received in tail:
+            sender = _resolve_sender(received.from_address, socket_map, listed_ids)
             messages.append(
                 _Message(
                     at=received.at,
                     from_name=received.from_name,
-                    from_session_id=_resolve_sender(received.from_address, socket_map, listed_ids),
-                    to_session_id=row.session_id,
+                    from_session_id=newest.get(sender, sender) if sender else None,
+                    to_session_id=newest.get(row.session_id, row.session_id),
                     text=received.text,
                 )
             )

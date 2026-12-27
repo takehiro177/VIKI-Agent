@@ -378,10 +378,10 @@ first line. Select one to open that chat.
 ## Supported agents
 
 Choose **Claude Code** or **Codex** beside the message box in a new chat. Both use the same
-conversation view, vault and project controls, and tool activity. To take recent messages to the other
-agent, open the agent menu in an existing chat and choose **Continue with Codex** or
-**Continue with Claude Code**. Your next send includes up to six recent exchanges as context.
-Your draft stays unchanged and you continue in the same tab.
+conversation view, vault and project controls, and tool activity. To change agents in a chat, open
+the agent menu and choose **Continue with Codex** or **Continue with Claude Code**. It stays one
+chat: each reply shows which agent wrote it, and the next agent gets what it has not seen. Your
+draft stays unchanged.
 
 In a terminal tab, you can start your shell or any of these 19 installed coding agents.
 

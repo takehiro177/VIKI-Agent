@@ -102,6 +102,7 @@ function fakeApi(overrides: Partial<DurableApi> = {}): DurableApi {
     saveDraft: vi.fn(),
     clearDraft: vi.fn(),
     getTarget: vi.fn(),
+    getChatParts: vi.fn(),
     getDraftCommand: vi.fn(),
     submitCommand: vi.fn(),
     getCommand: vi.fn(),

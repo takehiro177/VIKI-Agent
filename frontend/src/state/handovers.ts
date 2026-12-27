@@ -19,13 +19,17 @@ export interface HandoversStore {
   refresh(parentId: string): Promise<void>;
   stop(parentId: string, handover: string): Promise<void>;
   give(parentId: string): Promise<void>;
-  /** The chat that handed `sessionId` its work, from that chat's own last read. */
-  askedBy(sessionId: string): string | null;
+  /** The chat that handed `sessionId` its work, from that chat's own last read; undefined until
+   * it was read. */
+  askedBy(sessionId: string): string | null | undefined;
+  /** Whether `sessionId` was asked for a check, from its own last read. */
+  reads(sessionId: string): boolean;
 }
 
 export function createHandoversStore(api: HandoversApi): HandoversStore {
   let entries: ReadonlyMap<string, readonly HandoverEntry[]> = new Map();
   const askers = new Map<string, string | null>();
+  const readers = new Set<string>();
   const listeners = new Set<() => void>();
   const reading = new Set<string>();
   const stale = new Set<string>();
@@ -47,6 +51,7 @@ export function createHandoversStore(api: HandoversApi): HandoversStore {
         stale.delete(parentId);
         const read = await api.list(parentId);
         askers.set(parentId, read.askedBy);
+        if (read.reads) readers.add(parentId);
         set(parentId, read.entries);
       } while (stale.has(parentId));
     } catch {
@@ -79,7 +84,8 @@ export function createHandoversStore(api: HandoversApi): HandoversStore {
         await refresh(parentId);
       }
     },
-    askedBy: (sessionId) => askers.get(sessionId) ?? null,
+    askedBy: (sessionId) => askers.get(sessionId),
+    reads: (sessionId) => readers.has(sessionId),
   };
 }
 
@@ -125,10 +131,14 @@ export function recordKey(
   view: SessionView,
   entries: readonly HandoverEntry[],
   sessions: Readonly<Record<string, SessionView | undefined>>,
+  /** The chat handed work over, whether or not a card of it is loaded. */
+  asks = false,
+  /** The list says that it was handed its work itself; its first message may not be loaded. */
+  handed = false,
 ): string {
   const parts = view.turns.flatMap(turnKey);
   // A chat that was handed its work is read once, for the way back.
-  if (parts.length === 0) return view.turns[0]?.user?.fromAgent ? "asked" : "";
+  if (parts.length === 0 && !asks) return handed || view.turns[0]?.user?.fromAgent ? "asked" : "";
   // A message sent into a reply splits it: the part that ends may hold no handover.
   parts.push(`${view.turns.at(-1)?.status}`);
   const children = new Set([
@@ -219,7 +229,7 @@ function readBack(view: SessionView | undefined, number: string): HandoverState 
   return state === undefined ? null : cardStateOf(state);
 }
 
-const cardStateOf = (state: string): HandoverState =>
+export const cardStateOf = (state: string): HandoverState =>
   state === "needs_user" ? "needs" : (state as HandoverState);
 
 export interface CardFacts {
@@ -366,13 +376,30 @@ export function useChildLeases(
   );
 }
 
-/** For the window as a whole: reads each chat's record when it may have changed, keeps the other
- * chats that still work observed, and says which chats still wait for one. */
+/** The records, each also under the session its chat goes on in. The server moves the work there
+ * with the message that changes the agent; until that is read here, the last session's record says
+ * how the work goes. */
+export function movedRecords(
+  records: ReadonlyMap<string, readonly HandoverEntry[]>,
+  newestOf: (sessionId: string) => string,
+): ReadonlyMap<string, readonly HandoverEntry[]> {
+  const moved = new Map<string, readonly HandoverEntry[]>();
+  for (const [id, entries] of records) {
+    const newest = newestOf(id);
+    if (entries.length && !records.get(newest)?.length) moved.set(newest, entries);
+  }
+  return moved.size ? new Map([...records, ...moved]) : records;
+}
+
+/** For the window as a whole: reads each chat's record when it may have changed, and keeps the
+ * other chats that still work observed. */
 export function useHandoverSync(
   store: HandoversStore | null,
   observe: Actions["observeHistorySession"],
   sessions: Readonly<Record<string, SessionView | undefined>>,
-): (sessionId: string) => boolean {
+  /** Each handed-over chat's asking chat. */
+  askers: ReadonlyMap<string, string> = NOBODY,
+): void {
   const records = useSyncExternalStore(
     store?.subscribe ?? noSubscribe,
     store?.snapshot ?? noRecords,
@@ -380,14 +407,17 @@ export function useHandoverSync(
   const keys = useRef(new Map<string, string>());
   useEffect(() => {
     if (!store) return;
+    const asks = new Set(askers.values());
     for (const view of Object.values(sessions)) {
       if (!view?.synced) continue;
-      const key = recordKey(view, records.get(view.sessionId) ?? [], sessions);
+      const { sessionId } = view;
+      const own = records.get(sessionId) ?? [];
+      const key = recordKey(view, own, sessions, asks.has(sessionId), askers.has(sessionId));
       if (key === "" || keys.current.get(view.sessionId) === key) continue;
       keys.current.set(view.sessionId, key);
       void store.refresh(view.sessionId);
     }
-  }, [store, records, sessions]);
+  }, [store, records, sessions, askers]);
   const open = [...records].flatMap(([parent, entries]) =>
     sessions[parent] && !sessions[parent]?.closed ? entries.filter(isOpenEntry) : [],
   );
@@ -410,9 +440,9 @@ export function useHandoverSync(
     }
   }, [store, records, sessions]);
   useEffect(() => () => timers.current.forEach(clearTimeout), []);
-  return (sessionId) => records.get(sessionId)?.some(isOpenEntry) ?? false;
 }
 
-const NO_RECORDS: ReadonlyMap<string, readonly HandoverEntry[]> = new Map();
+export const NO_RECORDS: ReadonlyMap<string, readonly HandoverEntry[]> = new Map();
+const NOBODY: ReadonlyMap<string, string> = new Map();
 const noRecords = () => NO_RECORDS;
 const noSubscribe = () => () => {};

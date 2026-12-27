@@ -80,6 +80,18 @@
   color: var(--t3);
 }
 
+/* A check says so right after the name, which then takes no spare room. */
+.handover-who:has(+ .handover-copy) {
+  flex-shrink: 0;
+  min-width: 0;
+}
+
+.handover-copy {
+  flex: none;
+  white-space: nowrap;
+  color: var(--t3);
+}
+
 .handover-unfold > .ico {
   flex: none;
   align-self: center;
@@ -218,8 +230,7 @@
 
   .handover-names {
     grid-column: 1 / -1;
-    flex-direction: column;
-    align-items: flex-start;
+    flex-wrap: wrap;
   }
 
   .handover-unfold {
@@ -231,6 +242,10 @@
   .handover-who {
     flex: none;
     max-width: 100%;
+  }
+
+  .handover-title {
+    width: 100%;
   }
 
   .handover-unfold > .ico {

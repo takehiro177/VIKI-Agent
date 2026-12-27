@@ -6,6 +6,8 @@ import asyncio
 import logging
 import uuid
 from collections import OrderedDict
+from collections.abc import Callable
+from contextlib import suppress
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -15,10 +17,11 @@ from viki_agent import protection
 from viki_agent.catalog import (
     HISTORY_PAGE_BYTES,
     TITLE_LEN,
+    UNREAD,
     HistoryPage,
     history_page_bytes,
 )
-from viki_agent.conversations.continuation import MARKER
+from viki_agent.conversations.continuation import MARKER_V1, MARKER_V2
 from viki_agent.conversations.handovers import shown_preview
 from viki_agent.drivers.codex.driver import history_events
 from viki_agent.drivers.codex.inventory import skill_inventory, skill_list_params
@@ -47,6 +50,7 @@ _ITEM_LIMITS = (100, 25, 5, 1)
 # A thread without item pages ("legacy") is read in whole turns. The CLI re-reads the whole
 # thread on every call, so ask for many turns at once.
 _WHOLE_TURN_LIMITS = (_TURN_LIMIT, 5, 1)
+_SUMMARY_LIMITS = (100, 20, 5, 1)
 # One such turn over the transport's limit is read again, alone, under this one.
 _LARGE_FRAME = 64 * 1024 * 1024
 # A very large legacy thread is slow to answer however little is asked. While a page is empty,
@@ -61,6 +65,7 @@ _SHORTENED = (
 _EVENT_BYTES = HISTORY_PAGE_BYTES - 4096
 _HISTORY_METHODS = ("thread/turns/list", "thread/items/list")
 _MESSAGES = ("userMessage", "agentMessage", "plan")
+_ENDED = ("completed", "failed", "interrupted")
 
 _log = logging.getLogger(__name__)
 
@@ -73,7 +78,8 @@ def _preview(value: object) -> str:
     # Native previews may already be a single line, or cut midway through a quotation.
     text = shown_preview(value)[:512] if isinstance(value, str) else ""
     for marker in (
-        MARKER.strip(),
+        MARKER_V1.strip(),
+        MARKER_V2.strip(),
         "Selected projects for this conversation:",
         "[vault excerpt]",
         "[voice] Start your final reply",
@@ -108,6 +114,10 @@ def _before(turn: dict[str, Any], cutoff: float) -> bool:
             pass
     stamp = turn.get("startedAt")
     return type(stamp) is int and stamp < cutoff
+
+
+def _by_turn(turns: list[Any]) -> list[list[Event]]:
+    return [history_events([turn]) for turn in turns]
 
 
 def _flatten(newest_first: list[list[Event]]) -> list[Event]:
@@ -189,6 +199,15 @@ def _turn_events(frame: list[Event], parts: list[_Part]) -> list[Event]:
     return [*events, done]
 
 
+def _failure(exc: Exception) -> str:
+    """The code of a read that failed."""
+    if isinstance(exc, CodexRPCError):
+        return "missing_cli" if exc.reason == "missing" else exc.reason
+    if isinstance(exc, TimeoutError):
+        return "timeout"
+    return "profile" if isinstance(exc, OSError | protection.ProtectionError) else "protocol"
+
+
 def _turn_id(turn: object) -> object:
     return turn.get("id") if isinstance(turn, dict) else None
 
@@ -211,6 +230,7 @@ class _Reading:
     empty: bool = False
     deadline: float = 0.0  # Event loop time.
     slowest: float = 0.0  # Seconds taken by the slowest read of turns.
+    first: list[Event] = field(default_factory=list)  # Of a whole chat, should its read break off.
 
     def took(self, seconds: float) -> None:
         self.slowest = max(self.slowest, seconds)
@@ -310,6 +330,7 @@ class CodexConversations:
         self._listed: dict[str, SessionRow] = {}
         self._history = asyncio.Lock()
         self._connection = _HistoryConnection(cwd)  # Used only under the history lock.
+        self._ending: asyncio.Task[None] | None = None  # Holds that lock after a whole read.
         # The window's existing history API takes a canonical UUID. Opaque native cursors
         # stay in memory and belong to one actor generation and one thread.
         self._cursors: OrderedDict[str, tuple[str, str, str]] = OrderedDict()
@@ -457,17 +478,11 @@ class CodexConversations:
                 async with asyncio.timeout(_PAGE_DEADLINE_S) as timer:
                     reading.deadline = timer.when() or 0.0
                     await self._turns(thread, cutoff, reading)
-            except CodexRPCError as exc:
-                if exc.reason != "timeout" or not reading.newest_first:
-                    return self._failed("missing_cli" if exc.reason == "missing" else exc.reason)
-            except TimeoutError:
+            except (CodexRPCError, OSError, ValueError, protection.ProtectionError) as exc:
+                failure = _failure(exc)
                 # Turns already read are a page; the next one starts where they end.
-                if not reading.newest_first:
-                    return self._failed("timeout")
-            except OSError, protection.ProtectionError:
-                return self._failed("profile")
-            except ValueError:
-                return self._failed("protocol")
+                if failure != "timeout" or not reading.newest_first:
+                    return self._failed(failure)
             finally:
                 await self._connection.close()
         finally:
@@ -485,6 +500,45 @@ class CodexConversations:
                 self._cursors.popitem(last=False)
         events = _flatten(reading.newest_first)
         return HistoryPage(events, next_uuid, omitted_steps=reading.omitted)
+
+    async def whole_history(
+        self, thread: str, enough: Callable[[list[Event]], bool], seconds: float
+    ) -> HistoryPage:
+        """A chat's messages as one page, for a quote of them.
+
+        Turns are read whole, newest first, until `enough` says of the last one that there is no
+        room for an older message. Of each turn before that, only the first message and the last
+        answer are read. A read that fails or takes longer gives what it has as `partial`: the
+        chat's first turn and the newest ones.
+        """
+        deadline = asyncio.get_running_loop().time() + seconds
+        try:
+            async with asyncio.timeout_at(deadline):
+                await self._history.acquire()
+        except TimeoutError:
+            return HistoryPage([], None, "busy")
+        reading = _Reading(None, deadline=deadline)
+        failure = ""
+        try:
+            async with asyncio.timeout_at(deadline):
+                await self._whole_turns(thread, enough, reading)
+        except (CodexRPCError, OSError, ValueError, protection.ProtectionError) as exc:
+            failure = _failure(exc)
+        finally:
+            # The caller need not wait for the process to exit. The next read does.
+            self._ending = asyncio.create_task(self._end_history())
+        if not reading.newest_first:
+            return self._failed(failure) if failure else HistoryPage([], None, "missing")
+        events = _flatten(reading.newest_first)
+        if failure:
+            return HistoryPage([*reading.first, UNREAD, *events], None, "partial")
+        return HistoryPage(events, None)
+
+    async def _end_history(self) -> None:
+        try:
+            await self._connection.close()
+        finally:
+            self._history.release()
 
     @staticmethod
     def _failed(reason: str) -> HistoryPage:
@@ -514,6 +568,48 @@ class CodexConversations:
                     raise
             reading.took(self._connection.seconds)
         return await self._history_call(method, {**params, "itemsView": "summary"}), True
+
+    async def _whole_turns(
+        self, thread: str, enough: Callable[[list[Event]], bool], reading: _Reading
+    ) -> None:
+        view, pace = "full", _Pace(_WHOLE_TURN_LIMITS)
+        while True:
+            params = {
+                "threadId": thread,
+                "cursor": reading.cursor,
+                "limit": pace.limit,
+                "itemsView": view,
+                "sortDirection": "desc",
+            }
+            shortened = False
+            try:
+                result = await self._history_call("thread/turns/list", params)
+                pace.fit()
+            except CodexRPCError as exc:
+                if exc.reason != "protocol":
+                    raise
+                if pace.shrink():
+                    continue
+                result, shortened = await self._large_turn(params, reading)
+            turns = [t for t in result["data"] if isinstance(t, dict) and t.get("status") in _ENDED]
+            # Off the loop: a turn can hold tens of thousands of steps.
+            read = await asyncio.to_thread(_by_turn, turns)
+            if shortened and turns:
+                parts = _shortened(turns[0], await _parts(turns[0], turns[0].get("items") or []))
+                read[0] = _turn_events(history_events([{**turns[0], "items": []}]), parts)
+            for events in read:
+                reading.newest_first.append(events)
+                if view == "full" and enough(events):
+                    view, pace = "summary", _Pace(_SUMMARY_LIMITS)
+            newest = reading.cursor is None
+            reading.cursor = _next_cursor(result, reading.cursor)
+            if reading.cursor is None:
+                return
+            if newest:
+                start = {"cursor": None, "limit": 1, "itemsView": "summary", "sortDirection": "asc"}
+                with suppress(CodexRPCError):
+                    result = await self._history_call("thread/turns/list", {**params, **start})
+                    reading.first = history_events(result["data"][:1])
 
     async def _turns(self, thread: str, cutoff: float | None, reading: _Reading) -> None:
         """Read whole turns into `reading`, newest first, until the page is full."""
@@ -564,7 +660,7 @@ class CodexConversations:
             for turn in data:
                 if (
                     isinstance(turn, dict)
-                    and turn.get("status") in ("completed", "failed", "interrupted")
+                    and turn.get("status") in _ENDED
                     and (cutoff is None or _before(turn, cutoff))
                     and (frame := history_events([{**turn, "items": []}]))
                 ):

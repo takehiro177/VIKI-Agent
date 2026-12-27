@@ -130,15 +130,28 @@ received or the start of your first message. You can still open a chat listed as
 
 To change agents, open the agent menu and choose **Continue with Codex** or **Continue with
 Claude Code**. Your draft stays as you typed it. You can choose the new agent's model and
-effort before you send. These choices leave the original chat's settings intact.
-On the next **Send**, VIKI passes up to six recent exchanges, including failed and
-stopped replies labelled as such, as background to the selected agent in the same tab. Long messages are shortened to 1,600 characters each.
-VIKI leaves out attached vault excerpts and drops the oldest exchanges first if space runs
-short. If even the most recent exchange will not fit, shorten your new message.
-Switching agents keeps the permission mode and the same trusted folders. Finish the active
-turn and handle pending approvals first. Use plain text for the first message after a switch.
-Each agent keeps its own native history. [Bot chats](bots.md#choose-an-agent-for-a-bot)
-keep their original agent. Profile previews and routine runs use Claude Code.
+effort before you send. It stays one chat, with one tab and one row in the sidebar. The row shows
+both logos, the present agent's first. In the chat a line shows where the agent changed, and each
+reply shows the logo of the agent that wrote it.
+
+On the next **Send**, VIKI passes what the selected agent has not seen of the chat as background:
+the whole chat the first time, and what came after its last reply when you go back to it. Going
+back resumes that agent's own session. Failed and stopped replies are labelled as such. Up to
+128 KiB goes along. From a longer chat VIKI passes your last message, its reply and your first
+message, then the newest ones. It leaves out images and attached vault excerpts.
+
+The chat keeps its trusted folders. The permission mode belongs to the agent: its default from
+**Settings** the first time, and the mode it had when you go back to it. The line above the
+message box names the agent and its mode before you send.
+
+Finish the active turn and handle pending approvals first, and wait for the agent's own subagents
+in the background. Work the chat [handed over](#hand-work-to-another-agent) goes along: you need not
+wait for it, and its result comes back to the agent you changed to. Commands that the agent you
+leave runs in the background stop with the change. Use plain text for the first message after a
+change. Retry, edit, fork and **Select for export** work on the messages since the last change.
+Each agent keeps its own native history. [Bot chats](bots.md#choose-an-agent-for-a-bot) and
+chats that were [handed work](#hand-work-to-another-agent) keep their original agent. Profile
+previews and routine runs use Claude Code.
 
 When an agent stops at its usage limit, a card in the chat says when usage resets. Its
 **Continue with Codex** or **Continue with Claude Code** button switches the chat to the other
@@ -258,6 +271,10 @@ and uses the result in the same reply. It can also decide to hand over a long pa
 files. The work can go to the other agent or to a second chat of the same one, whichever is
 installed and signed in when the chat's process starts.
 
+Type `@` in the message box to pick the agent from a list. One that can't take work now says why.
+The name goes into your message as plain text, such as "@Codex write the tests for the parser",
+and shows with the agent's logo once sent. The chat's agent still decides what to hand over.
+
 After you sign in to the other agent or turn the setting on, close a Claude Code chat and open it
 again. In Codex, start a new chat: a Codex chat keeps the tools it began with, so one from before
 can't hand work over.
@@ -276,6 +293,9 @@ step. It shows the model too when the chat's agent chose one.
 - **Give to this chat:** starts a reply that reads a result which still waits (below).
 - **Several at once:** the cards stand together under a line with the counts. **Show more** lists
   the ones past the third.
+
+The other agent's chat has the card's title. In the left sidebar it stands right under the chat
+that asked, and on the right panel's **Home** tab beside the subagents, with **Open** and **Stop**.
 
 While the chat's agent waits, the chat reads "Waiting for Codex" or "Waiting for Claude Code". If
 you write in the chat then, the wait ends and the agent reads your message first. The other agent
@@ -329,6 +349,28 @@ its modes, as in a chat of its own. From a chat in **Plan**, only Claude Code ca
 - **Who can't hand work over:** chats on a model connection such as a local LLM, Bots, routines,
   profile chats, a chat that was itself handed work, and an agent's own subagents.
 
+#### Have a change checked
+
+Ask for a check by the agent that did not write the change, for example "Have Codex check my
+change to the parser". The other agent reads a copy of the chat's folder and can change nothing.
+The card says **Reads a copy**, and the result comes back like that of any other work. A chat in
+**Plan** can ask either agent for a check.
+
+- **What it reads:** the folder as it was when the check started, with your uncommitted work, and
+  the change as one diff. On a branch of its own, the diff holds everything since the branch left
+  the one it goes into. On the main branch, or with no branch checked out, it holds only what is
+  not committed yet.
+- **What the copy leaves out:** files Git ignores, such as build output or `.env`, and the
+  folder's settings, skills and MCP servers for agents. `AGENTS.md`, `CLAUDE.md` and the files
+  they import are as they were before the change. The diff shows how they changed.
+- **What it can't do:** write, run your project or ask you for a permission. Claude Code can only
+  open and search files. Codex can also run commands that read. Either one is told to say what it
+  could not check.
+- **When files change meanwhile:** the card says, for example, "3 files changed since". Ask for a
+  follow-up, and the other agent reads a new copy.
+- **What it needs:** a folder with Git history, with no submodule and with at most 20,000 files
+  and 512 MiB in the copy.
+
 [Work handed over in a chat](security.md#work-handed-over-in-a-chat) says what the other agent can
 do and what leaves your computer.
 
@@ -370,7 +412,8 @@ The top of the left sidebar lists your live work in groups, what needs you first
   - a change VIKI proposes
 - **Finished:** a chat whose last reply finished since you last opened it in this window, or that is
   marked unread, and a terminal that ended without an error.
-- **Working:** a chat with a reply or background agents running, and a terminal that works.
+- **Working:** a chat with a reply or background agents running, or whose handed-over work goes on,
+  and a terminal that works.
 - **Terminals:** a terminal at its prompt.
 
 A group shows only while it has rows, with their number. While the chat of a Kanban card or a
@@ -411,6 +454,12 @@ terminal**.
 The number under **Needs you** is the one count of what waits for you. The right sidebar's
 **Needs you** shows the same number, and so does a sidebar's button in the top bar when the window
 is too narrow to dock it (`frontend/src/state/liveNow.ts` `placeLiveNow`).
+
+A chat that was [handed work](#hand-work-to-another-agent) stands right under the chat that asked,
+here and in the dated list, and goes with it into the archive. Several fold behind a line such as
+"3 handed over · 2 at work": select it to see them. One that needs you is a row under **Needs you**,
+where the second line names the chat that asked. One that you pinned stays in **Pinned**. Search and
+the tabs' **All** list name the asking chat too.
 
 In the dated list, **Awaiting result** means the chat has yet to receive a command result.
 **Using tool…** means a different tool has a request open. After a reply ends, the row shows
@@ -1852,8 +1901,9 @@ project list` shows them.
 - An upgrade leaves one [backup](troubleshooting.md#read-only-recovery-window) at the database
   version it started from. Schema 49 added worker records, 50 added lesson scores, 51 added
   actions and 55 added saved actions. Version 56 records approvals for vault cards and keeps
-  cards with recorded runs approved. Version 57 records work a chat hands to another agent. An
-  upgrade from 56 leaves `app.sqlite3.v56-backup-<id>.sqlite3`. An older VIKI Agent refuses a
+  cards with recorded runs approved. Version 57 records work a chat hands to another agent, 58
+  the parts of a chat whose agent changed, and 59 which handed-over chats only read a copy. An
+  upgrade from 57 leaves `app.sqlite3.v57-backup-<id>.sqlite3`. An older VIKI Agent refuses a
   newer database. Restoring the backup loses changes made since the upgrade.
 - Going back to a version before schema 49 also drops every worker's record. Don't reopen worker
   chats there. They would start as ordinary chats with a `viki-agent` key.
@@ -2434,7 +2484,8 @@ Choose **Running chat skills** and select a chat to search the skills that its a
 **Tools** to see the tool names it reports. Select **Refresh inventory** to check for changes.
 
 **Capabilities › Subagents** lists Claude Code subagents. Running subagents
-appear on the right panel's **Home** tab. In a chat that is not a Bot's or a thread's, so do
+appear on the right panel's **Home** tab, and with them the chats that your open chats handed work
+to, each with its agent's logo, its state and its time. In a chat that is not a Bot's or a thread's, so do
 background commands, while they run, but only those that Claude Code reports; a command it does
 not report does not show.
 

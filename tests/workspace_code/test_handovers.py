@@ -26,14 +26,22 @@ from tests.workspace_code.test_worker_chats import (
     tree_id,
     uid,
 )
+from viki_agent import storage
 from viki_agent.code.handover_returns import AskingChat, HandoverReturns
 from viki_agent.code.handovers import MAX_HELD_CHARS, HandoverRefused, Handovers, HandoverView
-from viki_agent.code.worker_chats import CodexWorkers, WorkerChats, handover_mode, worker_row
+from viki_agent.code.worker_chats import (
+    CodexWorkers,
+    Role,
+    WorkerChats,
+    handover_mode,
+    worker_row,
+)
 from viki_agent.code.worker_read import row_view
 from viki_agent.drivers.base import StartError
 from viki_agent.drivers.provider import CHAT_AGENTS, AgentProvider
 from viki_agent.drivers.roster import provider
 from viki_agent.messaging.bot_fence import fence_reason
+from viki_agent.session import WorkerLaunch
 from viki_agent.state import AppState, Prefs
 from viki_agent.storage import CodexSessionRow, SessionStore, StateError
 
@@ -109,6 +117,7 @@ class Chats(Rig):
         caller: str = CALLER,
         model: str | None = None,
         effort: str | None = None,
+        role: Role = "work",
     ) -> HandoverView:
         self.calls += 1
         return await self.handovers.start(
@@ -118,6 +127,7 @@ class Chats(Rig):
             task="Write the tests.",
             model=model,
             effort=effort,
+            role=role,
         )
 
     async def follow_up(self, number: int = 1, caller: str = CALLER) -> HandoverView:
@@ -173,8 +183,16 @@ class Chats(Rig):
             ).fetchall()
 
 
+def patient_store(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The service writes the store from its own threads while a test reads it on the event loop,
+    where the store hardly waits. A slow disk can hold the write lock for longer, which no test
+    of this rig is about."""
+    monkeypatch.setattr(storage, "BUSY_TIMEOUT_S", HANG_GUARD_S)
+
+
 @pytest.fixture
-def chats(tmp_path: Path) -> Chats:
+def chats(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Chats:
+    patient_store(monkeypatch)
     return Chats(AppState(tmp_path / "state.json", Prefs()).store, tmp_path)
 
 
@@ -829,7 +847,7 @@ async def test_a_later_start_works_without_questions_only_while_the_asking_chat_
         chats.store.save_codex_mode(caller, mode)
     chats.settings.worker_mode, chats.settings.default_mode = setting, "auto"
     launch = chats.service.spawn_guard(claude.child)
-    assert launch is not None and launch.auto_allowed is allowed
+    assert isinstance(launch, WorkerLaunch) and launch.auto_allowed is allowed
     worker = worker_row(chats.store, codex.child)
     assert worker is not None
     chats.service.check_codex(worker, "ask")  # the owner still answers each request
@@ -966,7 +984,7 @@ async def test_the_other_chat_runs_in_the_asking_chats_folder(chats: Chats) -> N
     child = (await chats.ask("codex")).child
     assert chats.bindings[0]["rooted"]
     launch = chats.service.spawn_guard(child)
-    assert launch is not None and launch.fence.roots.cwd == root
+    assert isinstance(launch, WorkerLaunch) and launch.fence.roots.cwd == root
     [worker] = rows(chats.store)
     chats.service.check_codex(worker, "auto_review")
     chats.settings.worker_mode = "ask"
@@ -983,7 +1001,7 @@ async def test_in_the_vault_the_other_chat_writes_notes_and_no_protected_place(
     chats.service._claude_homes = (home,)
     child = (await chats.ask()).child
     launch = chats.service.spawn_guard(child)
-    assert launch is not None and launch.fence.roots.cwd == vault
+    assert isinstance(launch, WorkerLaunch) and launch.fence.roots.cwd == vault
     roots = launch.fence.roots
 
     def refused(path: Path) -> bool:

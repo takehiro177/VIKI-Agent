@@ -23,7 +23,8 @@
         "agent": "codex",
         "title": "Check the parser",
         "model": "",
-        "follow_up_to": ""
+        "follow_up_to": "",
+        "role": ""
       }
     }
   },
@@ -59,7 +60,8 @@
         "agent": "claude",
         "title": "Write the docs",
         "model": "opus",
-        "follow_up_to": ""
+        "follow_up_to": "",
+        "role": ""
       }
     }
   },
@@ -95,7 +97,8 @@
         "agent": "codex",
         "title": "One more",
         "model": "",
-        "follow_up_to": ""
+        "follow_up_to": "",
+        "role": ""
       }
     }
   },
@@ -131,7 +134,8 @@
         "agent": "",
         "title": "",
         "model": "",
-        "follow_up_to": ""
+        "follow_up_to": "",
+        "role": ""
       }
     }
   },
@@ -167,7 +171,8 @@
         "agent": "",
         "title": "",
         "model": "",
-        "follow_up_to": ""
+        "follow_up_to": "",
+        "role": ""
       }
     }
   },
@@ -194,7 +199,8 @@
         "agent": "",
         "title": "",
         "model": "",
-        "follow_up_to": ""
+        "follow_up_to": "",
+        "role": ""
       }
     }
   },

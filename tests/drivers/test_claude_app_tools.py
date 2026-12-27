@@ -36,6 +36,7 @@ from replay import (
     Frame,
     init_frame,
     out,
+    permission_request,
     permission_response_in,
     result_frame,
     user_in,
@@ -133,12 +134,19 @@ def may_i(call_id: str = "toolu_1", tool: str = "mcp__viki__hand_over", **extra:
 
 
 class Chat:
-    def __init__(self, script: list[Entry], tools: Tools | None) -> None:
+    def __init__(
+        self,
+        script: list[Entry],
+        tools: Tools | None,
+        *,
+        launch: Launch | None = None,
+        mode: str = "auto",
+    ) -> None:
         self.events: list[Event] = []
         self.spawner = FakeSpawner(script)
         self.driver = ClaudeDriver(
-            Launch(SID),
-            mode="auto",
+            launch or Launch(SID),
+            mode=mode,
             effort="low",
             model=None,
             config=DriverConfig(
@@ -269,6 +277,25 @@ async def test_another_tool_still_asks_the_owner() -> None:
         assert chat.driver.respond("toolu_1", PermissionAnswer(allow=False))
         await chat.event(TurnDone)
         assert chat.reply("may")["behavior"] == "deny"
+
+
+async def test_a_reader_is_refused_every_request_at_once_and_no_card_shows() -> None:
+    """A read outside its folder asks too, so every kind of request gets the same answer."""
+    tools = ("Read", "Write", "Bash", "mcp__other__post")
+    asks = [
+        entry
+        for tool in tools
+        for entry in (out(permission_request(tool, tool, f"toolu_{tool}")), reply(tool))
+    ]
+    launch = Launch(SID, cwd=Path("C:/SyntheticCopy"), read_only_tools=True, reader=True)
+    script = [user_in(), out(init_frame()), *asks, END]
+    async with Chat(script, None, launch=launch, mode="manual") as chat:
+        await chat.driver.send("hello")
+        await chat.event(TurnDone)
+        assert [chat.reply(tool)["behavior"] for tool in tools] == ["deny"] * len(tools)
+        assert chat.driver.pending() == []
+        shown = (PermissionRequested, RequestAnswered, RequestCancelled)
+        assert not [event for event in chat.events if isinstance(event, shown)]
 
 
 @pytest.mark.parametrize(

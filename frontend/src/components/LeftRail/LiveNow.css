@@ -32,7 +32,11 @@
 }
 
 /* Two rows or more: the rest has rows to give up, and keeps a heading and two one-line rows. */
-.live-now-rest:has(.live-now-row ~ .live-now-row, .live-now-group ~ .live-now-group) {
+.live-now-rest:has(
+  .live-now-row ~ .live-now-row,
+  .live-now-row ~ .handed-over,
+  .live-now-group ~ .live-now-group
+) {
   flex: 0 10000 auto;
   min-height: 82px;
 }
@@ -138,6 +142,16 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--t0);
+}
+
+.live-now-row[data-unread] .live-now-title {
+  font-weight: 500;
+}
+
+/* The place of a state mark, for a handed-over chat whose state nothing here knows. */
+.live-now-unknown {
+  flex: none;
+  width: 14px;
 }
 
 .live-now-time {

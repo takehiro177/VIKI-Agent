@@ -1057,3 +1057,78 @@ test("clicking a chat opens it and closes", () => {
   expect(onOpen).toHaveBeenCalledWith("c3");
   expect(onClose).toHaveBeenCalled();
 });
+
+test("a handed-over chat's line ends with the chat that asked, and its hits have its own name", async () => {
+  const { search, pending } = scriptedSearch();
+  const { container } = render(
+    <SearchPalette
+      open
+      search={search}
+      onOpen={vi.fn()}
+      onClose={vi.fn()}
+      nowMs={NOW}
+      chats={CHATS}
+      askerOf={(id) => (id === "c1" || id === "s9" ? "Fix the settings page" : null)}
+      titleOf={(id, title) => (id === "s9" ? "Add settings tests" : title)}
+    />,
+  );
+  const line = (id: string) =>
+    container.querySelector(`[data-session-id="${id}"] .hit-snippet`)?.textContent;
+  expect(line("c1")).toBe("Wants to run tests · for Fix the settings page");
+  expect(line("c2")).toBe("Done");
+
+  type(container.querySelector("input") as HTMLInputElement, "tests");
+  const snippet = "write the tests first";
+  await answer(pending, [
+    { session_id: "s9", title: "Write tests for the…", role: "user", snippet, at: "" },
+    { session_id: "s8", title: "Another chat", role: "user", snippet, at: "" },
+    { session_id: "s9", title: "Write tests for the…", role: "title", snippet: "", at: "" },
+  ]);
+  const hits = [...container.querySelectorAll("[data-session-id]")].map((el) => [
+    el.querySelector(".hit-title")?.textContent,
+    el.querySelector(".hit-snippet")?.textContent,
+  ]);
+  expect(hits).toEqual([
+    ["Add settings tests", `${snippet} · for Fix the settings page`],
+    ["Another chat", snippet],
+    ["Add settings tests", "for Fix the settings page"],
+  ]);
+});
+
+test("an open chat and a hit of a chat two agents wrote show both logos; others show none", async () => {
+  const chat = (id: string): PaletteChat => ({
+    id,
+    title: `milk ${id}`,
+    group: "working",
+    state: "working",
+    line: "",
+  });
+  const { search, pending } = scriptedSearch();
+  const { container } = render(
+    <SearchPalette
+      open
+      search={search}
+      onOpen={vi.fn()}
+      onClose={vi.fn()}
+      nowMs={NOW}
+      chats={[chat("two"), chat("one")]}
+      agentsOf={(id) => (id === "one" ? [] : ["codex", "claude"])}
+    />,
+  );
+  const shown = (selector: string) =>
+    [...container.querySelectorAll(selector)].map((hit) => ({
+      logos: [...hit.querySelectorAll("img")].map((img) => img.getAttribute("src")),
+      words: hit.querySelector(".hit-agents")?.getAttribute("title") ?? null,
+    }));
+  const both = {
+    logos: ["/logos/agents/codex.svg", "/logos/agents/claude.svg"],
+    words: "Codex now, Claude Code before",
+  };
+  expect(shown(".hit-chat")).toEqual([both, { logos: [], words: null }]);
+  type(container.querySelector("input") as HTMLInputElement, "milk");
+  act(() => void vi.advanceTimersByTime(250));
+  await act(async () => {
+    pending[0]?.resolve([{ session_id: "old", title: "Old", role: "user", snippet: "s", at: "" }]);
+  });
+  expect(shown(".palette-hits:not(.palette-chats) .hit")).toEqual([both]);
+});

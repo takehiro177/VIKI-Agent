@@ -267,3 +267,25 @@ test("deriveArchiveId differs for different bytes", async () => {
   const b = await deriveArchiveId(new TextEncoder().encode("two").buffer);
   expect(a).not.toBe(b);
 });
+
+test("an export names the agent that wrote a handed-over task, not the user", () => {
+  const turn: Turn = {
+    id: "t1",
+    user: { text: "Write the tests", at: "", command: "", fromAgent: "claude" },
+    blocks: [{ kind: "text", id: "answer", text: "Written.", done: true }],
+    status: "success",
+    history: true,
+    usage: null,
+    durationMs: 0,
+  };
+  const view = { ...emptyView(archive.session.sessionId), turns: [turn] };
+  const exported = selectedArchive(view, new Set(["t1"]), "Add tests");
+  const markdown = exportConversationMarkdown(exported);
+  expect(markdown).toContain("## From Claude Code\n\nWrite the tests\n");
+  expect(markdown).not.toContain("## You");
+  const read = parseReadOnlyArchiveJson(exportConversationArchive(exported));
+  expect(read.turns.map(({ role, text }) => [role, text])).toEqual([
+    ["user", "From Claude Code\n\nWrite the tests"],
+    ["assistant", "Written."],
+  ]);
+});

@@ -19,6 +19,9 @@ PROJECT_CWD = Path("synthetic-project-cwd.txt")
 NO_ITEM_PAGES = Path("synthetic-no-item-pages")
 # What the account's usage is, as `account/rateLimits/read` answers it; refused without the file.
 LIMITS = Path("synthetic-limits.json")
+# Each name the thread was given, a line each; `thread/name/set` is refused while NO_NAMES exists.
+NAMES = Path("synthetic-names.txt")
+NO_NAMES = Path("synthetic-no-names")
 # The app's own tools the thread was started with, `[]` for none.
 TOOLS = Path("synthetic-tools.json")
 # How Codex writes out a command it asks to run: the shell, its options and the script, quoted.
@@ -36,6 +39,12 @@ def send(**frame: object) -> None:
 def saved_turns() -> list[Frame]:
     rows = HISTORY.read_text(encoding="utf-8").splitlines() if HISTORY.exists() else []
     return [json.loads(row) for row in rows]
+
+
+def first() -> str:
+    """What the CLI previews of a thread: its first message as it was sent."""
+    turns = saved_turns()
+    return turns[0]["items"][0]["content"][0]["text"] if turns else ""
 
 
 def page_of(rows: list[Any], params: Frame) -> Frame:
@@ -56,7 +65,12 @@ def view_of(turn: Frame, view: str) -> Frame:
 
 def open_thread(params: Frame) -> Frame:
     cwd = Path(params["cwd"])
-    if cwd.parent == ROOT / "home" / "viki-work" / "code":
+    # A chat that checks another's work runs in its own copy of that chat's folder.
+    reads = cwd.parent == Path.cwd() / "review-runs"
+    if reads:
+        assert (cwd / "CHANGES.diff").is_file()
+        PROJECT_CWD.write_text(str(cwd), encoding="utf-8")
+    elif cwd.parent == ROOT / "home" / "viki-work" / "code":
         assert cwd.name.startswith("chat-") and (cwd / ".git").is_file()
         PROJECT_CWD.write_text(str(cwd), encoding="utf-8")
     else:
@@ -70,13 +84,18 @@ def open_thread(params: Frame) -> Frame:
         assert params["config"]["mcp_servers"] == {}
         assert "You are a Bot in VIKI Agent" in params["developerInstructions"]
         assert "model" not in params or params["model"] == "gpt-x"
-    elif "You are a worker." in params["developerInstructions"]:
+    elif reads or "You are a worker." in params["developerInstructions"]:
         assert params["config"]["mcp_servers"] == {}
     else:
         assert "mcp_servers" not in params["config"]
     reviewer = params["approvalsReviewer"]
     sandbox: Frame
-    if params["sandbox"] == "danger-full-access":
+    if reads:
+        assert params["sandbox"] == "read-only" and "dynamicTools" not in params
+        assert (params["approvalPolicy"], reviewer) == ("never", "user")
+        assert "This folder is a frozen copy" in params["developerInstructions"]
+        sandbox = {"type": "readOnly", "networkAccess": False}
+    elif params["sandbox"] == "danger-full-access":
         assert params["approvalPolicy"] == ("untrusted" if bot else "never")
         assert reviewer == "user"
         assert "sandbox_workspace_write" not in params["config"]
@@ -130,7 +149,11 @@ def turn(request: Frame, params: Frame, launched: Frame) -> None:
     if script:
         make_calls(turn_id, params, script)
         return
-    if prompt == "Review publishing":
+    if prompt.startswith(("READ ", "WRITE ")):
+        text = "\n".join(
+            touch(turn_id, params, *line.split(" ", 1)) for line in prompt.splitlines()
+        )
+    elif prompt == "Review publishing":
         assert params["approvalPolicy"] == "on-request" and params["approvalsReviewer"] == "user"
         assert params["sandboxPolicy"]["writableRoots"] == [str(ROOT / "code")]
         req = str(uuid.uuid4())
@@ -181,7 +204,7 @@ def turn(request: Frame, params: Frame, launched: Frame) -> None:
                 finish({"id": turn_id, "status": "interrupted", "items": []})
                 return
             if "id" in response:
-                send(id=response["id"], error={"code": -32601, "message": "Unknown method"})
+                answer_other(response)
         else:
             return
     elif prompt.strip() == "$plan-review":
@@ -212,11 +235,9 @@ def turn(request: Frame, params: Frame, launched: Frame) -> None:
             break
         else:
             return
-    elif prompt.startswith("Continue the review\n\n[VIKI conversation context v1]"):
-        context = json.loads(prompt.splitlines()[-1])
-        assert (
-            context["provider"] == "claude" and context["messages"][0]["user"] == "First question"
-        )
+    elif prompt.startswith("Continue the review\n\n[VIKI conversation context v2]\n"):
+        first = json.loads(prompt.split("\n")[4])["messages"][0]
+        assert (first["agent"], first["user"]) == ("claude", "First question")
         text = "I have the earlier exchange."
     else:
         if params["sandboxPolicy"]["type"] == "dangerFullAccess":
@@ -233,6 +254,25 @@ def turn(request: Frame, params: Frame, launched: Frame) -> None:
         ],
     }
     finish(completed)
+
+
+def touch(turn_id: str, params: Frame, verb: str, name: str) -> str:
+    """What one line of a message comes to: `READ notes.txt` or `WRITE C:/folder/new.txt`. A write
+    that this turn's sandbox stops is asked for, as a command outside the sandbox is."""
+    path = Path(params["cwd"], name)
+    if verb == "READ":
+        return path.read_text(encoding="utf-8").strip() if path.is_file() else "not there"
+    kind = params["sandboxPolicy"]["type"]
+    if kind == "readOnly" or (kind == "workspaceWrite" and Path(params["cwd"]) not in path.parents):
+        req = str(uuid.uuid4())
+        ids = {"threadId": THREAD, "turnId": turn_id, "itemId": f"write-{req}"}
+        ask = {"command": f"write {name}", "cwd": params["cwd"]}
+        send(id=req, method="item/commandExecution/requestApproval", params={**ids, **ask})
+        answer = wait_for(req, turn_id, [])
+        if answer is None or answer.get("result") != {"decision": "accept"}:
+            return "refused"
+    path.write_text("changed", encoding="utf-8")
+    return "written"
 
 
 def finish(ended: Frame, **told: object) -> None:
@@ -306,8 +346,23 @@ def wait_for(request_id: str, turn_id: str, items: list[Frame]) -> Frame | None:
             items.append({"type": "userMessage", "content": frame["params"]["input"]})
             send(id=frame["id"], result={"turnId": turn_id})
         elif "method" in frame:
-            send(id=frame["id"], error={"code": -32601, "message": "Unknown method"})
+            answer_other(frame)
     return None
+
+
+def name_thread(params: Frame) -> None:
+    assert params["threadId"] == THREAD
+    with NAMES.open("a", encoding="utf-8") as names:
+        names.write(params["name"] + "\n")
+
+
+def answer_other(frame: Frame) -> None:
+    """A request while a turn waits: the real Codex takes a name then too."""
+    if frame.get("method") == "thread/name/set" and not NO_NAMES.exists():
+        name_thread(frame["params"])
+        send(id=frame["id"], result={})
+    else:
+        send(id=frame["id"], error={"code": -32601, "message": "Unknown method"})
 
 
 def reach_usage_limit(turn_id: str, params: Frame) -> None:
@@ -391,16 +446,19 @@ def main() -> None:
                     else str(ROOT / "workspaces" / "vault")
                 )
                 result = {"thread": {"id": THREAD, "cwd": cwd}}
+            case "thread/name/set" if not NO_NAMES.exists():
+                name_thread(params)
+                result = {}
             case "thread/list":
                 # No native title for project tasks. The UI can still label the live turn.
-                result = (
-                    {"data": []}
-                    if PROJECT_CWD.exists()
-                    else {"data": [{"id": THREAD, "name": "Agenda edits"}]}
-                )
+                names = NAMES.read_text(encoding="utf-8").splitlines() if NAMES.exists() else []
+                name = names[-1] if names else "Agenda edits"
+                named = {"id": THREAD, "name": name, "preview": first()}
+                result = {"data": [] if PROJECT_CWD.exists() else [named]}
             case "thread/turns/list":
                 assert params["threadId"] == THREAD
-                result = page_of(saved_turns()[::-1], params)
+                order = -1 if params["sortDirection"] == "desc" else 1
+                result = page_of(saved_turns()[::order], params)
                 result["data"] = [view_of(row, params["itemsView"]) for row in result["data"]]
             case "thread/items/list" if not NO_ITEM_PAGES.exists():
                 assert params["threadId"] == THREAD

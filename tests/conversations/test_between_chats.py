@@ -218,6 +218,15 @@ def test_sender_resolves_only_to_a_listed_chat(tmp_path: Path) -> None:
     assert by_text["not uds"]["from_session_id"] is None
 
 
+def test_an_earlier_part_of_a_chat_points_at_its_newest(tmp_path: Path) -> None:
+    home, folder = _home(tmp_path)
+    _write(folder, S, [_listed_entry()])
+    _write(folder, R, [_listed_entry(), _enqueue(_tag(from_="uds:/sock-s"))])
+    _registry_entry(home, "1.json", pid=1, session_id=S, socket="/sock-s")
+    [message] = _messages(between_chats(Catalog(home, VAULT), {S: R1, R: R2}))
+    assert (message["from_session_id"], message["to_session_id"]) == (R1, R2)
+
+
 def test_registry_key_files_are_never_opened(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

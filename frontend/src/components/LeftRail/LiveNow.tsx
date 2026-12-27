@@ -6,15 +6,28 @@
  * Needs you row draws its second line, and a short rail hides it there; every row has it as its
  * tooltip and in its description. A row's
  * ⋯ menu is the one `chatMenu` gives for it (a chat's, as in the dated list), else its own Stop and
- * Close. Session text renders as text nodes only. */
+ * Close. What a chat handed over stands right under its row (`under`, `HandedOver.tsx`), in rows of
+ * the same kind that the group does not count. Session text renders as text nodes only. */
 import * as Dropdown from "@radix-ui/react-dropdown-menu";
-import { type ReactElement, type ReactNode, useId, useLayoutEffect, useRef, useState } from "react";
+import {
+  Fragment,
+  type ReactElement,
+  type ReactNode,
+  type RefObject,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { t, tf } from "../../i18n/t";
 import { SESSION_COLOR_LABELS } from "../../state/accentLabels";
 import type { LiveNowKind, LiveNowRow, LiveNowWho, PlacedLiveNow } from "../../state/liveNow";
+import { agentsWords } from "../../state/rowAgents";
 import { timeLabel } from "../../state/rows";
 import { howLong } from "../../state/shortAge";
 import { AgentIcon, ChatMark } from "../AgentMark/AgentMark";
+import { RowAgents } from "../AgentMark/RowAgents";
+import { HandoverMark } from "../Handover/HandoverCard";
 import { Icon, type IconName } from "../Icon/Icon";
 import { StateMark } from "./StateMark";
 import "./LiveNow.css";
@@ -26,6 +39,8 @@ export interface LiveNowProps {
   nowMs: number;
   /** A chat row's whole menu; null for a row with none, which draws its own. */
   chatMenu?(row: LiveNowRow): ReactNode;
+  /** What stands under a chat's row: the chats it handed work to. */
+  under?(sessionId: string): ReactNode;
 }
 
 /** Kinds whose rows can be closed; the others are only opened. */
@@ -52,7 +67,7 @@ const KIND_MARK: Record<Closable, KindMark & { closeWord: string }> &
   proposal: { icon: "shield", word: t("live_now.kind.proposal") },
 };
 
-export function LiveNow({ groups, nowMs, chatMenu }: LiveNowProps): ReactElement | null {
+export function LiveNow({ groups, ...section }: LiveNowProps): ReactElement | null {
   if (groups.length === 0) return null;
   const rest = groups.filter((entry) => entry.group !== "needs");
 
@@ -61,12 +76,12 @@ export function LiveNow({ groups, nowMs, chatMenu }: LiveNowProps): ReactElement
       {groups
         .filter((entry) => entry.group === "needs")
         .map((entry) => (
-          <LiveNowSection key={entry.group} entry={entry} nowMs={nowMs} chatMenu={chatMenu} />
+          <LiveNowSection key={entry.group} entry={entry} {...section} />
         ))}
       {rest.length > 0 ? (
         <div className="live-now-rest">
           {rest.map((entry) => (
-            <LiveNowSection key={entry.group} entry={entry} nowMs={nowMs} chatMenu={chatMenu} />
+            <LiveNowSection key={entry.group} entry={entry} {...section} />
           ))}
         </div>
       ) : null}
@@ -78,11 +93,8 @@ function LiveNowSection({
   entry,
   nowMs,
   chatMenu,
-}: {
-  entry: Groups[number];
-  nowMs: number;
-  chatMenu: LiveNowProps["chatMenu"];
-}): ReactElement {
+  under,
+}: Omit<LiveNowProps, "groups"> & { entry: Groups[number] }): ReactElement {
   return (
     <div className="live-now-group" data-group={entry.group}>
       <h2 className="live-now-head">
@@ -90,13 +102,15 @@ function LiveNowSection({
         <span className="live-now-count">{entry.rows.length}</span>
       </h2>
       {entry.rows.map((row) => (
-        <LiveNowItem
-          key={row.key}
-          row={row}
-          nowMs={nowMs}
-          waiting={entry.group === "needs"}
-          menu={chatMenu?.(row)}
-        />
+        <Fragment key={row.key}>
+          <LiveNowItem
+            row={row}
+            nowMs={nowMs}
+            waiting={entry.group === "needs"}
+            menu={chatMenu?.(row)}
+          />
+          {row.sessionId ? under?.(row.sessionId) : null}
+        </Fragment>
       ))}
     </div>
   );
@@ -123,11 +137,14 @@ interface LiveNowItemProps {
   menu: ReactNode;
 }
 
+/** A block of handed-over chats can stand in the dated list as well. */
+const LIVE_ROWS = ".live-now [data-live-key]";
+
 /** The focus after its row went. A row that changed group is drawn anew there, so the focus goes
  * with it; else it goes to the row now in its place, or to the first chat of the list below. */
 function focusAfter(key: string, at: number): void {
   if (document.activeElement !== document.body) return;
-  const rows = [...document.querySelectorAll<HTMLElement>("[data-live-key]")];
+  const rows = [...document.querySelectorAll<HTMLElement>(LIVE_ROWS)];
   const row = rows.find((item) => item.dataset.liveKey === key) ?? rows[at] ?? rows.at(-1);
   const next =
     row?.querySelector<HTMLElement>(".live-now-open") ??
@@ -135,38 +152,68 @@ function focusAfter(key: string, at: number): void {
   next?.focus();
 }
 
-function LiveNowItem({ row, nowMs, waiting, menu }: LiveNowItemProps): ReactElement {
-  const itemRef = useRef<HTMLDivElement>(null);
+/** The focus after a row of a block, or the block's line (no key), went: to the same one where the
+ * block stands now, else to the chat that asked. */
+function focusAsker(askerId: string, key: string): void {
+  if (document.activeElement !== document.body) return;
+  const all = [
+    ...document.querySelectorAll<HTMLElement>("[data-asked-by], [data-live-key], .sess"),
+  ];
+  const next =
+    all.find(({ dataset }) => dataset.askedBy === askerId && (dataset.liveKey ?? "") === key) ??
+    all.find(({ dataset }) => dataset.liveSession === askerId || dataset.sessionId === askerId);
+  (next?.querySelector<HTMLElement>(".live-now-open") ?? next)?.focus();
+}
+
+/** Hands the focus on when this row, or the line of a block (`data-asked-by`), leaves with it. */
+export function useFocusWhenGone(ref: RefObject<HTMLElement | null>): void {
   useLayoutEffect(() => {
-    const item = itemRef.current;
+    const item = ref.current;
     return () => {
       // An open menu is drawn outside the row and has the focus itself.
       const menuOpen = item?.querySelector('[aria-expanded="true"]');
       if (!item || !(menuOpen || item.contains(document.activeElement))) return;
-      const key = item.dataset.liveKey ?? "";
-      const at = [...document.querySelectorAll("[data-live-key]")].indexOf(item);
+      const { liveKey = "", askedBy } = item.dataset;
+      const at = [...document.querySelectorAll(LIVE_ROWS)].indexOf(item);
       // The new rows are drawn by the end of this commit.
-      queueMicrotask(() => focusAfter(key, at));
+      queueMicrotask(() =>
+        askedBy === undefined ? focusAfter(liveKey, at) : focusAsker(askedBy, liveKey),
+      );
     };
-  }, []);
+  }, [ref]);
+}
+
+export function LiveNowItem({ row, nowMs, waiting, menu }: LiveNowItemProps): ReactElement {
+  const itemRef = useRef<HTMLDivElement>(null);
+  useFocusWhenGone(itemRef);
   const lineId = useId();
   const triggerRef = useRef<HTMLButtonElement>(null);
   // Held here, not inside Radix, so opening renders this row again: the portal target below is
   // read from the trigger, which does not exist yet on the row's first render.
   const [menuOpen, setMenuOpen] = useState(false);
   const mark = KIND_MARK[row.kind];
-  const { onStop, onClose } = row;
+  const { handed, onStop, onClose } = row;
+  // A handed-over chat's row keeps its one logo.
+  const chat = !handed && row.who?.kind === "chat" ? row.who : null;
+  const before = chat?.before ?? [];
+  const agentWords = before.length
+    ? agentsWords([chat?.provider ?? "claude", ...before])
+    : undefined;
   const hasMenu = onStop !== undefined || onClose !== undefined;
   const detail = [row.caption, row.line].filter(Boolean).join(" · ");
+  const tooltip = handed ? `${row.title}\n${detail}` : detail;
 
   return (
     <div
       ref={itemRef}
       className="live-now-row"
       data-live-key={row.key}
+      data-live-session={row.sessionId}
       data-kind={row.kind}
       data-state={row.state}
       data-selected={row.selected ? "true" : undefined}
+      data-asked-by={handed?.askerId}
+      data-unread={handed?.unread || undefined}
     >
       {row.color ? (
         <span
@@ -182,22 +229,32 @@ function LiveNowItem({ row, nowMs, waiting, menu }: LiveNowItemProps): ReactElem
         className="live-now-open"
         aria-current={row.selected ? "true" : undefined}
         aria-describedby={lineId}
-        title={detail || undefined}
+        title={tooltip || undefined}
         onClick={row.onOpen}
       >
         <span className="live-now-top">
-          <StateMark state={row.state} />
+          {!handed ? (
+            <StateMark state={row.state} />
+          ) : handed.state ? (
+            <HandoverMark state={handed.state} />
+          ) : (
+            <span className="live-now-unknown" />
+          )}
           {mark.icon || row.who ? (
-            <span className="live-now-kind">
-              {row.who ? (
+            <span className="live-now-kind" title={agentWords}>
+              {row.who && before.length ? (
+                <RowAgents now={<WhoMark who={row.who} />} before={before} />
+              ) : row.who ? (
                 <WhoMark who={row.who} />
               ) : mark.icon ? (
                 <Icon name={mark.icon} size={14} />
               ) : null}
               {mark.word ? <span className="sr-only">{mark.word}</span> : null}
+              {agentWords ? <span className="sr-only">{agentWords}</span> : null}
             </span>
           ) : null}
           <span className="live-now-title">{row.title}</span>
+          {handed?.unread ? <span className="sr-only">{t("live_now.unread")}</span> : null}
           {row.since ? (
             <span
               className="live-now-time"

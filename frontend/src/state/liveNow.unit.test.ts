@@ -10,6 +10,7 @@ import {
   chatLine,
   chatState,
   cutLine,
+  type HandedWork,
   LINE_CHARS,
   type LiveNowLookups,
   type LiveNowPlaces,
@@ -319,6 +320,64 @@ describe("background agents", () => {
   });
 });
 
+describe("handed-over work", () => {
+  const codex = { agent: "codex" as const, title: "Add settings tests" };
+  const claude = { agent: "claude" as const, title: "Write the docs" };
+  const handing = (...work: HandedWork[]) =>
+    lookups({ handingOf: () => work.length > 0, workOf: () => work });
+  const over = (overrides: Partial<Turn> = {}) =>
+    turn({ durationMs: 60_000, blocks: [text("I asked Codex.")], ...overrides });
+  const lineOf = (chat: SessionView, using: LiveNowLookups) =>
+    only(liveNowOf(snapshot([chat]), using, null)).line;
+
+  it("keeps the asking chat under Working once its own reply is over, and without a process", () => {
+    const chat = view(A, { turns: [over()] });
+    const idle = { ...snapshot([chat]), live: { ids: new Set<string>(), startedSince: new Set() } };
+    expect(states(idle as AppSnapshot, handing(codex))).toEqual([[A, "working"]]);
+    expect(states(idle as AppSnapshot)).toEqual([]);
+  });
+
+  it("says who works on what, or how many are at work", () => {
+    const chat = view(A, { turns: [over()] });
+    expect(lineOf(chat, handing(codex))).toBe("Codex works on Add settings tests");
+    expect(lineOf(chat, handing(codex, claude))).toBe("2 agents at work");
+    // The chat's own background agents work too.
+    expect(lineOf({ ...chat, background: 1 }, handing(codex))).toBe("2 agents at work");
+    const thinking = view(A, { turns: [turn({ status: "running" })] });
+    expect(lineOf(thinking, handing(codex))).toBe("Codex works on Add settings tests");
+    // One that waits for the user is not at work, whatever the others do.
+    expect(lineOf(chat, handing({ ...codex, needs: true }))).toBe("Codex needs you");
+    expect(lineOf(chat, handing(claude, { ...codex, needs: true }))).toBe("Codex needs you");
+  });
+
+  it("lets the chat's own card, error and running tool speak first, and its wait", () => {
+    const running = (block: Block) =>
+      view(A, { turns: [turn({ status: "running", blocks: [block] })] });
+    const using = handing(codex);
+    const edit: Block = { kind: "tools", id: "g", rows: [tool("Edit", "src/x.ts", false)] };
+    expect(lineOf(running(edit), using)).toBe("Edit src/x.ts …");
+    expect(lineOf(view(A, { cards: [question("Which file?")] }), using)).toBe("Which file?");
+    expect(lineOf(view(A, { turns: [over()], error: ERROR }), using)).toBe("boom");
+    const failure: Block = {
+      kind: "notice",
+      id: "n",
+      tone: "error",
+      subject: "overloaded",
+      detail: "Overloaded. Try again.",
+    };
+    const failed = view(A, { turns: [over({ status: "error", blocks: [failure] })] });
+    expect(lineOf(failed, using)).toBe("Overloaded. Try again.");
+    const wait: Block = { kind: "handback", id: "w", done: false, states: [] };
+    expect(lineOf(running(wait), using)).toBe("Waiting for the other agent");
+  });
+
+  it("then says what the chat itself says", () => {
+    const chat = view(A, { turns: [over()] });
+    expect(states(snapshot([chat]), NEVER)).toEqual([[A, "done"]]);
+    expect(lineOf(chat, NEVER)).toBe("I asked Codex.");
+  });
+});
+
 describe("the pin", () => {
   const finished = view(A, { turns: [turn({ status: "success", durationMs: 60_000 })] });
 
@@ -387,6 +446,13 @@ describe("kind and caption", () => {
     expect(only(liveNowOf(app(), lookups(), null)).caption).toBe("");
   });
 
+  it("is a handed-over chat with the chat that asked as the caption, before its folder", () => {
+    const using = lookups({ folderOf: () => "viki-agent", askerOf: () => "Fix the settings page" });
+    expect(only(liveNowOf(app(), using, null)).caption).toBe("for Fix the settings page");
+    const unknown = lookups({ folderOf: () => "viki-agent", askerOf: () => null });
+    expect(only(liveNowOf(app(), unknown, null)).caption).toBe("viki-agent");
+  });
+
   it("is a Bot with its name as the caption", () => {
     const row = only(liveNowOf(app(), lookups({ botOf: () => ({ name: "Ops" }) }), null));
     expect(row).toMatchObject({ kind: "bot", caption: "Ops" });
@@ -435,6 +501,11 @@ describe("the line", () => {
       "work to hand over, by its title",
       { tool: "Hand over", summary: "Add settings tests\nCover each field.\nModel: gpt-x" },
       "Wants to hand over Add settings tests",
+    ],
+    [
+      "a check to ask for, by its title",
+      { tool: "Ask for a check", summary: "Parser change\nCheck parser.py." },
+      "Wants to ask for a check: Parser change",
     ],
     ["a tool with no summary", { tool: "Write", summary: "" }, "Waiting for your approval"],
   ])("words %s", (_name, request, line) => {

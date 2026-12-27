@@ -3,12 +3,16 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from collections.abc import Callable
 from dataclasses import replace
-from typing import Any
+from functools import partial
+from typing import TYPE_CHECKING, Any
 
 from anyio.to_thread import run_sync
 
+from viki_agent.conversations.chat_parts import ChatChanged, ChatParts, PartChange
+from viki_agent.conversations.chat_reader import ChatReader
 from viki_agent.conversations.commands import (
     CommandError,
     CommandInput,
@@ -18,13 +22,21 @@ from viki_agent.conversations.commands import (
     CommandSummary,
     TerminalState,
 )
-from viki_agent.conversations.continuation import Continuation
-from viki_agent.session import CommandDispatchRejected, SessionManager
+from viki_agent.conversations.continuation import Continuation, missed_by, quote
+from viki_agent.events import ChatPart
+from viki_agent.session import CommandDispatchRejected, SessionActor, SessionManager
 from viki_agent.turn_input import TurnInput
+
+if TYPE_CHECKING:
+    from viki_agent.code.handovers import Handovers
+
+log = logging.getLogger(__name__)
 
 MAX_COMMAND_RUNS = 64
 # A slow provider must not keep the HTTP response open for its entire startup.
 CONTINUATION_RECEIPT_WAIT_S = 0.75
+# How long the chat that is quoted may take to be read, a second time included.
+QUOTE_READ_S = 8.0
 
 
 async def storage_call[T](call: Callable[[], T], observe: Callable[[T], None] | None = None) -> T:
@@ -57,13 +69,32 @@ def _observe_exception(future: asyncio.Future[Any]) -> None:
         future.exception()
 
 
+def _part(actor: SessionActor) -> ChatPart:
+    return ChatPart(session_id=actor.session_id, provider=actor.provider, model=None)
+
+
 class CommandRunner:
-    def __init__(self, service: CommandService, manager: SessionManager) -> None:
+    """`chats` and `parts` serve a send that changes the agent (`continuation`)."""
+
+    def __init__(
+        self,
+        service: CommandService,
+        manager: SessionManager,
+        chats: ChatReader | None = None,
+        parts: ChatParts | None = None,
+    ) -> None:
         self.service = service
         self.manager = manager
+        self._chats = chats
+        self._parts = parts
+        self._handovers: Handovers | None = None
         self._jobs: dict[asyncio.Task[None], CommandInput] = {}
         self._owned: set[str] = set()
         self._closing = False
+
+    def bind_handovers(self, handovers: Handovers) -> None:
+        """Bind what follows the work a chat handed over when the chat changes its agent."""
+        self._handovers = handovers
 
     async def submit(
         self,
@@ -119,6 +150,10 @@ class CommandRunner:
         intent = False
         status: TerminalState = "not_dispatched"
         reason = "internal"
+        context = ""
+        quoted_turns: int | None = None
+        change: PartChange | None = None
+        recorded = False
 
         def accepted_receipt(result: tuple[CommandRecord, bool]) -> None:
             nonlocal accepted
@@ -134,7 +169,20 @@ class CommandRunner:
             if self._closing:
                 raise CommandDispatchRejected("closing")
             check_target()
-            context = continuation.quoted() if continuation else ""
+            if (
+                change is None
+                and self._parts is not None
+                and await run_sync(self._parts.left, value.session_id)
+            ):
+                # Another window can still show the part the chat has left.
+                raise CommandDispatchRejected("stale_generation")
+            if (
+                change is not None
+                and actor is not None
+                and self._handovers is not None
+                and await self._handovers.prepare_move(change.source.session_id, value.session_id)
+            ):
+                actor.need_app_tools()
 
             def commit() -> tuple[CommandRecord, bool]:
                 if context:
@@ -151,15 +199,25 @@ class CommandRunner:
             return replace(record.turn_input, text=record.text + context)
 
         def committed_intent(_record: CommandRecord) -> None:
-            nonlocal intent
+            nonlocal intent, recorded
             intent = True
+            if change is not None:
+                recorded = True
+                self._move_work(change.source, change.target)
 
         async def dispatch_intent() -> None:
             nonlocal intent
             check_target()
-            await storage_call(
-                lambda: self.service.mark_dispatching(value.command_id), committed_intent
-            )
+            mark = partial(self.service.mark_dispatching, value.command_id)
+            if change is not None:
+                source = self.manager.get(change.source.session_id)
+                assert source is not None and actor is not None  # `check_target`, just now
+                change.at(source.model, actor.model)
+                mark = partial(mark, change)
+            try:
+                await storage_call(mark, committed_intent)
+            except ChatChanged:
+                raise CommandDispatchRejected("stale_generation") from None
             try:
                 check_target()
             except CommandDispatchRejected:
@@ -176,7 +234,9 @@ class CommandRunner:
                 if (
                     actor is None
                     or source is None
-                    or not source.can_continue_to(actor, continuation)
+                    or change is None
+                    or not source.can_continue_to(actor, continuation, used=change.used)
+                    or quoted_turns not in (None, source.turns)
                 ):
                     raise CommandDispatchRejected("stale_generation")
             if self.manager.get(value.session_id) is not actor:
@@ -191,15 +251,21 @@ class CommandRunner:
             if actor is None:
                 raise CommandDispatchRejected("no_target")
             if continuation is not None:
+                change = await self._change(continuation, actor)
                 check_target()
                 if not await self.manager.same_chat_root(continuation.session_id, value.session_id):
                     raise CommandDispatchRejected("no_target")
+                context, quoted_turns = await self._quote(change, check_target)
                 check_target()
-            result = await actor.send_command(
-                expected_generation=value.generation,
-                accept=accept,
-                dispatch_intent=dispatch_intent,
-            )
+            try:
+                result = await actor.send_command(
+                    expected_generation=value.generation,
+                    accept=accept,
+                    dispatch_intent=dispatch_intent,
+                )
+            finally:
+                if self._handovers is not None:
+                    self._handovers.end_move(value.session_id)
             if result.status != "duplicate":
                 status, reason = result.status, result.reason or "internal"
         except asyncio.CancelledError:
@@ -229,18 +295,71 @@ class CommandRunner:
             if not receipt.done():
                 receipt.set_exception(CommandError("unavailable"))
             if accepted:
+                back = change if recorded and status == "not_dispatched" else None
+
+                def taken_back(_record: CommandRecord) -> None:
+                    if back is not None:
+                        self._move_work(back.target, back.source)
+
                 try:
                     await storage_call(
-                        lambda: self.service.finish(value.command_id, status, reason)
+                        partial(self.service.finish, value.command_id, status, reason, back),
+                        taken_back,
                     )
-                except Exception:
+                except Exception as exc:
                     # The persisted phase is still recoverable. An inactive nonterminal
                     # record is projected as unknown below; it is never put back on a queue.
-                    pass
+                    log.warning("message end not stored: %s", type(exc).__name__)
                 finally:
                     self._owned.discard(value.command_id)
                     if finished is not None:
                         finished(status)
+
+    async def _change(self, continuation: Continuation, actor: SessionActor) -> PartChange:
+        """What the store says of the chat and of the session it goes on in. The rest is asked in
+        memory, again and again until the write."""
+        source = self.manager.get(continuation.session_id)
+        if source is not None and self._parts is not None:
+            change = await run_sync(self._parts.change, _part(source), _part(actor))
+            if change is not None:
+                return change
+        raise CommandDispatchRejected("stale_generation")
+
+    def _move_work(self, source: ChatPart, target: ChatPart) -> None:
+        if self._handovers is not None:
+            self._handovers.move(source.session_id, target.session_id)
+
+    async def chat_parts(self, session_id: str) -> tuple[ChatPart, ...]:
+        """The parts of the chat that has this session, oldest first."""
+        assert self._parts is not None
+        return await run_sync(self._parts.chat, session_id)
+
+    async def chat_after(
+        self, command_id: str, continuation: Continuation, session_id: str
+    ) -> tuple[ChatPart, ...]:
+        """The parts of the chat once this send has changed its agent."""
+        assert self._parts is not None
+        return await run_sync(self._parts.after, command_id, continuation.session_id, session_id)
+
+    async def _quote(self, change: PartChange, check: Callable[[], None]) -> tuple[str, int]:
+        """What the next agent has not seen of the chat, and at which of the source's turns it was
+        read."""
+        clock = asyncio.get_running_loop()
+        deadline = clock.time() + QUOTE_READ_S
+        for _ in range(2):  # Once more when the chat went on while it was read.
+            check()
+            source = self.manager.get(change.source.session_id)
+            if source is None or self._chats is None:
+                break
+            turns = source.turns
+            entries = await self._chats.messages(source, deadline - clock.time())
+            missed = missed_by(change.target.provider, entries) if change.back else entries
+            text = await run_sync(quote, missed)
+            if source.turns == turns:
+                if not entries:
+                    raise CommandError("context_unavailable")
+                return text, turns
+        raise CommandDispatchRejected("stale_generation")
 
     def _recover(self, record: CommandRecord) -> CommandRecord:
         if record.state in {"accepted", "dispatching"} and record.command_id not in self._owned:

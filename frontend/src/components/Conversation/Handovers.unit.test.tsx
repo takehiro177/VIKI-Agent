@@ -105,6 +105,7 @@ function mount(
     stop: extra.stop ?? vi.fn(async () => {}),
     give: extra.give ?? vi.fn(async () => {}),
     askedBy: () => null,
+    reads: () => false,
   };
   const answered = vi.fn();
   const services = {
@@ -371,9 +372,14 @@ const done = (blocks: Block[], over: Partial<Turn> = {}) =>
   turn(blocks, { status: "success", ...over });
 const GIVE = { name: "Give to this chat: Check the parser" };
 
-test("a result that waits has one button, which gives it to this chat", async () => {
+// The work goes along when the chat's agent changes, so its result comes to the present one.
+const EARLIER = { part: { sessionId: "before", provider: "codex" } } as const;
+test.each([
+  ["", {}],
+  [" that an earlier part of the chat asked for", EARLIER],
+])("a result%s that waits has one button, which gives it to this chat", async (_, part) => {
   const give = vi.fn(async () => {});
-  mount(view(PARENT, [done([handover()])]), null, [ended({ held: true })], { give });
+  mount(view(PARENT, [done([handover()], part)]), null, [ended({ held: true })], { give });
   fireEvent.click(screen.getByRole("button", GIVE));
   await act(async () => {});
   expect(give).toHaveBeenCalledWith(PARENT);
@@ -453,4 +459,38 @@ test("a follow-up made and read in that reply has its own line", () => {
   const lines = [...(second?.querySelectorAll(".handback") ?? [])].map((line) => line.textContent);
   expect(lines).toHaveLength(2);
   expect(lines[1]).toContain("Failed: Cover the empty file");
+});
+
+const readCheck = (over: Partial<HandoverEntry> = {}) =>
+  entry({ state: "finished", doneAt: "2026-01-01T00:04:00Z", review: true, ...over });
+
+test("a check says it reads a copy and how many files changed since", () => {
+  mount(
+    view(PARENT, [turn([handover({ review: true })], { status: "success" })]),
+    view(CHILD, [task([tools("src/parser.py")], { status: "success" })]),
+    [readCheck({ moved: 3 })],
+  );
+  expect(screen.getByText("Reads a copy")).toBeTruthy();
+  expect(screen.getByText(/^3 files changed since/)).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { expanded: false, name: /Check the parser/ }));
+  expect(screen.getByText(/as it was when the copy was made/)).toBeTruthy();
+});
+
+test.each([[0], [undefined]])("a check with %s changed files says nothing about them", (moved) => {
+  mount(view(PARENT, [turn([handover({ review: true })])]), null, [
+    readCheck(moved === undefined ? {} : { moved }),
+  ]);
+  expect(screen.getByText("Reads a copy")).toBeTruthy();
+  expect(screen.queryByText(/changed since/)).toBeNull();
+});
+
+test("ordinary work has neither", () => {
+  mount(view(PARENT, [turn([handover()])]), null, [entry()]);
+  expect(screen.queryByText("Reads a copy")).toBeNull();
+});
+
+test("a follow-up's card learns from the record that it reads a copy", () => {
+  mount(view(PARENT, [turn([handover({ followUpTo: "h1" })])]), null, [readCheck({ moved: 1 })]);
+  expect(screen.getByText("Reads a copy")).toBeTruthy();
+  expect(screen.getByText(/^1 file changed since/)).toBeTruthy();
 });

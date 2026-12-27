@@ -49,3 +49,14 @@ test.each(["Continue in a fork", "Close"])("%s remains an explicit one-shot acti
   ).toBe(true);
   expect((screen.getByRole("button", { name: "Close" }) as HTMLButtonElement).disabled).toBe(true);
 });
+
+test("where no fork can start the card offers none and does not advise one", () => {
+  const onClose = vi.fn();
+  const { container } = render(<BlockedCard data={blocked} onClose={onClose} />);
+  expect(container.querySelector(".blocked-line")?.textContent).toBe(
+    "Writing from both places can corrupt the record.",
+  );
+  expect(screen.getAllByRole("button").map((item) => item.textContent)).toEqual(["Close"]);
+  fireEvent.click(screen.getByRole("button", { name: "Close" }));
+  expect(onClose).toHaveBeenCalledTimes(1);
+});

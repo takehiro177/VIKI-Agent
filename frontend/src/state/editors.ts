@@ -76,6 +76,10 @@ export interface EditorStore {
   retryPending(key: string): Promise<CommandReceipt | null>;
   /** An explicit review decision retains the draft text and unlocks a fresh turn. */
   releaseAccepted(key: string): void;
+  /** Read a box that nobody sees anew and empty it, for the next message of a session that its
+   * chat had left. It can hold words that were sent, or a send from before a reload whose end
+   * this window never saw. False, and nothing changes: that send is still on its way. */
+  renew(key: string): Promise<boolean>;
   /** Release a dedicated source's settled empty editor after its matching native turn closes. */
   releaseCompleted(key: string, expectedCommandId: string): boolean;
   capacityAvailable(key: string): boolean;
@@ -926,6 +930,49 @@ export function createEditorStore(api: DurableApi, options: EditorStoreOptions =
       record.status = unchanged(record) ? "saved" : "saving";
       publish(record);
       if (!unchanged(record)) schedule(record);
+    },
+    renew(key) {
+      const record = entry(key);
+      cancelTimer(key);
+      return queue(key, async () => {
+        const earlier = record.pendingCommand?.command_id;
+        if (earlier) {
+          const receipt = await api.getCommand(earlier).catch((error) => {
+            if (error instanceof DurableApiError && error.status === 404) return null;
+            throw error;
+          });
+          if (receipt?.state === "accepted" || receipt?.state === "dispatching") return false;
+          completePending(record);
+        }
+        let draft = await api.getDraft(key);
+        // The server takes each revision once, so the next message never shares one with old words.
+        if (draft.text || draft.attachments?.length || draft.parts?.length)
+          draft = await api.clearDraft(key, draft.revision);
+        Object.assign(record, {
+          loaded: true,
+          serial: record.serial + 1,
+          revision: draft.revision,
+          savedAt: draft.saved_at,
+          text: "",
+          attachments: [],
+          parts: [],
+          savedText: "",
+          savedAttachments: [],
+          savedParts: [],
+          selectionStart: 0,
+          selectionEnd: 0,
+          status: "saved",
+          error: null,
+          conflictRevision: null,
+          conflictDraft: null,
+          reviewedSerial: null,
+          lastReceipt: null,
+          acceptedUncleared: false,
+          dispatchRefusal: null,
+        } satisfies Partial<RecordState>);
+        publish(record);
+        return true;
+      });
     },
     releaseCompleted(key, expectedCommandId) {
       const record = records.get(key);

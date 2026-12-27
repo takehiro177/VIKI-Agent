@@ -34,11 +34,18 @@
  * run's pending tool requests once `onDecide` is given; either prop left out keeps the matching
  * control out of both places. An `ended` row is never treated as running here or in Peek: its
  * face, Peek's own polling loop and Peek's Result section all share one check.
+ *
+ * Handed-over chats (`handedOver`, HandedOverRun.tsx) stand in the same groups and counts, grouped
+ * by their cards' state (state/handedOver.ts `handedOverRuns`): the ones that need the user above
+ * every run, the others after the runs. They have no Peek; Open reviews a finished one, as Jump
+ * does.
  */
 import { type ReactElement, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import type { RunsApi } from "../../clients/conversations/runsApi";
 import type { SubagentsApi } from "../../clients/conversations/subagentsApi";
 import type { ShellRow } from "../../state/backgroundShells";
+import { type HandedOverRun, type HandoverRecords, handedOverRuns } from "../../state/handedOver";
+import { NO_RECORDS } from "../../state/handovers";
 import {
   groupRuns,
   type RunRequests,
@@ -50,7 +57,9 @@ import { shortAge } from "../../state/shortAge";
 import type { SessionView } from "../../state/view";
 import { visibleLine } from "../Cards/visibleText";
 import { AgentFace } from "../Face/AgentFace";
+import { isRunning } from "../Handover/words";
 import { Icon } from "../Icon/Icon";
+import { HandedOverRunRow } from "./HandedOverRun";
 import type { AnswerOutcome } from "./RequestActions";
 import { RunPeek } from "./RunPeek";
 import { RunStop, type RunStops, useRunStops } from "./RunStop";
@@ -76,6 +85,18 @@ export interface AgentRunsProps {
    * Working, counted there and in the empty check, with Jump only — no Stop, no Peek. Omitted:
    * the list renders as before. */
   shells?: readonly ShellRow[] | undefined;
+  /** What the open chats handed over. Omitted: none is listed. */
+  handedOver?:
+    | {
+        /** The open chats, each once and whole. */
+        chats: Readonly<Record<string, SessionView>>;
+        records: HandoverRecords;
+        /** A chat's name; `card` is what its card calls it, for one the list does not have. */
+        titleOf(sessionId: string, card: string): string;
+        onOpen(parentId: string, childId: string): void;
+        onStop(parentId: string, handover: string): Promise<void>;
+      }
+    | undefined;
 }
 
 export function AgentRuns({
@@ -92,13 +113,26 @@ export function AgentRuns({
   requests,
   onDecide,
   shells = [],
+  handedOver,
 }: AgentRunsProps): ReactElement {
   const groups = useMemo(
     () => groupRuns(sessions, reviewed, requests),
     [sessions, reviewed, requests],
   );
+  const chats = handedOver?.chats ?? sessions;
+  const records = handedOver?.records ?? NO_RECORDS;
+  const handed = useMemo(
+    () => handedOverRuns(chats, records, reviewed),
+    [chats, records, reviewed],
+  );
   const [tick, setTick] = useState<number>(() => Date.now());
-  const active = groups.needs.length > 0 || groups.working.length > 0 || shells.length > 0;
+  const workingCount =
+    groups.needs.length +
+    groups.working.length +
+    handed.needs.length +
+    handed.working.length +
+    shells.length;
+  const active = workingCount > 0;
 
   useEffect(() => {
     if (!active) return;
@@ -240,6 +274,25 @@ export function AgentRuns({
     );
   }
 
+  function renderHanded(run: HandedOverRun): ReactNode {
+    if (!handedOver) return null;
+    const { parentId, childId, handover, facts } = run;
+    return (
+      <HandedOverRunRow
+        key={run.key}
+        run={run}
+        title={handedOver.titleOf(childId, run.title)}
+        chat={chatLabel(parentId)}
+        nowMs={now}
+        onOpen={() => {
+          handedOver.onOpen(parentId, childId);
+          if (facts.state === null || !isRunning(facts.state)) onReviewed([run.key]);
+        }}
+        onStop={() => handedOver.onStop(parentId, handover)}
+      />
+    );
+  }
+
   // The command and chat title are text nodes only; the command's full text is its `title`
   // because the row truncates it at the rail's narrowest width.
   function renderShell(shell: ShellRow): ReactElement {
@@ -309,11 +362,9 @@ export function AgentRuns({
     );
   }
 
-  const empty =
-    runningRows.length === 0 &&
-    shells.length === 0 &&
-    groups.review.length === 0 &&
-    groups.done.length === 0;
+  const reviewCount = groups.review.length + handed.review.length;
+  const doneCount = groups.done.length + handed.done.length;
+  const empty = workingCount + reviewCount + doneCount === 0;
 
   return (
     <div className="agent-runs">
@@ -321,45 +372,50 @@ export function AgentRuns({
         <p className="runs-empty">No agent runs in open chats.</p>
       ) : (
         <>
-          {runningRows.length + shells.length > 0 ? (
+          {workingCount > 0 ? (
             <div className="run-group">
               <div className="run-group-head">
                 <span className="lbl">
-                  Working{" "}
-                  <span className="run-group-count">{runningRows.length + shells.length}</span>
+                  Working <span className="run-group-count">{workingCount}</span>
                 </span>
               </div>
+              {handed.needs.map(renderHanded)}
               {runningRows.map(renderRun)}
+              {handed.working.map(renderHanded)}
               {shells.map(renderShell)}
             </div>
           ) : null}
-          {groups.review.length > 0 ? (
+          {reviewCount > 0 ? (
             <div className="run-group">
               <div className="run-group-head">
                 <span className="lbl">
-                  Ready for review <span className="run-group-count">{groups.review.length}</span>
+                  Ready for review <span className="run-group-count">{reviewCount}</span>
                 </span>
                 <button
                   type="button"
                   className="run-mark"
-                  onClick={() => onReviewed(groups.review.map((row) => row.key))}
+                  onClick={() =>
+                    onReviewed([...groups.review, ...handed.review].map((row) => row.key))
+                  }
                 >
                   Mark reviewed
                 </button>
               </div>
               {groups.review.map(renderRun)}
+              {handed.review.map(renderHanded)}
             </div>
           ) : null}
-          {groups.done.length > 0 ? (
+          {doneCount > 0 ? (
             <details
               className="run-done"
               open={doneOpen}
               onToggle={(event) => setDoneOpen(event.currentTarget.open)}
             >
               <summary className="lbl">
-                Done <span className="run-group-count">{groups.done.length}</span>
+                Done <span className="run-group-count">{doneCount}</span>
               </summary>
               {groups.done.map(renderRun)}
+              {handed.done.map(renderHanded)}
             </details>
           ) : null}
         </>

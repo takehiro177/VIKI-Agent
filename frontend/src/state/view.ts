@@ -97,6 +97,8 @@ export interface HandoverBlock {
   title: string;
   model: string;
   followUpTo: string;
+  /** Set for a check: the other agent reads a copy and changes nothing. */
+  review?: boolean;
   /** "h1" once started; "" before the answer and after a refusal. */
   handover: string;
   childId: string;
@@ -123,11 +125,14 @@ export type Block =
   | HandbackBlock;
 
 export interface Turn {
-  earlier?: import("./chatHandoff").EarlierMessages;
+  earlier?: import("../protocol").EarlierMessages;
   /** turn.started's turn_id; for history turns and before turn.started, a local id. */
   id: string;
-  /** `fromAgent`: the agent that handed this task over, when no person wrote it. */
-  user: (import("../protocol").UserMessageData & { fromAgent?: AgentProvider }) | null;
+  /** `fromAgent`: the agent that handed this task over, when no person wrote it; `fromTitle`: the
+   * title it gave the work. */
+  user:
+    | (import("../protocol").UserMessageData & { fromAgent?: AgentProvider; fromTitle?: string })
+    | null;
   /** A turn the app opened because handed-over work ended (`user` is null): each handover and
    * how it ended, and when. */
   returned?: readonly (readonly [string, string])[];
@@ -157,6 +162,9 @@ export interface Turn {
   asked?: true;
   /** A history page's oldest turn only: how many tool steps the server left out of it. */
   omittedSteps?: number;
+  /** Set on a turn of an earlier part of a chat whose agent changed (chatParts.ts): the session
+   * that holds it, whose agent wrote it. */
+  part?: { sessionId: string; provider: AgentProvider };
 }
 
 /** When the turn was asked for; undefined for one the CLI opened by itself. */

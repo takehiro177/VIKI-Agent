@@ -1781,6 +1781,113 @@ async def test_codex_worker_uses_only_its_worktree_on_start_resume_and_turn(
         assert config["features"][name] is False
 
 
+READ_ONLY: Frame = {"type": "readOnly", "networkAccess": False}
+
+
+@pytest.mark.parametrize("override", [{"worker": False}, {"mode": "auto_review"}])
+def test_a_codex_reader_is_a_worker_in_ask(tmp_path: Path, override: Frame) -> None:
+    with pytest.raises(StartError):
+        _worker(tmp_path, reader=True, **override)
+
+
+@pytest.mark.parametrize("resume", [False, True])
+async def test_a_codex_reader_can_only_read_on_start_resume_and_turn(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, resume: bool
+) -> None:
+    """Under `never` Codex asks for nothing. A request that comes all the same is refused at once,
+    with no card."""
+    result = _start_result(tmp_path, READ_ONLY)
+    read = [_call(4, "thread/read"), _reply(4, {"thread": result["thread"]})] if resume else []
+    index = 5 if resume else 4
+    ids = {"threadId": THREAD, "turnId": TURN, "itemId": "grant"}
+    grant = {**ids, "permissions": {"network": {"enabled": True}}}
+    spawner = _spawn(
+        monkeypatch,
+        [
+            *_setup(tmp_path),
+            *read,
+            _call(index, "thread/resume" if resume else "thread/start"),
+            _reply(index, result),
+            _call(index + 1, "mcpServerStatus/list"),
+            _reply(index + 1, {"data": [], "nextCursor": None}),
+            _call(index + 2, "turn/start"),
+            _reply(index + 2, {"turn": {"id": TURN}}),
+            _notify("turn/started", threadId=THREAD, turn={"id": TURN}),
+            _command_request(tmp_path),
+            expect({"id": "command", "result": {"decision": "decline"}}),
+            _edit("edit"),
+            _ask_edit("edit"),
+            expect({"id": "edit", "result": {"decision": "decline"}}),
+            out({"id": "grant", "method": "item/permissions/requestApproval", "params": grant}),
+            expect({"id": "grant", "result": {"permissions": {}}}),
+            _notify("turn/completed", threadId=THREAD, turn={"id": TURN, "status": "completed"}),
+        ],
+        tmp_path,
+    )
+    events: list[Event] = []
+    done = asyncio.Event()
+
+    def emit(event: Event) -> None:
+        events.append(event)
+        if isinstance(event, TurnDone):
+            done.set()
+
+    driver = _worker(tmp_path, reader=True, thread_id=THREAD if resume else None, emit=emit)
+    try:
+        assert (await driver.open()).mode == "ask"
+        await driver.send("Check this change")
+        await asyncio.wait_for(done.wait(), HANG_GUARD_S)
+    finally:
+        await driver.close()
+    assert not [event for event in events if isinstance(event, PermissionRequested)]
+    seen = spawner.children[0].process.replayer.seen
+    launch, _, turn = (frame["params"] for frame in seen[index : index + 3])
+    assert launch["sandbox"] == "read-only" and turn["sandboxPolicy"] == READ_ONLY
+    for request in (launch, turn):
+        assert request["cwd"] == str(tmp_path)
+        assert (request["approvalPolicy"], request["approvalsReviewer"]) == ("never", "user")
+    assert "dynamicTools" not in launch
+    guidance = launch["developerInstructions"]
+    assert "frozen copy" in guidance and "CHANGES.diff" in guidance
+    config = launch["config"]
+    assert config["mcp_servers"] == {} and config["features"]["multi_agent"] is False
+    assert config["project_doc_fallback_filenames"] == []  # whatever the user's settings name
+    if sys.platform == "win32":
+        assert config["windows"] == {"sandbox": "unelevated"}
+        assert config["features"]["prefer_mxc"] is True
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        {"sandbox": WORKSPACE},
+        {"sandbox": {"type": "dangerFullAccess"}},
+        {"sandbox": {"type": "readOnly"}},
+        {"sandbox": {"type": "readOnly", "networkAccess": True}},
+        {"sandbox": {}},
+        {"approvalPolicy": "on-request"},
+        {"approvalsReviewer": "auto_review"},
+    ],
+    ids=str,
+)
+async def test_a_codex_reader_starts_under_nothing_but_read_only(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, answer: Frame
+) -> None:
+    spawner = _spawn(
+        monkeypatch,
+        [
+            *_setup(tmp_path),
+            _call(4, "thread/start"),
+            _reply(4, {**_start_result(tmp_path, READ_ONLY), **answer}),
+        ],
+        tmp_path,
+    )
+    driver = _worker(tmp_path, reader=True, save_thread=lambda _: pytest.fail("saved"))
+    with pytest.raises(StartError, match="permissions"):
+        await driver.open()
+    assert spawner.children[0].released
+
+
 @pytest.mark.parametrize(
     "override,inventory",
     [

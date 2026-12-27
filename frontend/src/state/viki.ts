@@ -95,6 +95,12 @@ export function createViki(options: VikiOptions): Viki {
   // releases it the same way. Only an applied close whose session.closed the handler dropped (a
   // stale subscription, generation or seq) leaves closing alone until a frame drops it.
   const closedSeen = new Set<string>();
+  // By id: the subscription whose close is not answered yet, and that answer. A process can take
+  // seconds to end.
+  const leaving = new Map<
+    string,
+    { subscription: string | null; answer: Promise<ControlOutcome> }
+  >();
   const controls = new Map<string, PendingControl>();
   let pendingReadiness = 0;
   const timeoutMs = options.controlTimeoutMs ?? 30_000;
@@ -152,7 +158,9 @@ export function createViki(options: VikiOptions): Viki {
     if (tracked.has(id)) {
       if (only) {
         // Only this explicit action retries a refusal; ordinary global discovery does not.
-        if (view(id)?.openRefused) client.untrack(id);
+        // One that is closing needs another subscription, for the close ends the one it has.
+        if (view(id)?.openRefused || leaving.get(id)?.subscription === client.subscriptionId(id))
+          client.untrack(id);
         client.track(id, cursorOf(id), true);
         const requestId = client.subscriptionId(id);
         store.update(id, (v) =>
@@ -179,7 +187,9 @@ export function createViki(options: VikiOptions): Viki {
     );
   }
   function waitReady(id: string, epoch: number): Promise<boolean> {
-    if (ready(id, epoch)) return Promise.resolve(true);
+    // While its close is not answered, the server can still show a session that is about to end.
+    const opened = () => !leaving.has(id) && ready(id, epoch);
+    if (opened()) return Promise.resolve(true);
     if (
       !client.isCurrentConnection(epoch) ||
       !tracked.has(id) ||
@@ -204,7 +214,7 @@ export function createViki(options: VikiOptions): Viki {
       const check = () => {
         if (!client.isCurrentConnection(epoch) || !tracked.has(id) || view(id)?.openRefused)
           finish(false);
-        else if (ready(id, epoch)) finish(true);
+        else if (opened()) finish(true);
       };
       const timer = setTimeout(() => finish(false), timeoutMs);
       unsubscribe = store.subscribe(check);
@@ -332,6 +342,15 @@ export function createViki(options: VikiOptions): Viki {
         historyRequestId: null,
         openRefused: message.data.reason,
       }));
+      return;
+    }
+    // Opened again while it closes, a session still answers as it was, and refuses any choice made
+    // on that. Only its end counts: then it is opened once more.
+    if (leaving.has(id) && leaving.get(id)?.subscription !== message.request_id) {
+      if (message.type !== "session.closed") return;
+      leaving.delete(id);
+      client.untrack(id);
+      trackSession(id, true);
       return;
     }
     if (message.type === "session.snapshot") {
@@ -545,16 +564,30 @@ export function createViki(options: VikiOptions): Viki {
         untrack(id);
         return "applied";
       }
-      const outcome = await control(id, (generation, command_id) => ({
-        type: "session.close",
-        session_id: id,
-        generation,
-        command_id,
-        ...(expected ? { turn_id: expected.turnId } : {}),
-      }));
-      if (outcome === "applied") {
+      const subscription = client.subscriptionId(id);
+      const before = leaving.get(id);
+      const answer =
+        before && before.subscription !== subscription
+          ? before.answer // opened again while it closes: that close ends it
+          : control(id, (generation, command_id) => ({
+              type: "session.close",
+              session_id: id,
+              generation,
+              command_id,
+              ...(expected ? { turn_id: expected.turnId } : {}),
+            }));
+      leaving.set(id, { subscription, answer });
+      const outcome = await answer;
+      if (leaving.get(id)?.subscription === subscription) leaving.delete(id);
+      // One that was opened again meanwhile stays: the answer is about the subscription before.
+      const again = ![null, subscription].includes(client.subscriptionId(id));
+      if (outcome === "applied" && !again) {
         closing.add(id);
         untrack(id);
+      } else if (outcome !== "applied" && again) {
+        // It did not close, and what it said meanwhile was not heard.
+        client.untrack(id);
+        trackSession(id, true);
       }
       return outcome;
     },
